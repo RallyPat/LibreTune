@@ -150,14 +150,28 @@ pub(crate) async fn start_autotune_inner(
             tracing::warn!(table = %secondary, "start_autotune: refused secondary");
             return Err(why);
         }
+        // The secondary slot is fed the engine's AFR and corrected as a VE
+        // table. A per-cylinder trim must be corrected from its own cylinder's
+        // sensor and added to, not multiplied, so it cannot live there: tuned
+        // as a secondary it would quietly get the VE treatment. It is a
+        // single-table session, chosen as the primary.
+        if let Some(table) = def.get_table_by_name_or_map(secondary) {
+            if matches!(table.role, TableRole::FuelTrim { .. }) {
+                tracing::warn!(table = %secondary, "start_autotune: refused a trim as the secondary");
+                return Err(format!(
+                    "{secondary} is a per-cylinder fuel trim, which is tuned on its own from that \
+                     cylinder's sensor. Choose it as the primary table instead."
+                ));
+            }
+        }
     }
 
     // What this session corrects, and which channel measures it. A VE table
     // uses the engine's AFR. A per-cylinder fuel trim must be corrected from
     // that cylinder's own sensor, which the guard above has already confirmed
     // exists, and its limits come from the range the INI declares for it.
-    // (The secondary slot is always a VE table: trim tables are single-table
-    // sessions, so it is left as a VE state.)
+    // (A trim is refused as the secondary above, so that slot is always a VE
+    // state and is left as one.)
     let (table_kind, afr_channel) = match def.get_table_by_name_or_map(&table_name) {
         Some(table) => match table.role {
             TableRole::FuelTrim { cylinder } => {
@@ -1903,6 +1917,32 @@ mod restart_preservation_tests {
                 "{label}: must fall back to VE rather than use a bogus range"
             );
         }
+    }
+
+    /// The secondary slot is fed the engine's AFR and corrected as VE. A trim
+    /// there would be multiplied by measured/target like an efficiency, which
+    /// is exactly how the VE rules break a signed trim. It is refused, and the
+    /// message says where it belongs instead.
+    #[tokio::test]
+    async fn a_trim_table_is_refused_as_the_secondary() {
+        let mut def = def_with_two_ve_tables();
+        let trim = def_with_trim_table("inj_trimcTbl", 3, Some((-12.7, 12.7)), &["afr1", "afr3"]);
+        def.tables.extend(trim.tables);
+        def.output_channels.extend(trim.output_channels);
+        let state = app_state(def, None);
+        let err = start(&state, "veTable1Tbl", Some("inj_trimcTbl"))
+            .await
+            .unwrap_err();
+        assert!(
+            err.contains("per-cylinder fuel trim"),
+            "must say what it is: {err}"
+        );
+        assert!(err.contains("primary"), "must say where it belongs: {err}");
+        assert!(
+            !state.autotune_state.lock().await.is_running,
+            "nothing is started"
+        );
+        assert!(!state.autotune_secondary_state.lock().await.is_running);
     }
 
     /// An ordinary VE table is unaffected: no channel override, VE kind.

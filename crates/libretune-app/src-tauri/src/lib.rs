@@ -429,6 +429,7 @@ pub fn run() {
             commands::tooth_logger::stop_tooth_capture,
             commands::tooth_logger::list_diagnostic_loggers,
             commands::ini_meta::list_tunable_tables,
+            commands::ini_meta::list_trim_tables,
             commands::analyse_log::analyse_log,
             commands::analyse_log::analyse_log_file,
             commands::log_analysis::analyse_datalog,

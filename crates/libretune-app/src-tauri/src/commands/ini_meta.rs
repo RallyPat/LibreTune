@@ -53,6 +53,28 @@ pub async fn list_tunable_tables(state: tauri::State<'_, AppState>) -> Result<Ve
     Ok(libretune_core::autotune::fuel_tunable_tables(def))
 }
 
+/// Names of the per-cylinder fuel trims among the tunable tables.
+///
+/// A trim is tuned differently from a VE table (added to, from its own
+/// cylinder's sensor) and only as the primary, so the picker needs to know
+/// which entries are trims: to label them, and to keep them out of the
+/// secondary slot, which `start_autotune` refuses anyway. Uses the same
+/// admissibility test as [`list_tunable_tables`], so the two never disagree.
+#[tauri::command]
+pub async fn list_trim_tables(state: tauri::State<'_, AppState>) -> Result<Vec<String>, String> {
+    let def_guard = state.definition.lock().await;
+    let def = def_guard.as_ref().ok_or("Definition not loaded")?;
+    let mut names: Vec<String> = libretune_core::autotune::fuel_tunable_tables(def)
+        .into_iter()
+        .filter(|name| {
+            def.get_table_by_name_or_map(name)
+                .is_some_and(|t| matches!(t.role, libretune_core::ini::TableRole::FuelTrim { .. }))
+        })
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
 /// Lists all available curves from the loaded INI definition.
 ///
 /// Returns basic info (name and title) for all curves defined in the INI.
