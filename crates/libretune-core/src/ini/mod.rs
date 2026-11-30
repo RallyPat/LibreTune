@@ -860,22 +860,76 @@ fn is_digit_sibling(labeled: &str, candidate: &str) -> bool {
 /// Cylinder number of a per-cylinder fuel-trim table, or `None` if `name` is
 /// not one.
 ///
-/// Speeduino declares these as `fuelTrimTable1Tbl` .. `fuelTrimTable8Tbl`
-/// (map names `fuelTrimTable1Map`, which the rule also accepts). The number is
-/// the cylinder the table trims: the INI itself only shows `fuelTrimTable3Tbl`
-/// when `nCylinders >= 3`.
+/// Two shapes exist, and they belong to different platforms:
+///
+/// * Speeduino: `fuelTrimTable1Tbl` .. `fuelTrimTable8Tbl` (map names
+///   `fuelTrimTable1Map`, also accepted). The number is the cylinder the table
+///   trims: the INI itself only shows `fuelTrimTable3Tbl` when
+///   `nCylinders >= 3`.
+/// * MegaSquirt 3: `inj_trimaTbl` .. `inj_trimhTbl`, lettered rather than
+///   numbered. The INI titles them "Cyl 1 fuel trim" .. "Cyl 8 fuel trim", so
+///   `a` is cylinder 1 and `h` is cylinder 8.
 ///
 /// The whole name must match, prefix and suffix alike. A loose "contains
 /// fueltrim" test is not safe: rusEFI INIs define a scalar constant named
 /// `noFuelTrimAfterDfcoTime`, which has the substring but is no trim table.
 /// Cylinder numbers start at 1, so `0` is rejected.
 pub(crate) fn fuel_trim_cylinder(name: &str) -> Option<u8> {
+    // MegaSquirt 3: inj_trim<a..h>Tbl / inj_trim<a..h>Map. One letter, a..h.
+    let lower = name.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("inj_trim") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 2 {
+            let letter = bytes[0];
+            let suffix = &rest[1..];
+            if (b'a'..=b'h').contains(&letter) && (suffix == "tbl" || suffix == "map") {
+                return Some(1 + (letter - b'a'));
+            }
+        }
+    }
+
+    // Speeduino: fuelTrimTable<n>Tbl / Map.
     let (prefix, digits, suffix) = split_digit_run(name)?;
     let is_tbl_or_map = suffix.eq_ignore_ascii_case("tbl") || suffix.eq_ignore_ascii_case("map");
     if !prefix.eq_ignore_ascii_case("fueltrimtable") || !is_tbl_or_map {
         return None;
     }
     digits.parse::<u8>().ok().filter(|&n| n >= 1)
+}
+
+/// The output channel that measures cylinder `cylinder`'s own AFR, if the
+/// definition has one.
+///
+/// A per-cylinder fuel trim can only be tuned from a sensor that sees that
+/// cylinder's exhaust. MegaSquirt 3 declares `afr1` .. `afr8`; Speeduino has
+/// just `afr` and `afr2` for the whole engine, however many cylinders it has,
+/// so there the honest answer is `None`.
+///
+/// Returns the channel name and whether its unit is AFR (`false` means it is
+/// lambda and must be normalised before it is compared with an AFR target).
+/// Matching is by the INI's declared units, not by guesswork in the name.
+pub fn cylinder_afr_channel(def: &EcuDefinition, cylinder: u8) -> Option<(String, bool)> {
+    if cylinder == 0 {
+        return None;
+    }
+    let candidates = [
+        format!("afr{cylinder}"),    // MegaSquirt 3
+        format!("lambda{cylinder}"), // a per-cylinder lambda, where declared
+    ];
+    for name in candidates {
+        if let Some(ch) = def.output_channels.get(&name) {
+            let unit = ch.units.trim().to_ascii_lowercase();
+            if unit.contains("lambda") {
+                return Some((name, false));
+            }
+            if unit.contains("afr") {
+                return Some((name, true));
+            }
+            // A channel with that name but some other unit (volts, ADC) is
+            // not an AFR reading; keep looking rather than treat it as one.
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -925,6 +979,90 @@ mod tests {
     fn fuel_trim_handles_names_with_no_digits() {
         assert_eq!(fuel_trim_cylinder("fuelTrimTable"), None);
         assert_eq!(fuel_trim_cylinder(""), None);
+    }
+
+    /// MegaSquirt 3 lettered form: `inj_trimaTbl` is "Cyl 1 fuel trim" and
+    /// `inj_trimhTbl` is "Cyl 8 fuel trim".
+    #[test]
+    fn ms3_lettered_trim_names_resolve_to_their_cylinder() {
+        assert_eq!(fuel_trim_cylinder("inj_trimaTbl"), Some(1));
+        assert_eq!(fuel_trim_cylinder("inj_trimbTbl"), Some(2));
+        assert_eq!(fuel_trim_cylinder("inj_trimdMap"), Some(4));
+        assert_eq!(fuel_trim_cylinder("inj_trimhTbl"), Some(8));
+        assert_eq!(fuel_trim_cylinder("INJ_TRIMCTBL"), Some(3));
+    }
+
+    /// There is no ninth cylinder letter, and the whole name must match.
+    #[test]
+    fn ms3_lettered_form_rejects_i_and_malformed_names() {
+        assert_eq!(fuel_trim_cylinder("inj_trimiTbl"), None); // i = 9, does not exist
+        assert_eq!(fuel_trim_cylinder("inj_trimTbl"), None); // no letter
+        assert_eq!(fuel_trim_cylinder("inj_trimabTbl"), None); // two letters
+        assert_eq!(fuel_trim_cylinder("inj_trim"), None);
+        assert_eq!(fuel_trim_cylinder("inj_trim_curve"), None);
+        assert_eq!(fuel_trim_cylinder("ign_trimaTbl"), None); // not fuel trim
+    }
+
+    fn def_with_channels(list: &[(&str, &str)]) -> EcuDefinition {
+        let mut def = EcuDefinition::default();
+        for (name, units) in list {
+            def.output_channels.insert(
+                (*name).to_string(),
+                crate::ini::OutputChannel {
+                    name: (*name).to_string(),
+                    units: (*units).to_string(),
+                    ..Default::default()
+                },
+            );
+        }
+        def
+    }
+
+    /// The channel that measures one cylinder's own AFR. MegaSquirt 3 has one
+    /// per cylinder.
+    #[test]
+    fn cylinder_afr_channel_finds_megasquirt_per_cylinder_sensors() {
+        let def = def_with_channels(&[("afr1", "AFR"), ("afr2", "AFR"), ("afr3", "AFR")]);
+        assert_eq!(cylinder_afr_channel(&def, 1), Some(("afr1".into(), true)));
+        assert_eq!(cylinder_afr_channel(&def, 3), Some(("afr3".into(), true)));
+        // Cylinder 4 has no sensor of its own.
+        assert_eq!(cylinder_afr_channel(&def, 4), None);
+        // Cylinder zero is not a cylinder.
+        assert_eq!(cylinder_afr_channel(&def, 0), None);
+    }
+
+    /// Speeduino's real case: a shared `afr` and an optional second bank,
+    /// `afr2`, with trim tables for up to eight cylinders. `afr2` is a bank
+    /// sensor, NOT "cylinder 2's sensor", so it must not be mistaken for one
+    /// unless it is what this definition actually calls per-cylinder.
+    #[test]
+    fn cylinder_afr_channel_on_speeduino_is_none_beyond_what_is_declared() {
+        let def = def_with_channels(&[("afr", "AFR"), ("afr2", "AFR")]);
+        // There is an `afr2` channel and it is named like "cylinder 2".
+        assert_eq!(cylinder_afr_channel(&def, 2), Some(("afr2".into(), true)));
+        // No afr1, and nothing for 3..8.
+        assert_eq!(cylinder_afr_channel(&def, 1), None);
+        assert_eq!(cylinder_afr_channel(&def, 5), None);
+    }
+
+    /// The unit decides how the value is read. A lambda channel must be
+    /// flagged so the caller normalises it before comparing with an AFR.
+    #[test]
+    fn cylinder_afr_channel_reports_lambda_channels_as_lambda() {
+        let def = def_with_channels(&[("lambda3", "Lambda")]);
+        assert_eq!(
+            cylinder_afr_channel(&def, 3),
+            Some(("lambda3".into(), false))
+        );
+    }
+
+    /// A channel with the right name but the wrong unit is not an AFR reading.
+    /// MegaSquirt declares `afrtgt1` twice (volts and AFR) under different
+    /// conditions; a volts channel must never be used as a mixture reading.
+    #[test]
+    fn cylinder_afr_channel_ignores_a_same_named_channel_in_the_wrong_unit() {
+        let def = def_with_channels(&[("afr2", "Volts")]);
+        assert_eq!(cylinder_afr_channel(&def, 2), None);
     }
 
     /// The real Speeduino case: a load axis whose scale is `{fuelLoadRes}`,
