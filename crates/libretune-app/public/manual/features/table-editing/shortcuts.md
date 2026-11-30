@@ -58,6 +58,25 @@ Complete reference for table editing keyboard shortcuts.
 | Ctrl+Y | Redo |
 | Ctrl+Shift+Z | Redo (alternate) |
 
+## Curve Editor
+
+The 1D curve editor uses the same selection semantics on its point rows:
+click to select, Ctrl+Click to toggle, Shift+Click to extend, Ctrl+A to select
+all. When points are selected, the table-editing operation keys apply to the
+whole selection:
+
+| Shortcut | Action |
+|----------|--------|
+| = | Set selected points to a value |
+| > | Increase selected points by step |
+| < | Decrease selected points by step |
+| * | Scale selected points by factor |
+| / | Interpolate between selection endpoints |
+| S | Smooth selection (1-2-1 average) |
+| Escape | Clear selection |
+
+These are also on the curve's right-click menu under "Selected Points".
+
 ## View
 
 | Shortcut | Action |

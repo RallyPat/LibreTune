@@ -187,8 +187,10 @@ export default function CurveEditor({
   // Local copies for editing
   const [localXBins, setLocalXBins] = useState<number[]>([...safeXBinsArray]);
   const [localYBins, setLocalYBins] = useState<number[]>([...safeYBins]);
-  // Selected point index
-  const [selectedPoint, setSelectedPoint] = useState<number | null>(null);
+  // Multi-selection: indices of selected points; the anchor is where a
+  // shift-click range starts. Single-selection uses below derive from this.
+  const [selection, setSelection] = useState<number[]>([]);
+  const selectionAnchorRef = useRef<number | null>(null);
   // Dragging state
   const [isDragging, setIsDragging] = useState(false);
   const [dragPointIndex, setDragPointIndex] = useState<number | null>(null);
@@ -503,6 +505,158 @@ export default function CurveEditor({
     }
   }, [undo, redo]);
 
+  // ----- Multi-selection helpers -----
+  // Curves are small (typically ≤ 32 points) and ordered by row, so a set of
+  // row indices is enough and keeps the operations simple.
+  const selectedPoint = selection.length === 1 ? selection[0] : null;
+  const hasSelection = selection.length > 0;
+
+  const clearSelection = useCallback(() => {
+    selectionAnchorRef.current = null;
+    setSelection([]);
+  }, []);
+
+  const selectOnly = useCallback((index: number) => {
+    selectionAnchorRef.current = index;
+    setSelection([index]);
+  }, []);
+
+  const toggleSelection = useCallback((index: number) => {
+    selectionAnchorRef.current = index;
+    setSelection((prev) =>
+      prev.includes(index) ? prev.filter((i) => i !== index) : [...prev, index].sort((a, b) => a - b),
+    );
+  }, []);
+
+  // Extend from the anchor to `index`. The anchor lives in a ref so this
+  // callback has no dependency on the current selection.
+  const selectRangeTo = useCallback((index: number) => {
+    const anchor = selectionAnchorRef.current ?? index;
+    selectionAnchorRef.current = anchor;
+    const lo = Math.min(anchor, index);
+    const hi = Math.max(anchor, index);
+    setSelection(Array.from({ length: hi - lo + 1 }, (_, i) => lo + i));
+  }, []);
+
+  // Row click semantics matching the 2D table editors: plain click selects,
+  // ctrl/⌘-click toggles, shift-click extends from the anchor.
+  const handleRowClick = (e: React.MouseEvent, index: number) => {
+    if (e.shiftKey) {
+      selectRangeTo(index);
+    } else if (e.ctrlKey || e.metaKey) {
+      toggleSelection(index);
+    } else {
+      selectOnly(index);
+    }
+  };
+
+  const selectAllPoints = useCallback(() => {
+    setSelection(localYBins.map((_, i) => i));
+  }, [localYBins]);
+
+  // Apply an operation to every selected Y value, with history and persist.
+  // `op` receives (currentValue, index) and returns the new value.
+  const applyToSelection = useCallback(
+    (op: (value: number, index: number) => number, opName: string) => {
+      if (selection.length === 0 || readOnly) return;
+      pushHistory();
+      const next = [...localYBins];
+      for (const i of selection) {
+        next[i] = Math.max(yAxis.min, Math.min(yAxis.max, op(next[i] ?? 0, i)));
+      }
+      setLocalYBins(next);
+      persistCurveValues(localXBins, next);
+      console.debug(`[CurveEditor] ${opName} applied to ${selection.length} points`);
+    },
+    [selection, readOnly, pushHistory, localYBins, yAxis, persistCurveValues, localXBins],
+  );
+
+  // ----- Batch operations on the selection (table-editor parity) -----
+  const setSelectionEqual = useCallback(() => {
+    if (selection.length === 0) return;
+    const value = askNumber(`Set ${selection.length} points to value:`, localYBins[selection[0]] ?? 0);
+    if (value === null) return;
+    applyToSelection(() => value, 'set-equal');
+  }, [selection, localYBins, applyToSelection]);
+
+  const nudgeSelection = useCallback(
+    (delta: number) => {
+      if (selection.length === 0) return;
+      // A usable step for any unit: ~1% of the axis span, falling back to 1
+      // for a degenerate axis. Clamping in applyToSelection covers the edges.
+      const span = yAxis.max - yAxis.min;
+      const step = Number.isFinite(span) && span > 0 ? span / 100 : 1;
+      applyToSelection((v) => v + delta * step, delta > 0 ? 'increase' : 'decrease');
+    },
+    [selection, yAxis, applyToSelection],
+  );
+
+  const scaleSelection = useCallback(() => {
+    if (selection.length === 0) return;
+    const factor = askNumber('Scale selected points by factor:', 1.0);
+    if (factor === null || !Number.isFinite(factor)) return;
+    applyToSelection((v) => v * factor, 'scale');
+  }, [selection, applyToSelection]);
+
+  const interpolateSelection = useCallback(() => {
+    // Linear between the two selection endpoints; needs ≥2 selected points.
+    if (selection.length < 2 || readOnly) return;
+    const first = selection[0];
+    const last = selection[selection.length - 1];
+    const y1 = localYBins[first] ?? 0;
+    const y2 = localYBins[last] ?? 0;
+    applyToSelection((_, i) => {
+      const t = last === first ? 0 : (i - first) / (last - first);
+      return y1 + t * (y2 - y1);
+    }, 'interpolate');
+  }, [selection, localYBins, applyToSelection, readOnly]);
+
+  const smoothSelection = useCallback(() => {
+    // 1-2-1 weighted moving average over the selected span, endpoints held.
+    if (selection.length < 3 || readOnly) return;
+    const first = selection[0];
+    const last = selection[selection.length - 1];
+    applyToSelection((_, i) => {
+      if (i === first || i === last) return localYBins[i] ?? 0;
+      const prev = localYBins[i - 1] ?? 0;
+      const cur = localYBins[i] ?? 0;
+      const next = localYBins[i + 1] ?? 0;
+      return (prev + 2 * cur + next) / 4;
+    }, 'smooth');
+  }, [selection, localYBins, applyToSelection, readOnly]);
+
+  // Keyboard: selection + batch ops (same keys the table editors use).
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      // Don't hijack typing in cell inputs.
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return;
+
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A')) {
+        e.preventDefault();
+        selectAllPoints();
+        return;
+      }
+      // Ctrl/Cmd combos other than Ctrl+A belong to other handlers (undo/redo, save).
+      if (e.ctrlKey || e.metaKey) return;
+      if (e.key === 'Escape') {
+        clearSelection();
+        return;
+      }
+      if (!hasSelection) return;
+      if (e.key === '=') { e.preventDefault(); setSelectionEqual(); }
+      else if (e.key === '>') { e.preventDefault(); nudgeSelection(1); }
+      else if (e.key === '<') { e.preventDefault(); nudgeSelection(-1); }
+      else if (e.key === '*') { e.preventDefault(); scaleSelection(); }
+      else if (e.key === '/') { e.preventDefault(); interpolateSelection(); }
+      else if (e.key === 's' || e.key === 'S') { e.preventDefault(); smoothSelection(); }
+    };
+    container.addEventListener('keydown', handleKeyDown);
+    return () => container.removeEventListener('keydown', handleKeyDown);
+  }, [hasSelection, selectAllPoints, clearSelection, setSelectionEqual, nudgeSelection, scaleSelection, interpolateSelection, smoothSelection]);
+
   // Handle mouse down on a point - push history first
   const handlePointMouseDown = (e: React.MouseEvent, index: number) => {
     e.preventDefault();
@@ -510,7 +664,11 @@ export default function CurveEditor({
     pushHistory(); // Save state before editing
     setIsDragging(true);
     setDragPointIndex(index);
-    setSelectedPoint(index);
+    // A drag moves this one point, so a plain click selects only it; the
+    // modifiers still build a multi-selection for the batch operations.
+    if (e.shiftKey) selectRangeTo(index);
+    else if (e.ctrlKey || e.metaKey) toggleSelection(index);
+    else selectOnly(index);
   };
 
   /** Move the currently dragged point to the given clientY (shared by point-grab, chart-grab, and window listeners). */
@@ -556,7 +714,7 @@ export default function CurveEditor({
     pushHistory();
     setIsDragging(true);
     setDragPointIndex(nearest);
-    setSelectedPoint(nearest);
+    selectOnly(nearest);
     // Immediately snap the grabbed point to the clicked Y
     updateDragFromClientY(e.clientY, nearest);
   };
@@ -631,10 +789,7 @@ export default function CurveEditor({
     commitCellEdit(index, axis);
   };
 
-  // Handle row click to select
-  const handleRowClick = (index: number) => {
-    setSelectedPoint(index);
-  };
+  // Row click handling lives with the selection helpers (handleRowClick).
 
   // Context menu handlers
   const handleContextMenu = (e: React.MouseEvent) => {
@@ -767,8 +922,8 @@ Suggestion: {errorInfo.suggestion}
       return (
         <tr
           key={i}
-          className={selectedPoint === i ? 'selected' : ''}
-          onClick={() => handleRowClick(i)}
+          className={selection.includes(i) ? 'selected' : ''}
+          onClick={(e) => handleRowClick(e, i)}
         >
           <td
             className="x-cell"
@@ -957,8 +1112,8 @@ Suggestion: {errorInfo.suggestion}
                 cx={scaleX(x ?? 0)}
                 cy={scaleY(localYBins[i] ?? 0)}
                 r={selectedPoint === i ? 8 : 6}
-                fill={selectedPoint === i ? '#fff' : '#f5d742'}
-                stroke="#000"
+                fill={selection.includes(i) ? '#7ec8ff' : '#f5d742'}
+                stroke={selectedPoint === i ? '#fff' : '#000'}
                 strokeWidth="2"
                 style={{ cursor: 'ns-resize' }}
                 onMouseDown={(e) => handlePointMouseDown(e, i)}
@@ -1031,13 +1186,28 @@ Suggestion: {errorInfo.suggestion}
         )}
       </div>
 
-      {/* Context menu for axis scaling */}
+      {/* Context menu: selection operations + axis scaling */}
       {contextMenu && (
-        <div 
-          className="curve-context-menu" 
+        <div
+          className="curve-context-menu"
           style={{ left: contextMenu.x, top: contextMenu.y }}
           onClick={(e) => e.stopPropagation()}
         >
+          {hasSelection && (
+            <>
+              <div className="context-menu-section">
+                <div className="context-menu-header">Selected Points ({selection.length})</div>
+                <div className="context-menu-item" onClick={() => { setSelectionEqual(); closeContextMenu(); }}>Set Equal… (=)</div>
+                <div className="context-menu-item" onClick={() => { nudgeSelection(1); closeContextMenu(); }}>Increase (&gt;)</div>
+                <div className="context-menu-item" onClick={() => { nudgeSelection(-1); closeContextMenu(); }}>Decrease (&lt;)</div>
+                <div className="context-menu-item" onClick={() => { scaleSelection(); closeContextMenu(); }}>Scale… (*)</div>
+                <div className="context-menu-item" onClick={() => { interpolateSelection(); closeContextMenu(); }}>Interpolate (/)</div>
+                <div className="context-menu-item" onClick={() => { smoothSelection(); closeContextMenu(); }}>Smooth (s)</div>
+                <div className="context-menu-item" onClick={() => { clearSelection(); closeContextMenu(); }}>Clear Selection (Esc)</div>
+              </div>
+              <div className="context-menu-divider" />
+            </>
+          )}
           <div className="context-menu-section">
             <div className="context-menu-header">Y Axis</div>
             <div className="context-menu-item" onClick={setYAxisMin}>Set Minimum...</div>
