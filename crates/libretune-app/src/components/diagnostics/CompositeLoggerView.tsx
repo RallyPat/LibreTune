@@ -95,8 +95,29 @@ export const CompositeLoggerView: React.FC<CompositeLoggerViewProps> = ({ onClos
   const [error, setError] = useState<string | null>(null);
   const [zoomLevel, setZoomLevel] = useState(1);
   const [scrollOffset, setScrollOffset] = useState(0);
+  // Every composite-kind logger the INI declares. Speeduino declares three
+  // (primary cam, 2nd cam, both cams); the capture target is user-pickable
+  // instead of always being the first one found.
+  const [compositeLoggers, setCompositeLoggers] = useState<DiagnosticLogger[]>([]);
+  const [selectedLogger, setSelectedLogger] = useState<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const { showToast } = useToast();
+
+  // Discover the composite loggers once on mount.
+  useEffect(() => {
+    let cancelled = false;
+    invoke<DiagnosticLogger[]>("list_diagnostic_loggers")
+      .then((loggers) => {
+        if (cancelled) return;
+        const composites = loggers.filter((l) => l.kind === "composite");
+        setCompositeLoggers(composites);
+        setSelectedLogger((prev) =>
+          prev && composites.some((l) => l.name === prev) ? prev : (composites[0]?.name ?? null),
+        );
+      })
+      .catch(() => { if (!cancelled) setCompositeLoggers([]); });
+    return () => { cancelled = true; };
+  }, []);
 
   // Mirrors logData, updated synchronously in the same setState updater that
   // appends each batch. handleCapture reads THIS (not logData) right after
@@ -330,17 +351,24 @@ export const CompositeLoggerView: React.FC<CompositeLoggerViewProps> = ({ onClos
       // reply as one packed byte per sample and stamped it at an invented
       // 10 kHz. Every waveform it drew was fiction.
       const loggers = await invoke<DiagnosticLogger[]>("list_diagnostic_loggers");
-      const composite = loggers.find((l) => l.kind === "composite");
-      if (!composite) {
+      const composites = loggers.filter((l) => l.kind === "composite");
+      setCompositeLoggers(composites);
+      if (composites.length === 0) {
         setError("This ECU definition declares no composite (trigger) logger.");
         return;
       }
+      // Prefer the picker's selection when it still resolves, so a selection
+      // made before the list loaded is honoured and a stale one can't block
+      // a capture.
+      const target =
+        composites.find((l) => l.name === selectedLogger) ?? composites[0];
+      setSelectedLogger(target.name);
 
       // This resolves BOTH on natural completion and after a manual Stop
       // (handleStop just flips the running flag; this promise then resolves
       // on its own) - so the auto-save below covers both paths for free.
       const status = await invoke<CaptureStatus>("start_tooth_capture", {
-        loggerName: composite.name,
+        loggerName: target.name,
       });
       if (status.note) setError(status.note);
       if (status.records === 0) {
@@ -375,7 +403,7 @@ export const CompositeLoggerView: React.FC<CompositeLoggerViewProps> = ({ onClos
     } finally {
       setIsCapturing(false);
     }
-  }, [showToast]);
+  }, [showToast, selectedLogger]);
 
   const handleStop = useCallback(async () => {
     try {
@@ -431,6 +459,20 @@ export const CompositeLoggerView: React.FC<CompositeLoggerViewProps> = ({ onClos
       <div className="composite-logger-header">
         <h2>Composite Logger</h2>
         <div className="composite-logger-controls">
+          {compositeLoggers.length > 1 && (
+            <select
+              className="logger-picker"
+              aria-label="Composite logger"
+              value={selectedLogger ?? ""}
+              onChange={(e) => setSelectedLogger(e.target.value)}
+              disabled={isCapturing}
+              title="Which composite logger to capture. Speeduino declares separate loggers for the 2nd cam and for both cams."
+            >
+              {compositeLoggers.map((l) => (
+                <option key={l.name} value={l.name}>{l.label}</option>
+              ))}
+            </select>
+          )}
           <button
             className={`capture-btn ${isCapturing ? "capturing" : ""}`}
             onClick={isCapturing ? handleStop : handleCapture}

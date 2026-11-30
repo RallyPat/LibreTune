@@ -588,6 +588,7 @@ function AppContent() {
                "autotune": { title: "AutoTune", icon: "autotune", type: "autotune" },
                "tooth-logger": { title: "Tooth Logger", icon: "scope", type: "tooth-logger" },
                "composite-logger": { title: "Composite Logger", icon: "scope", type: "composite-logger" },
+               "trigger-scope": { title: "Trigger Oscilloscope", icon: "scope", type: "trigger-scope" },
                "och-status": { title: "Output Channel Status", icon: "dashboard", type: "och-status" },
                "lua-console": { title: "Lua Console", icon: "terminal", type: "lua-console" },
                "settings": { title: "Settings", icon: "settings", type: "settings" },
