@@ -3,6 +3,24 @@ import { RotateCw } from 'lucide-react';
 import { Dialog, Button } from '../../common';
 import '../Dialogs.css';
 
+/** How the OS reports a port is attached (see `get_serial_ports_detailed`). */
+export type PortKind = 'usb' | 'bluetooth' | 'pci' | 'unknown';
+
+/** Transport metadata for one port, keyed by port name. */
+export interface PortDetail {
+  kind: PortKind;
+  manufacturer?: string | null;
+  product?: string | null;
+}
+
+/** Text shown for a port in the picker. The option's value stays the bare
+ *  port name so callers keep receiving exactly what they expect. */
+export function portOptionLabel(port: string, detail?: PortDetail): string {
+  if (detail?.kind === 'bluetooth') return `${port} — Bluetooth`;
+  if (detail?.product) return `${port} — ${detail.product}`;
+  return port;
+}
+
 interface DialogProps {
   isOpen: boolean;
   onClose: () => void;
@@ -10,6 +28,9 @@ interface DialogProps {
 
 interface ConnectionDialogProps extends DialogProps {
   ports: string[];
+  /** Optional per-port transport, for labelling Bluetooth and USB adapters.
+   *  Absent or incomplete entries simply show the bare port name. */
+  portDetails?: Record<string, PortDetail>;
   selectedPort: string;
   baudRate: number;
   timeoutMs: number;
@@ -50,6 +71,7 @@ export function ConnectionDialog({
   isOpen, 
   onClose,
   ports,
+  portDetails,
   selectedPort,
   baudRate,
   timeoutMs,
@@ -139,7 +161,9 @@ export function ConnectionDialog({
                       <option value="">No ports found</option>
                     ) : (
                       ports.map((port) => (
-                        <option key={port} value={port}>{port}</option>
+                        <option key={port} value={port}>
+                          {portOptionLabel(port, portDetails?.[port])}
+                        </option>
                       ))
                     )}
                   </select>
@@ -147,6 +171,13 @@ export function ConnectionDialog({
                     <RotateCw size={14} /> Refresh
                   </button>
                 </div>
+                {portDetails?.[selectedPort]?.kind === 'bluetooth' && !connected && (
+                  <p className="field-help">
+                    The OS reports this as a Bluetooth serial port. It must be
+                    paired with this computer first, and its latency is higher
+                    and less steady than USB.
+                  </p>
+                )}
                 {rememberedPort && (
                   <p className="field-help">
                     Last successful port: <code>{rememberedPort}</code>

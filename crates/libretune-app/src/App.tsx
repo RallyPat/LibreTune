@@ -16,6 +16,7 @@ import {
   StatusItem,
   Tab,
   LoggingIndicator,
+  type PortDetail,
 } from "./components/tuner-ui";
 import { SimpleGaugeInfo } from "./components/curves/CurveEditor";
 import type { DialogDefinition as RendererDialogDef } from "./components/dialogs/DialogRenderer";
@@ -113,6 +114,36 @@ interface UnitsStatus {
   celsius: boolean;
   source: string;
   iniUsesCelsius: boolean;
+}
+
+/** One row of `get_serial_ports_detailed`. */
+interface SerialPortEntry {
+  name: string;
+  kind: PortDetail["kind"];
+  manufacturer?: string | null;
+  product?: string | null;
+}
+
+/**
+ * Enumerate serial ports once and split the result into the two forms the UI
+ * needs: bare names (for the preferred-port logic and every existing caller)
+ * and per-port transport metadata (for labels in the picker).
+ *
+ * If the detailed lookup is unavailable the names still come back, so port
+ * selection keeps working and only the labels are lost.
+ */
+async function fetchSerialPorts(): Promise<{ names: string[]; details: Record<string, PortDetail> }> {
+  try {
+    const entries = await invoke<SerialPortEntry[]>("get_serial_ports_detailed");
+    const details: Record<string, PortDetail> = {};
+    for (const e of entries) {
+      details[e.name] = { kind: e.kind, manufacturer: e.manufacturer, product: e.product };
+    }
+    return { names: entries.map((e) => e.name), details };
+  } catch {
+    const names = await invoke<string[]>("get_serial_ports");
+    return { names, details: {} };
+  }
 }
 
 function AppContent() {
@@ -215,6 +246,8 @@ function AppContent() {
   });
   const [ecuType, setEcuType] = useState<string>("Unknown");
   const [ports, setPorts] = useState<string[]>([]);
+  /** Transport per port name, for labels in the connection picker. */
+  const [portDetails, setPortDetails] = useState<Record<string, PortDetail>>({});
   const [selectedPort, setSelectedPort] = useState("");
   const [lastSerialPort, setLastSerialPort] = useState<string | null>(null);
   const [baudRate, setBaudRate] = useState(115200);
@@ -557,8 +590,10 @@ function AppContent() {
         if (project.connection.baud_rate) {
           setBaudRate(project.connection.baud_rate);
         }
-        const initialPorts = await invoke<string[]>("get_serial_ports");
+        const initial = await fetchSerialPorts();
+        const initialPorts = initial.names;
         setPorts(initialPorts);
+        setPortDetails(initial.details);
         const preferred = resolvePreferredPort({
           projectPort: project.connection.port,
           lastSerialPort: settings.last_serial_port ?? null,
@@ -693,8 +728,10 @@ function AppContent() {
       }
       
       // Refresh serial ports — prefer the project's last successful port
-      const p = await invoke<string[]>("get_serial_ports");
+      const listed = await fetchSerialPorts();
+      const p = listed.names;
       setPorts(p);
+      setPortDetails(listed.details);
       const rememberedPort = project?.connection.port;
       if (rememberedPort && p.includes(rememberedPort)) {
         setSelectedPort(rememberedPort);
@@ -1133,8 +1170,10 @@ function AppContent() {
 
   async function refreshPorts(): Promise<string[]> {
     try {
-      const p = await invoke<string[]>("get_serial_ports");
+      const listed = await fetchSerialPorts();
+      const p = listed.names;
       setPorts(p);
+      setPortDetails(listed.details);
 
       if (p.length > 0) {
         const preferred = resolvePreferredPort({
@@ -1322,8 +1361,10 @@ function AppContent() {
       setCurrentProject(project);
       setBaudRate(project.connection.baud_rate || 115200);
 
-      const portList = await invoke<string[]>("get_serial_ports");
+      const opened = await fetchSerialPorts();
+      const portList = opened.names;
       setPorts(portList);
+      setPortDetails(opened.details);
       const preferred = resolvePreferredPort({
         projectPort: project.connection.port,
         lastSerialPort,
@@ -1850,6 +1891,7 @@ function AppContent() {
         connectionDialogOpen={connectionDialogOpen}
         setConnectionDialogOpen={setConnectionDialogOpen}
         ports={ports}
+        portDetails={portDetails}
         selectedPort={selectedPort}
         baudRate={baudRate}
         timeoutMs={timeoutMs}

@@ -8,6 +8,7 @@ import {
   AboutDialog,
   ConnectionDialog,
   Tab,
+  type PortDetail,
 } from "./tuner-ui";
 import HelpViewer, { HelpTopicData } from "./dialogs/HelpViewer";
 import UserManualViewer from "./dialogs/UserManualViewer";
@@ -96,6 +97,8 @@ export interface DialogOverlaysProps {
   connectionDialogOpen: boolean;
   setConnectionDialogOpen: (v: boolean) => void;
   ports: string[];
+  /** Transport per port name, for Bluetooth / USB labels in the picker. */
+  portDetails?: Record<string, PortDetail>;
   selectedPort: string;
   baudRate: number;
   timeoutMs: number;
@@ -228,7 +231,7 @@ export function DialogOverlays(props: DialogOverlaysProps) {
     afrDelayTestOpen, setAfrDelayTestOpen,
     aboutDialogOpen, setAboutDialogOpen,
     connectionDialogOpen, setConnectionDialogOpen,
-    ports, selectedPort, baudRate, timeoutMs, connectionType, setConnectionType,
+    ports, portDetails, selectedPort, baudRate, timeoutMs, connectionType, setConnectionType,
     tcpHost, setTcpHost, tcpPort, setTcpPort, setSelectedPort,
     handleBaudChange, handleTimeoutChange, connect, disconnect, refreshPorts,
     connecting, syncing, syncProgress, lastSerialPort, connectionPhase,
@@ -322,6 +325,7 @@ export function DialogOverlays(props: DialogOverlaysProps) {
         isOpen={connectionDialogOpen}
         onClose={() => setConnectionDialogOpen(false)}
         ports={ports}
+        portDetails={portDetails}
         selectedPort={selectedPort}
         baudRate={baudRate}
         timeoutMs={timeoutMs}

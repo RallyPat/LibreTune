@@ -10,11 +10,47 @@ use std::time::Duration;
 
 use super::{ProtocolError, DEFAULT_BAUD_RATE};
 
+/// How a serial port is attached, as the OS reports it.
+///
+/// Bluetooth SPP adapters (HC-05/HC-06 on a Speeduino, and similar) enumerate
+/// as ordinary serial ports and work through the existing serial path. They
+/// are distinguished only so the connection UI can label them: they need
+/// pairing first, and their latency is higher and less steady than USB's.
+///
+/// This is whatever the platform's port enumerator says. An adapter whose
+/// driver reports itself as a plain COM port is not detected as Bluetooth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PortKind {
+    /// USB-serial adapter (FTDI, CH340, CP210x, STM32 virtual COM port, …).
+    Usb,
+    /// Bluetooth serial port.
+    Bluetooth,
+    /// PCI or on-board UART.
+    Pci,
+    /// The OS did not say.
+    Unknown,
+}
+
+impl From<&SerialPortType> for PortKind {
+    fn from(port_type: &SerialPortType) -> Self {
+        match port_type {
+            SerialPortType::UsbPort(_) => PortKind::Usb,
+            SerialPortType::BluetoothPort => PortKind::Bluetooth,
+            SerialPortType::PciPort => PortKind::Pci,
+            SerialPortType::Unknown => PortKind::Unknown,
+        }
+    }
+}
+
 /// Information about an available serial port
 #[derive(Debug, Clone)]
 pub struct PortInfo {
     /// Port name (e.g., "/dev/ttyUSB0" or "COM3")
     pub name: String,
+
+    /// How the port is attached.
+    pub kind: PortKind,
 
     /// USB vendor ID (if USB device)
     pub vid: Option<u16>,
@@ -34,6 +70,7 @@ pub struct PortInfo {
 
 impl From<SerialPortInfo> for PortInfo {
     fn from(info: SerialPortInfo) -> Self {
+        let kind = PortKind::from(&info.port_type);
         let (vid, pid, manufacturer, product, serial_number) = match info.port_type {
             SerialPortType::UsbPort(usb_info) => (
                 Some(usb_info.vid),
@@ -47,6 +84,7 @@ impl From<SerialPortInfo> for PortInfo {
 
         Self {
             name: info.port_name,
+            kind,
             vid,
             pid,
             manufacturer,
@@ -126,6 +164,9 @@ fn collect_ports(probe_windows: bool) -> Vec<PortInfo> {
                     let full = format!("/dev/{}", fname);
                     map.entry(full.clone()).or_insert_with(|| PortInfo {
                         name: full,
+                        // Found by scanning device nodes, so nothing is
+                        // known about how it is attached.
+                        kind: PortKind::Unknown,
                         vid: None,
                         pid: None,
                         manufacturer: None,
@@ -208,6 +249,64 @@ mod tests {
         assert!(!is_port_actually_present("COM_DOES_NOT_EXIST_9999"));
     }
 
+    fn info(name: &str, port_type: SerialPortType) -> SerialPortInfo {
+        SerialPortInfo {
+            port_name: name.to_string(),
+            port_type,
+        }
+    }
+
+    /// A Bluetooth SPP adapter is reported by the OS as a Bluetooth port with
+    /// no USB metadata. It must be labelled Bluetooth, not left Unknown, and
+    /// must not inherit stale USB fields.
+    #[test]
+    fn bluetooth_port_is_labelled_and_has_no_usb_metadata() {
+        let p = PortInfo::from(info("COM7", SerialPortType::BluetoothPort));
+        assert_eq!(p.kind, PortKind::Bluetooth);
+        assert_eq!(p.name, "COM7");
+        assert!(p.vid.is_none() && p.pid.is_none() && p.product.is_none());
+    }
+
+    #[test]
+    fn usb_port_keeps_its_metadata_and_is_labelled_usb() {
+        let p = PortInfo::from(info(
+            "COM3",
+            SerialPortType::UsbPort(serialport::UsbPortInfo {
+                vid: 0x1a86,
+                pid: 0x7523,
+                serial_number: Some("A1".into()),
+                manufacturer: Some("QinHeng".into()),
+                product: Some("CH340".into()),
+            }),
+        ));
+        assert_eq!(p.kind, PortKind::Usb);
+        assert_eq!(p.vid, Some(0x1a86));
+        assert_eq!(p.pid, Some(0x7523));
+        assert_eq!(p.product.as_deref(), Some("CH340"));
+    }
+
+    #[test]
+    fn pci_and_undetermined_ports_map_to_their_own_kinds() {
+        assert_eq!(
+            PortInfo::from(info("ttyS0", SerialPortType::PciPort)).kind,
+            PortKind::Pci
+        );
+        assert_eq!(
+            PortInfo::from(info("COM9", SerialPortType::Unknown)).kind,
+            PortKind::Unknown
+        );
+    }
+
+    /// The wire format the connection UI reads.
+    #[test]
+    fn port_kind_serialises_as_snake_case() {
+        assert_eq!(
+            serde_json::to_string(&PortKind::Bluetooth).unwrap(),
+            "\"bluetooth\""
+        );
+        assert_eq!(serde_json::to_string(&PortKind::Usb).unwrap(), "\"usb\"");
+    }
+
     #[test]
     fn test_port_sorting() {
         let names = vec![
@@ -222,6 +321,7 @@ mod tests {
             .into_iter()
             .map(|n| PortInfo {
                 name: n.to_string(),
+                kind: PortKind::Unknown,
                 vid: None,
                 pid: None,
                 manufacturer: None,
