@@ -165,9 +165,7 @@ pub async fn preview_math_expression(
     state: tauri::State<'_, AppState>,
     expr: String,
 ) -> Result<MathExpressionPreview, String> {
-    let ast = libretune_core::ini::expression::Parser::new(&expr)
-        .parse()
-        .map_err(|e| e)?;
+    let ast = libretune_core::ini::expression::Parser::new(&expr).parse()?;
 
     let mut vars = std::collections::HashSet::new();
     libretune_core::project::collect_expression_variables(&ast, &mut vars);
@@ -186,9 +184,7 @@ pub async fn preview_math_expression(
 
     let context: std::collections::HashMap<String, f64> =
         snapshot.iter().map(|(k, v)| (k.clone(), *v)).collect();
-    let value = libretune_core::ini::expression::evaluate_simple(&ast, &context)
-        .map_err(|e| e)?
-        .as_f64();
+    let value = libretune_core::ini::expression::evaluate_simple(&ast, &context)?.as_f64();
 
     let mut inputs: Vec<(String, Option<f64>)> = vars
         .into_iter()

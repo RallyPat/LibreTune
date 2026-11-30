@@ -7,7 +7,7 @@
 
 use libretune_core::autotune::{
     AutoTuneAuthorityLimits, AutoTuneFilters, AutoTuneReferenceTables, AutoTuneSettings,
-    AutoTuneState,
+    AutoTuneState, TuneTableKind,
 };
 use libretune_core::datalog::DataLogger;
 use libretune_core::ini::{
@@ -206,6 +206,18 @@ pub struct AutoTuneConfig {
     /// instead of being attributed to the current cell. See bug #2.
     #[allow(dead_code)]
     pub strict_lambda_match: bool,
+    /// The output channel whose value is fed to AutoTune as the measured
+    /// mixture.
+    ///
+    /// `None` for a VE session, which uses the engine's AFR channel. Set for a
+    /// per-cylinder fuel trim session, where the correction has to come from a
+    /// sensor that sees that cylinder's own exhaust (`afr3` for the trim of
+    /// cylinder 3). Resolved once here, when the session starts, so the
+    /// per-sample path does not repeat the lookup.
+    pub afr_channel: Option<String>,
+    /// What kind of table the primary slot corrects. Decides the correction
+    /// maths and the limits; see `TuneTableKind`.
+    pub table_kind: TuneTableKind,
 }
 
 /// # AutoTune lock order
