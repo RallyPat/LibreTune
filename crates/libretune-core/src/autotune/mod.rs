@@ -69,6 +69,11 @@ pub fn fuel_tune_refusal(def: &EcuDefinition, table_name: &str) -> Option<String
         TableRole::Ignition => describe("an ignition table"),
         TableRole::AfrTarget => describe("the AFR target table"),
         TableRole::WarmupEnrichment => describe("a warm-up enrichment table"),
+        // A trim table is a percent correction for one cylinder, not a VE
+        // table, so a fuel tune must not treat it as one.
+        TableRole::FuelTrim { cylinder } => describe(&format!(
+            "a per-cylinder fuel trim table (cylinder {cylinder})"
+        )),
         TableRole::Other => {
             if def.tables.values().any(|t| t.role == TableRole::Ve) {
                 describe("not a fuel table")

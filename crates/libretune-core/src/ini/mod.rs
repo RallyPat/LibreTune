@@ -363,8 +363,13 @@ impl EcuDefinition {
                 table.role = TableRole::AfrTarget;
             } else if matches_any(&wue_names) {
                 table.role = TableRole::WarmupEnrichment;
+            } else if let Some(cylinder) = fuel_trim_cylinder(canonical_name) {
+                // Strict whole-name match on the table's own name. Every INI
+                // seen declares the cylinder in that name
+                // (`fuelTrimTable3Tbl`), so the map name is not consulted.
+                table.role = TableRole::FuelTrim { cylinder };
             } else {
-                // Name-based fallback for ignition tables, since most INIs do
+                // Name-based fallback for ignition tables, since most INIS do
                 // not have an ignition analyze section. Conservative: only
                 // match obvious names so we don't mislabel.
                 let lname = canonical_name.to_lowercase();
@@ -852,9 +857,75 @@ fn is_digit_sibling(labeled: &str, candidate: &str) -> bool {
     lp == cp && ls == cs && ld != cd
 }
 
+/// Cylinder number of a per-cylinder fuel-trim table, or `None` if `name` is
+/// not one.
+///
+/// Speeduino declares these as `fuelTrimTable1Tbl` .. `fuelTrimTable8Tbl`
+/// (map names `fuelTrimTable1Map`, which the rule also accepts). The number is
+/// the cylinder the table trims: the INI itself only shows `fuelTrimTable3Tbl`
+/// when `nCylinders >= 3`.
+///
+/// The whole name must match, prefix and suffix alike. A loose "contains
+/// fueltrim" test is not safe: rusEFI INIs define a scalar constant named
+/// `noFuelTrimAfterDfcoTime`, which has the substring but is no trim table.
+/// Cylinder numbers start at 1, so `0` is rejected.
+pub(crate) fn fuel_trim_cylinder(name: &str) -> Option<u8> {
+    let (prefix, digits, suffix) = split_digit_run(name)?;
+    let is_tbl_or_map = suffix.eq_ignore_ascii_case("tbl") || suffix.eq_ignore_ascii_case("map");
+    if !prefix.eq_ignore_ascii_case("fueltrimtable") || !is_tbl_or_map {
+        return None;
+    }
+    digits.parse::<u8>().ok().filter(|&n| n >= 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The names Speeduino really declares in `[TableEditor]`: the table and
+    /// its map, with the cylinder number in the middle.
+    #[test]
+    fn fuel_trim_names_resolve_to_their_cylinder() {
+        assert_eq!(fuel_trim_cylinder("fuelTrimTable1Tbl"), Some(1));
+        assert_eq!(fuel_trim_cylinder("fuelTrimTable3Tbl"), Some(3));
+        assert_eq!(fuel_trim_cylinder("fuelTrimTable8Tbl"), Some(8));
+        assert_eq!(fuel_trim_cylinder("fuelTrimTable2Map"), Some(2));
+        // Name matching is case-insensitive.
+        assert_eq!(fuel_trim_cylinder("fueltrimtable4tbl"), Some(4));
+    }
+
+    /// Cylinder numbers start at 1, so there is no valid cylinder 0, and a
+    /// number too large for a cylinder count is not accepted either.
+    #[test]
+    fn fuel_trim_rejects_impossible_cylinder_numbers() {
+        assert_eq!(fuel_trim_cylinder("fuelTrimTable0Tbl"), None);
+        assert_eq!(fuel_trim_cylinder("fuelTrimTable999Tbl"), None);
+    }
+
+    /// The whole name must match. A loose "contains fueltrim" rule would
+    /// mislabel these, and rusEFI INIs really do define the first one (as a
+    /// scalar, but the rule only ever sees names).
+    #[test]
+    fn fuel_trim_requires_the_whole_name_to_match() {
+        // rusEFI scalar constant that merely has the substring.
+        assert_eq!(fuel_trim_cylinder("noFuelTrimAfterDfcoTime"), None);
+        // Right prefix, wrong suffix / trailing digits are not a cylinder.
+        assert_eq!(fuel_trim_cylinder("fuelTrimTable1"), None);
+        assert_eq!(fuel_trim_cylinder("fuelTrimTable1TblX"), None);
+        assert_eq!(fuel_trim_cylinder("fuelTrimTableTbl"), None);
+        // Right suffix, wrong prefix.
+        assert_eq!(fuel_trim_cylinder("ignitionTable1Tbl"), None);
+        assert_eq!(fuel_trim_cylinder("veTable1Tbl"), None);
+        // A different kind of trim table is not a per-cylinder fuel trim.
+        assert_eq!(fuel_trim_cylinder("ignTrimTable1Tbl"), None);
+        assert_eq!(fuel_trim_cylinder("fuelTrimCurve1Tbl"), None);
+    }
+
+    #[test]
+    fn fuel_trim_handles_names_with_no_digits() {
+        assert_eq!(fuel_trim_cylinder("fuelTrimTable"), None);
+        assert_eq!(fuel_trim_cylinder(""), None);
+    }
 
     /// The real Speeduino case: a load axis whose scale is `{fuelLoadRes}`,
     /// itself `((algorithm == 0) || (algorithm == 2)) ? 2.000 : 0.500`. Before

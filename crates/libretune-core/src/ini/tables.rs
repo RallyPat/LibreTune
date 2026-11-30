@@ -112,6 +112,14 @@ pub enum TableRole {
     AfrTarget,
     /// Warm-up enrichment curve.
     WarmupEnrichment,
+    /// Per-cylinder fuel trim table: a percentage correction applied to one
+    /// cylinder's fueling. `cylinder` is 1-based and is the cylinder the table
+    /// trims, taken from the table's number (Speeduino shows `fuelTrimTable3Tbl`
+    /// only when the engine has at least 3 cylinders).
+    ///
+    /// Inferred from the table's name; no INI declares these in an analyze
+    /// section. Trim tables are not AutoTune targets yet.
+    FuelTrim { cylinder: u8 },
     /// Role could not be determined from the INI definition.
     #[default]
     Other,

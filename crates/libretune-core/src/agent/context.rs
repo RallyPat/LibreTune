@@ -88,14 +88,15 @@ pub fn summarize_table(
     table: &TableDefinition,
     inputs: &TuneContextInputs<'_>,
 ) -> TuneContextSummary {
-    let role_str = match table.role {
-        TableRole::Ve => "Ve",
-        TableRole::Ignition => "Ignition",
-        TableRole::AfrTarget => "AfrTarget",
-        TableRole::WarmupEnrichment => "WarmupEnrichment",
-        TableRole::Other => "Other",
+    let role = match table.role {
+        TableRole::Ve => "Ve".to_string(),
+        TableRole::Ignition => "Ignition".to_string(),
+        TableRole::AfrTarget => "AfrTarget".to_string(),
+        TableRole::WarmupEnrichment => "WarmupEnrichment".to_string(),
+        TableRole::FuelTrim { cylinder } => format!("FuelTrim (cylinder {cylinder})"),
+        TableRole::Other => "Other".to_string(),
     };
-    summarize_tune_context(&table.name, role_str, inputs)
+    summarize_tune_context(&table.name, &role, inputs)
 }
 
 /// Group a flat list of [`Action`]s by the table or constant they touch, for
