@@ -49,6 +49,7 @@ pub mod ini_repository;
 pub mod load_ini;
 pub mod load_pages;
 pub mod load_tune;
+pub mod log_analysis;
 pub mod lua;
 pub mod math_channels;
 pub mod menu;
