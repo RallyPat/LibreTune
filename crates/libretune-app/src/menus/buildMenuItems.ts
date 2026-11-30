@@ -47,6 +47,7 @@ export interface BuildMenuItemsDeps {
   setSettingsDialogOpen: (open: boolean) => void;
   setMathChannelsDialogOpen: (open: boolean) => void;
   setAfrDelayTestOpen: (open: boolean) => void;
+  setTpsCalibrationOpen: (open: boolean) => void;
   setBaseMapDialogOpen: (open: boolean) => void;
   setTableComparisonOpen: (open: boolean) => void;
   setTuneFileDiffOpen: (open: boolean) => void;
@@ -80,7 +81,7 @@ export function buildMenuItems(deps: BuildMenuItemsDeps): TunerMenuItem[] {
     setConnectEcuWizardOpen, setImportProjectOpen, setSaveDialogOpen, setLoadDialogOpen,
     setOnlineIniDialogOpen,
     setBurnDialogOpen, setFirmwareUpdateDialogOpen, setRestorePointsOpen, setTuneHistoryOpen, setSettingsDialogOpen,
-    setMathChannelsDialogOpen, setAfrDelayTestOpen, setBaseMapDialogOpen, setTableComparisonOpen,
+    setMathChannelsDialogOpen, setAfrDelayTestOpen, setTpsCalibrationOpen, setBaseMapDialogOpen, setTableComparisonOpen,
     setTuneFileDiffOpen, setDynoOverlayOpen, setPluginPanelOpen, agentPanelVisible, setAgentPanelVisible, setConnectionDialogOpen,
     setUserManualOpen, setUserManualSection, setAboutDialogOpen, setSidebarVisible,
     setTheme, setTabs, setTabContents, setActiveTabId,
@@ -278,6 +279,7 @@ export function buildMenuItems(deps: BuildMenuItemsDeps): TunerMenuItem[] {
   // Requires a live ECU as well as a project; the command reports clearly
   // if reqFuel cannot be read, so the menu only guards on the project.
   toolItems.push({ id: "afr-delay-test", label: "AFR Delay Test…", onClick: () => setAfrDelayTestOpen(true), disabled: !currentProject });
+  toolItems.push({ id: "tps-calibration", label: t('tools.tpsCalibration'), onClick: () => setTpsCalibrationOpen(true), disabled: !currentProject });
   toolItems.push({ id: "base-map", label: t('tools.generateBaseMap'), onClick: () => setBaseMapDialogOpen(true), disabled: !currentProject });
   toolItems.push({ id: "sep4", label: "", separator: true });
   toolItems.push(

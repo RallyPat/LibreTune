@@ -164,6 +164,7 @@ use commands::table_ops::{
     scale_cells, set_cells_equal, smooth_table,
 };
 use commands::table_update::update_table_data;
+use commands::tps_calibration::{get_tps_calibration_info, write_tps_calibration};
 use commands::ts_import::{import_tunerstudio_project, preview_tunerstudio_import};
 use commands::tune_compare::{compare_tune_files, merge_from_tune};
 use commands::tune_health::{
@@ -389,6 +390,8 @@ pub fn run() {
             preview_afr_calibration,
             build_thermistor_curve,
             write_temperature_calibration,
+            get_tps_calibration_info,
+            write_tps_calibration,
             write_afr_calibration,
             get_firmware_flasher_info,
             get_firmware_update_guidance,

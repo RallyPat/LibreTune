@@ -205,6 +205,7 @@ function AppContent() {
   const [baseMapDialogOpen, setBaseMapDialogOpen] = useState(false);
   const [afrCalibrationOpen, setAfrCalibrationOpen] = useState(false);
   const [tempCalibrationOpen, setTempCalibrationOpen] = useState(false);
+  const [tpsCalibrationOpen, setTpsCalibrationOpen] = useState(false);
 
   // Connection state
   const [status, setStatus] = useState<ConnectionStatus>({
@@ -1577,7 +1578,7 @@ function AppContent() {
     setConnectEcuWizardOpen, setImportProjectOpen, setSaveDialogOpen, setLoadDialogOpen,
     setOnlineIniDialogOpen,
     setBurnDialogOpen, setFirmwareUpdateDialogOpen, setRestorePointsOpen, setTuneHistoryOpen, setSettingsDialogOpen,
-    setMathChannelsDialogOpen, setAfrDelayTestOpen, setBaseMapDialogOpen, setTableComparisonOpen,
+    setMathChannelsDialogOpen, setAfrDelayTestOpen, setTpsCalibrationOpen, setBaseMapDialogOpen, setTableComparisonOpen,
     setTuneFileDiffOpen, setDynoOverlayOpen, setPluginPanelOpen, agentPanelVisible, setAgentPanelVisible, setConnectionDialogOpen,
     setUserManualOpen, setUserManualSection, setAboutDialogOpen, setSidebarVisible,
     setTheme, setTabs, setTabContents, setActiveTabId,
@@ -1890,6 +1891,8 @@ function AppContent() {
         setAfrCalibrationOpen={setAfrCalibrationOpen}
         tempCalibrationOpen={tempCalibrationOpen}
         setTempCalibrationOpen={setTempCalibrationOpen}
+        tpsCalibrationOpen={tpsCalibrationOpen}
+        setTpsCalibrationOpen={setTpsCalibrationOpen}
         tableComparisonOpen={tableComparisonOpen}
         setTableComparisonOpen={setTableComparisonOpen}
         tuneFileDiffOpen={tuneFileDiffOpen}
