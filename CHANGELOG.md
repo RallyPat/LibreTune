@@ -39,7 +39,24 @@ relevant.
   Bluetooth are labelled, with a pairing note, and USB adapters show their
   product name. This labels ports only; it is not a Bluetooth transport.
 - **`FuelTrim` table role** — Speeduino's per-cylinder trim tables
-  (`fuelTrimTable1Tbl`…) are identified with their cylinder number.
+  (`fuelTrimTable1Tbl`…) are identified with their cylinder number, and so
+  are MegaSquirt 3's (`inj_trim{a..h}Tbl`).
+- **Per-cylinder trim AutoTune** — a trim table can now be tuned on its own.
+  The session finds the trim's cylinder and is corrected from *that
+  cylinder's* wideband rather than the engine average, which is the point of
+  a per-cylinder trim. The correction is added to the cell's current value
+  (a trim is a signed percentage, so the VE rules — multiply by
+  measured/target, ignore cells near zero — would break it), and the limits
+  come from the range the INI declares for the table.
+  - A trim whose cylinder has no sensor of its own is refused, and the
+    message names the cylinder and the channel it looked for (Speeduino
+    declares eight trims but only `afr` and `afr2`).
+  - A trim is only ever the primary table. It was accepted as the secondary
+    and then tuned as a VE table; that is now refused with a message.
+  - In the picker, trims are labelled, kept out of the secondary slot, and
+    never auto-selected. The auto-select was a real hazard: trims match
+    `/fuel/i` and sort first, so on an INI whose fuel table is not named
+    `ve*` AutoTune opened on a trim.
 - **Explore tab in the Data Log Viewer** — histogram with percentiles, an
   X-Y scatter, and a filter over a recorded log. Reads every sample of the
   file. Long logs are sampled for the shape, and the tab says so.
@@ -51,8 +68,9 @@ relevant.
 
 #### Fixed
 
-- Analysing a log no longer depends on the thinned copy shown in the viewer:
-  the Explore tab and the existing VE replay both read the file itself.
+- The Explore tab analyses every sample of the log file rather than the
+  thinned copy the viewer plots (`UI_SAMPLE_CAP`). The VE replay still works
+  from the viewer's copy and only for `.ltlog` logs.
 
 ### 2026-11-20 — Security-audit hygiene (issue #365)
 
