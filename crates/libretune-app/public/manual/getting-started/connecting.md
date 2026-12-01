@@ -1,14 +1,18 @@
 # Connecting to Your ECU
 
-LibreTune communicates with your ECU over a USB serial connection.
+LibreTune communicates with your ECU over a serial connection — a USB cable,
+or a Bluetooth serial adapter paired with your computer.
 
 ## Prerequisites
 
 Before connecting:
 
 1. Your ECU is powered on
-2. USB cable is connected between ECU and computer
-3. Appropriate USB drivers are installed (see [Installation](./installation.md))
+2. The ECU is connected to the computer: a USB cable, or a Bluetooth serial
+   adapter that has been **paired with the computer** (see
+   [Port Labels](#port-labels))
+3. For USB, the appropriate drivers are installed (see
+   [Installation](./installation.md))
 
 ## Opening the Connection Dialog
 
@@ -25,10 +29,31 @@ The connection dialog shows available serial ports:
 - **Linux**: `/dev/ttyUSB0`, `/dev/ttyACM0`
 
 If you don't see your ECU's port:
-1. Check the USB cable connection
+1. Check the USB cable connection, or that the Bluetooth adapter is paired
+   and switched on
 2. Verify the ECU is powered
 3. Check USB drivers are installed
 4. Click **Refresh** to rescan ports
+
+## Port Labels
+
+The port list says how the operating system reports each port is attached,
+so a Bluetooth adapter is not mistaken for a wired one:
+
+- `COM7 — Bluetooth` — a Bluetooth serial port (Serial Port Profile, SPP)
+- `COM3 — USB Serial Port` — a USB serial adapter, with its product name when
+  the OS provides one
+- `COM9` — no transport information (built-in and PCI ports, usually)
+
+**Bluetooth.** Pairing is done by the operating system, not LibreTune: pair
+the adapter in Windows Settings / System Settings / `bluetoothctl` first, and
+the resulting port then appears in the list like any other. LibreTune opens
+it as an ordinary serial port. A Bluetooth link has higher and less steady
+latency than USB, so gauges may update less smoothly; the connection dialog
+shows a reminder to this effect when a Bluetooth port is selected.
+
+Because a Bluetooth link is slower, **Runtime Packet Mode** set to **Auto**
+may choose Force OCH for it (see below).
 
 ## Connection Settings
 

@@ -113,10 +113,18 @@ Composite logging records:
 
 1. **Open Composite Logger**
    ```
-   Tuning → Composite Logger
+   Tools → Composite Logger
    ```
 
-2. **Select Channels**
+2. **Choose the logger**
+   If the INI declares more than one composite logger, pick which one to
+   capture from the selector at the top of the view. Speeduino, for example,
+   declares three: the crank plus the first cam, the crank plus the second
+   cam, and the crank plus both cams. An INI with a single composite logger
+   shows no selector. (Earlier versions always captured the first one the
+   INI listed, so the 2nd-cam and both-cams captures could not be reached.)
+
+3. **Select Channels**
    - Primary trigger
    - Secondary trigger (cam)
    - Voltage input (optional)
@@ -194,6 +202,80 @@ Composite logging records:
 - Verify sensor power supply
 - Test sensor air gap
 - Check ground connections
+
+---
+
+## Trigger Oscilloscope
+
+The Trigger Oscilloscope plots the raw trigger waveforms an ECU records as a
+CSV-style log — rusEFI and FOME's `triggerScope`, and similar loggers on
+other ECUs.
+
+### Overview
+
+Where the Tooth and Composite Loggers decode individual teeth and sync
+events, the oscilloscope shows the captured signal itself, as the ECU saw
+it:
+
+- The rising and falling edges of each channel, against time
+- The shape of the waveform, not just its edges — a ringing or slow-rising
+  sensor edge is visible here and invisible in a decoded view
+- All of the channels the logger records, overlaid
+
+### When to Use
+
+- **VR conditioner problems**: A weak or noisy variable-reluctance sensor
+  shows up as an uneven waveform
+- **Hall sensor edges**: Chattering or slow edges on a hall sensor
+- **Trigger offset checks**: Compare the relationship between crank and cam
+  edges at high resolution
+- **Firmware trigger debugging**: See exactly what the ECU's own trigger
+  code was given
+
+### How to Use
+
+1. **Open the Trigger Oscilloscope**
+   ```
+   Tools → Trigger Oscilloscope
+   ```
+   The item appears when the loaded INI declares a logger the view can plot.
+2. **Choose the logger** if the INI declares more than one plottable
+   `csv`-style logger
+3. **Click Start** with the engine **cranking or running** — a stopped
+   engine produces no teeth to record, and the capture comes back empty
+4. **Read the plot**: each recorded channel is a trace, time runs left to
+   right, and the axes follow the logger's units. **Export** saves the raw
+   capture as CSV
+
+### Which Fields Are Plotted
+
+`csv`-style loggers are used for several different things, so the fields to
+plot are chosen per logger from what the INI declares, rather than assumed:
+
+- A field whose unit is **Flag** is a single status bit, not a signal, and is
+  never drawn
+- Fields that cover the **same bit range** as one already plotted are
+  skipped: they are the same bits read two ways (on MS2, `sampleRpm` is bits
+  0–13 and `toothno` is bits 0–12), so a trace is not drawn twice under two
+  names
+- Everything else becomes a trace
+
+### Interpreting Results
+
+**Clean trigger**
+```
+✓ Sharp, consistent edges on every tooth
+✓ Cam edge at the same crank angle each cycle
+✓ No edges where no tooth passes
+```
+
+**Problem trigger**
+```
+✗ Uneven edge spacing → sensor gap or missing tooth
+✗ Extra edges between teeth → noise or a chattering sensor
+✗ Slumped edges → weak VR signal or a failing sensor
+✗ Cam edge walking between cycles → belt/chain slack
+```
 
 ---
 
