@@ -190,6 +190,87 @@
   border: 1px solid var(--state-error-border);
 }
 
+/* Parses fine, but a referenced name resolves to nothing — so that input
+   reads 0 at runtime. A warning, not an error: the channel can still be
+   saved (for example to reference a channel a future INI adds). */
+.validation-status.warning {
+  background: rgba(255, 193, 7, 0.1);
+  color: var(--state-warning-fg, #e0a800);
+  border: 1px solid rgba(255, 193, 7, 0.3);
+}
+
+/* Expression input + its autocomplete dropdown */
+.expression-input-wrap {
+  position: relative;
+}
+
+.expression-input-wrap input {
+  width: 100%;
+}
+
+.expression-autocomplete {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  margin: 2px 0 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.expression-autocomplete li {
+  padding: 5px 10px;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.expression-autocomplete li.active,
+.expression-autocomplete li:hover {
+  background: var(--accent-primary);
+  color: var(--accent-text, #fff);
+}
+
+/* Live preview: the expression evaluated against the current snapshot */
+.math-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3);
+  padding: 8px 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+}
+
+.math-preview-value {
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.math-preview-inputs {
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.editor-actions-spacer {
+  flex: 1;
+}
+
 .editor-actions {
   display: flex;
   gap: var(--space-2);
@@ -199,6 +280,12 @@
 
 .editor-actions > :last-child:not(:first-child) {
   margin-left: auto;
+}
+
+/* The spacer owns the right-alignment once import/export buttons exist;
+   without this the last button would also get pushed by the rule above. */
+.editor-actions > .editor-actions-spacer ~ :last-child:not(:first-child) {
+  margin-left: 0;
 }
 
 .formula-help {

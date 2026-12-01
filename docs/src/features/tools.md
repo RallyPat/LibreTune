@@ -336,6 +336,70 @@ measurement, so the map fills where you actually drive.
 
 ---
 
+## Throttle Sensor Calibration
+
+Capture the throttle position sensor's closed and full-throttle readings
+from the live sensor and write them to the tune.
+
+### Overview
+
+The ECU converts the TPS's raw ADC voltage into a 0–100% throttle opening
+using two calibration constants: the reading at fully closed and the reading
+at fully open. If either is wrong, throttle-based features (acceleration
+enrichment, Alpha-N fueling, idle control) all act on a false throttle
+position. This tool captures both endpoints from the live raw sensor rather
+than making you read them off a gauge and type them into a constants dialog.
+
+The names are resolved from the loaded INI — `tpsMin` and `tpsMax` on
+Speeduino — so the same tool works across definitions. An INI that declares
+neither pair has nowhere to write a calibration, and the dialog says so.
+
+### Opening
+
+```
+Tools → Calibrate Throttle Sensor
+```
+
+### Procedure
+
+> ⚠️ **Ignition on, engine off.** The tool only reads live data and writes
+> two tune constants, so it is safe with the engine stopped. Do not run it
+> with the engine running — you would be opening the throttle on a live
+> engine for no benefit.
+
+1. **Connect** to the ECU and open the dialog. The **Live raw TPS** readout
+   follows the sensor.
+2. **Slowly sweep** the throttle from fully closed to fully open, once, so
+   the dialog sees the sensor's full travel. The *Sweep seen* line records
+   the widest range observed.
+3. With the throttle **fully closed**, click **Capture Closed**.
+4. With the throttle **held fully open**, click **Capture Full**.
+   The captured values fill the two fields; you can also type them directly.
+5. **Write to ECU**. The values are written to the tune and take effect once
+   burned, like any other constant edit.
+
+### What Is Checked
+
+Before anything is written, the pair must satisfy:
+
+- **Closed below full** — the two endpoints must not be inverted
+- **A span of at least 20 ADC counts** — a healthy sensor sweeps nearly the
+  full range, so a tiny span means a miswired, stuck, or poorly-grounded
+  sensor rather than a calibration to save
+- **The INI's allowed range** — neither value may fall outside the range the
+  INI declares for the constants
+
+A failed check explains itself and disables **Write to ECU**. The same checks
+run on the backend, so a stale dialog cannot write a bad pair.
+
+### After Writing
+
+Verify on a throttle gauge that closed reads 0% and wide-open reads 100%,
+and that the sweep is smooth in between. If the gauge is non-monotonic, the
+sensor itself is at fault — no calibration fixes a dead spot.
+
+---
+
 ## Reset to Defaults
 
 Quickly reset tune to factory defaults for a clean start.

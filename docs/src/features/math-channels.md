@@ -61,6 +61,73 @@ The expression engine supports the following functions:
 |----------|-------------|---------|
 | `if(cond, true, false)` | Equivalent to ternary | `if(rpm>0, 1, 0)` |
 
+## Editing Math Channels
+
+Channels defined in the INI are read-only. To add your own without editing
+the INI, use the **Math Channels** editor:
+
+```
+Tools → Math Channels
+```
+
+Channels you define here are evaluated by the same engine as the INI's own,
+so they can be used in gauges, the status bar, dashboards, and other
+expressions. They are stored with the project, not written to the ECU.
+
+### The Editor
+
+- **Defined Channels** — the list on the left. **Add** creates a channel;
+  select one to edit, delete, or save it.
+- **Name and Expression** — the channel's identifier and its formula, in the
+  [syntax](#expression-syntax) above.
+- **Validation** — the expression is checked as you type. A syntax error is
+  shown immediately and the channel cannot be saved until it is fixed.
+
+### Unknown Channels Read Zero
+
+An expression can be syntactically valid and still name a channel the loaded
+INI does not declare. Such a channel is **not an error** — it evaluates to
+`0` at runtime, silently, which can hide a mistyped name behind a plausible-
+looking number. The editor flags them:
+
+> Unknown channel: `map2` — will read 0 at runtime
+
+The names it flags are listed so the typo is visible before the channel is
+saved. Either correct the name or confirm that the channel exists on your
+ECU's firmware.
+
+### Live Preview
+
+Below the expression, the editor shows the expression's **current value**
+against the live ECU data, with its units:
+
+```
+= 103.4 kPa
+```
+
+It also lists the inputs the value was computed from. Without a connected
+ECU the preview reads *connect to an ECU for a live value* — the expression
+can still be saved. The preview is a check on the formula, not a substitute
+for confirming the result on a gauge.
+
+### Autocomplete
+
+As you type an identifier, the editor offers the channel names — the INI's
+output channels and the math channels — that match what you have typed so
+far. **↑** and **↓** move the highlight through the suggestions, **Tab** or
+**Enter** accepts the highlighted one, and **Esc** closes the list. This is
+the quickest way to avoid the unknown-channel problem above.
+
+### Importing and Exporting
+
+- **Export** saves every defined channel to a JSON file
+  (`math_channels.json`), so a set of channels can be kept with a tune or
+  shared.
+- **Import** loads channels from such a file. Each channel is validated on
+  the way in: ones that fail (a syntax error, a duplicate name) are
+  reported by name, and the rest are imported. A file that is not a JSON
+  array of channels is rejected as a whole.
+
 ## Evaluation Order
 
 The **Evaluator** determines the correct order of operations automatically. You do not need to manually order channels in the INI file.

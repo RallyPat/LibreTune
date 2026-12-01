@@ -8,6 +8,7 @@ import {
   AboutDialog,
   ConnectionDialog,
   Tab,
+  type PortDetail,
 } from "./tuner-ui";
 import HelpViewer, { HelpTopicData } from "./dialogs/HelpViewer";
 import UserManualViewer from "./dialogs/UserManualViewer";
@@ -28,6 +29,7 @@ import ConnectEcuWizard from "./dialogs/ConnectEcuWizard";
 import BaseMapDialog, { BaseMapResult } from "./dialogs/BaseMapDialog";
 import AfrCalibrationDialog from "./dialogs/AfrCalibrationDialog";
 import TemperatureCalibrationDialog from "./dialogs/TemperatureCalibrationDialog";
+import TpsCalibrationDialog from "./dialogs/TpsCalibrationDialog";
 import TuneHistoryPanel from "./TuneHistoryPanel";
 import ErrorDetailsDialog from "./dialogs/ErrorDetailsDialog";
 import OnboardingDialog from "./dialogs/OnboardingDialog";
@@ -95,6 +97,8 @@ export interface DialogOverlaysProps {
   connectionDialogOpen: boolean;
   setConnectionDialogOpen: (v: boolean) => void;
   ports: string[];
+  /** Transport per port name, for Bluetooth / USB labels in the picker. */
+  portDetails?: Record<string, PortDetail>;
   selectedPort: string;
   baudRate: number;
   timeoutMs: number;
@@ -147,6 +151,8 @@ export interface DialogOverlaysProps {
   setAfrCalibrationOpen: (v: boolean) => void;
   tempCalibrationOpen: boolean;
   setTempCalibrationOpen: (v: boolean) => void;
+  tpsCalibrationOpen: boolean;
+  setTpsCalibrationOpen: (v: boolean) => void;
 
   // Comparison dialogs
   tableComparisonOpen: boolean;
@@ -225,7 +231,7 @@ export function DialogOverlays(props: DialogOverlaysProps) {
     afrDelayTestOpen, setAfrDelayTestOpen,
     aboutDialogOpen, setAboutDialogOpen,
     connectionDialogOpen, setConnectionDialogOpen,
-    ports, selectedPort, baudRate, timeoutMs, connectionType, setConnectionType,
+    ports, portDetails, selectedPort, baudRate, timeoutMs, connectionType, setConnectionType,
     tcpHost, setTcpHost, tcpPort, setTcpPort, setSelectedPort,
     handleBaudChange, handleTimeoutChange, connect, disconnect, refreshPorts,
     connecting, syncing, syncProgress, lastSerialPort, connectionPhase,
@@ -238,6 +244,7 @@ export function DialogOverlays(props: DialogOverlaysProps) {
     baseMapDialogOpen, setBaseMapDialogOpen, handleBaseMapApply,
     afrCalibrationOpen, setAfrCalibrationOpen,
     tempCalibrationOpen, setTempCalibrationOpen,
+    tpsCalibrationOpen, setTpsCalibrationOpen,
     tableComparisonOpen, setTableComparisonOpen,
     tuneFileDiffOpen, setTuneFileDiffOpen,
     dynoOverlayOpen, setDynoOverlayOpen,
@@ -318,6 +325,7 @@ export function DialogOverlays(props: DialogOverlaysProps) {
         isOpen={connectionDialogOpen}
         onClose={() => setConnectionDialogOpen(false)}
         ports={ports}
+        portDetails={portDetails}
         selectedPort={selectedPort}
         baudRate={baudRate}
         timeoutMs={timeoutMs}
@@ -382,6 +390,12 @@ export function DialogOverlays(props: DialogOverlaysProps) {
       <TemperatureCalibrationDialog
         isOpen={tempCalibrationOpen}
         onClose={() => setTempCalibrationOpen(false)}
+        connected={status.state === "Connected"}
+        showToast={showToast}
+      />
+      <TpsCalibrationDialog
+        isOpen={tpsCalibrationOpen}
+        onClose={() => setTpsCalibrationOpen(false)}
         connected={status.state === "Connected"}
         showToast={showToast}
       />

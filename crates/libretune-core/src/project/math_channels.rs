@@ -36,25 +36,29 @@ impl UserMathChannel {
 }
 
 /// Collect every `Expr::Variable` name referenced by an expression.
-fn collect_variables(expr: &Expr, out: &mut std::collections::HashSet<String>) {
+///
+/// Function names are not variables: in `max(a, b)` this yields `a` and `b`.
+/// Public so the app can check a user-authored math channel against the
+/// channels an INI actually declares.
+pub fn collect_expression_variables(expr: &Expr, out: &mut std::collections::HashSet<String>) {
     match expr {
         Expr::Literal(_) => {}
         Expr::Variable(name) => {
             out.insert(name.clone());
         }
         Expr::Binary(a, _, b) => {
-            collect_variables(a, out);
-            collect_variables(b, out);
+            collect_expression_variables(a, out);
+            collect_expression_variables(b, out);
         }
         Expr::Ternary(a, b, c) => {
-            collect_variables(a, out);
-            collect_variables(b, out);
-            collect_variables(c, out);
+            collect_expression_variables(a, out);
+            collect_expression_variables(b, out);
+            collect_expression_variables(c, out);
         }
-        Expr::Unary(_, a) => collect_variables(a, out),
+        Expr::Unary(_, a) => collect_expression_variables(a, out),
         Expr::FunctionCall(_, args) => {
             for a in args {
-                collect_variables(a, out);
+                collect_expression_variables(a, out);
             }
         }
     }
@@ -99,7 +103,7 @@ pub fn math_channel_evaluation_order(channels: &mut [UserMathChannel]) -> Vec<us
     for (i, ch) in channels.iter().enumerate() {
         if let Some(expr) = &ch.cached_ast {
             let mut vars = HashSet::new();
-            collect_variables(expr, &mut vars);
+            collect_expression_variables(expr, &mut vars);
             for v in vars {
                 if let Some(&j) = index_by_name.get(v.as_str()) {
                     if j != i {
@@ -182,6 +186,36 @@ mod tests {
     fn test_invalid_expression() {
         let mut ch = UserMathChannel::new("bad".to_string(), "".to_string(), "map + ".to_string());
         assert!(ch.compile().is_err());
+    }
+
+    fn variables_of(expr: &str) -> Vec<String> {
+        let ast = Parser::new(expr).parse().expect("expression should parse");
+        let mut vars = std::collections::HashSet::new();
+        collect_expression_variables(&ast, &mut vars);
+        let mut v: Vec<String> = vars.into_iter().collect();
+        v.sort();
+        v
+    }
+
+    /// The app's unknown-variable check relies on this: a function's NAME
+    /// must not be reported as a variable, or `max(a, b)` would flag `max`
+    /// as an unknown channel and users would learn to ignore the warning.
+    #[test]
+    fn function_names_are_not_variables() {
+        assert_eq!(variables_of("max(rpm, tps)"), ["rpm", "tps"]);
+        assert_eq!(variables_of("min(map, 100) * 2"), ["map"]);
+    }
+
+    #[test]
+    fn collects_variables_across_operators_and_ternaries() {
+        assert_eq!(
+            variables_of("rpm / 1000 + (tps > 5 ? map : clt)"),
+            ["clt", "map", "rpm", "tps"]
+        );
+        // A literal-only expression references nothing.
+        assert!(variables_of("1.5 + 2 * 3").is_empty());
+        // The same name twice is reported once.
+        assert_eq!(variables_of("rpm * rpm"), ["rpm"]);
     }
 
     fn ch(name: &str, expr: &str) -> UserMathChannel {

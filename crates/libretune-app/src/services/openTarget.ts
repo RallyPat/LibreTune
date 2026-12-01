@@ -102,6 +102,13 @@ export async function openTargetImpl(
     return;
   }
 
+  if (name === "trigger-scope") {
+    setTabs([...tabs, { id: "trigger-scope", title: title || "Trigger Oscilloscope", icon: "scope" }]);
+    setTabContents({ ...tabContents, "trigger-scope": { type: "trigger-scope" } });
+    setActiveTabId("trigger-scope");
+    return;
+  }
+
   if (name === "datalog-viewer") {
     setTabs([...tabs, { id: "datalog-viewer", title: title || "Datalog Viewer", icon: "autotune" }]);
     setTabContents({ ...tabContents, "datalog-viewer": { type: "datalog-viewer" } });

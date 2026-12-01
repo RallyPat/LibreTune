@@ -1,0 +1,102 @@
+/* TpsCalibrationDialog — live capture of tpsMin/tpsMax */
+
+.tpscal-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 480px;
+}
+
+.tpscal-note,
+.tpscal-offline {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+}
+
+.tpscal-live {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+}
+
+.tpscal-live-value {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  justify-content: center;
+}
+
+.tpscal-live-label {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.tpscal-live-number {
+  font-size: 2rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.tpscal-live-units {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.tpscal-sweep {
+  text-align: center;
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.tpscal-capture-row {
+  display: flex;
+  gap: var(--space-2);
+  justify-content: center;
+}
+
+.tpscal-manual-row {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.tpscal-manual-row > * {
+  flex: 1;
+}
+
+.tpscal-manual-row input {
+  width: 100%;
+  padding: 6px 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.tpscal-warning {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  background: var(--state-warning-bg, rgba(255, 193, 7, 0.12));
+  border: 1px solid var(--state-warning-border, rgba(255, 193, 7, 0.4));
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+}
+
+.tpscal-error {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  background: var(--state-error-bg);
+  border: 1px solid var(--state-error-border);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+}
