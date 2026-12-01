@@ -194,6 +194,52 @@ elif ratio < (1.0 - max_percent / 100.0):
 - Absolute prevents large swings in low VE areas (idle)
 - Percentage prevents small absolute changes in high VE areas (WOT)
 
+### Per-Cylinder Fuel Trims
+
+A per-cylinder fuel trim table (Speeduino's `fuelTrimTable1…8`,
+MegaSquirt 3's `inj_trim{a…h}`) is tuned by the same pipeline — collection,
+lambda delay, steadiness, hit weighting — but the recommendation itself is
+computed differently, because a trim is a *signed percentage* rather than an
+efficiency.
+
+**Which sensor.** The correction is taken from the trim's **own cylinder's**
+wideband (`afr3` for cylinder 3), not the engine average. That is the point
+of a per-cylinder trim: the engine can read on target while one cylinder
+runs lean. A trim whose cylinder has no sensor of its own is refused rather
+than tuned against a shared bank sensor.
+
+**Correction (additive)**:
+```
+delta_percent = (measured_afr / target_afr - 1.0) * 100.0
+new_trim      = current_trim + delta_percent
+```
+A reading 10% lean adds about `+10` to the cell.
+
+**Why the VE rules would break a trim.** The VE path multiplies
+(`new = old * measured/target`) and ignores cells near zero, and its
+percentage limit is relative to the current value. All three fail on a trim
+table:
+
+- Multiplying a trim of `0` by any factor leaves `0` — the common case
+  could never be corrected.
+- A cell at `0` is a perfectly ordinary trim, not an unusable one.
+- A percentage of a small trim is a smaller limit still, so a cell at `+1`
+  could barely move while a cell at `+40` could swing widely.
+
+Hence: add, treat every value as usable, and limit by range.
+
+**Limits (range-based).** The recommendation is clamped to the range the INI
+declares for the table's value constant — −50…+50 on Speeduino, −12.7…+12.7
+on MS3. The range is taken from the INI, never assumed, and only when it
+**straddles zero** (a trim must be able to go both richer and leaner); a
+table whose declared range does not, or that declares none, is not tuned as a
+trim at all.
+
+**Anchoring.** As with VE, the correction is anchored to the cell's own
+current value rather than to an interpolated reading. Unlike VE there is no
+fallback: a trim session with no readable table skips the sample rather than
+correcting from an invented value.
+
 ### 7. Cell Locking
 
 Users can lock specific cells to prevent AutoTune from modifying them:

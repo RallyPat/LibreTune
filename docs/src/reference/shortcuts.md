@@ -73,10 +73,13 @@ open the menu, then use `Arrow` keys to move and `Enter` to select.
 
 ## AutoTune
 
+AutoTune has no dedicated shortcuts; its controls are all buttons. Use the
+global tab shortcuts to switch between it and a table.
+
 | Shortcut | Action |
 |----------|--------|
-| Ctrl+Shift+A | Open AutoTune |
-| Space | Start/Stop AutoTune |
+| Ctrl+Tab | Next tab |
+| Ctrl+Shift+Tab | Previous tab |
 
 ## Dashboard
 

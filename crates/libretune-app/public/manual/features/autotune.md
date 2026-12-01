@@ -15,7 +15,7 @@ AutoTune monitors your engine in real-time and suggests VE table corrections to 
 ## Starting AutoTune
 
 1. Connect to your ECU
-2. Go to **Tools → AutoTune** or press `Ctrl+Shift+A`
+2. Go to **Tools → AutoTune**
 3. Select the table to tune (usually VE Table 1)
 4. Configure settings
 5. Click **Start**
@@ -125,6 +125,28 @@ Lock cells you don't want AutoTune to modify:
 1. Select cells in the Recommendations grid
 2. Right-click → **Lock Selected Cells**
 3. Locked cells show a 🔒 icon
+
+## Which Tables AutoTune Will Tune
+
+The **Primary** picker lists only tables a fuel tune may legitimately be
+applied to. Ignition tables are deliberately excluded: scaling degrees of
+advance by AFR error would *add* timing in exactly the lean, high-load cells
+where detonation lives.
+
+Two kinds of table appear:
+
+- **VE tables** — the main fuel tables, tuned as described above.
+- **Per-cylinder fuel trims** — on ECUs with a wideband per cylinder or per
+  bank, the small trim tables that even out cylinder-to-cylinder differences
+  (Speeduino's `fuelTrimTable1…8`, MegaSquirt 3's `inj_trim{a…h}`). These are
+  labelled **"per-cylinder trim"** in the picker and are tuned differently:
+  from that cylinder's own sensor, and by adding to the cell rather than
+  multiplying it. A trim is tuned on its own and is never offered as the
+  **Secondary**. See
+  [Per-Cylinder Fuel Trims](./autotune/usage-guide.md#per-cylinder-fuel-trims).
+
+A **Secondary** table lets a dual-fuel setup tune both VE tables in one
+session. The secondary is always a VE table.
 
 ## Next Steps
 

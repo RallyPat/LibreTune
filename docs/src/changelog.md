@@ -5,6 +5,14 @@ All notable changes to LibreTune will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Throttle sensor calibration** (Tools → Calibrate Throttle Sensor) — captures the closed- and full-throttle readings from the live sensor and writes the two calibration constants, with names resolved from the INI. Checks the span and the INI's allowed range before writing. Safe with the engine off.
+- **Per-cylinder fuel trim AutoTune** — trim tables (Speeduino `fuelTrimTable1…8`, MS3 `inj_trim{a…h}`) can be tuned on their own, corrected from that cylinder's own wideband rather than the engine average. The correction is added to the cell (a trim is a signed percentage) and limited to the table's declared range. A trim with no sensor for its cylinder is refused, and a trim is never the secondary table.
+- **Data Log Viewer: Explore tab** — a histogram with percentiles, an X-Y scatter plot, and a channel filter over a recorded log, computed from every sample in the file rather than the thinned copy the plots draw.
+- **Trigger Oscilloscope** (Tools) — plots `csv`-style trigger captures such as rusEFI/FOME's `triggerScope`. The fields to plot are chosen per INI: status flags are never drawn, and fields that decode the same bits as an already-plotted field are skipped.
+- **Composite logger picker** — when an INI declares several composite loggers (Speeduino declares three), choose which one to capture; previously the view always used the first.
+- **Multi-select in the curve editor** — click, Ctrl-click, Shift-click, and Ctrl+A select points on a 1D curve; the set-equal, nudge, scale, interpolate, and smooth operations apply to the selection.
+- **Math channel editor** — flags channel names the INI doesn't declare (they silently read 0 at runtime), shows a live value from the connected ECU, autocompletes channel names, and imports/exports channel sets as JSON.
+- **Port labels in the connection picker** — Bluetooth serial ports and USB adapters are labelled, with a pairing note for Bluetooth. Bluetooth SPP adapters connect through the ordinary serial path once paired with the computer.
 - **3D view on every table** — The 3D view toggle is now available on all table
   editors, including tables embedded in dialogs. Click the 3D button to switch
   between the 2D grid and an interactive 3D surface.

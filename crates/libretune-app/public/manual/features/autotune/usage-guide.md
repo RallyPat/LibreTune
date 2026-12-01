@@ -5,7 +5,7 @@ Step-by-step instructions for using AutoTune to tune your VE table in real-world
 ## Quick Start (5 Minutes)
 
 1. **Connect** to your ECU
-2. **Go to** Tools → AutoTune (or Ctrl+Shift+A)
+2. **Go to** Tools → AutoTune
 3. **Select** your VE table
 4. **Click** Start (with default settings)
 5. **Drive** normally for 5-10 minutes
@@ -36,7 +36,6 @@ Step-by-step instructions for using AutoTune to tune your VE table in real-world
 **Step 1: Open AutoTune**
 ```
 Tools → AutoTune
-Or keyboard: Ctrl+Shift+A
 ```
 
 **Step 2: Select Table**
@@ -544,13 +543,16 @@ Verify:         Fuel consumption should be higher
 5. **Backup your tune** - Save before AutoTune, save after
 
 ### Keyboard Shortcuts
+
+AutoTune's own controls are all buttons — it has no dedicated keys. These
+global shortcuts are the useful ones during a session:
+
 ```
-Ctrl+Shift+A     Open AutoTune
-Ctrl+S           Save tune
-Ctrl+Shift+E     Export data
-Tab              Switch between tables
-F5               Refresh heat map
+Ctrl+S            Save tune
+Ctrl+Tab          Next tab (to switch between AutoTune and a table)
+Ctrl+Shift+Tab    Previous tab
 ```
+
 
 ### When to Stop Tuning
 - Heat map looks good in your normal driving range
