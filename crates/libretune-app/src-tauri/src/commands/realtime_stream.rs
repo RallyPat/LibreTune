@@ -7,7 +7,7 @@ use crate::{
     get_conn_lock_holder, load_settings, set_conn_lock_holder, stream_log, AppState,
     AutoTuneLoadSource, RpmState, StreamStats,
 };
-use libretune_core::autotune::VEDataPoint;
+use libretune_core::autotune::{TuneTableKind, VEDataPoint};
 use libretune_core::demo::DemoSimulator;
 use tauri::{Emitter, Manager};
 
@@ -226,6 +226,12 @@ pub(crate) async fn feed_autotune_data(
         None => return,
     };
 
+    // A per-cylinder fuel trim session is corrected from its own cylinder's
+    // sensor and from the trim table's own cell. It therefore needs neither
+    // the engine's AFR channel nor a VE channel, and must not be dropped for
+    // lacking them (see the two requirement checks below).
+    let is_trim_session = matches!(config.table_kind, TuneTableKind::FuelTrim { .. });
+
     // Extract channel values (try common channel names)
     let rpm = data
         .get("rpm")
@@ -314,34 +320,70 @@ pub(crate) async fn feed_autotune_data(
     // `lambda` is included alongside `lambda1` because `apply_channel_aliases`
     // publishes the canonical name; looking only for `lambda1` sent a
     // lambda-only INI to the fabricated default.
-    let Some(afr) = data
-        .get("afr")
-        .or_else(|| data.get("AFR"))
-        .or_else(|| data.get("afr1"))
-        .or_else(|| data.get("AFRValue"))
-        .or_else(|| data.get("lambda"))
-        .or_else(|| data.get("lambda1"))
-        // Shared with the target side (`resolve_target_afr`) so a lambda target
-        // table and a lambda sensor reading cannot end up on different scales.
-        .map(|v| libretune_core::autotune::normalise_to_afr(*v))
-    else {
-        missing_channel_warning("AFR");
-        return;
+    // No AFR channel means no measurement, and a sample without a measurement
+    // must be dropped rather than invented. The old fallback was 14.7, which is
+    // uniquely bad: it is a *physically valid* mixture, so it sails through the
+    // sensor-rail filter and looks like data. Against a 12.7 wide-open-throttle
+    // target that is a standing request for ~16% more fuel, derived from a
+    // reading that never happened.
+    //
+    // `lambda` is included alongside `lambda1` because `apply_channel_aliases`
+    // publishes the canonical name; looking only for `lambda1` sent a
+    // lambda-only INI to the fabricated default.
+    //
+    // For a trim session the engine AFR is not what corrects the table, so it
+    // is optional: the cylinder's own reading is substituted into the point
+    // further down, and a missing engine reading is left as NaN, which that
+    // substitution replaces before it can reach a recommendation.
+    let afr = if is_trim_session {
+        data.get("afr")
+            .or_else(|| data.get("AFR"))
+            .or_else(|| data.get("afr1"))
+            .or_else(|| data.get("AFRValue"))
+            .or_else(|| data.get("lambda"))
+            .or_else(|| data.get("lambda1"))
+            .map(|v| libretune_core::autotune::normalise_to_afr(*v))
+            .unwrap_or(f64::NAN)
+    } else {
+        let Some(afr) = data
+            .get("afr")
+            .or_else(|| data.get("AFR"))
+            .or_else(|| data.get("afr1"))
+            .or_else(|| data.get("AFRValue"))
+            .or_else(|| data.get("lambda"))
+            .or_else(|| data.get("lambda1"))
+            // Shared with the target side (`resolve_target_afr`) so a lambda target
+            // table and a lambda sensor reading cannot end up on different scales.
+            .map(|v| libretune_core::autotune::normalise_to_afr(*v))
+        else {
+            missing_channel_warning("AFR");
+            return;
+        };
+        afr
     };
 
-    // Same reasoning, sharper consequence: VE 0 proposes a zero-fuel cell, and
-    // the authority limits cannot catch it because a percentage of zero is
-    // zero. `send_autotune_recommendations` already refuses to write a zero for
-    // exactly this reason; the value should never reach it in the first place.
-    let Some(ve) = data
-        .get("ve")
-        .or_else(|| data.get("VE"))
-        .or_else(|| data.get("veValue"))
-        .or_else(|| data.get("VEtable"))
-        .copied()
-    else {
-        missing_channel_warning("VE");
-        return;
+    // Same reasoning, sharper consequence for VE: VE 0 proposes a zero-fuel
+    // cell, and the authority limits cannot catch it because a percentage of
+    // zero is zero. `send_autotune_recommendations` already refuses to write a
+    // zero for exactly this reason; the value should never reach it in the
+    // first place.
+    //
+    // A trim table's cells are corrected from their own values, so a trim
+    // session needs no VE channel; the placeholder is never used as one.
+    let ve = if is_trim_session {
+        0.0
+    } else {
+        let Some(ve) = data
+            .get("ve")
+            .or_else(|| data.get("VE"))
+            .or_else(|| data.get("veValue"))
+            .or_else(|| data.get("VEtable"))
+            .copied()
+        else {
+            missing_channel_warning("VE");
+            return;
+        };
+        ve
     };
 
     let clt = data
@@ -354,10 +396,20 @@ pub(crate) async fn feed_autotune_data(
 
     // A non-finite reading is not data: NaN passes every `<`/`>` range filter
     // and would poison `last_tps`, so drop the tick.
-    if ![rpm, load_value, afr, ve, clt, tps]
-        .iter()
-        .all(|v| v.is_finite())
-    {
+    //
+    // The engine `afr` is exempt for a trim session: it may be absent there,
+    // because that session is corrected from the cylinder's own sensor, which
+    // is checked when it is substituted into the point further down.
+    let non_finite = if is_trim_session {
+        [rpm, load_value, ve, clt, tps]
+            .iter()
+            .any(|v| !v.is_finite())
+    } else {
+        [rpm, load_value, afr, ve, clt, tps]
+            .iter()
+            .any(|v| !v.is_finite())
+    };
+    if non_finite {
         return;
     }
 
@@ -432,18 +484,31 @@ pub(crate) async fn feed_autotune_data(
     let settings = config.settings.clone();
     let filters = config.filters.clone();
     let authority = config.authority_limits.clone();
+    // Set only for a per-cylinder fuel trim session.
+    let afr_channel = config.afr_channel.clone();
     drop(config_guard);
 
+    // A trim session is corrected from its own cylinder's sensor, not the
+    // engine's: that is the whole point of a per-cylinder trim. If this tick
+    // carries no finite reading from that sensor there is nothing to correct
+    // from, so the primary slot gets no sample this tick. The secondary slot
+    // (always a VE table) is still fed below.
+    let primary_point = match afr_channel {
+        Some(ref channel) => match data.get(channel).copied() {
+            Some(v) if v.is_finite() => Some(VEDataPoint {
+                afr: v,
+                ..data_point.clone()
+            }),
+            _ => None,
+        },
+        None => Some(data_point.clone()),
+    };
+
     // Feed to AutoTune
-    let mut autotune_guard = app_state.autotune_state.lock().await;
-    autotune_guard.add_data_point(
-        data_point.clone(),
-        &x_bins,
-        &y_bins,
-        &settings,
-        &filters,
-        &authority,
-    );
+    if let Some(point) = primary_point {
+        let mut autotune_guard = app_state.autotune_state.lock().await;
+        autotune_guard.add_data_point(point, &x_bins, &y_bins, &settings, &filters, &authority);
+    }
 
     if let (Some(sec_x_bins), Some(sec_y_bins)) = (secondary_x_bins, secondary_y_bins) {
         let mut secondary_guard = app_state.autotune_secondary_state.lock().await;

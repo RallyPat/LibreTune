@@ -69,6 +69,24 @@ pub fn fuel_tune_refusal(def: &EcuDefinition, table_name: &str) -> Option<String
         TableRole::Ignition => describe("an ignition table"),
         TableRole::AfrTarget => describe("the AFR target table"),
         TableRole::WarmupEnrichment => describe("a warm-up enrichment table"),
+        // A per-cylinder fuel trim is tuned additively (see `TuneTableKind`)
+        // and only from a sensor that sees THAT cylinder's exhaust. Without
+        // one there is nothing to attribute to the cylinder, so refuse and
+        // say what is missing.
+        TableRole::FuelTrim { cylinder } => match crate::ini::cylinder_afr_channel(def, cylinder) {
+            Some(_) => None,
+            None => Some(format!(
+                "{} is the fuel trim for cylinder {cylinder}, but this ECU definition has \
+                 no AFR channel for that cylinder (it would be `afr{cylinder}`), so there is \
+                 no reading to tune it from. Per-cylinder trim needs a wideband per cylinder; \
+                 a shared or per-bank sensor cannot tell one cylinder from another.",
+                if table.title.is_empty() {
+                    table_name
+                } else {
+                    &table.title
+                },
+            )),
+        },
         TableRole::Other => {
             if def.tables.values().any(|t| t.role == TableRole::Ve) {
                 describe("not a fuel table")
@@ -448,6 +466,30 @@ pub struct AutoTuneReferenceTables {
     pub ve_table: Vec<Vec<f64>>,
 }
 
+/// What kind of table an AutoTune session is correcting.
+///
+/// The maths differs by kind, and using the wrong one is silently wrong:
+///
+/// * A **VE** cell is an absolute efficiency. A lean cylinder needs more, so
+///   the cell is scaled: `new = current × (measured / target)`.
+/// * A **fuel trim** cell is a signed percentage around zero, where 0 means
+///   "no correction". Scaling that is meaningless (`0 × anything` is 0), and
+///   negative values are valid and common. The cell is shifted by the error
+///   instead: `new = current + (measured / target − 1) × 100`.
+///
+/// Defaults to VE, which is what every existing session is.
+// Not `Eq`: the trim range is `f64`, and `f64` is only `PartialEq`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TuneTableKind {
+    /// A volumetric-efficiency table (absolute, positive).
+    Ve,
+    /// A per-cylinder fuel trim table: a signed percent correction whose
+    /// valid range the INI declares (MegaSquirt 3: −12.7…12.7, Speeduino:
+    /// −50…50). The recommendation is clamped to that range, so the session's
+    /// authority limits cannot be the VE ones (whose floor is 0).
+    FuelTrim { min: f64, max: f64 },
+}
+
 /// VE Analyze runtime state
 #[derive(Debug)]
 pub struct AutoTuneState {
@@ -456,6 +498,9 @@ pub struct AutoTuneState {
     /// `stop()` (the session config is not) so a later send can refuse any
     /// other table.
     pub table_name: Option<String>,
+    /// What is being tuned. Set by `set_table_kind` when a session starts;
+    /// VE unless told otherwise.
+    table_kind: TuneTableKind,
     /// A set, not a list: the UI resends the *whole* current selection on
     /// every Lock click, so a `Vec` accumulated the same cell once per click
     /// and `unlock_cells` - which removed a single match - left the backend
@@ -499,6 +544,7 @@ impl Default for AutoTuneState {
         Self {
             is_running: false,
             table_name: None,
+            table_kind: TuneTableKind::Ve,
             locked_cells: HashSet::new(),
             recommendations: HashMap::new(),
             data_buffer: std::collections::VecDeque::new(),
@@ -595,6 +641,41 @@ impl Default for VEDataPoint {
 impl AutoTuneState {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Say what kind of table this session corrects. Call before `start()`.
+    ///
+    /// Does nothing while a session is running: the kind decides how every
+    /// sample is turned into a recommendation, so changing it mid-session
+    /// would leave cells corrected two different ways.
+    pub fn set_table_kind(&mut self, kind: TuneTableKind) {
+        if self.is_running {
+            tracing::warn!(
+                "AutoTune: table kind changed while running; ignored until the next session"
+            );
+            return;
+        }
+        self.table_kind = kind;
+    }
+
+    /// The kind this session corrects for.
+    pub fn table_kind(&self) -> TuneTableKind {
+        self.table_kind
+    }
+
+    /// Whether a cell's value is usable as the basis of a recommendation.
+    ///
+    /// For VE, a value at or below 0.1 is not a real efficiency and the caller
+    /// falls back to the sample's own VE. For a trim, 0 and negative values are
+    /// ordinary (0 is "no correction"), so only a value outside the table's
+    /// declared range is rejected.
+    fn cell_value_is_usable(&self, value: f64) -> bool {
+        match self.table_kind {
+            TuneTableKind::Ve => value > 0.1,
+            TuneTableKind::FuelTrim { min, max } => {
+                value.is_finite() && min <= value && value <= max
+            }
+        }
     }
 
     pub fn start(&mut self) {
@@ -1069,14 +1150,27 @@ impl AutoTuneState {
         // Falls back to the sample's own VE when no table has been supplied, so
         // a caller that never calls `set_ve_table` keeps the old behaviour
         // rather than silently correcting against zero.
-        let cell_ve = self
+        // What counts as usable depends on the kind of table (see
+        // `cell_value_is_usable`): for VE a value near zero is not real, but a
+        // trim of 0 or a negative trim is an ordinary cell.
+        let cell_value = self
             .reference_tables
             .ve_table
             .get(cell_y_idx)
             .and_then(|row| row.get(cell_x_idx))
             .copied()
-            .filter(|v| *v > 0.1)
-            .unwrap_or(historical_point.ve);
+            .filter(|v| self.cell_value_is_usable(*v));
+        let cell_ve = match cell_value {
+            Some(v) => v,
+            None => match self.table_kind {
+                // VE: fall back to the sample's own VE, as before.
+                TuneTableKind::Ve => historical_point.ve,
+                // Trim: there is no honest fallback. The sample's `ve` is an
+                // efficiency, not a trim, and correcting from it would write
+                // efficiency-sized numbers into a ±12.7% table. Skip instead.
+                TuneTableKind::FuelTrim { .. } => return,
+            },
+        };
 
         if self.is_cell_locked(cell_x_idx, cell_y_idx) {
             return;
@@ -1088,6 +1182,9 @@ impl AutoTuneState {
 
         // Required VE correction against the *target* AFR for this cell (#1).
         let required_ve = self.calculate_required_ve(cell_ve, point.afr, target_afr);
+        // Read before the mutable borrow of `recommendations` below, which
+        // lives until the end of this block.
+        let table_kind = self.table_kind;
 
         let current_recs = self
             .recommendations
@@ -1141,7 +1238,7 @@ impl AutoTuneState {
             + (current_recs.raw_required_cma - current_recs.beginning_value) * confidence;
 
         let clamped_ve =
-            Self::apply_authority_limits(current_recs.beginning_value, ramped, authority);
+            Self::clamp_to_authority(table_kind, current_recs.beginning_value, ramped, authority);
 
         // Below the change threshold, leave the cell alone rather than
         // proposing a fraction of a VE point that will only be rounded away.
@@ -1182,6 +1279,57 @@ impl AutoTuneState {
                 cell_hits = rec_hits,
                 "AutoTune: accepted sample"
             );
+        }
+    }
+
+    /// Clamp a proposed cell value to what the session's authority allows,
+    /// according to the kind of table being tuned.
+    ///
+    /// The pipeline calls this rather than [`Self::apply_authority_limits`]
+    /// directly, because the VE limits do not mean the same thing on a trim
+    /// table:
+    ///
+    /// * the percentage limit is `beginning × pct%`, and a trim is centred on
+    ///   zero, so a cell at 0 (no trim) would be allowed a change of exactly 0
+    ///   and could never move;
+    /// * the default rail floor is 0, which would erase every negative trim.
+    ///
+    /// What bounds a trim is the INI's declared range, which is absolute. The
+    /// tuner's `max_cell_value_change` is still honoured as a limit on how far
+    /// the session may move a cell, but it is capped at the table's half-span
+    /// so the VE default (10) cannot exceed what a ±12.7 table can hold.
+    ///
+    /// Takes the kind as a value rather than `&self`: the caller holds a
+    /// mutable borrow of `recommendations` across this call.
+    fn clamp_to_authority(
+        table_kind: TuneTableKind,
+        beginning_value: f64,
+        recommended_value: f64,
+        authority: &AutoTuneAuthorityLimits,
+    ) -> f64 {
+        match table_kind {
+            TuneTableKind::Ve => {
+                Self::apply_authority_limits(beginning_value, recommended_value, authority)
+            }
+            TuneTableKind::FuelTrim { min, max } => {
+                let span = max - min;
+                if !(span.is_finite() && span > 0.0) {
+                    // A range that is not a range: leave the cell alone rather
+                    // than clamp with nonsense bounds.
+                    return beginning_value;
+                }
+                // How far this session may move a cell: the tuner's limit, but
+                // never more than the table can represent.
+                let max_move = authority.max_cell_value_change.abs().min(span);
+                let delta = if max_move.is_finite() {
+                    (recommended_value - beginning_value).clamp(-max_move, max_move)
+                } else {
+                    recommended_value - beginning_value
+                };
+                // The INI's declared range is the rail. It is a property of
+                // the table, so no authority setting is allowed past it.
+                (beginning_value + delta).clamp(min, max)
+            }
         }
     }
 
@@ -1411,20 +1559,30 @@ impl AutoTuneState {
         true
     }
 
+    /// The value this cell should move to, given the measured and target AFR.
+    ///
+    /// VE: `current × (measured / target)`. A lean reading (measured above
+    /// target) means the cylinder got too little fuel for the air it drew, so
+    /// efficiency, and with it fueling, must rise (bug #1: against the cell's
+    /// target, not a hardcoded stoich).
+    ///
+    /// Fuel trim: the cell is a signed percentage around zero, so it is shifted
+    /// by the error rather than scaled: `current + (measured / target − 1) ×
+    /// 100`. A cell at 0 (no trim) reading 10% lean moves to +10. Scaling
+    /// would leave it at 0 forever. The result is held inside the table's
+    /// declared range.
     fn calculate_required_ve(&self, current_ve: f64, actual_afr: f64, target_afr: f64) -> f64 {
-        // Bug #1: compute the required VE from the measured AFR relative to the
-        // cell's Target AFR, NOT against a hardcoded stoichiometric ratio.
-        //
-        //   Required VE = Current VE × (Actual AFR / Target AFR)
-        //
-        // If the measured AFR is leaner than target (Actual > Target) the
-        // cylinder got too much air for the fuel delivered, so VE must rise;
-        // if richer (Actual < Target) VE must fall.
         if actual_afr < 0.1 || target_afr < 0.1 {
             return current_ve;
         }
 
-        current_ve * (actual_afr / target_afr)
+        match self.table_kind {
+            TuneTableKind::Ve => current_ve * (actual_afr / target_afr),
+            TuneTableKind::FuelTrim { min, max } => {
+                let error_pct = (actual_afr / target_afr - 1.0) * 100.0;
+                (current_ve + error_pct).clamp(min, max)
+            }
+        }
     }
 
     pub fn get_recommendations(&self) -> Vec<AutoTuneRecommendation> {
@@ -2409,6 +2567,313 @@ mod cell_anchor_tests {
             "expected ~52.5, got {}",
             rec.recommended_value
         );
+    }
+
+    // ---- Fuel trim mode (per-cylinder trim tables) ----
+    //
+    // A trim cell is a signed percentage around zero, so it is shifted by the
+    // error, not scaled, and 0 / negative cells are ordinary. These go through
+    // the real `add_data_point`, because that is where the VE assumptions
+    // (cell > 0.1, fallback to the sample's VE) would otherwise bite.
+
+    /// MegaSquirt 3's declared trim range.
+    const MS3_TRIM: TuneTableKind = TuneTableKind::FuelTrim {
+        min: -12.7,
+        max: 12.7,
+    };
+
+    fn trim_state(trim: Vec<Vec<f64>>, kind: TuneTableKind) -> AutoTuneState {
+        let mut st = AutoTuneState::new();
+        st.set_table_kind(kind);
+        st.set_reference_tables(AutoTuneReferenceTables {
+            ve_table: trim,
+            target_afr_table: vec![vec![14.0; 3]; 3],
+            lambda_delay_table: Vec::new(),
+        });
+        st.set_strict_lambda_match(false);
+        st.start();
+        st
+    }
+
+    /// Drive one cell for `hits` samples and return its recommendation.
+    fn drive_cell(
+        st: &mut AutoTuneState,
+        afr: f64,
+        ve: f64,
+        hits: usize,
+    ) -> Option<AutoTuneRecommendation> {
+        for i in 0..hits {
+            st.add_data_point(
+                point(3000.0, 50.0, ve, afr, i as u64 * 100),
+                &RPM,
+                &LOAD,
+                &settings(),
+                &AutoTuneFilters {
+                    min_clt: 71.0,
+                    ..Default::default()
+                },
+                &AutoTuneAuthorityLimits::default(),
+            );
+        }
+        st.get_recommendations()
+            .into_iter()
+            .find(|r| (r.cell_x, r.cell_y) == (1, 1))
+    }
+
+    fn tune_cell(st: &mut AutoTuneState, afr: f64, ve: f64) -> Option<AutoTuneRecommendation> {
+        drive_cell(st, afr, ve, 40)
+    }
+
+    /// A trim cell at 0 (no correction) reading lean must move POSITIVE, and it
+    /// must move at all.
+    ///
+    /// Two VE rules would have stopped this: the cell filter (`> 0.1`) rejects
+    /// 0 and would have corrected from the sample's VE (85) instead, and the
+    /// percentage limit (`0 × 20%`) allows a zero cell a change of exactly 0.
+    #[test]
+    fn a_zero_trim_cell_reading_lean_moves_positive() {
+        let mut st = trim_state(vec![vec![0.0; 3]; 3], MS3_TRIM);
+        let rec = tune_cell(&mut st, 15.4, 85.0).expect("cell hit");
+        assert_eq!(
+            rec.beginning_value, 0.0,
+            "the trim cell, not the sample's VE (85)"
+        );
+        assert!(
+            rec.recommended_value > 0.0,
+            "lean means a positive trim, got {}",
+            rec.recommended_value
+        );
+    }
+
+    /// A rich cylinder needs a negative trim. The VE rail floor (0) would have
+    /// clamped this away entirely.
+    #[test]
+    fn a_rich_cylinder_gets_a_negative_trim() {
+        let mut st = trim_state(vec![vec![0.0; 3]; 3], MS3_TRIM);
+        let rec = tune_cell(&mut st, 12.6, 85.0).expect("cell hit"); // 10% rich
+        assert!(
+            rec.recommended_value < 0.0,
+            "rich means a negative trim, got {}",
+            rec.recommended_value
+        );
+    }
+
+    /// How far one session may move a trim cell: the tuner's
+    /// `max_cell_value_change` (10 by default), capped at the table's span so
+    /// the VE default can never exceed what the table can represent.
+    #[test]
+    fn a_session_may_move_a_trim_cell_by_the_tuners_limit() {
+        // 30% lean asks for +30. MegaSquirt's rail is +12.7 and the tuner's
+        // limit is 10, so the limit binds first.
+        let mut st = trim_state(vec![vec![0.0; 3]; 3], MS3_TRIM);
+        let rec = tune_cell(&mut st, 18.2, 85.0).expect("cell hit");
+        assert!(
+            (rec.recommended_value - 10.0).abs() < 1e-6,
+            "got {}",
+            rec.recommended_value
+        );
+    }
+
+    /// The tuner's limit is a session limit, so it is measured from where the
+    /// cell started, not from zero.
+    #[test]
+    fn the_session_limit_is_measured_from_the_cells_starting_value() {
+        // Starts at +8, reads 30% lean (+30 -> 38). At most +10 from +8 is +18,
+        // which the +12.7 rail then holds.
+        let mut st = trim_state(vec![vec![8.0; 3]; 3], MS3_TRIM);
+        let rec = tune_cell(&mut st, 18.2, 85.0).expect("cell hit");
+        assert_eq!(rec.beginning_value, 8.0);
+        assert!(
+            (rec.recommended_value - 12.7).abs() < 1e-6,
+            "got {}",
+            rec.recommended_value
+        );
+    }
+
+    /// The tuner's tighter step limit is still honoured below the cap.
+    #[test]
+    fn a_tighter_authority_limit_is_honoured() {
+        let mut st = trim_state(vec![vec![0.0; 3]; 3], MS3_TRIM);
+        for i in 0..40 {
+            st.add_data_point(
+                point(3000.0, 50.0, 85.0, 18.2, i * 100),
+                &RPM,
+                &LOAD,
+                &settings(),
+                &AutoTuneFilters {
+                    min_clt: 71.0,
+                    ..Default::default()
+                },
+                &AutoTuneAuthorityLimits {
+                    max_cell_value_change: 2.0,
+                    ..Default::default()
+                },
+            );
+        }
+        let rec = st
+            .get_recommendations()
+            .into_iter()
+            .find(|r| (r.cell_x, r.cell_y) == (1, 1))
+            .unwrap();
+        assert!(
+            (rec.recommended_value - 2.0).abs() < 1e-6,
+            "got {}",
+            rec.recommended_value
+        );
+    }
+
+    /// With enough hits the cell converges on the true error, not just the
+    /// first capped step. This is the real-world case: a cell is visited many
+    /// times, and the recommendation is cumulative.
+    #[test]
+    fn repeated_hits_converge_on_the_true_trim() {
+        let mut st = trim_state(vec![vec![0.0; 3]; 3], MS3_TRIM);
+        let rec = drive_cell(&mut st, 15.4, 85.0, 4000).expect("cell hit");
+        assert!(
+            (rec.recommended_value - 10.0).abs() < 0.25,
+            "10% lean converges to a +10 trim, got {}",
+            rec.recommended_value
+        );
+    }
+
+    /// Drive a cell with a specific authority, for tests about the limits.
+    fn drive_cell_with(
+        st: &mut AutoTuneState,
+        afr: f64,
+        hits: usize,
+        authority: &AutoTuneAuthorityLimits,
+    ) -> Option<AutoTuneRecommendation> {
+        for i in 0..hits {
+            st.add_data_point(
+                point(3000.0, 50.0, 85.0, afr, i as u64 * 100),
+                &RPM,
+                &LOAD,
+                &settings(),
+                &AutoTuneFilters {
+                    min_clt: 71.0,
+                    ..Default::default()
+                },
+                authority,
+            );
+        }
+        st.get_recommendations()
+            .into_iter()
+            .find(|r| (r.cell_x, r.cell_y) == (1, 1))
+    }
+
+    /// The same 30%-lean reading on both platforms, with a session limit wide
+    /// enough not to bind. 18.2 is a real mixture: the railed-sensor filter
+    /// rejects anything outside 10.0..=19.5.
+    #[test]
+    fn the_trim_rail_follows_the_tables_declared_range() {
+        const LEAN_30PCT: f64 = 14.0 * 1.30;
+        let wide = AutoTuneAuthorityLimits {
+            max_cell_value_change: 100.0,
+            ..Default::default()
+        };
+
+        // MegaSquirt's range is +-12.7, so +30 saturates at the rail …
+        let mut ms3 = trim_state(vec![vec![0.0; 3]; 3], MS3_TRIM);
+        let rec = drive_cell_with(&mut ms3, LEAN_30PCT, 4000, &wide).expect("cell hit");
+        assert!(
+            (rec.recommended_value - 12.7).abs() < 1e-6,
+            "MS3 rail is +12.7, got {}",
+            rec.recommended_value
+        );
+
+        // … while Speeduino's +-50 holds the whole +30.
+        let mut sp = trim_state(
+            vec![vec![0.0; 3]; 3],
+            TuneTableKind::FuelTrim {
+                min: -50.0,
+                max: 50.0,
+            },
+        );
+        let rec = drive_cell_with(&mut sp, LEAN_30PCT, 8000, &wide).expect("cell hit");
+        assert!(
+            (rec.recommended_value - 30.0).abs() < 0.5,
+            "Speeduino allows +30, got {}",
+            rec.recommended_value
+        );
+    }
+
+    /// With the default limits a session moves a trim cell by at most 10,
+    /// whatever the reading. That is the tuner's `max_cell_value_change`,
+    /// doing its job: a big error is approached over more than one session.
+    #[test]
+    fn default_limits_hold_one_session_to_ten_points() {
+        let mut st = trim_state(vec![vec![0.0; 3]; 3], MS3_TRIM);
+        let rec = drive_cell(&mut st, 14.0 * 1.30, 85.0, 4000).expect("cell hit");
+        assert!(
+            (rec.recommended_value - 10.0).abs() < 1e-6,
+            "got {}",
+            rec.recommended_value
+        );
+    }
+
+    /// A negative starting cell is usable (the `> 0.1` filter would reject it)
+    /// and the correction is measured from it, not from zero.
+    #[test]
+    fn a_negative_trim_cell_is_a_valid_starting_point() {
+        let mut st = trim_state(vec![vec![-8.0; 3]; 3], MS3_TRIM);
+        let rec = tune_cell(&mut st, 15.4, 85.0).expect("cell hit");
+        assert_eq!(
+            rec.beginning_value, -8.0,
+            "must anchor on the cell, not veCurr"
+        );
+        // Starts at -8, is 10% lean, so it rises toward +2 but not past it.
+        assert!(
+            rec.recommended_value > -8.0 && rec.recommended_value <= 2.0 + 1e-6,
+            "got {}",
+            rec.recommended_value
+        );
+    }
+
+    /// When the cell's own value is unusable there is no honest fallback for a
+    /// trim. The sample's `ve` is an efficiency, and correcting from it would
+    /// write efficiency-sized numbers into a +-12.7% table.
+    #[test]
+    fn a_trim_cell_outside_the_declared_range_is_skipped_not_corrected_from_ve() {
+        let mut st = trim_state(vec![vec![500.0; 3]; 3], MS3_TRIM); // 500 is not a trim
+        assert!(
+            tune_cell(&mut st, 15.4, 85.0).is_none(),
+            "an out-of-range cell must produce no recommendation"
+        );
+    }
+
+    /// With no table supplied, VE mode still falls back to the sample's VE,
+    /// but trim mode has nothing to fall back to.
+    #[test]
+    fn trim_mode_with_no_table_supplied_produces_nothing() {
+        let mut st = AutoTuneState::new();
+        st.set_table_kind(MS3_TRIM);
+        st.set_reference_tables(AutoTuneReferenceTables {
+            ve_table: Vec::new(),
+            target_afr_table: vec![vec![14.0; 3]; 3],
+            lambda_delay_table: Vec::new(),
+        });
+        st.set_strict_lambda_match(false);
+        st.start();
+        assert!(tune_cell(&mut st, 15.4, 85.0).is_none());
+    }
+
+    /// The kind cannot be changed under a running session: cells would end up
+    /// corrected two different ways.
+    #[test]
+    fn the_table_kind_cannot_change_while_a_session_is_running() {
+        let mut st = trim_state(vec![vec![0.0; 3]; 3], MS3_TRIM);
+        st.set_table_kind(TuneTableKind::Ve);
+        assert_eq!(st.table_kind(), MS3_TRIM, "must still be the trim kind");
+        st.stop();
+        st.set_table_kind(TuneTableKind::Ve);
+        assert_eq!(st.table_kind(), TuneTableKind::Ve, "allowed once stopped");
+    }
+
+    /// A new state is a VE session, so every existing caller keeps its
+    /// behaviour.
+    #[test]
+    fn a_new_state_defaults_to_ve() {
+        assert_eq!(AutoTuneState::new().table_kind(), TuneTableKind::Ve);
     }
 
     /// Without a VE table the old behaviour must survive, so a caller that

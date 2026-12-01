@@ -364,6 +364,10 @@ export function AutoTune({ tableName: initialTableName = '', onClose, isConnecte
   const [secondaryTable, setSecondaryTable] = useState('');
   const [activeView, setActiveView] = useState<'primary' | 'secondary'>('primary');
   const [availableTables, setAvailableTables] = useState<TableInfo[]>([]);
+  // Which of those are per-cylinder fuel trims. Tuned on their own, from
+  // their cylinder's sensor, and never as the secondary — see
+  // `start_autotune`, which refuses that; this keeps it out of the picker.
+  const [trimTables, setTrimTables] = useState<Set<string>>(new Set());
   const [tableData, setTableData] = useState<TableData | null>(null);
   const [_referenceData, setReferenceData] = useState<TableData | null>(null);
   const [heatmapData, setHeatmapData] = useState<HeatmapEntry[]>([]);
@@ -542,6 +546,11 @@ export function AutoTune({ tableName: initialTableName = '', onClose, isConnecte
       const all = await invoke<TableInfo[]>('get_tables');
       const tables = Array.isArray(allowed) ? all.filter((t) => allowed.includes(t.name)) : all;
       setAvailableTables(tables);
+      // Best effort: without it the picker simply shows no trim labels, and
+      // the secondary slot still cannot start one (the backend refuses).
+      const trims = await invoke<string[]>('list_trim_tables').catch(() => null);
+      const trimSet = new Set(Array.isArray(trims) ? trims : []);
+      setTrimTables(trimSet);
 
       // Auto-select table: prefer INI config, then common VE table names, then first table
       const currentExists = selectedTable && tables.some((t) => t.name === selectedTable);
@@ -553,13 +562,21 @@ export function AutoTune({ tableName: initialTableName = '', onClose, isConnecte
         if (fromConfig) {
           setSelectedTable(fromConfig.name);
         } else {
-          // 2. Try common VE/fuel table name patterns
+          // 2. Try common VE/fuel table name patterns. A per-cylinder trim is
+          // never what "the fuel table" means: the trims match /fuel/i and
+          // sort ahead of everything, so on an INI whose main fuel table is
+          // not named `ve*` (where /^ve/i cannot rescue the choice) AutoTune
+          // opened on a trim.
           const vePatterns = [/^ve/i, /fuel/i, /lambda/i, /afr/i];
           const veTable = vePatterns.reduce<TableInfo | undefined>(
-            (found, pat) => found || tables.find((t) => pat.test(t.name) || pat.test(t.title)),
+            (found, pat) =>
+              found ||
+              tables.find(
+                (t) => !trimSet.has(t.name) && (pat.test(t.name) || pat.test(t.title))
+              ),
             undefined
           );
-          setSelectedTable((veTable || tables[0]).name);
+          setSelectedTable((veTable || tables.find((t) => !trimSet.has(t.name)) || tables[0]).name);
         }
       }
 
@@ -568,10 +585,12 @@ export function AutoTune({ tableName: initialTableName = '', onClose, isConnecte
       // when only one table is tunable — and an empty picker looks exactly
       // like a broken one (issue #132). '' selects the placeholder below.
       if (!secondaryTable) {
+        const isSecondaryCandidate = (t: TableInfo) =>
+          t.name !== selectedTable && !trimSet.has(t.name);
         const preferredSecondary = veAnalyzeConfig?.lambda_target_tables
           ?.map((name) => tables.find((t) => t.name === name))
-          .find((t) => t && t.name !== selectedTable);
-        const fallbackSecondary = preferredSecondary || tables.find((t) => t.name !== selectedTable);
+          .find((t) => t && isSecondaryCandidate(t));
+        const fallbackSecondary = preferredSecondary || tables.find(isSecondaryCandidate);
         setSecondaryTable(fallbackSecondary ? fallbackSecondary.name : '');
       }
     } catch (e) {
@@ -587,9 +606,12 @@ export function AutoTune({ tableName: initialTableName = '', onClose, isConnecte
     return selectedTable;
   }, [activeView, secondaryTableEnabled, secondaryTable, selectedTable]);
 
+  // The secondary slot is corrected as a VE table from the engine's AFR. A
+  // per-cylinder trim is added to, from its own sensor, so it is only ever a
+  // primary — `start_autotune` refuses it as a secondary; don't offer it.
   const secondaryOptions = useMemo(
-    () => availableTables.filter((t) => t.name !== selectedTable),
-    [availableTables, selectedTable]
+    () => availableTables.filter((t) => t.name !== selectedTable && !trimTables.has(t.name)),
+    [availableTables, selectedTable, trimTables]
   );
 
   // Y-axis origin at bottom-left — the same display-only flip the table
@@ -1593,7 +1615,10 @@ export function AutoTune({ tableName: initialTableName = '', onClose, isConnecte
                 }}
               >
                 {availableTables.map((t) => (
-                  <option key={t.name} value={t.name}>{t.title || t.name}</option>
+                  <option key={t.name} value={t.name}>
+                    {t.title || t.name}
+                    {trimTables.has(t.name) ? ' — per-cylinder trim' : ''}
+                  </option>
                 ))}
               </select>
             </div>

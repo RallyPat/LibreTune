@@ -5,7 +5,7 @@ Step-by-step instructions for using AutoTune to tune your VE table in real-world
 ## Quick Start (5 Minutes)
 
 1. **Connect** to your ECU
-2. **Go to** Tools → AutoTune (or Ctrl+Shift+A)
+2. **Go to** Tools → AutoTune
 3. **Select** your VE table
 4. **Click** Start (with default settings)
 5. **Drive** normally for 5-10 minutes
@@ -36,7 +36,6 @@ Step-by-step instructions for using AutoTune to tune your VE table in real-world
 **Step 1: Open AutoTune**
 ```
 Tools → AutoTune
-Or keyboard: Ctrl+Shift+A
 ```
 
 **Step 2: Select Table**
@@ -282,6 +281,39 @@ runs — no need to stop and restart:
 An explicit **Stop → Start** cycle still clears both tables' accumulated
 recommendations, exactly as before.
 
+### Per-Cylinder Fuel Trims
+
+Engines with a wideband per cylinder (or per bank) often carry a small
+per-cylinder fuel trim table — Speeduino's `fuelTrimTable1…8`, MegaSquirt 3's
+`inj_trim{a…h}` — to even out cylinder-to-cylinder differences the main VE
+table cannot see. AutoTune can tune these on their own:
+
+````
+1. Primary: pick the trim (it is labelled "per-cylinder trim")
+2. Start, and drive in the cells you want to correct
+3. Review and Send, exactly as for a VE table
+````
+
+How it differs from tuning a VE table:
+
+- **The correction comes from that cylinder's own sensor**, not the engine
+  average. That is the whole point: the engine can read on target while one
+  cylinder runs lean.
+- **The change is added, not multiplied.** A trim is a signed percentage, so
+  a reading 10% lean adds about +10 to the cell.
+- **The limits are the table's own.** Speeduino's trims run −50…+50, MS3's
+  −12.7…+12.7; the session clamps to what the INI declares.
+- **A trim is always the primary.** It is tuned on its own, so it is not
+  offered as the secondary table.
+
+A trim whose cylinder has no sensor of its own is refused, with a message
+naming the cylinder and the channel it looked for — Speeduino declares eight
+trims but typically only `afr` and `afr2`. Tuning it against a shared bank
+sensor would apply one cylinder's correction to all four.
+
+Tune the main VE table first. A trim is a small correction on top of it, and
+a trim asked to fix a VE table's errors will rail at its limits.
+
 ### Cell Locking
 
 Lock cells you want to protect:
@@ -511,13 +543,16 @@ Verify:         Fuel consumption should be higher
 5. **Backup your tune** - Save before AutoTune, save after
 
 ### Keyboard Shortcuts
+
+AutoTune's own controls are all buttons — it has no dedicated keys. These
+global shortcuts are the useful ones during a session:
+
 ```
-Ctrl+Shift+A     Open AutoTune
-Ctrl+S           Save tune
-Ctrl+Shift+E     Export data
-Tab              Switch between tables
-F5               Refresh heat map
+Ctrl+S            Save tune
+Ctrl+Tab          Next tab (to switch between AutoTune and a table)
+Ctrl+Shift+Tab    Previous tab
 ```
+
 
 ### When to Stop Tuning
 - Heat map looks good in your normal driving range

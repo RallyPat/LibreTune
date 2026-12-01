@@ -55,13 +55,16 @@ function mockInvokeWith(opts: {
   recommendations?: unknown[];
   tables?: { name: string; title: string }[];
   yAxisSetting?: boolean;
+  /** Which of `tables` are per-cylinder fuel trims (see `list_trim_tables`). */
+  trims?: string[];
 }) {
-  const { sessionStatus = null, recommendations = [], tables = TWO_VE_TABLES, yAxisSetting = false } = opts;
+  const { sessionStatus = null, recommendations = [], tables = TWO_VE_TABLES, yAxisSetting = false, trims = [] } = opts;
   invokeMock.mockReset();
   invokeMock.mockImplementation((cmd: string, args: any) => {
     if (cmd === 'get_ve_analyze_config') return Promise.resolve(null);
     if (cmd === 'get_tables') return Promise.resolve(tables);
     if (cmd === 'list_tunable_tables') return Promise.resolve(tables.map((t) => t.name));
+    if (cmd === 'list_trim_tables') return Promise.resolve(trims);
     if (cmd === 'get_table_data')
       return Promise.resolve(tables.some((t) => t.name === args?.tableName)
         ? { ...TABLE_DATA, name: args.tableName }
