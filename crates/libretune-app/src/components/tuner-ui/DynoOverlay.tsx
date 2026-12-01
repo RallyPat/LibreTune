@@ -302,8 +302,15 @@ export default function DynoOverlay({ isOpen, onClose }: Props) {
 
   if (!isOpen) return null;
 
+  // Close only when the backdrop itself is clicked, not the panel inside it -
+  // the same rule the shared Dialog uses.
+  const handleBackdrop = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.target === e.currentTarget) onClose();
+  };
+
   return (
-    <div className="dyno-overlay-panel">
+    <div className="dyno-overlay-backdrop" onClick={handleBackdrop}>
+    <div className="dyno-overlay-panel" role="dialog" aria-modal="true" aria-label="Dyno Data">
       <div className="dyno-header">
         <h3>Dyno Data Overlay</h3>
         <div className="dyno-controls">
@@ -317,7 +324,7 @@ export default function DynoOverlay({ isOpen, onClose }: Props) {
               </button>
             ))}
           </div>
-          <button className="dyno-close-btn" onClick={onClose}>×</button>
+          <button className="dyno-close-btn" onClick={onClose} aria-label="Close dyno data">×</button>
         </div>
       </div>
 
@@ -390,6 +397,7 @@ export default function DynoOverlay({ isOpen, onClose }: Props) {
           )}
         </div>
       )}
+    </div>
     </div>
   );
 }
