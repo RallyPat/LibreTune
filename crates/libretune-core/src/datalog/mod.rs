@@ -2,6 +2,7 @@
 //!
 //! Records and plays back ECU real-time data.
 
+pub mod analysis;
 pub mod dyno;
 pub mod format;
 pub mod ltlog;

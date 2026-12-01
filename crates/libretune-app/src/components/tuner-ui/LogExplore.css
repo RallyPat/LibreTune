@@ -1,0 +1,152 @@
+/* LogExplore — the "Explore" tab of the datalog viewer.
+ *
+ * Lives inside .datalog-viewer, so it inherits that component's font, colours
+ * and its dv-btn / dv-note / dv-error classes. Only what is specific to this
+ * view is defined here, using the same theme tokens. */
+
+/* The scrollable middle of the viewer's column layout: the toolbar above and
+ * the status bar below stay put. */
+.log-explore {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.le-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  flex: 0 0 auto;
+}
+
+.le-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--text-secondary, #9a9aae);
+}
+
+.le-field select,
+.le-field input,
+.le-filter input {
+  padding: 5px 8px;
+  background: var(--bg-secondary, #1c1c28);
+  color: var(--text-primary, #e6e6ef);
+  border: 1px solid var(--border-color, #2a2a3a);
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.le-field select {
+  min-width: 130px;
+}
+
+.le-field select:focus,
+.le-field input:focus,
+.le-filter input:focus {
+  outline: none;
+  border-color: var(--accent, #3a6ea5);
+}
+
+.le-bins input {
+  width: 64px;
+}
+
+/* Full-width filter row. Enter runs the analysis, so the usual "type a
+ * condition and press Enter" habit works. */
+.le-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--text-secondary, #9a9aae);
+}
+
+.le-filter input {
+  flex: 1;
+  min-width: 200px;
+  font-family: var(--font-mono, monospace);
+}
+
+.le-meta {
+  flex: 0 0 auto;
+}
+
+.le-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  gap: 10px;
+  align-items: start;
+}
+
+.le-panel {
+  background: var(--bg-secondary, #1c1c28);
+  border: 1px solid var(--border-color, #2a2a3a);
+  border-radius: 6px;
+  padding: 8px 10px 10px;
+  min-width: 0;
+}
+
+.le-panel h4 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary, #9a9aae);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.le-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: var(--bg-primary, #12121a);
+  border: 1px solid var(--border-color, #2a2a3a);
+  border-radius: 4px;
+}
+
+.le-bar {
+  fill: var(--accent, #3a6ea5);
+}
+
+.le-dot {
+  fill: var(--accent, #3a6ea5);
+  fill-opacity: 0.55;
+}
+
+.le-tick {
+  fill: var(--text-secondary, #9a9aae);
+  font-size: 10px;
+  font-family: var(--font-mono, monospace);
+}
+
+/* Quantiles as a compact two-column table. */
+.le-stats {
+  margin-top: 6px;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.le-stats th {
+  text-align: left;
+  font-weight: 400;
+  color: var(--text-secondary, #9a9aae);
+  padding: 1px 10px 1px 0;
+}
+
+.le-stats td {
+  text-align: right;
+  color: var(--text-primary, #e6e6ef);
+  padding: 1px 22px 1px 0;
+  font-family: var(--font-mono, monospace);
+}

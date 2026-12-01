@@ -431,6 +431,7 @@ pub fn run() {
             commands::ini_meta::list_tunable_tables,
             commands::analyse_log::analyse_log,
             commands::analyse_log::analyse_log_file,
+            commands::log_analysis::analyse_datalog,
             compare_tables,
             reset_tune_to_defaults,
             export_tune_as_csv,

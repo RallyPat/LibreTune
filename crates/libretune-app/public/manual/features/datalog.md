@@ -49,6 +49,43 @@ Native recording no longer writes CSV (it grows with every ASCII digit of every 
 2. Click **Open Log**
 3. Select a `.ltlog` file (or an older `.csv` / TunerStudio `.msl` / `.mlg`)
 
+### Exploring a Log
+
+The **Explore** tab answers "what actually happened" during a drive, without
+putting a table in the way. It has three views of the log:
+
+| View | What it shows |
+|------|---------------|
+| **Distribution** | A histogram of one channel, with its mean, median, percentiles and range |
+| **Scatter** | One channel plotted against another, for example AFR against load |
+| **Only samples where** | A condition that narrows both charts to the samples you care about |
+
+1. Open a log, then click the **Explore** tab.
+2. Choose the channel for the histogram, and two different channels for the
+   scatter.
+3. Optionally type a condition and press **Enter**, or click **Update charts**.
+
+The condition uses the same expression language as math channels and supports
+`&&`, `||`, comparisons and arithmetic:
+
+```text
+rpm > 2000 && tps > 30            only open throttle above 2000 rpm
+map > 90 && afr > 14.7            lean at high load
+DFCOOn == 0                       leave overrun fuel cut out (Speeduino)
+```
+
+Channel names must match the log exactly. If a condition names a channel the
+log does not have, the error says which name, rather than quietly matching
+nothing. If the condition is valid but matches no samples, the tab says so
+and shows how many samples the log holds.
+
+The analysis reads every sample of the file, not the subset drawn in the
+**Traces** tab, so the figures describe the whole drive. On very long logs
+(more than about 50,000 samples per channel) the shape of the histogram and
+the percentiles are computed from an even sample of the log. When that
+happens the tab says the figures are estimates; the sample count and the
+range are always exact.
+
 ### Playback Controls
 
 | Control | Description |
