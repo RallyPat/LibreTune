@@ -140,6 +140,43 @@ pub fn bin_of(peak_tps_dot: f64, tae_bins: &[f64]) -> Option<usize> {
     b
 }
 
+/// The half-open slice of a time-ordered log that one tip-in needs to look
+/// at: the response window plus the baseline windows that bracket it.
+///
+/// This is the whole of `analyze_events`' cost per event, so it is also what
+/// makes that cost checkable without a clock. A full rescan of the log per
+/// tip-in - the 2026-09-05 audit finding - would return the entire slice
+/// here; windowing returns a slice whose length depends on the window, not on
+/// the log.
+#[inline]
+fn event_window_bounds(
+    samples: &[AeSample],
+    start_ts: f64,
+    resp_lo: f64,
+    resp_hi: f64,
+    base_span_ms: f64,
+) -> (usize, usize) {
+    let lo_ts = (start_ts - base_span_ms).min(resp_lo);
+    let hi_ts = resp_hi + base_span_ms;
+    let from = samples.partition_point(|s| (s.timestamp_ms as f64) < lo_ts);
+    let to = samples.partition_point(|s| (s.timestamp_ms as f64) <= hi_ts);
+    #[cfg(test)]
+    {
+        // Test-only tally of the samples the scan visits, so the cost test
+        // measures the real code path instead of re-deriving it. Compiled
+        // out entirely in non-test builds.
+        SAMPLES_VISITED.with(|c| c.set(c.get() + (to - from)));
+    }
+    (from, to)
+}
+
+#[cfg(test)]
+thread_local! {
+    // Samples visited by `analyze_events` on the current thread, for the cost
+    // regression test. Thread-local because the tests run in parallel.
+    static SAMPLES_VISITED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Detect warm tip-in events in a single time-ordered log and measure each
 /// one's AE residual. `samples` must be sorted by `timestamp_ms`.
 pub fn analyze_events(samples: &[AeSample], cfg: &AeConfig) -> Vec<AeEvent> {
@@ -179,10 +216,7 @@ pub fn analyze_events(samples: &[AeSample], cfg: &AeConfig) -> Vec<AeEvent> {
             // baseline windows that bracket it are one contiguous slice.
             // Binary-searching for its bounds turns what was a full rescan of
             // the log per tip-in - O(events x n) - into O(events x window).
-            let lo_ts = (start_ts - base_span_ms).min(resp_lo);
-            let hi_ts = resp_hi + base_span_ms;
-            let from = samples.partition_point(|s| (s.timestamp_ms as f64) < lo_ts);
-            let to = samples.partition_point(|s| (s.timestamp_ms as f64) <= hi_ts);
+            let (from, to) = event_window_bounds(samples, start_ts, resp_lo, resp_hi, base_span_ms);
 
             let mut resp = Vec::new();
             let mut base = Vec::new();
@@ -410,10 +444,15 @@ mod audit_regression_tests {
 
     /// Cost must scale with the log length, not with length x events.
     ///
-    /// Quadrupling a log quadruples both its sample count and its tip-in count,
-    /// so a full rescan per event costs ~16x while a windowed scan costs ~4x.
-    /// Comparing the two runs makes the assertion about the algorithm's shape
-    /// rather than about how fast the machine happens to be.
+    /// Quadrupling a log quadruples both its sample count and its tip-in
+    /// count, so a full rescan per event costs ~16x while a windowed scan
+    /// costs ~4x. That is a property of *how many samples each event makes the
+    /// scan visit*, so it is asserted on that count - tallied inside the real
+    /// `analyze_events` - rather than inferred from elapsed time. It used to
+    /// be a wall-clock ratio, which made the test a benchmark of the CI
+    /// runner: it failed on a loaded macOS runner while the same commit
+    /// passed on Linux and Windows, and accounted for a large share of red
+    /// runs.
     #[test]
     fn cost_scales_with_log_length_not_length_times_events() {
         let cfg = AeConfig {
@@ -421,24 +460,51 @@ mod audit_regression_tests {
             delay_ms: 800.0,
             ..Default::default()
         };
-        let time_for = |events: usize| {
+
+        /// Run the real scan over a log of `events` tip-ins and return
+        /// `(events found, samples visited)`.
+        fn measure(events: usize, cfg: &AeConfig) -> (usize, usize) {
             let samples = drive_log(events);
-            let began = std::time::Instant::now();
-            let found = analyze_events(&samples, &cfg);
-            assert!(!found.is_empty(), "the synthetic tip-ins must be detected");
-            began.elapsed().as_nanos().max(1)
-        };
+            SAMPLES_VISITED.with(|c| c.set(0));
+            let found = analyze_events(&samples, cfg);
+            (found.len(), SAMPLES_VISITED.with(std::cell::Cell::get))
+        }
 
-        // Warm the allocator/caches so the small run is not paying for both.
-        let _ = time_for(500);
-        let small = time_for(500);
-        let large = time_for(2_000);
+        let (found_small, small) = measure(500, &cfg);
+        let (found_large, large) = measure(2_000, &cfg);
 
+        // Every tip-in must still be found and measured: the window has to be
+        // wide enough to do the job, not merely narrow.
+        assert_eq!(
+            found_small, 500,
+            "every synthetic tip-in must produce an event"
+        );
+        assert_eq!(
+            found_large, 2_000,
+            "every synthetic tip-in must produce an event"
+        );
+
+        // Windowed: each event visits a slice sized by the window, so 4x the
+        // events visit 4x the samples. A rescan per event would visit the whole
+        // log every time: 16x. (The per-event mean is not *exactly* constant -
+        // tip-ins at the very ends of a log have their window clipped by it,
+        // and those are a slightly larger share of a shorter log - but it does
+        // not grow with the log, which is what the bound below checks.)
         let ratio = large as f64 / small as f64;
         assert!(
             ratio < 8.0,
-            "4x the log took {ratio:.1}x the time: the scan is still per-event \
-             (linear would be ~4x, quadratic ~16x)"
+            "4x the log made the scan visit {ratio:.1}x the samples: it is still \
+             rescanning the log per event (windowed would be ~4x, per-event ~16x)"
+        );
+
+        // Guard the guard: had the scan visited the whole log per event, the
+        // ratio would be the square of the growth - far past the bound above -
+        // so this measure really does separate the two algorithms.
+        let rescan_ratio =
+            (2_000.0 * drive_log(2_000).len() as f64) / (500.0 * drive_log(500).len() as f64);
+        assert!(
+            rescan_ratio >= 16.0,
+            "a per-event rescan would measure {rescan_ratio:.0}x, so the 8x bound has teeth"
         );
     }
 
