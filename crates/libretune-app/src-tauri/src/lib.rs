@@ -122,7 +122,8 @@ use commands::load_pages::load_all_pages;
 use commands::load_tune::load_tune;
 use commands::lua::run_lua_script;
 use commands::math_channels::{
-    delete_math_channel, get_math_channels, set_math_channel, validate_math_expression,
+    check_math_expression, delete_math_channel, get_math_channels, preview_math_expression,
+    set_math_channel, validate_math_expression,
 };
 use commands::menu::{get_menu_tree, get_searchable_index};
 use commands::metrics::stop_metrics_task;
@@ -156,7 +157,7 @@ use commands::settings::{
 };
 use commands::start_autotune::start_autotune;
 use commands::sync_ecu_data::sync_ecu_data;
-use commands::system::{get_build_info, get_serial_ports};
+use commands::system::{get_build_info, get_serial_ports, get_serial_ports_detailed};
 use commands::table_compare::compare_tables;
 use commands::table_file_io::{export_table_to_file, import_table_from_file};
 use commands::table_ops::{
@@ -251,6 +252,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_serial_ports,
+            get_serial_ports_detailed,
             get_available_inis,
             connect_to_ecu,
             sync_ecu_data,
@@ -303,6 +305,8 @@ pub fn run() {
             set_math_channel,
             delete_math_channel,
             validate_math_expression,
+            check_math_expression,
+            preview_math_expression,
             // INI / protocol defaults
             get_protocol_defaults,
             get_protocol_capabilities,

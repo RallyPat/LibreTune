@@ -39,6 +39,7 @@ export {
   AboutDialog,
   ConnectionDialog,
 } from './Dialogs';
+export type { PortDetail, PortKind } from './dialogs/ConnectionDialog';
 
 // AutoTune
 export { AutoTune } from './AutoTune';
