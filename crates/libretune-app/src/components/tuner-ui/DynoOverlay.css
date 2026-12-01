@@ -1,12 +1,30 @@
 /* Dyno Data Overlay Styles */
 
+/* Fixed to the viewport, above the app, like the shared Dialog's overlay.
+   Without this the panel was laid out in normal flow after the app's content:
+   one full viewport below the visible area, unreachable because the body
+   does not scroll - so opening "Dyno Data" appeared to do nothing. */
+.dyno-overlay-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+
 .dyno-overlay-panel {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  width: min(960px, 92vw);
+  height: min(640px, 86vh);
   background: rgba(20, 20, 30, 0.95);
   border-radius: 8px;
   overflow: hidden;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
 }
 
 .dyno-header {
