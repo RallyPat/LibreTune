@@ -213,6 +213,7 @@ fn test_computed_channel_expression_evaluation() {
         translate: 0.0,
         expression: Some("{rpm} / 1000".to_string()),
         cached_expr: None,
+        ..Default::default()
     };
 
     // Create context with referenced channel values
@@ -254,6 +255,7 @@ fn test_computed_channel_complex_expression() {
         translate: 0.0,
         expression: Some("{pulseWidth} * {rpm} / 1200".to_string()),
         cached_expr: None,
+        ..Default::default()
     };
 
     let mut context: HashMap<String, f64> = HashMap::new();
@@ -290,6 +292,7 @@ fn test_computed_channel_undefined_variable_defaults_to_zero() {
         translate: 0.0,
         expression: Some("{undefined_channel} * 2".to_string()),
         cached_expr: None,
+        ..Default::default()
     };
 
     // Context without the required channel
@@ -330,6 +333,7 @@ fn test_non_computed_channel_uses_raw_data() {
         translate: 0.0,
         expression: None,
         cached_expr: None,
+        ..Default::default()
     };
 
     // Context with a value that should be ignored

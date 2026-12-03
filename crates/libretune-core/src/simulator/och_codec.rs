@@ -118,10 +118,8 @@ pub(crate) fn encode_channels(
             continue;
         }
         if let Some(physical) = values.scalar(&channel.name) {
-            // Exact inverse of OutputChannel::raw_to_display
-            // (`physical = raw * scale + translate`).
             let raw = if channel.scale != 0.0 {
-                (physical - channel.translate) / channel.scale
+                channel.display_to_raw(physical)
             } else {
                 0.0
             };
