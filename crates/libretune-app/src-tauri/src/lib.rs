@@ -153,7 +153,8 @@ use commands::sensor_calibration::{
     preview_afr_calibration, write_afr_calibration, write_temperature_calibration,
 };
 use commands::settings::{
-    get_settings, update_heatmap_custom_stops, update_setting, update_settings,
+    detect_ts_include_dirs, get_settings, update_heatmap_custom_stops, update_setting,
+    update_settings,
 };
 use commands::slcan::{slcan_start, slcan_status, slcan_stop};
 use commands::start_autotune::start_autotune;
@@ -510,6 +511,7 @@ pub fn run() {
             get_demo_mode,
             // Settings commands
             get_settings,
+            detect_ts_include_dirs,
             update_setting,
             update_settings,
             get_hotkey_bindings,
