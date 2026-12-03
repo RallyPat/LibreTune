@@ -210,6 +210,44 @@ impl Constant {
         self.display_to_raw_unclamped(value)
     }
 
+    /// The raw value a `bits` constant's MSQ text stands for.
+    ///
+    /// An MSQ stores a bits value as its option label, so the label is looked
+    /// up first (exactly, then ignoring ASCII case). Where the slot has no
+    /// usable label, registered TS writes the number itself instead: a pin
+    /// list padded with `"INVALID"` saves raw 63 as `"63"`, and a bits field
+    /// declared with no options saves raw 2 as `"2"`. So a number that is not
+    /// a label is read as the raw value, if it fits the field.
+    pub fn bit_value_for_label(&self, label: &str) -> Option<u32> {
+        if let Some(i) = self.bit_options.iter().position(|o| o == label) {
+            return u32::try_from(i).ok();
+        }
+        if let Some(i) = self
+            .bit_options
+            .iter()
+            .position(|o| o.eq_ignore_ascii_case(label))
+        {
+            return u32::try_from(i).ok();
+        }
+        let value: u32 = label.trim().parse().ok()?;
+        let fits = match self.bit_size {
+            Some(bits) if bits < 32 => value < (1u32 << bits),
+            _ => true,
+        };
+        fits.then_some(value)
+    }
+
+    /// The MSQ text for a raw `bits` value, as registered TS writes it: the
+    /// option label, or the number itself where the slot is `"INVALID"` or
+    /// past the end of the options, so that it reads back as the same value.
+    /// (Writing `"INVALID"` would read back as the first INVALID slot.)
+    pub fn bit_label_for_value(&self, value: u32) -> String {
+        match self.bit_options.get(value as usize) {
+            Some(label) if label != "INVALID" => label.clone(),
+            _ => value.to_string(),
+        }
+    }
+
     /// Check if a display value is within allowed range
     pub fn is_in_range(&self, display_value: f64) -> bool {
         display_value >= self.min && display_value <= self.max
@@ -657,6 +695,58 @@ mod empty_label_tests {
     }
 }
 
+/// MSQ text for `bits` values, as registered TS reads and writes it. Lines
+/// verbatim from Speeduino release 202103 `reference/speeduino.ini`.
+#[cfg(test)]
+mod bit_label_tests {
+    use crate::ini::EcuDefinition;
+
+    fn speeduino_202103() -> EcuDefinition {
+        EcuDefinition::from_str(concat!(
+            "[MegaTune]\n",
+            "signature = \"speeduino 202103\"\n",
+            "#define DIGITAL_PIN = \"1\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\", \"8\", \"9\", \"10\", \"11\", \"12\", \"13\", \"14\", \"15\", \"16\", \"17\", \"18\", \"19\", \"20\", \"21\", \"22\", \"23\", \"24\", \"25\", \"26\", \"27\", \"28\", \"29\", \"30\", \"31\", \"32\", \"33\", \"34\", \"35\", \"36\", \"37\", \"38\", \"39\", \"40\", \"41\", \"42\", \"43\", \"44\", \"45\", \"46\", \"47\", \"48\", \"49\", \"50\", \"51\", \"52\", \"53\", \"INVALID\", \"INVALID\", \"INVALID\", \"INVALID\", \"INVALID\", \"INVALID\", \"INVALID\", \"INVALID\", \"INVALID\", \"INVALID\", \"INVALID\"\n",
+            "[Constants]\n",
+            "page = 10\n",
+            "      wmiEmptyPin      = bits,   U08,     157, [1:6], \"Board Default\", $DIGITAL_PIN\n",
+            "      unused_fan_bits = bits,   U08,    70, [3:4]\n",
+        ))
+        .unwrap()
+    }
+
+    /// A TS-saved Speeduino 202103 tune holds `wmiEmptyPin = "63"`: raw 63 is
+    /// an INVALID slot, so TS wrote the number.
+    #[test]
+    fn a_number_that_is_not_a_label_is_the_raw_value() {
+        let def = speeduino_202103();
+        let pin = &def.constants["wmiEmptyPin"];
+        assert_eq!(pin.bit_value_for_label("63"), Some(63));
+        assert_eq!(pin.bit_value_for_label("Board Default"), Some(0));
+        assert_eq!(pin.bit_value_for_label("board default"), Some(0));
+        assert_eq!(pin.bit_value_for_label("53"), Some(53), "a label wins");
+        assert_eq!(pin.bit_value_for_label("64"), None, "does not fit 6 bits");
+        assert_eq!(pin.bit_value_for_label("Nonsense"), None);
+
+        // Declared with no options at all; the same tune holds "2".
+        let fan = &def.constants["unused_fan_bits"];
+        assert_eq!(fan.bit_value_for_label("2"), Some(2));
+    }
+
+    #[test]
+    fn an_invalid_slot_is_written_as_its_number_and_reads_back() {
+        let def = speeduino_202103();
+        let pin = &def.constants["wmiEmptyPin"];
+        assert_eq!(pin.bit_label_for_value(0), "Board Default");
+        assert_eq!(pin.bit_label_for_value(63), "63", "not \"INVALID\"");
+        for raw in 0..64 {
+            let text = pin.bit_label_for_value(raw);
+            assert_eq!(pin.bit_value_for_label(&text), Some(raw), "{text:?}");
+        }
+        let fan = &def.constants["unused_fan_bits"];
+        assert_eq!(fan.bit_label_for_value(2), "2");
+    }
+}
+
 /// Verbatim lines from Speeduino release 202103 `reference/speeduino.ini`
 /// (also 202012), each missing a comma. Registered TS reads them field by
 /// field: a TS-saved tune for this INI records `units="RPM"` for
@@ -669,6 +759,26 @@ mod missing_comma_tests {
     fn constant(line: &str) -> Option<Constant> {
         let (name, value) = line.split_once('=').unwrap();
         parse_constant_line(name.trim(), value, 1, 0, None)
+    }
+
+    /// msns-extra.29y.ini (bundled with registered TS), line 308.
+    #[test]
+    fn an_offset_glued_to_the_bit_range_still_separates_them() {
+        let c = constant(
+            "      TwoLambda    = bits, U08,     188[0:0], \"None*^(DT)\", \"Fitted (DT only)\"",
+        )
+        .expect("was dropped");
+        assert_eq!(c.offset, 188);
+        assert_eq!((c.bit_position, c.bit_size), (Some(0), Some(1)));
+        assert_eq!(c.bit_options, ["None*^(DT)", "Fitted (DT only)"]);
+
+        // Line 334: a two-bit field.
+        let c = constant(
+            "      Trig_plus  = bits,   U08,    173[0:1], \"0\", \"+22.5\", \"INVALID\", \"+45\"",
+        )
+        .expect("was dropped");
+        assert_eq!((c.offset, c.bit_size), (173, Some(2)));
+        assert_eq!(c.bit_options[3], "+45");
     }
 
     #[test]

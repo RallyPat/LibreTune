@@ -72,16 +72,7 @@ pub(crate) fn read_constant_from_cache_or_tune(
                     return if *b { 1.0 } else { 0.0 };
                 }
                 TuneValue::String(s) if constant.data_type == DataType::Bits => {
-                    if let Some(index) = constant.bit_options.iter().position(|opt| opt == s) {
-                        return index as f64;
-                    } else if let Some(index) = constant
-                        .bit_options
-                        .iter()
-                        .position(|opt| opt.eq_ignore_ascii_case(s))
-                    {
-                        return index as f64;
-                    }
-                    return 0.0;
+                    return constant.bit_value_for_label(s).map_or(0.0, f64::from);
                 }
                 _ => {} // fall through to cache
             }
@@ -148,6 +139,33 @@ mod tests {
     /// stores its data as `<pageData>` blobs has an EMPTY `tune.constants` map.
     /// The value lives only in the decoded cache bytes. Reading such a
     /// constant must fall back to the cache, not return 0.
+    /// Registered TS saves a bits value with no usable label as the number
+    /// itself (Speeduino 202103 `wmiEmptyPin = "63"`: raw 63 is an INVALID
+    /// slot). Reading it offline must give 63, not the first option.
+    #[test]
+    fn a_numeric_bits_value_from_the_tune_is_read_as_its_raw_value() {
+        let mut pin = Constant::new("wmiEmptyPin", 9, 157, DataType::Bits);
+        pin.bit_position = Some(1);
+        pin.bit_size = Some(6);
+        pin.bit_options = std::iter::once("Board Default".to_string())
+            .chain((1..=53).map(|n| n.to_string()))
+            .chain(std::iter::repeat_n("INVALID".to_string(), 11))
+            .collect();
+        let mut tune = TuneFile::new("test");
+        tune.constants
+            .insert("wmiEmptyPin".into(), TuneValue::String("63".into()));
+
+        let value = read_constant_from_cache_or_tune(
+            "wmiEmptyPin",
+            &pin,
+            Endianness::Little,
+            Some(&tune),
+            None,
+        );
+
+        assert_eq!(value, 63.0);
+    }
+
     #[test]
     fn cache_fallback_when_named_constant_absent() {
         // reqFuel = scalar, U08, offset 24, "ms", scale 0.1 (Speeduino-like).
