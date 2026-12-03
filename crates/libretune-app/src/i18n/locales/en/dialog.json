@@ -19,5 +19,15 @@
     "projectName": "Project Name",
     "iniFile": "INI Definition File",
     "create": "Create"
+  },
+  "loadAudit": {
+    "title": "Project loaded",
+    "prompt": "There were {{errors}} errors and {{warnings}} warnings during project load. Would you like to review them now?",
+    "notNow": "Not Now",
+    "review": "Review",
+    "reviewTitle": "Project Load Review",
+    "counts": "{{errors}} errors, {{warnings}} warnings",
+    "error": "Error:",
+    "warning": "Warning:"
   }
 }

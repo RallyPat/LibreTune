@@ -46,6 +46,7 @@ pub mod ini_dialogs;
 pub mod ini_meta;
 pub mod ini_metadata;
 pub mod ini_repository;
+pub mod load_audit;
 pub mod load_ini;
 pub mod load_pages;
 pub mod load_tune;
