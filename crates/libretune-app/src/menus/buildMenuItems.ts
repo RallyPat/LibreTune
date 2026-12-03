@@ -218,6 +218,7 @@ export function buildMenuItems(deps: BuildMenuItemsDeps): TunerMenuItem[] {
   const caps = iniCapabilities;
 
   toolItems.push({ id: "autotune", label: t('tools.autotune'), onClick: () => openTarget("autotune", "AutoTune"), disabled: !currentProject });
+  toolItems.push({ id: "slcan", label: "CAN Traffic Monitor (SLCAN)", onClick: () => openTarget("slcan", "CAN Traffic") });
   if (caps?.has_datalog_entries || caps?.has_output_channels) {
     toolItems.push({ id: "datalog", label: t('tools.dataLogging'), onClick: () => openTarget("datalog", "Data Logging"), disabled: !currentProject });
     toolItems.push({ id: "datalog-viewer", label: "Datalog Viewer…", onClick: () => openTarget("datalog-viewer", "Datalog Viewer"), disabled: !currentProject });

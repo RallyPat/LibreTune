@@ -1,4 +1,4 @@
-//! MegaLogViewer binary logs (`.mlg`, format version 2).
+//! MegaLogViewer binary logs (`.mlg`, format versions 1 and 2).
 //!
 //! The format TunerStudio writes and MegaLogViewer reads. Only reading is
 //! implemented: LibreTune records to `.ltlog`, and the reason to understand `.mlg`
@@ -13,10 +13,16 @@
 //! field       89 bytes  type u8, name [34], units [10], display style u8,
 //!                       scale f32, transform f32, digits u8, category [34]
 //! info                  the tune the log was captured with, as MSQ text
+//!                       (version 1: a short signature and capture-date note)
 //! record                kind u8, counter u8, clock u16 (10 µs ticks), then
 //!                       either a payload plus its checksum u8 (kind 0), or
 //!                       50 bytes of marker text (kind 1)
 //! ```
+//!
+//! Version 1, written by older TunerStudio releases (e.g. the 2021–2022
+//! Speeduino logs used to develop this), differs only ahead of the records: the
+//! header is 22 bytes because the info offset is a u16, and a field descriptor
+//! is 55 bytes because it has no category. Records are framed identically.
 
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
@@ -26,9 +32,10 @@ use std::time::Duration;
 use super::LogEntry;
 
 const MAGIC: &[u8; 6] = b"MLVLG\0";
-const VERSION: u16 = 2;
-const HEADER_LEN: usize = 24;
-const DESCRIPTOR_LEN: usize = 89;
+/// Magic plus format version, common to every version's header.
+const PREAMBLE_LEN: usize = 8;
+/// Widest header (version 2); version 1 uses the first 22 bytes of the layout.
+const MAX_HEADER_LEN: usize = 24;
 /// kind + counter + 16-bit clock, ahead of every record payload.
 const RECORD_PREFIX_LEN: usize = 4;
 const KIND_DATA: u8 = 0;
@@ -144,41 +151,58 @@ fn read_name(bytes: &[u8]) -> String {
 }
 
 struct Header {
+    /// Header length for this format version: 22 bytes in v1, 24 in v2.
+    len: usize,
+    /// Field descriptor length: 55 bytes in v1, 89 in v2 (adds a category).
+    descriptor_len: usize,
     data_start: u64,
     record_len: usize,
     field_count: usize,
 }
 
 fn read_header(reader: &mut impl Read) -> io::Result<Header> {
-    let mut bytes = [0u8; HEADER_LEN];
+    let mut bytes = [0u8; MAX_HEADER_LEN];
     reader
-        .read_exact(&mut bytes)
+        .read_exact(&mut bytes[..PREAMBLE_LEN])
         .map_err(|_| invalid("file is too short to be an MLG log"))?;
     if &bytes[..6] != MAGIC {
         return Err(invalid("not an MLG log (bad file signature)"));
     }
     let version = u16::from_be_bytes([bytes[6], bytes[7]]);
-    if version != VERSION {
-        return Err(invalid(format!(
-            "MLG format version {version} is not supported, expected {VERSION}"
-        )));
-    }
+    // The info offset is the only header field whose width changed: u16 in
+    // v1, u32 in v2. Everything after it shifts by those two bytes.
+    let (len, descriptor_len, info_offset_len) = match version {
+        1 => (22, 55, 2),
+        2 => (24, 89, 4),
+        _ => {
+            return Err(invalid(format!(
+                "MLG format version {version} is not supported, expected 1 or 2"
+            )))
+        }
+    };
+    reader
+        .read_exact(&mut bytes[PREAMBLE_LEN..len])
+        .map_err(|_| invalid("file is too short to be an MLG log"))?;
+    let rest = &bytes[12 + info_offset_len..len]; // after capture time + info offset
     Ok(Header {
-        data_start: u32::from_be_bytes(bytes[16..20].try_into().expect("fixed slice")) as u64,
-        record_len: u16::from_be_bytes([bytes[20], bytes[21]]) as usize,
-        field_count: u16::from_be_bytes([bytes[22], bytes[23]]) as usize,
+        len,
+        descriptor_len,
+        data_start: u32::from_be_bytes(rest[0..4].try_into().expect("fixed slice")) as u64,
+        record_len: u16::from_be_bytes([rest[4], rest[5]]) as usize,
+        field_count: u16::from_be_bytes([rest[6], rest[7]]) as usize,
     })
 }
 
 fn read_fields(reader: &mut impl Read, header: &Header) -> io::Result<Vec<MlgField>> {
-    let mut bytes = vec![0u8; header.field_count * DESCRIPTOR_LEN];
+    let mut bytes = vec![0u8; header.field_count * header.descriptor_len];
     reader
         .read_exact(&mut bytes)
         .map_err(|_| invalid("log ends inside its field descriptors"))?;
 
     let mut fields = Vec::with_capacity(header.field_count);
     let mut offset = 0usize;
-    for (index, descriptor) in bytes.as_chunks::<DESCRIPTOR_LEN>().0.iter().enumerate() {
+    // Both versions share the first 55 bytes of a descriptor.
+    for (index, descriptor) in bytes.chunks_exact(header.descriptor_len).enumerate() {
         let field_type = FieldType::from_code(descriptor[0]).ok_or_else(|| {
             invalid(format!(
                 "field {index} has unknown storage type {}",
@@ -240,7 +264,7 @@ pub fn read_mlg<P: AsRef<Path>>(path: P) -> io::Result<(Vec<String>, Vec<LogEntr
     let header = read_header(&mut reader)?;
     let fields = read_fields(&mut reader, &header)?;
 
-    let descriptors_end = (HEADER_LEN + header.field_count * DESCRIPTOR_LEN) as u64;
+    let descriptors_end = (header.len + header.field_count * header.descriptor_len) as u64;
     if header.data_start < descriptors_end {
         return Err(invalid("log data would start inside its own header"));
     }
@@ -373,8 +397,16 @@ mod tests {
     use super::*;
 
     const MAGIC: &[u8; 6] = b"MLVLG\0";
-    const HEADER_LEN: usize = 24;
-    const DESCRIPTOR_LEN: usize = 89;
+
+    /// (header, descriptor) lengths as the given version lays them out. Any
+    /// version other than 1 is built with the v2 layout.
+    fn layout(version: u16) -> (usize, usize) {
+        if version == 1 {
+            (22, 55)
+        } else {
+            (24, 89)
+        }
+    }
 
     struct TestField {
         code: u8,
@@ -441,19 +473,24 @@ mod tests {
         info: &str,
         records: &[Vec<u8>],
     ) -> Vec<u8> {
+        let (header_len, descriptor_len) = layout(version);
         let record_len: usize = fields.iter().map(|f| f.width).sum();
-        let info_start = HEADER_LEN + fields.len() * DESCRIPTOR_LEN;
+        let info_start = header_len + fields.len() * descriptor_len;
         let data_start = info_start + info.len();
 
         let mut out = Vec::new();
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&version.to_be_bytes());
         out.extend_from_slice(&1_784_378_352u32.to_be_bytes()); // capture time
-        out.extend_from_slice(&(info_start as u32).to_be_bytes());
+        if version == 1 {
+            out.extend_from_slice(&(info_start as u16).to_be_bytes());
+        } else {
+            out.extend_from_slice(&(info_start as u32).to_be_bytes());
+        }
         out.extend_from_slice(&(data_start as u32).to_be_bytes());
         out.extend_from_slice(&(record_len as u16).to_be_bytes());
         out.extend_from_slice(&(fields.len() as u16).to_be_bytes());
-        assert_eq!(out.len(), HEADER_LEN);
+        assert_eq!(out.len(), header_len);
 
         for field in fields {
             let start = out.len();
@@ -469,8 +506,10 @@ mod tests {
             out.extend_from_slice(&field.scale.to_be_bytes());
             out.extend_from_slice(&field.transform.to_be_bytes());
             out.push(3); // digits
-            out.extend(std::iter::repeat_n(0u8, 34)); // category
-            assert_eq!(out.len() - start, DESCRIPTOR_LEN);
+            if version != 1 {
+                out.extend(std::iter::repeat_n(0u8, 34)); // category
+            }
+            assert_eq!(out.len() - start, descriptor_len);
         }
 
         out.extend_from_slice(info.as_bytes());
@@ -550,6 +589,66 @@ mod tests {
         );
     }
 
+    /// Older TunerStudio releases write format version 1: a 22-byte header
+    /// (u16 info offset) and 55-byte field descriptors (no category).
+    #[test]
+    fn reads_a_version_1_log() {
+        let bytes = build_log_with_info(
+            1,
+            &[&TIME, &CLT, &STFT],
+            "\"speeduino 202103: Speeduino 2021.03\"\n\0",
+            &[
+                record(0, 1_000, &payload(0.0, 8741, 0.935_228_5)),
+                marker(1, 1_500, "Logging offline"),
+                record(2, 2_000, &payload(0.01, 8747, 1.0)),
+            ],
+        );
+        let (_dir, path) = write_temp(&bytes);
+
+        let (channels, entries) = read_mlg(&path).unwrap();
+
+        assert_eq!(channels, vec!["Time", "CLT", "STFT: Bank 1"]);
+        assert_eq!(entries.len(), 2);
+        assert!((entries[0].values[1] - 87.41).abs() < 1e-4, "CLT scaling");
+        assert!(
+            (entries[0].values[2] + 6.477).abs() < 1e-3,
+            "trim transform"
+        );
+        assert_eq!(
+            entries[1].timestamp,
+            std::time::Duration::from_millis(10),
+            "Time channel"
+        );
+    }
+
+    /// A v1 log captured by TunerStudio from Speeduino 202009-dev: 69
+    /// channels, 43 data records and 9 marker records. From
+    /// hyper-tuner/mlg-cli (MIT) `test/data/markers.mlg`; expected values are
+    /// that tool's independent CSV export of the same file.
+    #[test]
+    fn reads_a_real_version_1_log() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/mlg/speeduino_202009_v1_markers.mlg"
+        );
+
+        let (channels, entries) = read_mlg(path).unwrap();
+
+        assert_eq!(channels.len(), 69);
+        assert_eq!(&channels[..4], ["Time", "SecL", "RPM", "MAP"]);
+        assert_eq!(entries.len(), 43, "marker records carry no values");
+        let col = |name: &str| channels.iter().position(|c| c == name).unwrap();
+        let first = &entries[0].values;
+        assert_eq!(first[col("SecL")], 8.0);
+        assert_eq!(first[col("MAP")], 10.0);
+        assert!((first[col("AFR")] - 11.0).abs() < 1e-3);
+        assert!((first[col("Lambda")] - 0.748).abs() < 1e-3);
+        assert_eq!(first[col("IAT")], 54.0);
+        assert_eq!(first[col("CLT")], 68.0);
+        let last = entries.last().unwrap();
+        assert!((last.timestamp.as_secs_f64() - 1.435).abs() < 1e-3);
+    }
+
     #[test]
     fn rejects_a_file_that_is_not_an_mlg_log() {
         let (_dir, path) = write_temp(b"Time,rpm\n0.0,900\n");
@@ -558,7 +657,7 @@ mod tests {
 
     #[test]
     fn rejects_a_format_version_it_cannot_decode() {
-        let bytes = build_log(1, &[&TIME], &[record(0, 0, &0.0f32.to_be_bytes())]);
+        let bytes = build_log(3, &[&TIME], &[record(0, 0, &0.0f32.to_be_bytes())]);
         let (_dir, path) = write_temp(&bytes);
         assert!(read_mlg(&path).is_err());
     }

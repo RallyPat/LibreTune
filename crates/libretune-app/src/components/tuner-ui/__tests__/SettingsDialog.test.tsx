@@ -140,4 +140,37 @@ describe('SettingsDialog', () => {
 
     alertSpy.mockRestore();
   });
+  it('adds a detected TS inc folder to the INI include folders and saves it', async () => {
+    const TS_INC = '/Applications/TunerStudio_MS.app/Contents/Java/inc';
+    (invoke as unknown as any).mockImplementation((cmd: string) => {
+      if (cmd === 'get_settings') return Promise.resolve({ ini_include_dirs: ['/opt/inc'] });
+      if (cmd === 'detect_ts_include_dirs') return Promise.resolve([TS_INC]);
+      if (cmd === 'list_repository_inis') return Promise.resolve([]);
+      return Promise.resolve();
+    });
+
+    render(
+      <UnitPreferencesProvider>
+        <SettingsDialog theme={'dark'} isOpen={true} onClose={() => {}} onSettingsChange={() => {}} onThemeChange={() => {}} />
+      </UnitPreferencesProvider>
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    await userEvent.click(screen.getByRole('tab', { name: 'ECU Definitions' }));
+    expect(await screen.findByText('/opt/inc')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByText('Find TS Folder'));
+    expect(await screen.findByText(TS_INC)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByText('Apply'));
+    await waitFor(() => {
+      const calls = (invoke as unknown as any).mock.calls.filter((c: any[]) => c[0] === 'update_settings');
+      expect(calls.length).toBeGreaterThan(0);
+      const updates = calls[calls.length - 1][1].updates as [string, string][];
+      expect(updates).toContainEqual(['ini_include_dirs', `/opt/inc\n${TS_INC}`]);
+    });
+    await screen.findByText('Settings saved.');
+  });
 });

@@ -15,6 +15,15 @@ pub async fn get_settings(app: tauri::AppHandle) -> Result<Settings, String> {
 fn apply_setting(settings: &mut Settings, key: &str, value: &str) -> Result<(), String> {
     match key {
         "units_system" => settings.units_system = value.to_string(),
+        // One folder per line.
+        "ini_include_dirs" => {
+            settings.ini_include_dirs = value
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect()
+        }
         "auto_burn_on_close" => {
             settings.auto_burn_on_close = value.parse().map_err(|_| "Invalid boolean value")?
         }
@@ -283,4 +292,37 @@ pub async fn update_heatmap_custom_stops(
         }
         _ => Err(format!("Unknown heatmap context: {}", context)),
     })
+}
+
+/// `inc` folders of TS installs found in their usual places, for the user to
+/// add to the INI include folders.
+#[tauri::command]
+pub async fn detect_ts_include_dirs() -> Result<Vec<String>, String> {
+    Ok(libretune_core::ini::detect_ts_include_dirs()
+        .into_iter()
+        .map(|d| d.to_string_lossy().into_owned())
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn include_folders_are_one_per_line() {
+        let mut settings = Settings::default();
+        apply_setting(
+            &mut settings,
+            "ini_include_dirs",
+            "/Applications/TunerStudio_MS.app/Contents/Java/inc\n\n  /opt/inc  \n",
+        )
+        .unwrap();
+        assert_eq!(
+            settings.ini_include_dirs,
+            [
+                "/Applications/TunerStudio_MS.app/Contents/Java/inc",
+                "/opt/inc"
+            ]
+        );
+    }
 }

@@ -153,8 +153,10 @@ use commands::sensor_calibration::{
     preview_afr_calibration, write_afr_calibration, write_temperature_calibration,
 };
 use commands::settings::{
-    get_settings, update_heatmap_custom_stops, update_setting, update_settings,
+    detect_ts_include_dirs, get_settings, update_heatmap_custom_stops, update_setting,
+    update_settings,
 };
+use commands::slcan::{slcan_start, slcan_status, slcan_stop};
 use commands::start_autotune::start_autotune;
 use commands::sync_ecu_data::sync_ecu_data;
 use commands::system::{get_build_info, get_serial_ports, get_serial_ports_detailed};
@@ -251,6 +253,9 @@ pub fn run() {
             inc_table_cache: AppState::new_inc_table_cache(),
         })
         .invoke_handler(tauri::generate_handler![
+            slcan_start,
+            slcan_stop,
+            slcan_status,
             get_serial_ports,
             get_serial_ports_detailed,
             get_available_inis,
@@ -506,6 +511,7 @@ pub fn run() {
             get_demo_mode,
             // Settings commands
             get_settings,
+            detect_ts_include_dirs,
             update_setting,
             update_settings,
             get_hotkey_bindings,

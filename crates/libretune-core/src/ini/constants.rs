@@ -165,12 +165,26 @@ impl Constant {
         }
     }
 
-    /// Convert a raw value to display value
+    /// Convert a raw value to display value: `(raw + translate) * scale`.
+    ///
+    /// The translate is applied to the raw value, before scaling, as the INI
+    /// format defines it. Speeduino's `idleAdvBins` (`scale 10, translate -50`)
+    /// stores an RPM delta as `delta / 10 + 50` (`computeIdleAdvanceRpmDelta`
+    /// in `corrections.cpp`), so raw 30 is -200 RPM, not 250. Its Fahrenheit
+    /// temperatures (`scale 1.8, translate -22.23`, raw = degC + 40) only give
+    /// degF this way. This is also the formula MLG logs use (see
+    /// `datalog::mlg`). The two orders agree only when the scale is 1 or the
+    /// translate is 0.
     pub fn raw_to_display(&self, raw: f64) -> f64 {
-        raw * self.scale + self.translate
+        (raw + self.translate) * self.scale
     }
 
-    /// Convert a display value to raw value
+    /// The exact inverse of [`raw_to_display`](Self::raw_to_display), with no
+    /// range clamp: for callers that check or clamp the raw value themselves.
+    pub fn display_to_raw_unclamped(&self, display: f64) -> f64 {
+        display / self.scale - self.translate
+    }
+
     /// Convert a display value to raw storage, clamped to the declared range.
     ///
     /// The clamp lives here because this is the one funnel every write path
@@ -193,7 +207,7 @@ impl Constant {
         } else {
             display
         };
-        (value - self.translate) / self.scale
+        self.display_to_raw_unclamped(value)
     }
 
     /// Check if a display value is within allowed range
@@ -639,6 +653,67 @@ mod empty_label_tests {
         assert_eq!(
             options("      flag = bits, U08, 0, [0:0], \"Off\", \"On\","),
             ["Off", "On"]
+        );
+    }
+}
+
+/// Verbatim Speeduino lines (speeduino/speeduino@af8563d `reference/speeduino.ini`)
+/// with both a scale and a translate: the translate is applied before scaling.
+#[cfg(test)]
+mod translate_before_scale_tests {
+    use super::*;
+
+    fn constant(line: &str) -> Constant {
+        let (name, value) = line.split_once('=').unwrap();
+        parse_constant_line(name.trim(), value, 4, 0, None).unwrap()
+    }
+
+    /// Firmware: `idleRPMdelta = (target - rpm) / 10 + 50`, constrained to
+    /// 0..100 (`computeIdleAdvanceRpmDelta`, `corrections.cpp`). Raw 0..100
+    /// must span the INI's declared -500..500 RPM.
+    #[test]
+    fn idle_advance_bins_are_an_rpm_delta_centred_on_raw_50() {
+        let c = constant(
+            "idleAdvBins     = array,  U08,      108, [6],    \"RPM\",    10.0,      -50,       -500,     500,         0",
+        );
+        assert_eq!(c.raw_to_display(0.0), -500.0);
+        assert_eq!(c.raw_to_display(50.0), 0.0);
+        assert_eq!(c.raw_to_display(100.0), 500.0);
+        // The firmware's own default bin (updates.cpp: idleAdvBins[0] = 30).
+        assert_eq!(c.raw_to_display(30.0), -200.0);
+        // A tune value saved by registered TS (MX5 project): -300 RPM is raw 20.
+        assert_eq!(c.display_to_raw(-300.0), 20.0);
+    }
+
+    /// Fahrenheit arm of a temperature setting. Raw is degC + 40 (the Celsius
+    /// arm is `"C", 1.0, -40`), so degF = (raw - 22.23) * 1.8, and the INI's
+    /// declared range -40..419 is exactly raw 0..255.
+    #[test]
+    fn fahrenheit_temperatures_convert_from_the_celsius_offset_raw() {
+        let f = constant(
+            "aeColdTaperMax = scalar, U08,       39,       \"F\", 1.8,    -22.23,    -40,    419,      0",
+        );
+        let c = constant(
+            "aeColdTaperMax = scalar, U08,       39,       \"C\", 1.0,       -40,    -40,    215,      0",
+        );
+        for raw in [0.0, 40.0, 140.0, 255.0] {
+            let celsius = c.raw_to_display(raw);
+            let fahrenheit = f.raw_to_display(raw);
+            // The INI rounds the exact -22.222 translate to -22.23.
+            assert!(
+                (fahrenheit - (celsius * 1.8 + 32.0)).abs() < 0.05,
+                "raw {raw}: {celsius} degC should be {} degF, got {fahrenheit}",
+                celsius * 1.8 + 32.0
+            );
+        }
+        assert!((f.raw_to_display(0.0) - -40.0).abs() < 0.05, "declared min");
+        assert!(
+            (f.raw_to_display(255.0) - 419.0).abs() < 0.05,
+            "declared max"
+        );
+        assert!(
+            (f.display_to_raw(212.0) - 140.0).abs() < 0.05,
+            "boiling is raw 140"
         );
     }
 }

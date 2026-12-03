@@ -135,6 +135,9 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onSettin
   const [iniList, setIniList] = useState<{id: string; name: string; signature: string; path: string; imported: boolean; source: string}[]>([]);
   const [iniLoading, setIniLoading] = useState(false);
   const [deletingIni, setDeletingIni] = useState<string | null>(null);
+  // Folders searched for files an INI names (#include, .inc tables).
+  const [iniIncludeDirs, setIniIncludeDirs] = useState<string[]>([]);
+  const [includeDirNote, setIncludeDirNote] = useState<string | null>(null);
   
   // Hotkey bindings
   const [hotkeyBindings, setHotkeyBindings] = useState<Record<string, string>>({});
@@ -154,6 +157,8 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onSettin
       setSaveError(null);
       invoke('get_settings').then((settings: any) => {
         if (settings.units_system !== undefined) setLocalUnits(settings.units_system);
+        setIniIncludeDirs(Array.isArray(settings.ini_include_dirs) ? settings.ini_include_dirs : []);
+        setIncludeDirNote(null);
         if (settings.language) {
           const lang = settings.language as SupportedLanguageCode;
           if (SUPPORTED_LANGUAGES.some(l => l.code === lang)) {
@@ -471,6 +476,7 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onSettin
         // Update units setting (normalize invalid to metric)
         ['units_system', (localUnits !== 'metric' && localUnits !== 'imperial') ? 'metric' : localUnits],
         ['auto_burn_on_close', autoBurnOnClose.toString()],
+        ['ini_include_dirs', iniIncludeDirs.join('\n')],
         ['status_bar_channels', JSON.stringify(statusBarChannels)],
         ['indicator_column_count', indicatorColumnCount],
         ['indicator_fill_empty', indicatorFillEmpty.toString()],
@@ -549,7 +555,7 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onSettin
       }
     }
     return errors;
-  }, [localTheme, localLanguage, localUnits, autoBurnOnClose, statusBarChannels, indicatorColumnCount, indicatorFillEmpty, indicatorTextFit, heatmapValueScheme, heatmapChangeScheme, heatmapCoverageScheme, gaugeSnapToGrid, gaugeFreeMove, gaugeLock, autoSyncGaugeRanges, dashboardRefreshHz, gaugeRightAlignValues, autoCommitOnSave, commitMessageFormat, runtimePacketMode, aiProvider, aiBaseUrl, aiApiKey, aiModel, chatGptModel, aiCapabilityTier, aiRiskAcked, aiEnabled, autoReconnectAfterControllerCommand, autoReconnectAfterFirmware, autoRecordEnabled, keyOnThresholdRpm, keyOffTimeoutSec, alertLargeChangeEnabled, alertLargeChangeAbs, alertLargeChangePercent, hotkeyBindings, autoConnect, currentProject, onThemeChange, onSettingsChange]);
+  }, [localTheme, localLanguage, localUnits, autoBurnOnClose, statusBarChannels, indicatorColumnCount, indicatorFillEmpty, indicatorTextFit, heatmapValueScheme, heatmapChangeScheme, heatmapCoverageScheme, gaugeSnapToGrid, gaugeFreeMove, gaugeLock, autoSyncGaugeRanges, dashboardRefreshHz, gaugeRightAlignValues, autoCommitOnSave, commitMessageFormat, runtimePacketMode, aiProvider, aiBaseUrl, aiApiKey, aiModel, chatGptModel, aiCapabilityTier, aiRiskAcked, aiEnabled, autoReconnectAfterControllerCommand, autoReconnectAfterFirmware, autoRecordEnabled, keyOnThresholdRpm, keyOffTimeoutSec, alertLargeChangeEnabled, alertLargeChangeAbs, alertLargeChangePercent, hotkeyBindings, autoConnect, iniIncludeDirs, currentProject, onThemeChange, onSettingsChange]);
 
   // Windows-convention buttons:
   //  - Apply: save WITHOUT closing (so the user can verify it worked). The
@@ -1547,6 +1553,78 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onSettin
                       </div>
                     ))}
                   </div>
+                )}
+              </div>
+
+              <div className="dialog-form-group">
+                <label>INI Include Folders</label>
+                <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '4px 0 12px' }}>
+                  Some INIs include files that ship with another tuning app (for example
+                  MegaSquirt INIs that include lambdaSensors.ini). Add a folder that has them,
+                  such as the inc folder of your own TS install. Files are read when an INI
+                  loads; nothing is copied. Takes effect the next time a project or INI loads.
+                </p>
+                <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={async () => {
+                      const dir = await open({ directory: true, multiple: false });
+                      if (typeof dir === 'string' && !iniIncludeDirs.includes(dir)) {
+                        setIniIncludeDirs([...iniIncludeDirs, dir]);
+                      }
+                    }}
+                  >
+                    Add Folder...
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={async () => {
+                      try {
+                        const found = await invoke<string[]>('detect_ts_include_dirs');
+                        const added = found.filter((d) => !iniIncludeDirs.includes(d));
+                        setIniIncludeDirs([...iniIncludeDirs, ...added]);
+                        setIncludeDirNote(
+                          found.length === 0
+                            ? 'No TS install found in the usual places. Use Add Folder... instead.'
+                            : added.length === 0
+                              ? 'Already added.'
+                              : `Added ${added.join(', ')}`,
+                        );
+                      } catch (e) {
+                        setIncludeDirNote(String(e));
+                      }
+                    }}
+                  >
+                    Find TS Folder
+                  </Button>
+                </div>
+                {includeDirNote && (
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>{includeDirNote}</div>
+                )}
+                {iniIncludeDirs.length === 0 ? (
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>No folders added.</div>
+                ) : (
+                  <ul aria-label="INI include folders" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+                    {iniIncludeDirs.map((dir) => (
+                      <li key={dir} style={{
+                        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+                        padding: '6px 10px', background: 'var(--bg-elevated)', borderRadius: 6,
+                        border: '1px solid var(--border-default)', marginBottom: 4,
+                      }}>
+                        <code style={{ fontSize: 12, overflowX: 'auto', whiteSpace: 'nowrap' }}>{dir}</code>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          aria-label={`Remove ${dir}`}
+                          onClick={() => setIniIncludeDirs(iniIncludeDirs.filter((d) => d !== dir))}
+                        >
+                          Remove
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </div>
             </div>

@@ -29,7 +29,10 @@ pub enum IniError {
     #[error("Include error: circular reference detected for '{0}'")]
     CircularInclude(String),
 
-    #[error("Include error: file not found '{0}'")]
+    #[error(
+        "Include error: file not found '{0}'. If another app ships this file, add its \
+         folder to the INI include folders (Settings > ECU Definitions)."
+    )]
     IncludeNotFound(String),
 
     #[error("Include error: maximum depth ({0}) exceeded")]

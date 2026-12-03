@@ -101,14 +101,20 @@ impl IncludeContext {
         }
     }
 
-    /// Resolve an include path relative to the current file's directory
+    /// Resolve an include path: relative to the current file's directory,
+    /// then in the user's include folders ([`super::include_dirs`]).
     fn resolve_include(&self, include_path: &str) -> Option<PathBuf> {
         let include_path = include_path.trim().trim_matches('"');
         let path = Path::new(include_path);
 
         if path.is_absolute() {
             Some(path.to_path_buf())
+        } else if let Some(found) =
+            super::include_dirs::find_in_include_dirs(path, self.base_dir.as_deref())
+        {
+            Some(found)
         } else if let Some(base) = &self.base_dir {
+            // Not found anywhere: report it against the INI's own folder.
             Some(base.join(path))
         } else {
             // No base dir, try relative to current working directory
@@ -179,6 +185,9 @@ fn parse_ini_internal(content: &str, ctx: &mut IncludeContext) -> Result<EcuDefi
 
     // Preprocessor state - now shared via ctx.defined_symbols
     let mut condition_stack: Vec<bool> = Vec::new();
+    // Per `#if` level: has one of its arms already been taken? `#elif` and
+    // `#else` only open when none has, so exactly one arm of a chain runs.
+    let mut arm_taken_stack: Vec<bool> = Vec::new();
 
     // Pre-compile regex for line continuations
     let continuation_re = Regex::new(r"\\\s*$").unwrap();
@@ -237,14 +246,36 @@ fn parse_ini_internal(content: &str, ctx: &mut IncludeContext) -> Result<EcuDefi
             ctx.tested_symbols.insert(symbol.to_string());
             tracing::debug!("preprocessor: #if {} -> {}", symbol, is_defined);
             condition_stack.push(is_defined);
+            arm_taken_stack.push(is_defined);
+            i += 1;
+            continue;
+        }
+
+        // `#elif` chains are how MegaSquirt INIs pick one arm of a project
+        // setting group (`#if NARROW_BAND_EGO / #elif LAMBDA / #else`). Read as
+        // an ordinary line it was ignored, so every arm after a taken `#if`
+        // also ran (last definition wins) and a matching `#elif` never did.
+        if let Some(stripped) = line.strip_prefix("#elif ") {
+            let symbol = stripped.trim();
+            ctx.tested_symbols.insert(symbol.to_string());
+            if let (Some(last), Some(taken)) =
+                (condition_stack.last_mut(), arm_taken_stack.last_mut())
+            {
+                *last = !*taken && ctx.defined_symbols.contains(symbol);
+                *taken |= *last;
+                tracing::debug!("preprocessor: #elif {} -> {}", symbol, *last);
+            }
             i += 1;
             continue;
         }
 
         if line == "#else" {
-            if let Some(last) = condition_stack.last_mut() {
-                tracing::debug!("preprocessor: #else (was {}, now {})", *last, !*last);
-                *last = !*last;
+            if let (Some(last), Some(taken)) =
+                (condition_stack.last_mut(), arm_taken_stack.last_mut())
+            {
+                *last = !*taken;
+                *taken = true;
+                tracing::debug!("preprocessor: #else -> {}", *last);
             }
             i += 1;
             continue;
@@ -253,6 +284,7 @@ fn parse_ini_internal(content: &str, ctx: &mut IncludeContext) -> Result<EcuDefi
         if line == "#endif" {
             tracing::debug!("preprocessor: #endif");
             condition_stack.pop();
+            arm_taken_stack.pop();
             i += 1;
             continue;
         }
@@ -4922,6 +4954,85 @@ indicator = { (tps > tpsflood) && (rpm < crankRPM) }, "FLOOD OFF", "FLOOD CLEAR"
             def.constants.contains_key("kept"),
             "#unset inside a false #if cleared a live symbol"
         );
+    }
+
+    /// MS3's oxygen-sensor block (MS3Format0600.12U.ini, trimmed to one gauge
+    /// per arm). `egoV1Gauge` is declared in every arm with a different range,
+    /// so the arm the parser takes is visible in `hi`.
+    const MS3_EGO_GAUGES: &str = concat!(
+        "[GaugeConfigurations]\n",
+        "#if   NARROW_BAND_EGO\n",
+        "   egoV1Gauge        = egov1,    \"Exhaust Gas Oxygen 1\", \"volts\",   0,   1,    1,   1,  1,  1, 2, 2\n",
+        "#elif LAMBDA\n",
+        "   lambda1Gauge      = lambda1,       \"Lambda 1\",             \"\",      0.5,   1.5,    0.5,   0.7,    2,  1.1, 2, 2\n",
+        "   egoV1Gauge        = egov1,    \"Exhaust Gas Oxygen 1\", \"volts\",   0,   5,    5,   5,  5,  5, 2, 2\n",
+        "#else\n",
+        "   afr1Gauge         = afr1,          \"Air:Fuel Ratio 1\",     \"\",       10,  19.4,     12,    13,   15,   16, 2, 2\n",
+        "   egoV1Gauge        = egov1,    \"Exhaust Gas Oxygen 1\", \"volts\",   0,   5,    5,   5,  5,  5, 2, 2\n",
+        "#endif\n",
+    );
+
+    fn ms3_ego_gauges(symbols: &[&str]) -> EcuDefinition {
+        set_default_symbols(symbols.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let def = parse_ini(MS3_EGO_GAUGES).expect("parses");
+        set_default_symbols(Vec::<String>::new());
+        def
+    }
+
+    /// The project's "Wideband - Lambda" setting selects the `#elif` arm.
+    #[test]
+    #[serial(default_symbols)]
+    fn elif_arm_is_taken_when_its_symbol_is_set() {
+        let def = ms3_ego_gauges(&["LAMBDA"]);
+        assert!(
+            def.gauges.contains_key("lambda1Gauge"),
+            "#elif LAMBDA arm skipped"
+        );
+        assert!(
+            !def.gauges.contains_key("afr1Gauge"),
+            "#else arm taken after a live #elif"
+        );
+    }
+
+    /// Narrowband selects the `#if` arm, and only that arm.
+    #[test]
+    #[serial(default_symbols)]
+    fn arms_after_a_taken_if_are_skipped() {
+        let def = ms3_ego_gauges(&["NARROW_BAND_EGO"]);
+        assert!(
+            !def.gauges.contains_key("lambda1Gauge"),
+            "#elif arm ran after a taken #if"
+        );
+        assert_eq!(
+            def.gauges["egoV1Gauge"].hi, 1.0,
+            "a later arm overwrote the narrowband gauge"
+        );
+    }
+
+    /// The default ("WideBand - AFR") sets neither symbol and falls to `#else`.
+    #[test]
+    #[serial(default_symbols)]
+    fn else_arm_is_taken_when_no_arm_matches() {
+        let def = ms3_ego_gauges(&[]);
+        assert!(def.gauges.contains_key("afr1Gauge"));
+        assert!(!def.gauges.contains_key("lambda1Gauge"));
+    }
+
+    /// Only the first matching arm runs, even when later ones match too.
+    #[test]
+    #[serial(default_symbols)]
+    fn only_the_first_matching_arm_runs() {
+        let def = ms3_ego_gauges(&["NARROW_BAND_EGO", "LAMBDA"]);
+        assert!(!def.gauges.contains_key("lambda1Gauge"));
+        assert_eq!(def.gauges["egoV1Gauge"].hi, 1.0);
+    }
+
+    /// An `#elif` symbol is a symbol the INI asks about, like an `#if` one.
+    #[test]
+    #[serial(default_symbols)]
+    fn elif_symbols_are_recorded_as_tested() {
+        let def = ms3_ego_gauges(&[]);
+        assert!(def.tested_symbols.contains("LAMBDA"));
     }
 
     /// `settingOption` lines belong to the `settingGroup` above them.
