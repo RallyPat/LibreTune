@@ -487,6 +487,26 @@ mod missing_comma_tests {
         parse_constant_line(name.trim(), value, 1, 0, None)
     }
 
+    /// msns-extra.29y.ini (bundled with registered TS), line 308.
+    #[test]
+    fn an_offset_glued_to_the_bit_range_still_separates_them() {
+        let c = constant(
+            "      TwoLambda    = bits, U08,     188[0:0], \"None*^(DT)\", \"Fitted (DT only)\"",
+        )
+        .expect("was dropped");
+        assert_eq!(c.offset, 188);
+        assert_eq!((c.bit_position, c.bit_size), (Some(0), Some(1)));
+        assert_eq!(c.bit_options, ["None*^(DT)", "Fitted (DT only)"]);
+
+        // Line 334: a two-bit field.
+        let c = constant(
+            "      Trig_plus  = bits,   U08,    173[0:1], \"0\", \"+22.5\", \"INVALID\", \"+45\"",
+        )
+        .expect("was dropped");
+        assert_eq!((c.offset, c.bit_size), (173, Some(2)));
+        assert_eq!(c.bit_options[3], "+45");
+    }
+
     #[test]
     fn whitespace_between_units_and_scale_still_separates_them() {
         let c = constant(

@@ -93,8 +93,21 @@ pub fn split_constant_fields(value: &str) -> Vec<String> {
     split_ini_line(strip_slash_comment(value))
         .into_iter()
         .flat_map(|field| split_on_bare_whitespace(&field))
+        .flat_map(|field| split_glued_offset(field))
         .filter(|field| !field.is_empty())
         .collect()
+}
+
+/// Split an offset glued to the bit range that follows it: four MSExtra INIs
+/// bundled with registered TS write 154 `bits` lines as
+/// `TwoLambda = bits, U08, 188[0:0], "None*^(DT)", "Fitted (DT only)"`.
+fn split_glued_offset(field: String) -> Vec<String> {
+    let digits = field.bytes().take_while(u8::is_ascii_digit).count();
+    if digits > 0 && field[digits..].starts_with('[') {
+        vec![field[..digits].to_string(), field[digits..].to_string()]
+    } else {
+        vec![field]
+    }
 }
 
 /// Cut a trailing `// comment` (outside quotes and braces). Eleven MS3 INIs
