@@ -2,6 +2,7 @@
 //!
 //! Handles the tokenization and section-by-section parsing of ECU INI definition files.
 
+use crate::load_audit::{LoadIssue, SourceLocation};
 use regex::Regex;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -21,7 +22,7 @@ use super::{
         SettingGroup, SettingOption, SettingSelectorOption, Shape, ThermistorOption,
         VeAnalyzeConfig, WueAnalyzeConfig,
     },
-    EcuDefinition, IniError,
+    Constant, DataType, EcuDefinition, IniError,
 };
 
 /// Maximum depth for nested #include directives
@@ -54,6 +55,8 @@ struct IncludeContext {
     included_files: HashSet<PathBuf>,
     /// Current include depth
     depth: usize,
+    /// Name of the file being parsed, for [`SourceLocation`]s.
+    file_label: String,
     /// Symbols defined via #set directive (shared across includes)
     pub defined_symbols: HashSet<String>,
     /// Every symbol this INI actually tests in an `#if`, whether or not it was
@@ -96,6 +99,10 @@ impl IncludeContext {
             base_dir: base_path.and_then(|p| p.parent().map(|d| d.to_path_buf())),
             included_files: HashSet::new(),
             depth: 0,
+            file_label: base_path
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "<ini>".to_string()),
             defined_symbols: default_symbols(),
             tested_symbols: HashSet::new(),
         }
@@ -187,6 +194,7 @@ fn parse_ini_internal(content: &str, ctx: &mut IncludeContext) -> Result<EcuDefi
     let mut i = 0;
 
     while i < lines.len() {
+        let start = i;
         let mut line = lines[i].to_string();
 
         // Handle line continuations
@@ -294,6 +302,13 @@ fn parse_ini_internal(content: &str, ctx: &mut IncludeContext) -> Result<EcuDefi
                     // Save current base_dir and update for nested includes
                     let prev_base = ctx.base_dir.clone();
                     ctx.base_dir = resolved_path.parent().map(|p| p.to_path_buf());
+                    let prev_label = std::mem::replace(
+                        &mut ctx.file_label,
+                        resolved_path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                    );
                     ctx.included_files.insert(canonical.clone());
                     ctx.depth += 1;
 
@@ -303,6 +318,7 @@ fn parse_ini_internal(content: &str, ctx: &mut IncludeContext) -> Result<EcuDefi
 
                     // Restore context
                     ctx.base_dir = prev_base;
+                    ctx.file_label = prev_label;
                     ctx.depth -= 1;
                     // Note: we keep canonical in included_files to prevent re-inclusion
                 }
@@ -400,6 +416,7 @@ fn parse_ini_internal(content: &str, ctx: &mut IncludeContext) -> Result<EcuDefi
                     value,
                     &mut state.current_page,
                     &mut state.last_offset,
+                    source_at(ctx, &lines, start),
                 ),
                 "outputchannels" => parse_output_channel_entry(&mut definition, key, value),
                 "burstmode" => parse_burst_mode_entry(&mut definition, key, value),
@@ -410,7 +427,12 @@ fn parse_ini_internal(content: &str, ctx: &mut IncludeContext) -> Result<EcuDefi
                     value,
                     &mut state.current_setting_group,
                 ),
-                "pcvariables" => parse_pc_variable_entry(&mut definition, key, value),
+                "pcvariables" => parse_pc_variable_entry(
+                    &mut definition,
+                    key,
+                    value,
+                    source_at(ctx, &lines, start),
+                ),
                 "datalog" => parse_datalog_entry(&mut definition, key, value),
                 "defaults" => parse_defaults_entry(&mut definition, key, value),
                 "menu" => parse_menu_entry(&mut definition, key, value),
@@ -547,7 +569,51 @@ fn parse_ini_internal(content: &str, ctx: &mut IncludeContext) -> Result<EcuDefi
 
 /// Merge an included definition into the main definition
 /// Later definitions override earlier ones for matching keys
+/// Where line `index` of the file being parsed is.
+fn source_at(ctx: &IncludeContext, lines: &[&str], index: usize) -> SourceLocation {
+    SourceLocation {
+        file: ctx.file_label.clone(),
+        line: index + 1,
+        text: lines[index].trim().to_string(),
+    }
+}
+
+/// Whether a `[Constants]` / `[PcVariables]` value declares a constant
+/// (rather than a protocol setting), so failing to read it loses one.
+fn declares_constant(value: &str) -> bool {
+    let class = value
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(class.as_str(), "scalar" | "bits" | "array" | "string")
+}
+
+/// Registered TS pads a `bits` field's option list to every value its width
+/// can hold, and reports it when the field is a byte or wider (it is silent
+/// for narrower fields). LibreTune shows the values past the list as numbers.
+fn short_bits_options_issue(
+    name: &str,
+    constant: &Constant,
+    at: SourceLocation,
+) -> Option<LoadIssue> {
+    let bits = constant.bit_size?;
+    if constant.data_type != DataType::Bits || bits < 8 || bits > 16 {
+        return None;
+    }
+    let expected = 1usize << bits;
+    let found = constant.bit_options.len();
+    (found > 0 && found < expected).then(|| {
+        LoadIssue::warning(format!(
+            "bits constant {name} has {found} options for {expected} possible values; \
+             the rest show as numbers"
+        ))
+        .at(at)
+    })
+}
+
 fn merge_definitions(target: &mut EcuDefinition, source: EcuDefinition) {
+    target.load_issues.extend(source.load_issues);
     // Merge defines (source overrides)
     target.defines.extend(source.defines);
 
@@ -933,6 +999,10 @@ fn parse_megatune(def: &mut EcuDefinition, key: &str, value: &str) {
 fn parse_tunerstudio(def: &mut EcuDefinition, key: &str, value: &str) {
     tracing::debug!("parse_ts: key = {:?}, value = {:?}", key, value);
     match key.to_lowercase().as_str() {
+        // rusEFI and FOME declare it here, before `[Constants]`.
+        "ignoremissingbitoptions" => {
+            def.protocol.ignore_missing_bit_options = parse_ini_bool(value);
+        }
         "signature" => {
             def.signature = value.trim_matches('"').to_string();
         }
@@ -1040,6 +1110,7 @@ fn parse_constants_entry(
     value: &str,
     current_page: &mut u8,
     last_offset: &mut u16,
+    at: SourceLocation,
 ) {
     let key_lower = key.to_lowercase();
 
@@ -1274,7 +1345,21 @@ fn parse_constants_entry(
         if !constant.bit_options.is_empty() {
             constant.bit_options = resolve_bits_options(&def.defines, constant.bit_options);
         }
+        // `ignoreMissingBitOptions = true` (every rusEFI and FOME INI) asks for
+        // exactly this report to be left out.
+        if !def.protocol.ignore_missing_bit_options {
+            if let Some(issue) = short_bits_options_issue(clean_key, &constant, at) {
+                def.load_issues.push(issue);
+            }
+        }
         def.constants.insert(clean_key.to_string(), constant);
+    } else if declares_constant(value) {
+        def.load_issues.push(
+            LoadIssue::error(format!(
+                "could not read constant {clean_key}; it is left out"
+            ))
+            .at(at),
+        );
     }
 }
 
@@ -1455,7 +1540,7 @@ fn parse_setting_group_entry(
 /// Parse [PcVariables] section entries
 /// These are PC-side variables like tsCanId, rpmwarn, etc.
 /// They are stored locally, not on the ECU.
-fn parse_pc_variable_entry(def: &mut EcuDefinition, key: &str, value: &str) {
+fn parse_pc_variable_entry(def: &mut EcuDefinition, key: &str, value: &str, at: SourceLocation) {
     // Extract help text from the key (fieldname;+help text)
     let (clean_key, help_text) = extract_help_text(key);
 
@@ -1463,6 +1548,13 @@ fn parse_pc_variable_entry(def: &mut EcuDefinition, key: &str, value: &str) {
     if let Some(constant) = parse_pc_variable_line(clean_key, value, help_text) {
         // Store as a constant so dialogs can look it up
         def.constants.insert(clean_key.to_string(), constant);
+    } else if declares_constant(value) {
+        def.load_issues.push(
+            LoadIssue::error(format!(
+                "could not read PC variable {clean_key}; it is left out"
+            ))
+            .at(at),
+        );
     }
 
     // Also store byte value for command substitution (backward compatibility)
@@ -4168,11 +4260,27 @@ veAnalyzeMap = veTable1Tbl, afrTable1Tbl, afr, egoCorrection
             "1000 ; let the board settle",
             &mut page,
             &mut offset,
+            SourceLocation {
+                file: String::new(),
+                line: 1,
+                text: String::new(),
+            },
         );
         assert_eq!(def.protocol.delay_after_port_open, 1000);
 
         def.protocol.write_blocks = false;
-        parse_constants_entry(&mut def, "tsWriteBlocks", "on", &mut page, &mut offset);
+        parse_constants_entry(
+            &mut def,
+            "tsWriteBlocks",
+            "on",
+            &mut page,
+            &mut offset,
+            SourceLocation {
+                file: String::new(),
+                line: 2,
+                text: String::new(),
+            },
+        );
         assert!(
             def.protocol.write_blocks,
             "tsWriteBlocks spelling must match"

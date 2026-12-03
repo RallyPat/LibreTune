@@ -115,6 +115,10 @@ pub struct EcuDefinition {
     /// no temperature-unit choice to make, and prompting for one would be noise.
     pub tested_symbols: std::collections::HashSet<String>,
 
+    /// What the parser could not read, or read in a way worth reviewing, with
+    /// the line it came from. Shown to the user after a project load.
+    pub load_issues: Vec<crate::load_audit::LoadIssue>,
+
     /// Endianness of ECU data
     pub endianness: Endianness,
 
@@ -783,6 +787,7 @@ impl Default for EcuDefinition {
             defines: HashMap::new(),
             active_symbols: std::collections::HashSet::new(),
             tested_symbols: std::collections::HashSet::new(),
+            load_issues: Vec::new(),
             endianness: Endianness::default(),
             page_sizes: Vec::new(),
             n_pages: 0,

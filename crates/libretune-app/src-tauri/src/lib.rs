@@ -117,6 +117,7 @@ use commands::ini_metadata::{
 use commands::ini_repository::{
     import_ini, init_ini_repository, list_repository_inis, remove_ini, scan_for_inis,
 };
+use commands::load_audit::get_load_audit;
 use commands::load_ini::load_ini;
 use commands::load_pages::load_all_pages;
 use commands::load_tune::load_tune;
@@ -235,6 +236,7 @@ pub fn run() {
             online_ini_repository: Mutex::new(OnlineIniRepository::new()),
             tune_cache: Mutex::new(None),
             tune_mismatch_snapshot: Mutex::new(None),
+            load_audit: Mutex::new(Vec::new()),
             demo_mode: Mutex::new(false),
             console_history: Mutex::new(Vec::new()),
             rpm_state_tracker: Mutex::new(RpmStateTracker::new()),
@@ -380,6 +382,7 @@ pub fn run() {
             save_tune,
             save_tune_as,
             load_tune,
+            get_load_audit,
             get_migration_report,
             clear_migration_report,
             get_tune_ini_metadata,
