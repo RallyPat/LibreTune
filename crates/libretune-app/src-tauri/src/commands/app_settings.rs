@@ -13,6 +13,10 @@ pub(crate) struct Settings {
     pub(crate) last_ini_path: Option<String>,
     #[serde(default)]
     pub(crate) units_system: String, // "metric" or "imperial"
+    /// Folders searched, after the INI's own folder, for files an INI refers
+    /// to by name (`#include`, `.inc` lookup tables).
+    #[serde(default)]
+    pub(crate) ini_include_dirs: Vec<String>,
     #[serde(default)]
     pub(crate) auto_burn_on_close: bool, // Auto-burn toggle
     #[serde(default)]
@@ -267,6 +271,7 @@ fn default_commit_message_format() -> String {
 /// updates.
 fn save_settings_locked(app: &tauri::AppHandle, settings: &Settings) {
     apply_unit_symbols(settings);
+    apply_include_dirs(settings);
     let settings_path = get_settings_path(app);
     // Ensure parent directory exists
     if let Some(parent) = settings_path.parent() {
@@ -362,6 +367,7 @@ fn default_settings() -> Settings {
     Settings {
         last_ini_path: None,
         units_system: String::new(),
+        ini_include_dirs: Vec::new(),
         auto_burn_on_close: false,
         gauge_snap_to_grid: false,
         gauge_free_move: false,
@@ -505,6 +511,18 @@ pub(crate) fn apply_unit_symbols(settings: &Settings) {
     libretune_core::ini::set_default_symbols(symbols);
 }
 
+/// Hand the user's INI include folders to the parser and `.inc` lookups.
+pub(crate) fn apply_include_dirs(settings: &Settings) {
+    libretune_core::ini::set_include_dirs(
+        settings
+            .ini_include_dirs
+            .iter()
+            .map(|d| d.trim())
+            .filter(|d| !d.is_empty())
+            .map(std::path::PathBuf::from),
+    );
+}
+
 pub(crate) fn load_settings(app: &tauri::AppHandle) -> Settings {
     let settings_path = get_settings_path(app);
     if let Ok(content) = std::fs::read_to_string(&settings_path) {
@@ -514,6 +532,7 @@ pub(crate) fn load_settings(app: &tauri::AppHandle) -> Settings {
             }
             migrate_ai_key_to_keychain(&mut settings);
             apply_unit_symbols(&settings);
+            apply_include_dirs(&settings);
             return settings;
         }
     }

@@ -16,6 +16,7 @@ mod error;
 pub mod expression;
 mod gauges;
 pub mod inc_tables;
+pub mod include_dirs;
 mod output_channels;
 mod parser;
 mod tables;
@@ -25,6 +26,7 @@ pub use constants::Constant;
 pub use error::IniError;
 pub use gauges::{parse_gauge_line, GaugeConfig};
 pub use inc_tables::{IncTable, IncTableCache};
+pub use include_dirs::{detect_ts_include_dirs, include_dirs, set_include_dirs};
 pub use output_channels::OutputChannel;
 /// Seed preprocessor symbols (e.g. `CELSIUS`) applied to every parse — see
 /// [`parser::set_default_symbols`].
