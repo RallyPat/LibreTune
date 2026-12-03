@@ -70,6 +70,82 @@ pub fn split_ini_line(value: &str) -> Vec<String> {
     parts
 }
 
+/// Split a `[Constants]` / `[PcVariables]` line into fields, accepting
+/// whitespace where a comma is missing.
+///
+/// Real INIs ship such lines, and registered TS reads them field by field.
+/// Speeduino 202103 has `iacRPMlimitHysteresis = scalar, U08, 122, "RPM"  10,
+/// 0  10  2500, 0` and `outputPin0 = bits      U08, 2, [0:7], $comp_IO_Pins`;
+/// a TS-saved tune records `units="RPM"` for the first and a value for the
+/// second. Comma-only splitting made `"RPM"  10` one units string (scale lost)
+/// and dropped `outputPin0` entirely.
+///
+/// A well-formed field never has bare whitespace outside quotes, braces or
+/// brackets (`"% / Steps"`, `{ a + b }`, `[ 16]` stay whole), so only fields
+/// that are malformed today are split further.
+///
+/// Empty fields are skipped, as registered TS does; a quoted `""` is still a
+/// field. AMPDBW (bundled with registered TS) declares `numGears = scalar,
+/// U08, 3, "", , 1, 0, 1, 6, 0`, which only reads as units "", scale 1,
+/// translate 0, range 1..6 with the empty field skipped; rusEFI emits
+/// `i2c1_speed = bits, U08, , 3864, [0:2], ...`.
+pub fn split_constant_fields(value: &str) -> Vec<String> {
+    split_ini_line(strip_slash_comment(value))
+        .into_iter()
+        .flat_map(|field| split_on_bare_whitespace(&field))
+        .filter(|field| !field.is_empty())
+        .collect()
+}
+
+/// Cut a trailing `// comment` (outside quotes and braces). Eleven MS3 INIs
+/// end `feature4_0VEtblsize` with `"16x16","12x12" // not used`; once
+/// whitespace separates fields, the comment would become three more options.
+fn strip_slash_comment(value: &str) -> &str {
+    let (mut in_quotes, mut braces) = (false, 0i32);
+    let bytes = value.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        match b {
+            b'"' => in_quotes = !in_quotes,
+            b'{' if !in_quotes => braces += 1,
+            b'}' if !in_quotes => braces -= 1,
+            b'/' if !in_quotes && braces <= 0 && bytes.get(i + 1) == Some(&b'/') => {
+                return &value[..i];
+            }
+            _ => {}
+        }
+    }
+    value
+}
+
+/// Split `field` on whitespace outside quotes, braces and brackets. A field
+/// without such whitespace comes back unchanged.
+fn split_on_bare_whitespace(field: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let (mut in_quotes, mut braces, mut brackets) = (false, 0i32, 0i32);
+    for ch in field.chars() {
+        match ch {
+            '"' => in_quotes = !in_quotes,
+            '{' if !in_quotes => braces += 1,
+            '}' if !in_quotes => braces -= 1,
+            '[' if !in_quotes => brackets += 1,
+            ']' if !in_quotes => brackets -= 1,
+            c if c.is_whitespace() && !in_quotes && braces <= 0 && brackets <= 0 => {
+                if !current.is_empty() {
+                    parts.push(std::mem::take(&mut current));
+                }
+                continue;
+            }
+            _ => {}
+        }
+        current.push(ch);
+    }
+    if !current.is_empty() || parts.is_empty() {
+        parts.push(current);
+    }
+    parts
+}
+
 /// Complete ECU definition parsed from an INI file
 #[derive(Debug, Clone)]
 pub struct EcuDefinition {
