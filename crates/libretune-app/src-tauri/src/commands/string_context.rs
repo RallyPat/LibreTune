@@ -26,6 +26,9 @@ pub fn refresh_inc_table_paths(
     if let Some(dir) = definitions_dir {
         cache.add_search_path(dir);
     }
+    for dir in libretune_core::ini::include_dirs() {
+        cache.add_search_path(dir);
+    }
 }
 
 /// Build a numeric evaluation context from tune scalar/bool/bits constants.

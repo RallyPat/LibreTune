@@ -300,6 +300,17 @@ impl Project {
 
         let mut project = Self::create(&project_name, &ini_path, &signature, Some(&parent))?;
 
+        // Carry the project's INI settings (`ecuSettings`, e.g.
+        // `AFR|CAN_COMMANDS|CELSIUS|enablehardware_test|resetcontrol_adv|`).
+        // They choose the INI's `#if` arms - units, `resetControl`'s options,
+        // the Hardware Testing menu - and are read from `project.properties`
+        // beside the project's INI when it is opened.
+        if let Some(settings) = project_props.get("ecuSettings") {
+            let mut props = Properties::new();
+            props.set("ecuSettings".to_string(), settings.clone());
+            props.save(project.path.join("projectCfg").join("project.properties"))?;
+        }
+
         // Copy connection settings
         if let Some(port) = project_props.get("commPort") {
             project.config.connection.port = Some(port.clone());
@@ -790,6 +801,51 @@ mod tests {
         assert!(project.path.join("projectCfg/definition.ini").exists());
 
         // Cleanup
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    /// The `ecuSettings` of a real Speeduino 202103 TS project. Import used to
+    /// drop it, so the opened project fell back to the units preference and
+    /// lost `resetcontrol_adv` / `enablehardware_test`.
+    #[test]
+    fn import_keeps_the_projects_ini_settings() {
+        let temp = temp_dir().join(format!("libretune_ts_import_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp);
+        let ts = temp.join("MX5");
+        fs::create_dir_all(ts.join("projectCfg")).unwrap();
+        fs::write(
+            ts.join("projectCfg/mainController.ini"),
+            "[MegaTune]\nsignature = \"speeduino 202103\"\n",
+        )
+        .unwrap();
+        fs::write(
+            ts.join("projectCfg/project.properties"),
+            "projectName=MX5\n\
+             ecuConfigFile=mainController.ini\n\
+             veTableDialogVE\\ Table_width=1026\n\
+             ecuSettings=AFR|CAN_COMMANDS|CELSIUS|enablehardware_test|resetcontrol_adv|\n",
+        )
+        .unwrap();
+        let target = temp.join("projects");
+        fs::create_dir_all(&target).unwrap();
+
+        let project = Project::import_tunerstudio(&ts, Some(&target)).unwrap();
+
+        let props_path = project
+            .ini_path()
+            .parent()
+            .unwrap()
+            .join("project.properties");
+        let props = Properties::load(&props_path).unwrap();
+        assert_eq!(
+            props.get("ecuSettings").map(String::as_str),
+            Some("AFR|CAN_COMMANDS|CELSIUS|enablehardware_test|resetcontrol_adv|")
+        );
+        assert!(
+            props.get("veTableDialogVE Table_width").is_none(),
+            "only the INI settings are carried, not TS's window layout"
+        );
+
         let _ = fs::remove_dir_all(&temp);
     }
 

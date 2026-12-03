@@ -69,6 +69,7 @@ pub mod save_tune;
 pub mod sensor_calibration;
 pub mod settings;
 pub mod signature_helpers;
+pub mod slcan;
 pub mod start_autotune;
 pub mod string_context;
 pub mod sync_ecu_data;

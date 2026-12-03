@@ -262,11 +262,8 @@ impl ActionPlayer {
                                 //    Catches e.g. U08 > 255 that the display
                                 //    min/max might miss when scale != 1.
                                 if let Some((raw_min, raw_max)) = c.data_type.raw_range_bounds() {
-                                    let scale = c.scale;
-                                    let translate = c.translate;
-                                    // display = raw * scale + translate  =>  raw = (display - translate) / scale
-                                    if scale.abs() > f64::MIN_POSITIVE {
-                                        let raw = (*new_value - translate) / scale;
+                                    if c.scale.abs() > f64::MIN_POSITIVE {
+                                        let raw = c.display_to_raw_unclamped(*new_value);
                                         if raw < raw_min || raw > raw_max {
                                             errors.push(format!(
                                                 "Action {}: Value {} ({}) for constant '{}' outside storable range [raw {:.0}..{:.0}] for {:?}",

@@ -44,6 +44,12 @@ export async function openTargetImpl(
   }
 
   // Special built-in views
+  if (name === "slcan") {
+    setTabs([...tabs, { id: "slcan", title: title || "CAN Traffic", icon: "scope" }]);
+    setTabContents({ ...tabContents, slcan: { type: "slcan" } });
+    setActiveTabId("slcan");
+    return;
+  }
   if (name === "autotune") {
     setTabs([...tabs, { id: "autotune", title: "AutoTune", icon: "autotune" }]);
     setTabContents({ ...tabContents, autotune: { type: "autotune", data: "" } });
