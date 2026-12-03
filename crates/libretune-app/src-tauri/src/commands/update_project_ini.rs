@@ -106,7 +106,7 @@ pub async fn update_project_ini(
 
                     match tune_value {
                         TuneValue::Scalar(v) => {
-                            let raw_val = constant.display_to_raw(*v);
+                            let raw_val = constant.display_to_raw_unclamped(*v);
                             constant.data_type.write_to_bytes(
                                 &mut raw_data,
                                 0,
@@ -125,7 +125,7 @@ pub async fn update_project_ini(
 
                             for i in 0..element_count {
                                 let val = if i < arr.len() { arr[i] } else { last_value };
-                                let raw_val = constant.display_to_raw(val);
+                                let raw_val = constant.display_to_raw_unclamped(val);
                                 let offset = i * element_size;
                                 constant.data_type.write_to_bytes(
                                     &mut raw_data,

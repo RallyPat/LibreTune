@@ -103,7 +103,7 @@ pub async fn create_project(
 
                             match tune_value {
                                 TuneValue::Scalar(v) => {
-                                    let raw_val = constant.display_to_raw(*v);
+                                    let raw_val = constant.display_to_raw_unclamped(*v);
                                     constant.data_type.write_to_bytes(
                                         &mut raw_data,
                                         0,
@@ -118,7 +118,7 @@ pub async fn create_project(
                                 }
                                 TuneValue::Array(arr) if arr.len() == element_count => {
                                     for (i, val) in arr.iter().enumerate() {
-                                        let raw_val = constant.display_to_raw(*val);
+                                        let raw_val = constant.display_to_raw_unclamped(*val);
                                         let offset = i * element_size;
                                         constant.data_type.write_to_bytes(
                                             &mut raw_data,
@@ -557,7 +557,7 @@ pub async fn open_project(
 
                     match tune_value {
                         TuneValue::Scalar(v) => {
-                            let raw_val = constant.display_to_raw(*v);
+                            let raw_val = constant.display_to_raw_unclamped(*v);
                             constant.data_type.write_to_bytes(
                                 &mut raw_data,
                                 0,
@@ -595,7 +595,7 @@ pub async fn open_project(
                                     // Pad with last value if array is smaller
                                     last_value
                                 };
-                                let raw_val = constant.display_to_raw(val);
+                                let raw_val = constant.display_to_raw_unclamped(val);
                                 let offset = i * element_size;
                                 constant.data_type.write_to_bytes(
                                     &mut raw_data,
