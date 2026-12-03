@@ -101,14 +101,20 @@ impl IncludeContext {
         }
     }
 
-    /// Resolve an include path relative to the current file's directory
+    /// Resolve an include path: relative to the current file's directory,
+    /// then in the user's include folders ([`super::include_dirs`]).
     fn resolve_include(&self, include_path: &str) -> Option<PathBuf> {
         let include_path = include_path.trim().trim_matches('"');
         let path = Path::new(include_path);
 
         if path.is_absolute() {
             Some(path.to_path_buf())
+        } else if let Some(found) =
+            super::include_dirs::find_in_include_dirs(path, self.base_dir.as_deref())
+        {
+            Some(found)
         } else if let Some(base) = &self.base_dir {
+            // Not found anywhere: report it against the INI's own folder.
             Some(base.join(path))
         } else {
             // No base dir, try relative to current working directory
