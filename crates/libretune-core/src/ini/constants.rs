@@ -501,11 +501,14 @@ fn collect_bit_options(
     }
     let parts: Vec<&str> = expanded.iter().map(String::as_str).collect();
 
+    // A quoted `""` is a label like any other: it holds its value's place, and
+    // the INI may show it (Speeduino's `boostByGearLabels = …, "", "%",
+    // "Limit", ""` feeds `bitStringValue` for units). Only an unquoted empty
+    // field (a stray comma) was skipped above.
     if !parts.iter().any(|p| parse_indexed_option(p).is_some()) {
         return parts
             .iter()
             .map(|p| p.trim_matches('"').to_string())
-            .filter(|p| !p.is_empty())
             .collect();
     }
 
@@ -584,6 +587,60 @@ fn parse_bit_range_spec(spec: &str) -> Option<(u8, u8, i8)> {
         1
     };
     Some((start, size, display_offset))
+}
+
+/// A quoted `""` option is a label and keeps its value's place. Registered TS
+/// saves such a value as `""` (Speeduino 202103 `blankfield`).
+#[cfg(test)]
+mod empty_label_tests {
+    use crate::ini::EcuDefinition;
+
+    fn options(ini_line: &str) -> Vec<String> {
+        let def = EcuDefinition::from_str(&format!("[Constants]\npage = 1\n{ini_line}\n")).unwrap();
+        def.constants.values().next().unwrap().bit_options.clone()
+    }
+
+    /// Speeduino `reference/speeduino.ini` ([PcVariables]); the units of
+    /// `boostByGear1..` are `bitStringValue(boostByGearLabels, boostByGearEnabled)`,
+    /// so with "%" selected (1) the units must be "%", not "Limit".
+    #[test]
+    fn an_empty_label_holds_its_place() {
+        let def = EcuDefinition::from_str(concat!(
+            "[PcVariables]\n",
+            "    boostByGearLabels   = bits,    U08,   [0:1], \"\", \"%\", \"Limit\", \"\"\n",
+        ))
+        .unwrap();
+        assert_eq!(
+            def.constants["boostByGearLabels"].bit_options,
+            ["", "%", "Limit", ""]
+        );
+    }
+
+    /// Speeduino 202103 and many MegaSquirt INIs bundled with registered TS.
+    #[test]
+    fn a_field_of_empty_labels_keeps_them() {
+        assert_eq!(
+            options("      blankfield          = bits,   U08,   153, [4:4], \"\",\"\""),
+            ["", ""]
+        );
+    }
+
+    /// rusEFI generated INIs: debug mode 3 is "Idle: Controller Output".
+    #[test]
+    fn later_labels_keep_their_values() {
+        let opts = options(
+            "\tdebugFieldF1List = bits,\tU08,\t0, [0:7], \"Alt: Controller Output\",  \"From TPS\",\t\t\t\"\",\t\t\t\"Idle: Controller Output\"",
+        );
+        assert_eq!(opts[3], "Idle: Controller Output");
+    }
+
+    #[test]
+    fn a_stray_comma_is_not_a_label() {
+        assert_eq!(
+            options("      flag = bits, U08, 0, [0:0], \"Off\", \"On\","),
+            ["Off", "On"]
+        );
+    }
 }
 
 #[cfg(test)]
