@@ -415,7 +415,7 @@ pub async fn load_tune(
 
                         match tune_value {
                             TuneValue::Scalar(v) => {
-                                let raw_val = constant.display_to_raw(*v);
+                                let raw_val = constant.display_to_raw_unclamped(*v);
                                 constant.data_type.write_to_bytes(
                                     &mut raw_data,
                                     0,
@@ -472,7 +472,7 @@ pub async fn load_tune(
                                         // Pad with last value if array is smaller
                                         last_value
                                     };
-                                    let raw_val = constant.display_to_raw(val);
+                                    let raw_val = constant.display_to_raw_unclamped(val);
                                     let offset = i * element_size;
                                     constant.data_type.write_to_bytes(
                                         &mut raw_data,
