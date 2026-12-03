@@ -5,6 +5,7 @@
 use super::split_ini_line;
 use super::types::{DataType, DynamicSizeRefs, Endianness, Shape};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 /// A constant/parameter definition from the INI file
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -249,6 +250,19 @@ pub fn parse_constant_line(
     last_offset: u16,
     help: Option<String>,
 ) -> Option<Constant> {
+    parse_constant_line_with_defines(name, value, page, last_offset, help, &HashMap::new())
+}
+
+/// [`parse_constant_line`], expanding `$name` option lists from the INI's
+/// `#define`s before indexed options are placed.
+pub fn parse_constant_line_with_defines(
+    name: &str,
+    value: &str,
+    page: u8,
+    last_offset: u16,
+    help: Option<String>,
+    defines: &HashMap<String, Vec<String>>,
+) -> Option<Constant> {
     let parts_vec = split_ini_line(value);
     let parts: Vec<&str> = parts_vec.iter().map(|s| s.as_str()).collect();
 
@@ -289,7 +303,8 @@ pub fn parse_constant_line(
         }
         // Collect bit options (everything after the bit spec)
         // These are the labels for each possible value (e.g., "Off", "On")
-        constant.bit_options = collect_bit_options(&parts[4.min(parts.len())..], constant.bit_size);
+        constant.bit_options =
+            collect_bit_options(&parts[4.min(parts.len())..], constant.bit_size, defines);
         return Some(constant);
     } else if class == "array" && parts.len() > 3 {
         let (shape, dyn_refs) = Shape::parse_with_dynamic(parts[3]);
@@ -357,6 +372,17 @@ fn apply_scale_and_range(constant: &mut Constant, parts: &[&str], scale_idx: usi
 /// PcVariables are stored locally (not on ECU), so they use page 255 and offset 0
 /// The help parameter is the extracted help text from the field name (if any).
 pub fn parse_pc_variable_line(name: &str, value: &str, help: Option<String>) -> Option<Constant> {
+    parse_pc_variable_line_with_defines(name, value, help, &HashMap::new())
+}
+
+/// [`parse_pc_variable_line`], expanding `$name` option lists from the INI's
+/// `#define`s before indexed options are placed.
+pub fn parse_pc_variable_line_with_defines(
+    name: &str,
+    value: &str,
+    help: Option<String>,
+    defines: &HashMap<String, Vec<String>>,
+) -> Option<Constant> {
     let parts_vec = split_ini_line(value);
     let parts: Vec<&str> = parts_vec.iter().map(|s| s.as_str()).collect();
 
@@ -388,7 +414,8 @@ pub fn parse_pc_variable_line(name: &str, value: &str, help: Option<String>) -> 
             }
         }
         // Collect bit options
-        constant.bit_options = collect_bit_options(&parts[3.min(parts.len())..], constant.bit_size);
+        constant.bit_options =
+            collect_bit_options(&parts[3.min(parts.len())..], constant.bit_size, defines);
         return Some(constant);
     } else if class == "array" && parts.len() > 2 {
         // Format: array, type, [shape], units, scale, ...
@@ -446,12 +473,31 @@ fn parse_indexed_option(part: &str) -> Option<(usize, String)> {
 /// text, picking an entry wrote its list position instead of its value, and
 /// MSQ load/save could not match the firmware's labels. Indexed entries are
 /// now placed at their value, with [`INVALID_OPTION`] filling the gaps.
-fn collect_bit_options(parts: &[&str], bit_size: Option<u8>) -> Vec<String> {
-    let parts: Vec<&str> = parts
-        .iter()
-        .map(|p| p.trim())
-        .filter(|p| !p.is_empty() && !p.starts_with('{'))
-        .collect();
+///
+/// `$name` references are expanded from `defines` first, because indexed
+/// entries count from the expanded list: MS3's `boost_feats_tsw` is
+/// `$PIN_DIGIN_OFF, 14="Blend Curve(6)", 15="Gear"`, where value 14 is a hole
+/// in the 64-entry pin list. Expanding afterwards pushed it to index 77.
+fn collect_bit_options(
+    parts: &[&str],
+    bit_size: Option<u8>,
+    defines: &HashMap<String, Vec<String>>,
+) -> Vec<String> {
+    let mut expanded: Vec<String> = Vec::new();
+    for part in parts.iter().map(|p| p.trim()) {
+        if part.is_empty() || part.starts_with('{') {
+            continue;
+        }
+        match part
+            .trim_matches('"')
+            .strip_prefix('$')
+            .and_then(|name| defines.get(name.trim()))
+        {
+            Some(items) => expanded.extend(items.iter().map(|i| i.trim().to_string())),
+            None => expanded.push(part.to_string()),
+        }
+    }
+    let parts: Vec<&str> = expanded.iter().map(String::as_str).collect();
 
     if !parts.iter().any(|p| parse_indexed_option(p).is_some()) {
         return parts
@@ -904,6 +950,29 @@ mod indexed_bit_option_tests {
         )
         .unwrap();
         assert_eq!(c.bit_options, vec!["A", "INVALID", "INVALID", "D"]);
+    }
+
+    /// MS3 (MS3Format0600.12U.ini) appends indexed entries to a `$define`
+    /// list. Value 14 is a hole in the expanded pin list, so the define must
+    /// be expanded before the indexed entries are placed.
+    #[test]
+    fn indexed_options_after_a_define_count_from_the_expanded_list() {
+        let ini = concat!(
+            "[MegaTune]\n",
+            "signature = \"MS3 Format 0600.12U\"\n",
+            "#define PIN_DIGIN1 = \"Digital Switched In 3\", \"Digital Input 4\", \"Digital Input 5\", \"Digital Frequency In 2\", \"INVALID\", \"INVALID\", \"INVALID\", \"Digital Switched 12V In\", \"Digital Switched In 2\", \"Digital Frequency In 3\", \"Digital Frequency In 1\", \"CMP\", \"Digital Switched In 1\", \"INVALID\", \"INVALID\", \"CANIN1\"\n",
+            "#define PIN_DIGIN_OFF = \"Off\", $PIN_DIGIN1\n",
+            "[Constants]\n",
+            "page = 1\n",
+            "      boost_feats_tsw     = bits,    U08,    704,      [0:5], $PIN_DIGIN_OFF, 14=\"Blend Curve(6)\", 15=\"Gear\"\n",
+        );
+        let def = crate::ini::EcuDefinition::from_str(ini).expect("parses");
+        let opts = &def.constants["boost_feats_tsw"].bit_options;
+        assert_eq!(opts[0], "Off");
+        assert_eq!(opts[13], "Digital Switched In 1");
+        assert_eq!(opts[14], "Blend Curve(6)");
+        assert_eq!(opts[15], "Gear");
+        assert_eq!(opts.len(), 17, "{opts:?}");
     }
 
     #[test]

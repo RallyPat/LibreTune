@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use super::{
-    constants::{parse_constant_line, parse_pc_variable_line},
+    constants::{parse_constant_line_with_defines, parse_pc_variable_line_with_defines},
     gauges::parse_gauge_line,
     output_channels::parse_output_channel_line,
     tables::{CurveDefinition, TableDefinition},
@@ -1257,9 +1257,14 @@ fn parse_constants_entry(
     // Extract help text from the key (fieldname;+help text)
     let (clean_key, help_text) = extract_help_text(key);
 
-    if let Some(mut constant) =
-        parse_constant_line(clean_key, value, *current_page, *last_offset, help_text)
-    {
+    if let Some(mut constant) = parse_constant_line_with_defines(
+        clean_key,
+        value,
+        *current_page,
+        *last_offset,
+        help_text,
+        &def.defines,
+    ) {
         // Record this constant's own offset so a following `lastOffset` field
         // resolves to it. TunerStudio's `lastOffset` keyword means "reuse the
         // previous variable's offset" -- its purpose is overlaying two scalings
@@ -1460,7 +1465,9 @@ fn parse_pc_variable_entry(def: &mut EcuDefinition, key: &str, value: &str) {
     let (clean_key, help_text) = extract_help_text(key);
 
     // Parse as a full constant for UI display
-    if let Some(constant) = parse_pc_variable_line(clean_key, value, help_text) {
+    if let Some(constant) =
+        parse_pc_variable_line_with_defines(clean_key, value, help_text, &def.defines)
+    {
         // Store as a constant so dialogs can look it up
         def.constants.insert(clean_key.to_string(), constant);
     }
