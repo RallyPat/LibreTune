@@ -25,6 +25,7 @@ import { SignatureMismatchInfo } from "./components/dialogs/SignatureMismatchDia
 import { TuneMismatchInfo } from "./components/dialogs/TuneMismatchDialog";
 import { BaseMapResult } from "./components/dialogs/BaseMapDialog";
 import { useErrorDialog } from "./components/dialogs/ErrorDetailsDialog";
+import LoadAuditDialog from "./components/dialogs/LoadAuditDialog";
 import ErrorBoundary from "./components/common/ErrorBoundary";
 import { DialogOverlays } from "./components/DialogOverlays";
 import { checkForUpdateQuietly } from "./components/tuner-ui/dialogs/UpdateSection";
@@ -1983,6 +1984,7 @@ function AppContent() {
         pluginPanelOpen={pluginPanelOpen}
         setPluginPanelOpen={setPluginPanelOpen}
       />
+      {isTauri && <LoadAuditDialog />}
     </>
   );
 }

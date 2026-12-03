@@ -6,6 +6,7 @@ mod cache;
 mod diff;
 mod file;
 pub mod migration;
+mod range;
 
 pub use cache::{PageState, TuneCache};
 pub use diff::{TuneDiff, TuneDifference};
@@ -13,3 +14,4 @@ pub use file::{
     AnnotationTag, ConstantManifestEntry, IniMetadata, TuneAnnotation, TuneFile, TuneValue,
 };
 pub use migration::{ConstantChange, MigrationReport};
+pub use range::{values_outside_range, OutOfRangeValue};

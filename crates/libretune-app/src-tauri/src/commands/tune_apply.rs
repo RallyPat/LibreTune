@@ -169,7 +169,7 @@ pub fn apply_tune_constants_to_cache(
 
         match tune_value {
             TuneValue::Scalar(v) => {
-                let raw_val = constant.display_to_raw(*v);
+                let raw_val = constant.display_to_raw_unclamped(*v);
                 constant
                     .data_type
                     .write_to_bytes(&mut raw_data, 0, raw_val, def.endianness);
@@ -179,7 +179,7 @@ pub fn apply_tune_constants_to_cache(
                 let last_value = arr.last().copied().unwrap_or(0.0);
                 for i in 0..element_count {
                     let val = if i < arr.len() { arr[i] } else { last_value };
-                    let raw_val = constant.display_to_raw(val);
+                    let raw_val = constant.display_to_raw_unclamped(val);
                     let offset = i * element_size;
                     constant.data_type.write_to_bytes(
                         &mut raw_data,
@@ -317,6 +317,29 @@ mod tests {
 
         let pages = materialize_project_pages(&mut def, &msq, &ecu_base);
         assert_eq!(pages.get(&0).unwrap()[0], 0x01);
+    }
+
+    /// A stored value outside the INI's limits goes to the ECU as saved, as
+    /// registered TS sends it (Speeduino 202103 `knock_threshold` is declared
+    /// 0..5 V, and a TS-saved tune holds 7.5). Edits are still clamped.
+    #[test]
+    fn stored_values_outside_the_ini_limits_are_kept() {
+        let mut def = tiny_def();
+        let mut knock = Constant::new("knock_threshold", 0, 1, DataType::U08);
+        knock.scale = 0.1;
+        knock.min = 0.0;
+        knock.max = 5.0;
+        def.constants.insert("knock_threshold".into(), knock);
+        let mut ecu_base = HashMap::new();
+        ecu_base.insert(0u8, vec![0x00; 4]);
+
+        let mut msq = TuneFile::new("test");
+        msq.constants
+            .insert("knock_threshold".into(), TuneValue::Scalar(7.5));
+
+        let pages = materialize_project_pages(&mut def, &msq, &ecu_base);
+        assert_eq!(pages.get(&0).unwrap()[1], 75, "not clamped to 50");
+        assert_eq!(def.constants["knock_threshold"].display_to_raw(7.5), 50.0);
     }
 
     #[test]
