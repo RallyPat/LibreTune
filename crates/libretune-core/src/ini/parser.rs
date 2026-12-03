@@ -963,12 +963,11 @@ fn resolve_bits_options(
         .into_iter()
         .flat_map(|v| {
             let v = v.trim().trim_matches('"').to_string();
+            // An empty label is kept: it holds its value's place in the list.
             if let Some(ref_name) = v.strip_prefix('$') {
                 defines.get(ref_name).cloned().unwrap_or_else(|| vec![v])
-            } else if !v.is_empty() {
-                vec![v]
             } else {
-                vec![]
+                vec![v]
             }
         })
         .collect()
