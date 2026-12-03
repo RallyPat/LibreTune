@@ -289,7 +289,8 @@ impl OutputChannel {
             context,
             string_context,
         );
-        Some(raw * scale + translate)
+        // Translate before scale, as the INI format defines (see #382).
+        Some((raw + translate) * scale)
     }
 }
 
