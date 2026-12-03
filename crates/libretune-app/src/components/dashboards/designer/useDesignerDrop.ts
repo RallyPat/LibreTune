@@ -42,8 +42,9 @@ export function createDefaultGaugeFromChannel(
 ): TsGaugeConfig {
   const units = info?.units || '';
   const label = info?.label || channelLabel;
-  const minVal = info ? Math.min(0, info.translate) : 0;
-  const maxVal = info ? Math.max(100, info.translate + (100 * info.scale)) : 100;
+  // INI channels display (raw + translate) * scale; guess a range from raw 0..100.
+  const minVal = info ? Math.min(0, info.translate * info.scale) : 0;
+  const maxVal = info ? Math.max(100, (100 + info.translate) * info.scale) : 100;
 
   return {
     id: `gauge_${Date.now()}`,
