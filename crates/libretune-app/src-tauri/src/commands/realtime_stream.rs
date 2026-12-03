@@ -1257,6 +1257,7 @@ mod stale_definition_guard_tests {
             online_ini_repository: Mutex::new(OnlineIniRepository::new()),
             tune_cache: Mutex::new(None),
             tune_mismatch_snapshot: Mutex::new(None),
+            load_audit: Mutex::new(Vec::new()),
             demo_mode: Mutex::new(false),
             console_history: Mutex::new(Vec::new()),
             rpm_state_tracker: Mutex::new(RpmStateTracker::new()),

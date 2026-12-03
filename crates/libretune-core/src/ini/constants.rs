@@ -2,7 +2,7 @@
 //!
 //! Parses the [Constants] section which defines editable ECU parameters.
 
-use super::split_ini_line;
+use super::split_constant_fields;
 use super::types::{DataType, DynamicSizeRefs, Endianness, Shape};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -290,7 +290,7 @@ impl Default for Constant {
 /// Parse a constant definition line from INI
 ///
 /// Format: name = class, type, offset, shape, units, scale, translate, min, max, digits
-/// Note: Uses split_ini_line to properly handle expressions with commas inside braces,
+/// Note: Uses split_constant_fields to properly handle expressions with commas inside braces,
 /// such as: { bitStringValue(algorithmUnits , algorithm) }
 /// The last_offset parameter supports the "lastOffset" keyword which means "use running offset counter"
 /// Supports per-field big-endian types (BU08, BS16, etc.) that override global endianness.
@@ -316,7 +316,7 @@ pub fn parse_constant_line_with_defines(
     help: Option<String>,
     defines: &HashMap<String, Vec<String>>,
 ) -> Option<Constant> {
-    let parts_vec = split_ini_line(value);
+    let parts_vec = split_constant_fields(value);
     let parts: Vec<&str> = parts_vec.iter().map(|s| s.as_str()).collect();
 
     if parts.len() < 3 {
@@ -437,7 +437,7 @@ pub fn parse_pc_variable_line_with_defines(
     help: Option<String>,
     defines: &HashMap<String, Vec<String>>,
 ) -> Option<Constant> {
-    let parts_vec = split_ini_line(value);
+    let parts_vec = split_constant_fields(value);
     let parts: Vec<&str> = parts_vec.iter().map(|s| s.as_str()).collect();
 
     if parts.len() < 2 {
@@ -687,6 +687,119 @@ mod bit_label_tests {
         }
         let fan = &def.constants["unused_fan_bits"];
         assert_eq!(fan.bit_label_for_value(2), "2");
+    }
+}
+
+/// Verbatim lines from Speeduino release 202103 `reference/speeduino.ini`
+/// (also 202012), each missing a comma. Registered TS reads them field by
+/// field: a TS-saved tune for this INI records `units="RPM"` for
+/// `iacRPMlimitHysteresis`, `units="% / Steps"` for `idleUpAdder`,
+/// `units="bits"` for `unused12_1` and a value for `outputPin0`.
+#[cfg(test)]
+mod missing_comma_tests {
+    use super::*;
+
+    fn constant(line: &str) -> Option<Constant> {
+        let (name, value) = line.split_once('=').unwrap();
+        parse_constant_line(name.trim(), value, 1, 0, None)
+    }
+
+    #[test]
+    fn whitespace_between_units_and_scale_still_separates_them() {
+        let c = constant(
+            "iacRPMlimitHysteresis     = scalar, U08,  122,        \"RPM\"  10,        0      10      2500,     0",
+        )
+        .unwrap();
+        assert_eq!(c.units, "RPM");
+        assert_eq!((c.scale, c.translate), (10.0, 0.0));
+        assert_eq!((c.min, c.max), (10.0, 2500.0));
+        assert_eq!(c.digits, 0);
+
+        let c = constant(
+            "idleUpAdder   = scalar, U08,      58,        \"% / Steps\"  1.0,       0.0,   0.0,     250.0,    0",
+        )
+        .unwrap();
+        assert_eq!(c.units, "% / Steps", "spaces inside quotes are kept");
+        assert_eq!((c.scale, c.min, c.max), (1.0, 0.0, 250.0));
+
+        let c = constant(
+            "injAngRPM     = array,  U08,      95, [4],   \"RPM\"        100,       0.0,   100,    10000,    0",
+        )
+        .unwrap();
+        assert_eq!(c.units, "RPM");
+        assert_eq!((c.scale, c.translate), (100.0, 0.0), "was scale 0");
+        assert_eq!((c.min, c.max), (100.0, 10000.0));
+    }
+
+    #[test]
+    fn whitespace_after_the_class_or_shape_still_separates_them() {
+        let c = constant("outputPin0  = bits      U08,    2,  [0:7],  \"Disabled\", \"INVALID\"")
+            .expect("was dropped");
+        assert_eq!(c.data_type, DataType::Bits);
+        assert_eq!(
+            (c.offset, c.bit_position, c.bit_size),
+            (2, Some(0), Some(8))
+        );
+        assert_eq!(c.bit_options[0], "Disabled");
+
+        let c = constant("unused12_1      = scalar    U08,    1, \"bits\", 1.000, 0.000")
+            .expect("was dropped");
+        assert_eq!((c.data_type, c.offset), (DataType::U08, 1));
+        assert_eq!(c.units, "bits");
+
+        let c = constant(
+            "unused13_35_49  = array,    U08,   34,  [ 16] \"%\",        1.0,       0.0,   0.0,     100.0,    0",
+        )
+        .unwrap();
+        assert_eq!(c.shape.element_count(), 16, "was 1");
+        assert_eq!(c.units, "%");
+    }
+
+    #[test]
+    fn well_formed_fields_are_not_split() {
+        assert_eq!(
+            crate::ini::split_constant_fields(
+                "scalar, U08, 3, { bitStringValue(a , b) }, \"deg C\", [ 16], [0:7]"
+            ),
+            [
+                "scalar",
+                "U08",
+                "3",
+                "{ bitStringValue(a , b) }",
+                "\"deg C\"",
+                "[ 16]",
+                "[0:7]"
+            ]
+        );
+        assert_eq!(
+            crate::ini::split_constant_fields("a, , b, \"\""),
+            ["a", "b", "\"\""],
+            "empty fields are skipped, a quoted empty string is kept"
+        );
+    }
+
+    /// MS3 (e.g. MS3Format0434.01P.ini, bundled with registered TS).
+    #[test]
+    fn a_trailing_slash_comment_is_not_options() {
+        let c = constant(
+            "feature4_0VEtblsize=bits,  U08,    246,      [2:2], \"16x16\",\"12x12\" // not used",
+        )
+        .unwrap();
+        assert_eq!(c.bit_options, ["16x16", "12x12"]);
+    }
+
+    /// AMPDBW 1.0.1 (bundled with registered TS): an empty field after the
+    /// units. Read as registered TS must, it is a 1..6 gear count; keeping the
+    /// empty field shifted it to translate 1, range 0..1.
+    #[test]
+    fn an_empty_field_is_skipped() {
+        let c = constant("numGears = scalar, U08, 3, \"\", , 1, 0, 1, 6, 0").unwrap();
+        assert_eq!((c.scale, c.translate, c.min, c.max), (1.0, 0.0, 1.0, 6.0));
+
+        // rusEFI generated INIs (e.g. rusefi_t-b-g.ini): empty field before the offset.
+        let c = constant("i2c1_speed = bits, U08, , 3812, [0:2], \"100\", \"400\"")
+            .expect("was dropped");
+        assert_eq!((c.offset, c.bit_size), (3812, Some(3)));
     }
 }
 
