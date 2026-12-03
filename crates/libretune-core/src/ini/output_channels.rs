@@ -119,9 +119,15 @@ impl OutputChannel {
         self.cached_translate_expr = parse(&self.translate_expr);
     }
 
-    /// Convert a raw value to display value
+    /// Convert a raw value to display value: `(raw + translate) * scale`,
+    /// the same order as [`Constant::raw_to_display`](super::Constant::raw_to_display).
     pub fn raw_to_display(&self, raw: f64) -> f64 {
-        raw * self.scale + self.translate
+        (raw + self.translate) * self.scale
+    }
+
+    /// The exact inverse of [`raw_to_display`](Self::raw_to_display).
+    pub fn display_to_raw(&self, display: f64) -> f64 {
+        display / self.scale - self.translate
     }
 
     /// Check if this is a computed channel (has expression)
