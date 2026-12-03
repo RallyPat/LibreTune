@@ -2591,6 +2591,7 @@ dependencies = [
  "rmcp",
  "serde",
  "serde_json",
+ "serialport",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

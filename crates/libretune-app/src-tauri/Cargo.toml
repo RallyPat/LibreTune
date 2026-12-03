@@ -24,6 +24,7 @@ tauri-plugin-opener = "2"
 tauri-plugin-window-state = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }
+serialport = { workspace = true }
 libretune-core = { path = "../../libretune-core" }
 async-trait = { workspace = true }
 dirs = "5"
