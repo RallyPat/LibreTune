@@ -241,19 +241,9 @@ pub async fn get_constant_value(
                     TuneValue::String(s)
                         if constant.data_type == libretune_core::ini::DataType::Bits =>
                     {
-                        // Look up string in bit_options
-                        if let Some(index) = constant.bit_options.iter().position(|opt| opt == s) {
-                            eprintln!("[DEBUG] get_constant_value: Found '{}' in TuneFile as String('{}'), matched at index {}", name, s, index);
-                            return Ok(index as f64);
-                        }
-                        // Try case-insensitive
-                        if let Some(index) = constant
-                            .bit_options
-                            .iter()
-                            .position(|opt| opt.eq_ignore_ascii_case(s))
-                        {
-                            eprintln!("[DEBUG] get_constant_value: Found '{}' in TuneFile as String('{}'), case-insensitive match at index {}", name, s, index);
-                            return Ok(index as f64);
+                        if let Some(value) = constant.bit_value_for_label(s) {
+                            eprintln!("[DEBUG] get_constant_value: Found '{}' in TuneFile as String('{}'), raw value {}", name, s, value);
+                            return Ok(value as f64);
                         }
                         eprintln!("[DEBUG] get_constant_value: Found '{}' in TuneFile as String('{}'), but not found in bit_options, returning 0", 
                             name, s);

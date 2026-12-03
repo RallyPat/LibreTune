@@ -456,29 +456,16 @@ pub async fn open_project(
                         let bit_value = match tune_value {
                             TuneValue::Scalar(v) => *v as u32,
                             TuneValue::Array(arr) if !arr.is_empty() => arr[0] as u32,
-                            TuneValue::String(s) => {
-                                // Look up the string in bit_options to find its index
-                                if let Some(index) =
-                                    constant.bit_options.iter().position(|opt| opt == s)
-                                {
-                                    index as u32
-                                } else {
-                                    // Try case-insensitive match
-                                    if let Some(index) = constant
-                                        .bit_options
-                                        .iter()
-                                        .position(|opt| opt.eq_ignore_ascii_case(s))
-                                    {
-                                        index as u32
-                                    } else {
-                                        skipped_count += 1;
-                                        if is_ve_related {
-                                            eprintln!("[DEBUG] open_project: Skipped bits constant '{}' (string '{}' not found in bit_options: {:?})", name, s, constant.bit_options);
-                                        }
-                                        continue;
+                            TuneValue::String(s) => match constant.bit_value_for_label(s) {
+                                Some(value) => value,
+                                None => {
+                                    skipped_count += 1;
+                                    if is_ve_related {
+                                        eprintln!("[DEBUG] open_project: Skipped bits constant '{}' (string '{}' not found in bit_options: {:?})", name, s, constant.bit_options);
                                     }
+                                    continue;
                                 }
-                            }
+                            },
                             _ => {
                                 skipped_count += 1;
                                 if is_ve_related {

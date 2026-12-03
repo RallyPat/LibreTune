@@ -321,27 +321,14 @@ pub async fn load_tune(
                                         0
                                     }
                                 }
-                                TuneValue::String(s) => {
-                                    // Look up the string in bit_options to find its index
-                                    if let Some(index) =
-                                        constant.bit_options.iter().position(|opt| opt == s)
-                                    {
-                                        index as u32
-                                    } else {
-                                        // Try case-insensitive match
-                                        if let Some(index) = constant
-                                            .bit_options
-                                            .iter()
-                                            .position(|opt| opt.eq_ignore_ascii_case(s))
-                                        {
-                                            index as u32
-                                        } else {
-                                            skipped_count += 1;
-                                            eprintln!("[DEBUG] load_tune: skipping bits constant '{}' (string '{}' not found in bit_options: {:?})", name, s, constant.bit_options);
-                                            continue;
-                                        }
+                                TuneValue::String(s) => match constant.bit_value_for_label(s) {
+                                    Some(value) => value,
+                                    None => {
+                                        skipped_count += 1;
+                                        eprintln!("[DEBUG] load_tune: skipping bits constant '{}' (string '{}' not found in bit_options: {:?})", name, s, constant.bit_options);
+                                        continue;
                                     }
-                                }
+                                },
                                 _ => {
                                     skipped_count += 1;
                                     eprintln!("[DEBUG] load_tune: skipping bits constant '{}' (unsupported value type)", name);
