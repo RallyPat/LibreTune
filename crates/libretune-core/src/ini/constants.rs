@@ -5,6 +5,7 @@
 use super::split_ini_line;
 use super::types::{DataType, DynamicSizeRefs, Endianness, Shape};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 /// A constant/parameter definition from the INI file
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -242,12 +243,26 @@ impl Default for Constant {
 /// The last_offset parameter supports the "lastOffset" keyword which means "use running offset counter"
 /// Supports per-field big-endian types (BU08, BS16, etc.) that override global endianness.
 /// The help parameter is the extracted help text from the field name (if any).
+#[cfg(test)]
 pub fn parse_constant_line(
     name: &str,
     value: &str,
     page: u8,
     last_offset: u16,
     help: Option<String>,
+) -> Option<Constant> {
+    parse_constant_line_with_defines(name, value, page, last_offset, help, &HashMap::new())
+}
+
+/// [`parse_constant_line`], expanding `$name` option lists from the INI's
+/// `#define`s before indexed options are placed.
+pub fn parse_constant_line_with_defines(
+    name: &str,
+    value: &str,
+    page: u8,
+    last_offset: u16,
+    help: Option<String>,
+    defines: &HashMap<String, Vec<String>>,
 ) -> Option<Constant> {
     let parts_vec = split_ini_line(value);
     let parts: Vec<&str> = parts_vec.iter().map(|s| s.as_str()).collect();
@@ -289,13 +304,8 @@ pub fn parse_constant_line(
         }
         // Collect bit options (everything after the bit spec)
         // These are the labels for each possible value (e.g., "Off", "On")
-        for part in parts.iter().skip(4) {
-            let opt = part.trim().trim_matches('"').to_string();
-            if !opt.is_empty() && !opt.starts_with('{') {
-                // Skip empty options and visibility conditions
-                constant.bit_options.push(opt);
-            }
-        }
+        constant.bit_options =
+            collect_bit_options(&parts[4.min(parts.len())..], constant.bit_size, defines);
         return Some(constant);
     } else if class == "array" && parts.len() > 3 {
         let (shape, dyn_refs) = Shape::parse_with_dynamic(parts[3]);
@@ -362,7 +372,19 @@ fn apply_scale_and_range(constant: &mut Constant, parts: &[&str], scale_idx: usi
 /// or: name = bits, U08, [bit_spec], "Option1", "Option2", ...
 /// PcVariables are stored locally (not on ECU), so they use page 255 and offset 0
 /// The help parameter is the extracted help text from the field name (if any).
+#[cfg(test)]
 pub fn parse_pc_variable_line(name: &str, value: &str, help: Option<String>) -> Option<Constant> {
+    parse_pc_variable_line_with_defines(name, value, help, &HashMap::new())
+}
+
+/// [`parse_pc_variable_line`], expanding `$name` option lists from the INI's
+/// `#define`s before indexed options are placed.
+pub fn parse_pc_variable_line_with_defines(
+    name: &str,
+    value: &str,
+    help: Option<String>,
+    defines: &HashMap<String, Vec<String>>,
+) -> Option<Constant> {
     let parts_vec = split_ini_line(value);
     let parts: Vec<&str> = parts_vec.iter().map(|s| s.as_str()).collect();
 
@@ -394,12 +416,8 @@ pub fn parse_pc_variable_line(name: &str, value: &str, help: Option<String>) -> 
             }
         }
         // Collect bit options
-        for part in parts.iter().skip(3) {
-            let opt = part.trim().trim_matches('"').to_string();
-            if !opt.is_empty() && !opt.starts_with('{') {
-                constant.bit_options.push(opt);
-            }
-        }
+        constant.bit_options =
+            collect_bit_options(&parts[3.min(parts.len())..], constant.bit_size, defines);
         return Some(constant);
     } else if class == "array" && parts.len() > 2 {
         // Format: array, type, [shape], units, scale, ...
@@ -421,6 +439,101 @@ pub fn parse_pc_variable_line(name: &str, value: &str, help: Option<String>) -> 
     apply_scale_and_range(&mut constant, &parts, 3);
 
     Some(constant)
+}
+
+/// Hole marker for values a bit field does not name. Positional INIs already
+/// spell their gaps this way, so every consumer treats it as "not selectable".
+const INVALID_OPTION: &str = "INVALID";
+
+/// Most entries an indexed option list may expand to when the field's width
+/// is unknown. Real enums (rusEFI pins, `engineType`) stay well under this.
+const MAX_INDEXED_OPTIONS: usize = 1 << 12;
+
+/// Split an indexed option `79="C6 CAM 2"` into `(79, "C6 CAM 2")`.
+///
+/// Only a bare integer before the `=` counts, so positional labels that
+/// merely contain `=` (`"== (equal)"`) are left alone.
+fn parse_indexed_option(part: &str) -> Option<(usize, String)> {
+    let (index, label) = part.trim().split_once('=')?;
+    let index = index.trim();
+    if index.is_empty() || !index.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let label = label.trim();
+    if !label.starts_with('"') {
+        return None;
+    }
+    Some((index.parse().ok()?, label.trim_matches('"').to_string()))
+}
+
+/// Turn the option fields of a `bits` line into labels indexed by raw value.
+///
+/// Most INIs list labels positionally (`"Off", "On"`), where list position *is*
+/// the value. rusEFI and FOME also emit `value="label"` pairs, listed in any
+/// order (`engineType`: `0="DEFAULT_FRANKENSO",22="BMW_M52",...`). Storing
+/// those positionally put `22="BMW_M52` at index 1: the dropdown showed raw
+/// text, picking an entry wrote its list position instead of its value, and
+/// MSQ load/save could not match the firmware's labels. Indexed entries are
+/// now placed at their value, with [`INVALID_OPTION`] filling the gaps.
+///
+/// `$name` references are expanded from `defines` first, because indexed
+/// entries count from the expanded list: MS3's `boost_feats_tsw` is
+/// `$PIN_DIGIN_OFF, 14="Blend Curve(6)", 15="Gear"`, where value 14 is a hole
+/// in the 64-entry pin list. Expanding afterwards pushed it to index 77.
+fn collect_bit_options(
+    parts: &[&str],
+    bit_size: Option<u8>,
+    defines: &HashMap<String, Vec<String>>,
+) -> Vec<String> {
+    let mut expanded: Vec<String> = Vec::new();
+    for part in parts.iter().map(|p| p.trim()) {
+        if part.is_empty() || part.starts_with('{') {
+            continue;
+        }
+        match part
+            .trim_matches('"')
+            .strip_prefix('$')
+            .and_then(|name| defines.get(name.trim()))
+        {
+            Some(items) => expanded.extend(items.iter().map(|i| i.trim().to_string())),
+            None => expanded.push(part.to_string()),
+        }
+    }
+    let parts: Vec<&str> = expanded.iter().map(String::as_str).collect();
+
+    if !parts.iter().any(|p| parse_indexed_option(p).is_some()) {
+        return parts
+            .iter()
+            .map(|p| p.trim_matches('"').to_string())
+            .filter(|p| !p.is_empty())
+            .collect();
+    }
+
+    let limit = bit_size
+        .filter(|&b| b < 32)
+        .map(|b| (1usize << b).min(MAX_INDEXED_OPTIONS))
+        .unwrap_or(MAX_INDEXED_OPTIONS);
+    let mut options: Vec<String> = Vec::new();
+    let mut next = 0usize;
+    for part in parts {
+        // A positional entry mixed into an indexed list takes the next value.
+        let (index, label) = parse_indexed_option(part)
+            .unwrap_or_else(|| (next, part.trim_matches('"').to_string()));
+        next = index.saturating_add(1);
+        if index >= limit {
+            tracing::warn!(
+                "ini: bit option {}={:?} outside the field - dropped",
+                index,
+                label
+            );
+            continue;
+        }
+        if options.len() <= index {
+            options.resize(index + 1, INVALID_OPTION.to_string());
+        }
+        options[index] = label;
+    }
+    options
 }
 
 /// Widest bit index a TunerStudio bit field may name: bit fields are backed by
@@ -777,5 +890,104 @@ mod declared_range_tests {
             .expect("parses");
         assert_eq!(ok.bit_position, Some(4));
         assert_eq!(ok.bit_size, Some(4));
+    }
+}
+
+#[cfg(test)]
+mod indexed_bit_option_tests {
+    use super::*;
+
+    /// Verbatim from rusEFI `rusefi_uaefi.ini` (rusefi/rusefi@3613934): the
+    /// options are `value="label"` pairs, not a positional list.
+    const SENT_INPUT_PINS: &str =
+        "bits, U16, 2048, [0:8], 0=\"NONE\",79=\"C6 CAM 2 / HALL2\",80=\"C7 HALL3\"";
+
+    /// Head of rusEFI `rusefi_proteus_f4.ini` `engineType`: listed
+    /// alphabetically, numbered by `engine_type_e` (`BMW_M52 = 22`,
+    /// `DODGE_NEON_1995 = 2` in firmware/controllers/algo/engine_type_e.h).
+    const ENGINE_TYPE: &str = "bits, U16, 0, [0:6], 0=\"DEFAULT_FRANKENSO\",22=\"BMW_M52\",\
+                               50=\"BMW_M73_MRE\",2=\"DODGE_NEON_1995\"";
+
+    #[test]
+    fn indexed_options_land_at_their_declared_value() {
+        let c = parse_constant_line("sentInputPins1", SENT_INPUT_PINS, 0, 0, None).unwrap();
+        // Value 79 must read back as its own label, and the label must be clean.
+        assert_eq!(c.bit_options.first().map(String::as_str), Some("NONE"));
+        assert_eq!(
+            c.bit_options.get(79).map(String::as_str),
+            Some("C6 CAM 2 / HALL2")
+        );
+        assert_eq!(c.bit_options.get(80).map(String::as_str), Some("C7 HALL3"));
+        // Undeclared values are holes, marked the way positional INIs already do.
+        assert_eq!(c.bit_options.get(1).map(String::as_str), Some("INVALID"));
+        assert_eq!(c.bit_options.len(), 81);
+    }
+
+    #[test]
+    fn label_lookup_returns_the_firmware_enum_value() {
+        // What load_tune does with an MSQ value such as "BMW_M52".
+        let c = parse_constant_line("engineType", ENGINE_TYPE, 0, 0, None).unwrap();
+        let pos = |label: &str| c.bit_options.iter().position(|o| o == label);
+        assert_eq!(pos("BMW_M52"), Some(22));
+        assert_eq!(pos("DODGE_NEON_1995"), Some(2));
+        assert_eq!(pos("DEFAULT_FRANKENSO"), Some(0));
+    }
+
+    #[test]
+    fn pc_variables_accept_the_indexed_form_too() {
+        let c = parse_pc_variable_line("p", "bits, U08, [0:7], 0=\"Off\",5=\"On\"", None).unwrap();
+        assert_eq!(c.bit_options.get(5).map(String::as_str), Some("On"));
+        assert_eq!(c.bit_options.get(1).map(String::as_str), Some("INVALID"));
+    }
+
+    #[test]
+    fn values_outside_the_bit_field_are_dropped_not_allocated() {
+        // [0:1] holds 0..=3; a stray 4000000000 must not size the vector.
+        let c = parse_constant_line(
+            "x",
+            "bits, U08, 0, [0:1], 0=\"A\",3=\"D\",4000000000=\"junk\"",
+            0,
+            0,
+            None,
+        )
+        .unwrap();
+        assert_eq!(c.bit_options, vec!["A", "INVALID", "INVALID", "D"]);
+    }
+
+    /// MS3 (MS3Format0600.12U.ini) appends indexed entries to a `$define`
+    /// list. Value 14 is a hole in the expanded pin list, so the define must
+    /// be expanded before the indexed entries are placed.
+    #[test]
+    fn indexed_options_after_a_define_count_from_the_expanded_list() {
+        let ini = concat!(
+            "[MegaTune]\n",
+            "signature = \"MS3 Format 0600.12U\"\n",
+            "#define PIN_DIGIN1 = \"Digital Switched In 3\", \"Digital Input 4\", \"Digital Input 5\", \"Digital Frequency In 2\", \"INVALID\", \"INVALID\", \"INVALID\", \"Digital Switched 12V In\", \"Digital Switched In 2\", \"Digital Frequency In 3\", \"Digital Frequency In 1\", \"CMP\", \"Digital Switched In 1\", \"INVALID\", \"INVALID\", \"CANIN1\"\n",
+            "#define PIN_DIGIN_OFF = \"Off\", $PIN_DIGIN1\n",
+            "[Constants]\n",
+            "page = 1\n",
+            "      boost_feats_tsw     = bits,    U08,    704,      [0:5], $PIN_DIGIN_OFF, 14=\"Blend Curve(6)\", 15=\"Gear\"\n",
+        );
+        let def = crate::ini::EcuDefinition::from_str(ini).expect("parses");
+        let opts = &def.constants["boost_feats_tsw"].bit_options;
+        assert_eq!(opts[0], "Off");
+        assert_eq!(opts[13], "Digital Switched In 1");
+        assert_eq!(opts[14], "Blend Curve(6)");
+        assert_eq!(opts[15], "Gear");
+        assert_eq!(opts.len(), 17, "{opts:?}");
+    }
+
+    #[test]
+    fn positional_options_are_unchanged() {
+        // Labels that merely contain '=' are not the indexed form.
+        let c = parse_constant_line(
+            "cmp",
+            "bits, U08, 0, [0:1], \"== (equal)\", \"!= (different)\"",
+            0,
+            0,
+            None,
+        )
+        .unwrap();
+        assert_eq!(c.bit_options, vec!["== (equal)", "!= (different)"]);
     }
 }
