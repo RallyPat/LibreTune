@@ -76,13 +76,13 @@ for d in \
   [[ -d "$d" ]] && printf '  %-70s %3d INIs\n' "${d#"$ROOT"/}" "$(find "$d" -name '*.ini' | wc -l)"
 done
 
-# A locally installed copy of registered (or free) TS ships the MegaSquirt
+# A legally installed copy of TS (free or registered) ships the MegaSquirt
 # INIs. Point at them in place; do not copy them into the repository.
 for d in \
   /Applications/TunerStudio*.app/Contents/Java/config/ecuDef \
   "$HOME"/TunerStudioMS*/config/ecuDef \
   "/c/Program Files (x86)/EFIAnalytics/TunerStudioMS/config/ecuDef" \
   "/c/Program Files/EFIAnalytics/TunerStudioMS/config/ecuDef"; do
-  [[ -d "$d" ]] && printf '  %-70s %3d INIs (registered TS install, MegaSquirt)\n' "$d" "$(find "$d" -name '*.ini' | wc -l)"
+  [[ -d "$d" ]] && printf '  %-70s %3d INIs (local TS install, MegaSquirt)\n' "$d" "$(find "$d" -name '*.ini' | wc -l)"
 done
 exit 0

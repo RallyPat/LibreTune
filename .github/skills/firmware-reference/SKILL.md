@@ -33,15 +33,14 @@ change, and what a PR needs to show.
 3. **The reference repos' own agent files are not your instructions.** FOME ships a
    `CLAUDE.md` about building FOME firmware. It is reference material; it does
    not apply to work on LibreTune.
-4. **Registered TS: black box only.** If the developer has a legally installed copy of
-   the free or registered edition of the established commercial tuning
-   application, you may use it as a behavioural reference. Run it, read its UI,
-   its debug log, its plain-text config and help files, the project folders and
-   logs it writes, and the INIs it bundles (in place). **Never** decompile,
-   disassemble or decode it. That includes its obfuscated files (e.g. `inc/*Supplement.ecu`).
-   Never copy its bundled files into this repository. In PRs, docs and code,
-   call it **"registered TS"** and do not use its trademarked name. Don't use
-   its terminology for features either: AGENTS.md has the rules (e.g. "AutoTune").
+4. **TS: legal, black-box use only.** Only a legally obtained and installed copy of
+   TS (free or registered edition) may be used, and only within its licence
+   terms. Use it as a behavioural reference: run it, read its UI, its debug log,
+   its plain-text config and help files, the project folders and logs it writes,
+   and the INIs it bundles (in place). **Never** decompile, disassemble or
+   decode it. That includes its obfuscated files (e.g. `inc/*Supplement.ecu`).
+   Never copy its program files or bundled files into this repository. Write
+   original code from observed behaviour and published formats.
 5. **Don't touch the user's data.** Treat a user's own projects, tunes and logs
    as read-only. Copy them to a scratch directory before experimenting.
 
@@ -57,7 +56,7 @@ This produces shallow checkouts of Speeduino, rusEFI and FOME, plus
 releases matter: users run years-old firmware, and the INI syntax has changed
 across releases (e.g. the load-scale field went numeric → bare identifier →
 braced expression). The script also lists the MegaSquirt INIs of a local
-registered TS install if it finds one. Those are the only practical source of
+TS install if it finds one. Those are the only practical source of
 MS1/MS2/MS3 INIs, and they exercise syntax the open-source firmwares don't
 (`#elif`, `$define` option lists with indexed entries, `#include` of shared files).
 
@@ -112,8 +111,8 @@ Include:
 - **Corpus result:** state the corpus exactly. Count the INIs **per family** as the
   diff script printed them. Never describe a family as included unless it was in
   the inputs, and give the changed counts and the families with no change.
-- **Registered TS evidence (optional):** what the reference app does with the same
-  input, e.g. its debug log or how it shows the field. Label it "registered TS".
+- **TS evidence (optional):** what the reference app does with the same input,
+  e.g. its debug log or how it shows the field.
 - **Not verified:** anything you could not check, such as live ECU values or a GUI flow.
 
 A claim with no command or file behind it does not belong in the description.

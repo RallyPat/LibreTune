@@ -6,7 +6,7 @@
 #   scripts/ini-corpus-diff.sh [--base origin/main] [--symbols A,B] [--out DIR] [INI or dir]...
 #
 # With no inputs it uses the corpus from scripts/fetch-references.sh, plus the
-# MegaSquirt INIs of a locally installed registered TS if one is found.
+# MegaSquirt INIs of a local TS install if one is found.
 # Full dumps and the diff are left in --out (default: target/ini-corpus-diff).
 set -euo pipefail
 

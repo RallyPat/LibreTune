@@ -82,7 +82,7 @@ Dumps every constant, output channel, gauge, table and curve that the INI
 parser produces from a set of real INIs, with a base ref (default `origin/main`)
 and with the working tree, and summarises the difference per kind and per INI.
 With no arguments it uses the `reference/` corpus and, if installed, the
-MegaSquirt INIs bundled with registered TS.
+MegaSquirt INIs bundled with a local TS install.
 
 ```bash
 ./fetch-references.sh

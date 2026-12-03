@@ -217,9 +217,9 @@ output channels, protocol) must be checked against the real firmware. Follow
   (constants, output channels, gauges, tables, curves) against `origin/main`.
 - **Licensing:** LibreTune is GPL-2.0-only. rusEFI and FOME are GPL-3.0, so read
   them for behaviour and formats only and never copy their code. Speeduino is GPL-2.0.
-- A legally installed free/registered copy of the commercial reference app may be
-  used **black-box only** (UI, debug log, plain-text files, its bundled MegaSquirt
-  INIs in place). Never decompile or decode it. Call it "registered TS".
+- A legally installed free/registered copy of TS may be used **black-box only**,
+  within its licence (UI, debug log, plain-text files, its bundled MegaSquirt INIs
+  in place). Never decompile or decode it, and never copy its files into the repo.
 - A PR description states its corpus per ECU family, exactly as measured.
 
 ## INI File Format
