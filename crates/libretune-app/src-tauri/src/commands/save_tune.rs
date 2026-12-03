@@ -115,25 +115,14 @@ pub(crate) async fn save_tune_inner(
                         current_bit = 0;
                     }
 
-                    // Convert bit index to string from bit_options
-                    let bit_index = bit_val as usize;
-                    if bit_index < constant.bit_options.len() {
-                        let option_string = constant.bit_options[bit_index].clone();
-                        tune.set_constant_with_page(
-                            name.clone(),
-                            TuneValue::String(option_string),
-                            constant.page,
-                        );
-                        constants_saved += 1;
-                    } else {
-                        // Out of range - save as numeric index (fallback)
-                        tune.set_constant_with_page(
-                            name.clone(),
-                            TuneValue::Scalar(bit_val as f64),
-                            constant.page,
-                        );
-                        constants_saved += 1;
-                    }
+                    // Label, or the number itself where the slot has no usable
+                    // label, so it reads back as the same value (as registered TS writes it).
+                    tune.set_constant_with_page(
+                        name.clone(),
+                        TuneValue::String(constant.bit_label_for_value(bit_val)),
+                        constant.page,
+                    );
+                    constants_saved += 1;
                 }
                 continue;
             }

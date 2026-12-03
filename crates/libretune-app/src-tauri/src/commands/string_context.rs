@@ -56,13 +56,10 @@ pub fn numeric_context_from_tune_def(
             dest.insert(name.to_string(), arr[0]);
         }
         TuneValue::String(s) => {
-            if let Some(idx) = def.and_then(|d| d.constants.get(name)).and_then(|c| {
-                c.bit_options.iter().position(|opt| opt == s).or_else(|| {
-                    c.bit_options
-                        .iter()
-                        .position(|opt| opt.eq_ignore_ascii_case(s))
-                })
-            }) {
+            if let Some(idx) = def
+                .and_then(|d| d.constants.get(name))
+                .and_then(|c| c.bit_value_for_label(s))
+            {
                 dest.insert(name.to_string(), idx as f64);
             }
         }

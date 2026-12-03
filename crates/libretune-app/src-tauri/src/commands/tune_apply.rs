@@ -233,19 +233,10 @@ fn apply_bits_constant(
         TuneValue::Scalar(v) => *v as u32,
         TuneValue::Array(arr) if !arr.is_empty() => arr[0] as u32,
         TuneValue::Bool(b) => u32::from(*b),
-        TuneValue::String(s) => {
-            if let Some(index) = constant.bit_options.iter().position(|opt| opt == s) {
-                index as u32
-            } else if let Some(index) = constant
-                .bit_options
-                .iter()
-                .position(|opt| opt.eq_ignore_ascii_case(s))
-            {
-                index as u32
-            } else {
-                return;
-            }
-        }
+        TuneValue::String(s) => match constant.bit_value_for_label(s) {
+            Some(value) => value,
+            None => return,
+        },
         _ => return,
     };
 

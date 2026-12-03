@@ -192,26 +192,13 @@ pub async fn load_ini(
                                         0
                                     }
                                 }
-                                TuneValue::String(s) => {
-                                    // Look up the string in bit_options to find its index
-                                    if let Some(index) =
-                                        constant.bit_options.iter().position(|opt| opt == s)
-                                    {
-                                        index as u32
-                                    } else {
-                                        // Try case-insensitive match
-                                        if let Some(index) = constant
-                                            .bit_options
-                                            .iter()
-                                            .position(|opt| opt.eq_ignore_ascii_case(s))
-                                        {
-                                            index as u32
-                                        } else {
-                                            skipped_count += 1;
-                                            continue;
-                                        }
+                                TuneValue::String(s) => match constant.bit_value_for_label(s) {
+                                    Some(value) => value,
+                                    None => {
+                                        skipped_count += 1;
+                                        continue;
                                     }
-                                }
+                                },
                                 _ => {
                                     skipped_count += 1;
                                     continue;
