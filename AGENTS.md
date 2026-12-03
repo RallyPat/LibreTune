@@ -207,6 +207,21 @@ npm run test:run    # Vitest (frontend tests)
 npm run typecheck  # TypeScript checking
 ```
 
+## Firmware References & Evidence
+Changes to how ECU data is parsed, decoded or shown (INI, MSQ, datalogs,
+output channels, protocol) must be checked against the real firmware. Follow
+`.github/skills/firmware-reference/SKILL.md`:
+- `scripts/fetch-references.sh` fetches pinned Speeduino, rusEFI and FOME
+  (https://github.com/FOME-Tech/fome-fw) checkouts into the gitignored `reference/`.
+- `scripts/ini-corpus-diff.sh` shows what a parser change does to every real INI
+  (constants, output channels, gauges, tables, curves) against `origin/main`.
+- **Licensing:** LibreTune is GPL-2.0-only. rusEFI and FOME are GPL-3.0, so read
+  them for behaviour and formats only and never copy their code. Speeduino is GPL-2.0.
+- A legally installed free/registered copy of the commercial reference app may be
+  used **black-box only** (UI, debug log, plain-text files, its bundled MegaSquirt
+  INIs in place). Never decompile or decode it. Call it "registered TS".
+- A PR description states its corpus per ECU family, exactly as measured.
+
 ## INI File Format
 LibreTune uses standard ECU INI definition files. Structure:
 - `[MegaTune]` - Version info, signature, query command
@@ -429,5 +444,5 @@ language. See `CHANGELOG.md` for full per-phase details.
   - Projects: `~/Documents/LibreTuneProjects/` (or platform equivalent)
   - App Data: `~/.local/share/LibreTune/` (Linux), `~/Library/Application Support/LibreTune/` (macOS), `%APPDATA%\LibreTune\` (Windows)
   - Definitions: `<app_data_dir>/definitions/`
-- Reference ECU software files are in `TunerStudioMS/` (for understanding INI format patterns only)
+- Reference firmware checkouts live in the gitignored `reference/` (see "Firmware References & Evidence")
 - **IMPORTANT**: Always use "AutoTune" not "VE Analyze", and avoid TunerStudio trademark terminology

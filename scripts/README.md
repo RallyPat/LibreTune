@@ -69,6 +69,27 @@ Launches the LibreTune Tauri application in development mode with sanitized envi
 
 ---
 
+### `fetch-references.sh` - Firmware Reference Checkouts
+
+Shallow, pinned checkouts of Speeduino, rusEFI and FOME (plus several Speeduino
+release INIs) into the gitignored `reference/` directory. Use `--latest` for the
+default-branch HEAD. These are for reading only; see
+`.github/skills/firmware-reference/SKILL.md` for the licensing rules.
+
+### `ini-corpus-diff.sh` - Parser Change Impact
+
+Dumps every constant, output channel, gauge, table and curve that the INI
+parser produces from a set of real INIs, with a base ref (default `origin/main`)
+and with the working tree, and summarises the difference per kind and per INI.
+With no arguments it uses the `reference/` corpus and, if installed, the
+MegaSquirt INIs bundled with registered TS.
+
+```bash
+./fetch-references.sh
+./ini-corpus-diff.sh                    # working tree vs origin/main
+./ini-corpus-diff.sh --symbols LAMBDA   # with [SettingGroups] symbols defined
+```
+
 ### `setup-dev.sh` - One-Time Environment Setup
 
 Automatically installs and configures the complete development environment.
