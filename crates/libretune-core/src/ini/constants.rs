@@ -243,6 +243,7 @@ impl Default for Constant {
 /// The last_offset parameter supports the "lastOffset" keyword which means "use running offset counter"
 /// Supports per-field big-endian types (BU08, BS16, etc.) that override global endianness.
 /// The help parameter is the extracted help text from the field name (if any).
+#[cfg(test)]
 pub fn parse_constant_line(
     name: &str,
     value: &str,
@@ -371,6 +372,7 @@ fn apply_scale_and_range(constant: &mut Constant, parts: &[&str], scale_idx: usi
 /// or: name = bits, U08, [bit_spec], "Option1", "Option2", ...
 /// PcVariables are stored locally (not on ECU), so they use page 255 and offset 0
 /// The help parameter is the extracted help text from the field name (if any).
+#[cfg(test)]
 pub fn parse_pc_variable_line(name: &str, value: &str, help: Option<String>) -> Option<Constant> {
     parse_pc_variable_line_with_defines(name, value, help, &HashMap::new())
 }
