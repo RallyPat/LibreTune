@@ -58,6 +58,29 @@ pub struct OutputChannel {
     /// Cached parsed expression AST (for performance - avoids reparsing every update)
     #[serde(skip)]
     pub cached_expr: Option<super::expression::Expr>,
+
+    /// Scale written as an expression instead of a number.
+    ///
+    /// Speeduino declares `fuelLoad = scalar, S16, 86, ..., {fuelLoadFeedBack}`,
+    /// where `fuelLoadFeedBack` is 0.25 in alpha-N (the firmware reports TPS in
+    /// 0.5 % steps, doubled) and 1.0 in speed density. A fixed `scale` can only
+    /// be right for one of those, so the expression is evaluated at decode time
+    /// against the same context as computed channels. `scale` stays the
+    /// fallback for decodes that have no context.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale_expr: Option<String>,
+
+    /// Translate written as an expression; see [`OutputChannel::scale_expr`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translate_expr: Option<String>,
+
+    /// Parsed [`OutputChannel::scale_expr`], filled by `cache_expression`.
+    #[serde(skip)]
+    pub cached_scale_expr: Option<super::expression::Expr>,
+
+    /// Parsed [`OutputChannel::translate_expr`], filled by `cache_expression`.
+    #[serde(skip)]
+    pub cached_translate_expr: Option<super::expression::Expr>,
 }
 
 impl OutputChannel {
@@ -76,18 +99,24 @@ impl OutputChannel {
             translate: 0.0,
             expression: None,
             cached_expr: None,
+            scale_expr: None,
+            translate_expr: None,
+            cached_scale_expr: None,
+            cached_translate_expr: None,
         }
     }
 
-    /// Cache the parsed expression AST for computed channels.
+    /// Cache the parsed expression ASTs (computed value, scale, translate).
     /// Call this after parsing INI to avoid reparsing on every realtime update.
     pub fn cache_expression(&mut self) {
-        if let Some(ref expr_str) = self.expression {
-            let mut parser = super::expression::Parser::new(expr_str);
-            if let Ok(expr) = parser.parse() {
-                self.cached_expr = Some(expr);
-            }
+        fn parse(src: &Option<String>) -> Option<super::expression::Expr> {
+            super::expression::Parser::new(src.as_deref()?).parse().ok()
         }
+        if self.expression.is_some() {
+            self.cached_expr = parse(&self.expression);
+        }
+        self.cached_scale_expr = parse(&self.scale_expr);
+        self.cached_translate_expr = parse(&self.translate_expr);
     }
 
     /// Convert a raw value to display value
@@ -98,6 +127,15 @@ impl OutputChannel {
     /// Check if this is a computed channel (has expression)
     pub fn is_computed(&self) -> bool {
         self.expression.is_some()
+    }
+
+    /// A block channel whose scale or translate is an expression.
+    ///
+    /// Its value is only right once decoded with
+    /// [`OutputChannel::parse_with_contexts`], after the computed channels its
+    /// expression names, so decoders evaluate it in the computed pass.
+    pub fn has_dynamic_scale(&self) -> bool {
+        !self.is_computed() && (self.scale_expr.is_some() || self.translate_expr.is_some())
     }
 
     /// Size in bytes this channel reads out of the block (0 for computed).
@@ -116,9 +154,17 @@ impl OutputChannel {
     }
 
     /// Parse value from raw bytes
+    ///
+    /// Uses the numeric `scale`/`translate`; a channel with an expression
+    /// scale needs [`OutputChannel::parse_with_contexts`] to be exact.
     pub fn parse(&self, data: &[u8], endian: super::Endianness) -> Option<f64> {
+        self.decode_raw(data, endian)
+            .map(|raw| self.raw_to_display(raw))
+    }
+
+    /// The field's value as stored in the block, before scale and translate.
+    fn decode_raw(&self, data: &[u8], endian: super::Endianness) -> Option<f64> {
         if self.is_computed() {
-            // Expression evaluation not yet implemented
             return None;
         }
 
@@ -144,14 +190,40 @@ impl OutputChannel {
                 // panicking on an overflowing shift.
                 let word = raw as i64 as u64;
                 let bit_val = word.checked_shr(u32::from(pos)).unwrap_or(0) & mask;
-                return Some(self.raw_to_display(bit_val as f64));
+                return Some(bit_val as f64);
             }
         }
 
-        let raw = self
-            .data_type
-            .read_from_bytes(data, self.offset as usize, endian)?;
-        Some(self.raw_to_display(raw))
+        self.data_type
+            .read_from_bytes(data, self.offset as usize, endian)
+    }
+
+    /// Evaluate a scale/translate expression, falling back to `fallback`
+    /// when there is none or it does not evaluate to a finite number.
+    fn eval_field(
+        cached: Option<&super::expression::Expr>,
+        source: Option<&str>,
+        fallback: f64,
+        context: &std::collections::HashMap<String, f64>,
+        string_context: Option<&super::expression::StringContext>,
+    ) -> f64 {
+        let parsed;
+        let expr = match (cached, source) {
+            (Some(expr), _) => expr,
+            (None, Some(src)) => match super::expression::Parser::new(src).parse() {
+                Ok(expr) => {
+                    parsed = expr;
+                    &parsed
+                }
+                Err(_) => return fallback,
+            },
+            (None, None) => return fallback,
+        };
+        super::expression::evaluate(expr, context, string_context)
+            .map(|v| v.as_f64())
+            .ok()
+            .filter(|v| v.is_finite())
+            .unwrap_or(fallback)
     }
 
     /// Parse value from raw bytes, with context for computed channel expressions
@@ -199,8 +271,25 @@ impl OutputChannel {
             return None;
         }
 
-        // For non-computed channels, use the standard parse method
-        self.parse(data, endian)
+        if !self.has_dynamic_scale() {
+            return self.parse(data, endian);
+        }
+        let raw = self.decode_raw(data, endian)?;
+        let scale = Self::eval_field(
+            self.cached_scale_expr.as_ref(),
+            self.scale_expr.as_deref(),
+            self.scale,
+            context,
+            string_context,
+        );
+        let translate = Self::eval_field(
+            self.cached_translate_expr.as_ref(),
+            self.translate_expr.as_deref(),
+            self.translate,
+            context,
+            string_context,
+        );
+        Some(raw * scale + translate)
     }
 }
 
@@ -219,8 +308,29 @@ impl Default for OutputChannel {
             translate: 0.0,
             expression: None,
             cached_expr: None,
+            scale_expr: None,
+            translate_expr: None,
+            cached_scale_expr: None,
+            cached_translate_expr: None,
         }
     }
+}
+
+/// The expression in a scale/translate field that is not a number.
+///
+/// Current Speeduino writes `{fuelLoadFeedBack}`; its 2022 INIs wrote the
+/// same field as a bare `fuelLoadFeedBack`, which is an expression too.
+fn field_expr(field: &str) -> Option<String> {
+    if let Some(expr) = super::constants::deferred_expr(field) {
+        return Some(expr);
+    }
+    let t = field.trim();
+    let mut chars = t.chars();
+    let is_identifier = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+    is_identifier.then(|| t.to_string())
 }
 
 /// Parse an output channel definition line
@@ -247,24 +357,20 @@ pub fn parse_output_channel_line(name: &str, value: &str) -> Option<OutputChanne
 
             return Some(OutputChannel {
                 name: name.to_string(),
-                label: None,
                 data_type: DataType::F32, // Computed channels are float
-                offset: 0,
-                bit_position: None,
-                bit_count: None,
-                bit_storage: DataType::U08,
                 units: units.to_string(),
-                scale: 1.0,
-                translate: 0.0,
                 expression: Some(expression),
-                cached_expr: None, // Will be cached after parsing
+                ..Default::default()
             });
         }
         return None;
     }
 
-    // Regular channel
-    let mut parts: Vec<&str> = value.split(',').map(|s| s.trim()).collect();
+    // Regular channel. Split brace-aware: Speeduino's `fuelLoad` has units
+    // `{ bitStringValue( algorithmUnits , algorithm ) }`, and a plain comma
+    // split shifted its scale and translate one field to the right.
+    let parts = super::split_ini_line(value);
+    let mut parts: Vec<&str> = parts.iter().map(String::as_str).collect();
 
     if parts.len() < 2 {
         return None;
@@ -325,9 +431,11 @@ pub fn parse_output_channel_line(name: &str, value: &str) -> Option<OutputChanne
             channel.units = parts[2].trim_matches('"').to_string();
         }
         if parts.len() > 3 {
+            channel.scale_expr = field_expr(parts[3]);
             channel.scale = parts[3].parse().unwrap_or(1.0);
         }
         if parts.len() > 4 {
+            channel.translate_expr = field_expr(parts[4]);
             channel.translate = parts[4].parse().unwrap_or(0.0);
         }
     }
@@ -338,6 +446,83 @@ pub fn parse_output_channel_line(name: &str, value: &str) -> Option<OutputChanne
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Verbatim from Speeduino master `reference/speeduino.ini`: the units are
+    /// an expression with a comma inside its braces.
+    #[test]
+    fn a_comma_inside_braced_units_does_not_split_the_line() {
+        let ch = parse_output_channel_line(
+            "fuelLoad",
+            "scalar,   S16,    86, { bitStringValue( algorithmUnits , algorithm  ) }, {fuelLoadFeedBack}, 0.000",
+        )
+        .expect("the line parses");
+        assert_eq!(ch.offset, 86);
+        assert_eq!(
+            ch.units,
+            "{ bitStringValue( algorithmUnits , algorithm  ) }"
+        );
+        assert_eq!(ch.scale_expr.as_deref(), Some("fuelLoadFeedBack"));
+        assert_eq!(ch.translate, 0.0);
+        assert!(ch.has_dynamic_scale());
+    }
+
+    /// Speeduino 202207 wrote the same scale without braces.
+    #[test]
+    fn a_bare_identifier_scale_is_an_expression() {
+        let ch = parse_output_channel_line(
+            "ignLoad",
+            "scalar,   S16,    87, { bitStringValue( algorithmUnits , ignAlgorithm  ) }, ignLoadFeedBack, 0.000",
+        )
+        .expect("the line parses");
+        assert_eq!(ch.scale_expr.as_deref(), Some("ignLoadFeedBack"));
+        assert_eq!(ch.translate_expr, None);
+    }
+
+    /// Speeduino 202012 to 202108 wrote a numeric scale after the same
+    /// braced units. The comma split moved `1.000` into translate, so every
+    /// load read one unit high.
+    #[test]
+    fn a_numeric_scale_after_braced_units_stays_the_scale() {
+        let ch = parse_output_channel_line(
+            "fuelLoad",
+            "scalar,   S16,    85, { bitStringValue( algorithmUnits , algorithm  ) }, 1.000, 0.000",
+        )
+        .expect("the line parses");
+        assert_eq!((ch.scale, ch.translate), (1.0, 0.0));
+        assert!(!ch.has_dynamic_scale());
+    }
+
+    /// `idleLoad`, verbatim from Speeduino master. The firmware's
+    /// `calculateIdleLoad` reports `curStep / 2` once `iacMaxSteps` exceeds
+    /// 255, and the INI's scale expression doubles it back.
+    #[test]
+    fn idle_load_scale_follows_the_tune() {
+        let mut ch = parse_output_channel_line(
+            "idleLoad",
+            "scalar,   U08,    38, { bitStringValue( idleUnits , iacAlgorithm  ) },    { (iacAlgorithm == 2 || iacAlgorithm == 3 || iacAlgorithm == 6 || iacMaxSteps <= 255) ? 1.000 : 2.000 }, 0.000",
+        )
+        .expect("the line parses");
+        ch.cache_expression();
+        let mut block = [0u8; 39];
+        block[38] = 135;
+        let ctx = |alg: f64, steps: f64| {
+            std::collections::HashMap::from([
+                ("iacAlgorithm".to_string(), alg),
+                ("iacMaxSteps".to_string(), steps),
+            ])
+        };
+        let le = super::super::Endianness::Little;
+        // Stepper with 540 steps: the firmware halved curStep 270.
+        assert_eq!(
+            ch.parse_with_context(&block, le, &ctx(4.0, 540.0)),
+            Some(270.0)
+        );
+        // PWM idle reports duty directly.
+        assert_eq!(
+            ch.parse_with_context(&block, le, &ctx(2.0, 540.0)),
+            Some(135.0)
+        );
+    }
 
     #[test]
     fn test_parse_simple_channel() {

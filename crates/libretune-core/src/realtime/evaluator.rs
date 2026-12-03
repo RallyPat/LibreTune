@@ -22,7 +22,9 @@ impl Evaluator {
         let mut computed = Vec::new();
 
         for (name, ch) in &def.output_channels {
-            if ch.is_computed() {
+            // An expression scale (`fuelLoad`'s `{fuelLoadFeedBack}`) names
+            // computed channels, so it settles in the same passes they do.
+            if ch.is_computed() || ch.has_dynamic_scale() {
                 computed.push(name.clone());
             }
         }
@@ -88,5 +90,48 @@ impl Evaluator {
         }
 
         values
+    }
+}
+
+#[cfg(test)]
+mod dynamic_scale_tests {
+    use super::*;
+
+    /// `fuelLoad` and `fuelLoadFeedBack` verbatim from Speeduino master
+    /// `reference/speeduino.ini` (speeduino/speeduino@af8563d), with
+    /// `algorithm` moved into the runtime block so the test needs no tune.
+    const INI: &str = r#"
+[MegaTune]
+signature = "speeduino test"
+[Constants]
+endianness = little
+[OutputChannels]
+ochBlockSize = 4
+algorithm         = scalar,   U08,     0, "", 1.000, 0.000
+fuelLoad          = scalar,   S16,     2, { bitStringValue( algorithmUnits , algorithm  ) }, {fuelLoadFeedBack}, 0.000
+fuelLoadFeedBack  = { ((algorithm == 0) || (algorithm == 2)) ? 1.000 : 0.250 }
+fuelLoadDoubled   = { fuelLoad * 2 }
+"#;
+
+    fn run(algorithm: u8, raw_load: i16) -> HashMap<String, f64> {
+        let def = EcuDefinition::from_str(INI).expect("INI parses");
+        let [lo, hi] = raw_load.to_le_bytes();
+        Evaluator::new(&def).process(&[algorithm, 0, lo, hi], &def)
+    }
+
+    /// Speeduino's `getLoad()` returns `TPS * 2` for LOAD_SOURCE_TPS
+    /// (`speeduino/load_source.h`), where TPS counts 0.5 % steps: raw 400 is
+    /// 100 % throttle, which is why the INI scales by 0.25.
+    #[test]
+    fn alpha_n_load_uses_the_inis_expression_scale() {
+        let v = run(1, 400);
+        assert_eq!(v.get("fuelLoad"), Some(&100.0));
+        // Channels computed from fuelLoad see the scaled value too.
+        assert_eq!(v.get("fuelLoadDoubled"), Some(&200.0));
+    }
+
+    #[test]
+    fn speed_density_load_is_unscaled_kpa() {
+        assert_eq!(run(0, 95).get("fuelLoad"), Some(&95.0));
     }
 }

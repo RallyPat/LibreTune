@@ -546,7 +546,12 @@ fn stream_context_filter(
     let mut names = std::collections::HashSet::new();
     if let Some(channels) = output_channels {
         for channel in channels.values() {
-            if let Some(expression) = &channel.expression {
+            let expressions = [
+                &channel.expression,
+                &channel.scale_expr,
+                &channel.translate_expr,
+            ];
+            for expression in expressions.into_iter().flatten() {
                 names.extend(referenced_identifiers(expression));
             }
         }
@@ -963,8 +968,16 @@ pub async fn start_realtime_stream(
                         for (name, channel) in output_channels.iter() {
                             if channel.is_computed() {
                                 computed_channels.push((name.clone(), channel.clone()));
-                            } else if let Some(val) = channel.parse(raw, *endianness) {
+                                continue;
+                            }
+                            if let Some(val) = channel.parse(raw, *endianness) {
                                 data.insert(name.clone(), val);
+                            }
+                            // An expression scale (`fuelLoad`'s
+                            // `{fuelLoadFeedBack}`) names computed channels
+                            // and tune constants: re-decode it in pass 2.
+                            if channel.has_dynamic_scale() {
+                                computed_channels.push((name.clone(), channel.clone()));
                             }
                         }
 
@@ -1159,6 +1172,16 @@ mod context_filter_tests {
             },
         );
 
+        // Speeduino's `fuelLoad` scales by `{fuelLoadFeedBack}`.
+        channels.insert(
+            "fuelLoad".to_string(),
+            OutputChannel {
+                name: "fuelLoad".to_string(),
+                scale_expr: Some("fuelLoadFeedBack".to_string()),
+                ..Default::default()
+            },
+        );
+
         let math = vec![UserMathChannel::new(
             "boost".to_string(),
             "psi".to_string(),
@@ -1167,7 +1190,7 @@ mod context_filter_tests {
 
         let filter = stream_context_filter(Some(&channels), &math);
 
-        for want in ["afr", "stoich", "MAPValue", "baroCorr"] {
+        for want in ["afr", "stoich", "fuelLoadFeedBack", "MAPValue", "baroCorr"] {
             assert!(filter.contains(want), "missed {want}");
         }
     }
