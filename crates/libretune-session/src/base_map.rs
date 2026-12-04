@@ -86,3 +86,117 @@ impl Session {
             .map_err(|e| format!("Failed to serialize base map: {}", e))?)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::Session;
+
+    async fn generate(fuel: &str, aspiration: &str, boost: Option<f64>) -> serde_json::Value {
+        Session::for_test()
+            .generate_base_map(
+                4,
+                2000.0,
+                440.0,
+                fuel.into(),
+                aspiration.into(),
+                "four_stroke".into(),
+                "sequential".into(),
+                "cop".into(),
+                800,
+                7000,
+                boost,
+                None,
+            )
+            .await
+            .unwrap()
+    }
+
+    fn numbers(value: &serde_json::Value) -> Vec<f64> {
+        match value {
+            serde_json::Value::Array(items) => items.iter().flat_map(numbers).collect(),
+            serde_json::Value::Number(n) => vec![n.as_f64().unwrap()],
+            _ => vec![],
+        }
+    }
+
+    #[tokio::test]
+    async fn a_base_map_covers_the_engines_rev_range_with_sane_tables() {
+        let map = generate("gasoline", "na", None).await;
+
+        let rpm = numbers(&map["rpm_bins"]);
+        assert!(rpm.windows(2).all(|w| w[0] < w[1]), "{rpm:?}");
+        assert!(rpm[0] <= 800.0 && *rpm.last().unwrap() >= 7000.0, "{rpm:?}");
+        let load = numbers(&map["load_bins"]);
+        assert!(load.windows(2).all(|w| w[0] < w[1]), "{load:?}");
+
+        let ve = &map["ve_table"];
+        assert_eq!(ve.as_array().unwrap().len(), load.len());
+        assert_eq!(ve[0].as_array().unwrap().len(), rpm.len());
+        assert!(numbers(ve).iter().all(|v| (10.0..=130.0).contains(v)));
+        assert!(numbers(&map["ignition_table"])
+            .iter()
+            .all(|v| (-10.0..=50.0).contains(v)));
+        assert!(numbers(&map["afr_table"])
+            .iter()
+            .all(|v| (10.0..=16.0).contains(v)));
+    }
+
+    #[tokio::test]
+    async fn a_turbo_map_reaches_its_boost_target() {
+        let map = generate("e85", "turbo", Some(200.0)).await;
+        let load = numbers(&map["load_bins"]);
+        assert!(*load.last().unwrap() >= 200.0, "{load:?}");
+    }
+
+    #[tokio::test]
+    async fn unknown_engine_options_are_refused_by_name() {
+        let cases = [
+            (
+                "diesel",
+                "na",
+                "four_stroke",
+                "sequential",
+                "cop",
+                "fuel type",
+            ),
+            (
+                "gasoline",
+                "twincharged",
+                "four_stroke",
+                "sequential",
+                "cop",
+                "aspiration",
+            ),
+            (
+                "gasoline",
+                "na",
+                "rotary",
+                "sequential",
+                "cop",
+                "stroke type",
+            ),
+            ("gasoline", "na", "4", "port", "cop", "injection mode"),
+            ("gasoline", "na", "4", "batch", "magneto", "ignition mode"),
+        ];
+        for (fuel, asp, stroke, inj, ign, what) in cases {
+            let err = Session::for_test()
+                .generate_base_map(
+                    4,
+                    2000.0,
+                    440.0,
+                    fuel.into(),
+                    asp.into(),
+                    stroke.into(),
+                    inj.into(),
+                    ign.into(),
+                    800,
+                    7000,
+                    None,
+                    None,
+                )
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains(what), "{what}: {err}");
+        }
+    }
+}

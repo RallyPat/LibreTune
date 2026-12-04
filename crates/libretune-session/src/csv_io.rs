@@ -510,4 +510,152 @@ mod tests {
             vec![1.0, 2.0, 3.0]
         );
     }
+
+    use crate::test_fixtures::{parse, INI_SYMBOLS};
+    use crate::Session;
+    use libretune_core::tune::{TuneCache, TuneFile, TuneValue};
+
+    /// A scalar, a bits field sharing its byte with other settings, an array,
+    /// a 16-bit scalar and a PC variable, with defaults for some of them.
+    const CSV_INI: &str = r#"
+[MegaTune]
+signature = "csv test 1"
+
+[Constants]
+endianness = little
+nPages = 1
+pageSize = 16
+
+page = 1
+reqFuel = scalar, U08, 0, "ms", 0.1, 0, 0, 25.5, 1
+nCylinders = bits, U08, 1, [0:3], "1", "2", "3", "4", "5", "6", "7", "8"
+veRow = array, U08, 2, [4], "%", 1, 0, 0, 255, 0
+mapMax = scalar, U16, 6, "kPa", 1, 0, 0, 1000, 0
+
+[PcVariables]
+rpmwarn = scalar, U16, "rpm", 1, 0, 0, 30000, 0
+
+[Defaults]
+defaultValue = reqFuel, 10.5
+defaultValue = mapMax, 260
+defaultValue = rpmwarn, 7000
+"#;
+
+    /// reqFuel 12.0, nCylinders "4" with 0xA0 in the byte's other bits,
+    /// veRow 10-40, mapMax 300.
+    fn image() -> Vec<u8> {
+        let mut page = vec![0u8; 16];
+        page[0] = 120;
+        page[1] = 0xA3;
+        page[2..6].copy_from_slice(&[10, 20, 30, 40]);
+        page[6..8].copy_from_slice(&300u16.to_le_bytes());
+        page
+    }
+
+    async fn csv_session() -> Session {
+        let session = Session::for_test();
+        let def = parse(CSV_INI);
+        let mut cache = TuneCache::from_definition(&def);
+        cache.load_page(0, image());
+        cache.local_values.insert("rpmwarn".into(), 6500.0);
+        let mut tune = TuneFile::new(def.signature.clone());
+        tune.pages.insert(0, image());
+        *session.definition.lock().await = Some(def);
+        *session.tune_cache.lock().await = Some(cache);
+        *session.current_tune.lock().await = Some(tune);
+        session
+    }
+
+    async fn page(session: &Session) -> Vec<u8> {
+        let cache = session.tune_cache.lock().await;
+        cache.as_ref().unwrap().get_page(0).unwrap().to_vec()
+    }
+
+    #[tokio::test]
+    async fn an_exported_tune_imports_back_to_the_same_bytes() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = csv_session().await;
+        let dir = tempfile::tempdir().unwrap();
+        let csv = dir.path().join("tune.csv").to_string_lossy().into_owned();
+
+        assert_eq!(session.export_tune_as_csv(csv.clone()).await.unwrap(), 5);
+        let text = std::fs::read_to_string(&csv).unwrap();
+        assert!(text.starts_with("Name,Page,Offset,Shape,Value,"), "{text}");
+        assert!(text.contains("veRow,0,2,[4],\"[10,20,30,40]\""), "{text}");
+
+        // Scramble the page, then import.
+        {
+            let mut cache = session.tune_cache.lock().await;
+            cache.as_mut().unwrap().load_page(0, vec![0x55; 16]);
+        }
+        assert_eq!(session.import_tune_from_csv(csv).await.unwrap(), 5);
+
+        let bytes = page(&session).await;
+        assert_eq!(bytes[0], 120);
+        assert_eq!(&bytes[2..8], &image()[2..8]);
+        assert_eq!(&bytes[8..], &[0x55; 8]); // no constant there: untouched
+        let tune = session.current_tune.lock().await;
+        let tune = tune.as_ref().unwrap();
+        assert!(
+            matches!(tune.constants.get("reqFuel"), Some(TuneValue::Scalar(v)) if (v - 12.0).abs() < 1e-9)
+        );
+        assert!(
+            matches!(tune.constants.get("veRow"), Some(TuneValue::Array(v)) if v == &[10.0, 20.0, 30.0, 40.0])
+        );
+    }
+
+    #[tokio::test]
+    async fn an_import_clamps_out_of_range_values_and_skips_unknown_names() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = csv_session().await;
+        let dir = tempfile::tempdir().unwrap();
+        let csv = dir.path().join("in.csv");
+        // Legacy 4-column rows: Name,Page,Offset,Value.
+        std::fs::write(
+            &csv,
+            "Name,Page,Offset,Value\nreqFuel,0,0,99\nmapMax,0,6,abc\nnotHere,0,0,1\n\nrpmwarn,0,0,8000\n",
+        )
+        .unwrap();
+
+        let imported = session
+            .import_tune_from_csv(csv.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+
+        assert_eq!(imported, 2); // reqFuel (clamped) and rpmwarn
+        let bytes = page(&session).await;
+        assert_eq!(bytes[0], 255); // 25.5 ms, the INI's max
+        assert_eq!(&bytes[6..8], &300u16.to_le_bytes()); // the bad value left it alone
+        let cache = session.tune_cache.lock().await;
+        assert_eq!(
+            cache.as_ref().unwrap().local_values.get("rpmwarn"),
+            Some(&8000.0)
+        );
+    }
+
+    #[tokio::test]
+    async fn reset_uses_only_the_declared_defaults() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = csv_session().await;
+
+        assert_eq!(session.reset_tune_to_defaults().await.unwrap(), 3);
+
+        let bytes = page(&session).await;
+        assert_eq!(bytes[0], 105); // 10.5 ms
+        assert_eq!(&bytes[6..8], &260u16.to_le_bytes()); // little-endian, as declared
+        assert_eq!(bytes[1], 0xA3); // no default: untouched
+        let cache = session.tune_cache.lock().await;
+        assert_eq!(
+            cache.as_ref().unwrap().local_values.get("rpmwarn"),
+            Some(&7000.0)
+        );
+    }
+
+    #[tokio::test]
+    async fn csv_commands_need_a_loaded_tune() {
+        let session = Session::for_test();
+        assert!(session.reset_tune_to_defaults().await.is_err());
+        assert!(session.export_tune_as_csv("x.csv".into()).await.is_err());
+        assert!(session.import_tune_from_csv("x.csv".into()).await.is_err());
+    }
 }

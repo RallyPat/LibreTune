@@ -772,3 +772,238 @@ mod read_const_values_tests {
         assert_eq!(v, vec![1.0, 2.0, 3.0, 4.0], "the stored array wins");
     }
 }
+
+/// A session with a small 3D table loaded, shared with the other modules'
+/// tests that read tables.
+#[cfg(test)]
+pub(crate) mod table_tests {
+    use super::*;
+    use crate::test_fixtures::{parse, INI_SYMBOLS};
+    use libretune_core::tune::TuneCache;
+
+    /// One page: a 4-column RPM axis (x100), a 3-row MAP axis (x2) and a
+    /// 3x4 VE table (x0.5), behind a `[TableEditor]` entry.
+    pub(crate) const TABLE_INI: &str = r#"
+[MegaTune]
+signature = "table test 1"
+
+[Constants]
+endianness = little
+nPages = 1
+pageSize = 32
+
+page = 1
+rpmBins = array, U08, 0, [4], "rpm", 100, 0, 0, 25500, 0
+mapBins = array, U08, 4, [3], "kPa", 2, 0, 0, 510, 0
+veTable = array, U08, 8, [3x4], "%", 0.5, 0, 0, 127.5, 1
+reqFuel = scalar, U08, 20, "ms", 0.1, 0, 0, 25.5, 1
+
+[TableEditor]
+table = veTbl, veMap, "VE Table", 1
+    xBins = rpmBins, rpm
+    yBins = mapBins, map
+    zBins = veTable
+"#;
+
+    /// RPM 1000-4000, MAP 50-150 kPa, VE 50.0, 50.5, ... 55.5 row by row.
+    pub(crate) fn table_image() -> Vec<u8> {
+        let mut page = vec![0u8; 32];
+        page[0..4].copy_from_slice(&[10, 20, 30, 40]);
+        page[4..7].copy_from_slice(&[25, 50, 75]);
+        for (i, cell) in page[8..20].iter_mut().enumerate() {
+            *cell = 100 + i as u8;
+        }
+        page[20] = 105;
+        page
+    }
+
+    /// A session with [`TABLE_INI`] loaded and `image` as both the cache's and
+    /// the tune's page. The caller must hold [`INI_SYMBOLS`].
+    pub(crate) async fn table_session(image: Vec<u8>) -> Session {
+        let session = Session::for_test();
+        let def = parse(TABLE_INI);
+        let mut cache = TuneCache::from_definition(&def);
+        let mut tune = TuneFile::new(def.signature.clone());
+        tune.pages.insert(0, image.clone());
+        cache.load_page(0, image);
+        *session.definition.lock().await = Some(def);
+        *session.tune_cache.lock().await = Some(cache);
+        *session.current_tune.lock().await = Some(tune);
+        session
+    }
+
+    #[tokio::test]
+    async fn a_table_reads_its_axes_and_cells_in_display_units() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = table_session(table_image()).await;
+
+        let table = get_table_data_internal(&session, "veTbl").await.unwrap();
+
+        assert_eq!(table.name, "veTbl");
+        assert_eq!(table.title, "VE Table");
+        assert_eq!(table.x_bins, vec![1000.0, 2000.0, 3000.0, 4000.0]);
+        assert_eq!(table.y_bins, vec![50.0, 100.0, 150.0]);
+        assert_eq!(
+            table.z_values,
+            vec![
+                vec![50.0, 50.5, 51.0, 51.5],
+                vec![52.0, 52.5, 53.0, 53.5],
+                vec![54.0, 54.5, 55.0, 55.5],
+            ]
+        );
+        assert_eq!(table.x_output_channel.as_deref(), Some("rpm"));
+        assert_eq!(table.y_output_channel.as_deref(), Some("map"));
+        assert!(table.size_info.is_none());
+        // The map name finds the same table.
+        let by_map = get_table_data_internal(&session, "veMap").await.unwrap();
+        assert_eq!(by_map.z_values, table.z_values);
+    }
+
+    #[tokio::test]
+    async fn a_table_is_an_error_not_zeros_when_it_cannot_be_read() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = table_session(table_image()).await;
+        let err = get_table_data_internal(&session, "nope")
+            .await
+            .err()
+            .unwrap();
+        assert!(err.contains("not found"), "{err}");
+
+        // A tune without the table's page.
+        *session.current_tune.lock().await = Some(TuneFile::new("table test 1"));
+        let err = get_table_data_internal(&session, "veTbl")
+            .await
+            .err()
+            .unwrap();
+        assert!(err.contains("page"), "{err}");
+
+        // No tune at all.
+        *session.current_tune.lock().await = None;
+        assert!(get_table_data_internal(&session, "veTbl").await.is_err());
+
+        // No definition.
+        *session.definition.lock().await = None;
+        let err = get_table_data_internal(&session, "veTbl")
+            .await
+            .err()
+            .unwrap();
+        assert!(err.contains("Definition not loaded"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_table_edit_reaches_the_cache_the_tune_and_the_modified_flag() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = table_session(table_image()).await;
+        let z = vec![
+            vec![10.0, 20.0, 30.0, 40.0],
+            vec![50.0, 60.0, 70.0, 80.0],
+            vec![90.0, 100.0, 110.0, 120.0],
+        ];
+
+        update_table_z_values_internal(&session, "veTbl", z.clone())
+            .await
+            .unwrap();
+
+        let expected_raw: Vec<u8> = (1..=12).map(|i| (i * 20) as u8).collect();
+        let cache = session.tune_cache.lock().await;
+        assert_eq!(
+            cache.as_ref().unwrap().read_bytes(0, 8, 12).unwrap(),
+            &expected_raw[..]
+        );
+        drop(cache);
+        {
+            let tune = session.current_tune.lock().await;
+            let tune = tune.as_ref().unwrap();
+            assert_eq!(&tune.pages[&0][8..20], &expected_raw[..]);
+            assert!(matches!(
+                tune.constants.get("veTable"),
+                Some(TuneValue::Array(v)) if v == &z.concat()
+            ));
+        }
+        assert!(*session.tune_modified.lock().await);
+        // And it reads back as written.
+        let table = get_table_data_internal(&session, "veTbl").await.unwrap();
+        assert_eq!(table.z_values, z);
+    }
+
+    #[tokio::test]
+    async fn a_table_edit_of_the_wrong_size_changes_nothing() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = table_session(table_image()).await;
+
+        let err = update_table_z_values_internal(&session, "veTbl", vec![vec![1.0; 4]; 2])
+            .await
+            .err()
+            .unwrap();
+
+        assert!(err.contains("expected 12, got 8"), "{err}");
+        assert!(!*session.tune_modified.lock().await);
+        let cache = session.tune_cache.lock().await;
+        assert_eq!(
+            cache.as_ref().unwrap().get_page(0).unwrap(),
+            &table_image()[..]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_axis_edit_reaches_the_cache_the_tune_and_the_modified_flag() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = table_session(table_image()).await;
+
+        update_constant_array_internal(&session, "rpmBins", vec![500.0, 1500.0, 2500.0, 3500.0])
+            .await
+            .unwrap();
+
+        let cache = session.tune_cache.lock().await;
+        assert_eq!(
+            cache.as_ref().unwrap().read_bytes(0, 0, 4).unwrap(),
+            &[5, 15, 25, 35]
+        );
+        drop(cache);
+        let tune = session.current_tune.lock().await;
+        assert_eq!(&tune.as_ref().unwrap().pages[&0][0..4], &[5, 15, 25, 35]);
+        drop(tune);
+        assert!(*session.tune_modified.lock().await);
+        let table = get_table_data_internal(&session, "veTbl").await.unwrap();
+        assert_eq!(table.x_bins, vec![500.0, 1500.0, 2500.0, 3500.0]);
+    }
+
+    #[tokio::test]
+    async fn an_axis_edit_of_the_wrong_length_or_name_is_refused() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = table_session(table_image()).await;
+
+        let err = update_constant_array_internal(&session, "rpmBins", vec![1.0; 3])
+            .await
+            .err()
+            .unwrap();
+        assert!(err.contains("expected 4, got 3"), "{err}");
+        let err = update_constant_array_internal(&session, "noSuchBins", vec![1.0])
+            .await
+            .err()
+            .unwrap();
+        assert!(err.contains("not found"), "{err}");
+        assert!(!*session.tune_modified.lock().await);
+    }
+
+    /// With no tune open the cache is still the live view, so a write keeps
+    /// it current.
+    #[tokio::test]
+    async fn an_edit_with_no_tune_open_still_updates_the_cache() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = table_session(table_image()).await;
+        *session.current_tune.lock().await = None;
+
+        update_constant_array_internal(&session, "mapBins", vec![20.0, 40.0, 60.0])
+            .await
+            .unwrap();
+
+        let cache = session.tune_cache.lock().await;
+        assert_eq!(
+            cache.as_ref().unwrap().read_bytes(0, 4, 3).unwrap(),
+            &[10, 20, 30]
+        );
+        drop(cache);
+        assert!(*session.tune_modified.lock().await);
+    }
+}
