@@ -21,10 +21,35 @@ LibreTune supports multiple ECU platforms, each treated as a distinct project:
 ```
 crates/
 ├── libretune-core/      # Rust library (ECU communication, INI parsing, AutoTune)
+├── libretune-session/   # App state and operations, no UI toolkit (Session, Host, Event)
 └── libretune-app/       # Tauri desktop app
     ├── src/              # React frontend
-    ├── src-tauri/        # Tauri backend glue
+    ├── src-tauri/        # Tauri shell: thin commands over libretune-session
 ```
+
+### Where code goes
+The Tauri UI is being replaced by GPUI, so logic must not live in Tauri or
+React code. It also keeps rebuilds fast: an edit rebuilds only its own crate
+and the crates above it, and the app crate is the slowest of them.
+
+- **`libretune-core`**: ECU work with no notion of an app: INI parsing,
+  protocols, tune files, AutoTune maths.
+- **`libretune-session`**: everything an app adds on top: the open project,
+  connection and tune, settings, background tasks, and events for the UI. An
+  operation is a `Session` method returning `SessionResult<T>`. It reaches the
+  UI only through the `Host` trait (app data folder, `Host::emit(Event)`), so
+  it never depends on Tauri or GPUI; CI checks that
+  (`scripts/check-session-deps.sh`).
+- **`src-tauri`**: one-line `#[tauri::command]` wrappers that call the session
+  (`Ok(state.some_operation(..).await?)`), plus `TauriHost`. Add no logic here.
+  Commands not yet moved still hold logic; move it into the session rather
+  than extend it.
+- **React**: rendering and input only. New calculations belong in Rust.
+- Test logic in its own crate (`cargo test -p libretune-session`); use
+  `Session::for_test()`, or `Session::new(RecordingHost::new())` to check the
+  events sent.
+- Split a crate only when its build is measurably slow (e.g. the session crate
+  past about 5 s). The GPUI app will be its own crate on top of the session.
 
 ## Tuning Goals
 The project aims to provide professional ECU tuning workflow and functionality while:
@@ -230,11 +255,15 @@ LibreTune uses standard ECU INI definition files. Structure:
 - Dialog sections - Define settings dialogs
 
 ## Backend Command Pattern
-All Tauri commands follow:
+The work is a `Session` method; the Tauri command only forwards to it
+(`SessionError` converts to the `String` error the frontend expects):
 ```rust
 #[tauri::command]
-async fn command_name(param: Type) -> Result<ReturnType, String> {
-    // Implementation
+pub async fn command_name(
+    state: tauri::State<'_, AppState>,
+    param: Type,
+) -> Result<ReturnType, String> {
+    Ok(state.command_name(param).await?)
 }
 ```
 
