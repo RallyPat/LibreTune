@@ -23,6 +23,13 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
+# OS keychain storage for the AI assistant API key (graceful fallback to the
+# settings file when no keychain backend is available, e.g. headless Linux).
+keyring = { version = "3", features = [
+    "windows-native",
+    "apple-native",
+    "linux-native",
+] }
 tempfile = { version = "3", optional = true }
 
 [dev-dependencies]

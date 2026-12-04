@@ -2583,7 +2583,6 @@ dependencies = [
  "byteorder",
  "chrono",
  "dirs 5.0.1",
- "keyring",
  "libretune-core",
  "libretune-session",
  "rand 0.8.5",
@@ -2648,6 +2647,7 @@ dependencies = [
 name = "libretune-session"
 version = "0.1.0"
 dependencies = [
+ "keyring",
  "libretune-core",
  "libretune-session",
  "serde",

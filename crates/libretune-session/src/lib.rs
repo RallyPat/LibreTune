@@ -10,6 +10,8 @@
 pub mod error;
 pub mod events;
 pub mod host;
+pub mod keychain;
+pub mod settings;
 pub mod state;
 #[cfg(feature = "test-support")]
 pub mod testing;
