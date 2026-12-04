@@ -20,6 +20,19 @@ impl SessionError {
     }
 }
 
+/// Lets code that reports errors as text use `?`; the text is kept as is.
+impl From<String> for SessionError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+impl From<&str> for SessionError {
+    fn from(message: &str) -> Self {
+        Self::Failed(message.to_string())
+    }
+}
+
 /// Tauri commands return `Result<_, String>`; this lets them use `?`.
 impl From<SessionError> for String {
     fn from(error: SessionError) -> Self {

@@ -1,7 +1,9 @@
 //! Project management commands (close, get, update settings).
+//!
+//! The work is in `libretune_session::project_mgmt`.
 
 use crate::state::AppState;
-use crate::{ConnectionSettingsResponse, CurrentProjectInfo};
+use libretune_session::types::CurrentProjectInfo;
 
 /// Close the current project and clear state.
 ///
@@ -11,26 +13,7 @@ use crate::{ConnectionSettingsResponse, CurrentProjectInfo};
 /// Returns: Nothing on success
 #[tauri::command]
 pub async fn close_project(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    // Lock order: definition before current_project, matching apply_base_map —
-    // avoids an AB-BA deadlock against it.
-    let mut def_guard = state.definition.lock().await;
-
-    // Get and close the project
-    let mut proj_guard = state.current_project.lock().await;
-    if let Some(project) = proj_guard.take() {
-        project
-            .close()
-            .map_err(|e| format!("Failed to close project: {}", e))?;
-    }
-
-    // Clear definition
-    *def_guard = None;
-
-    // Clear tune
-    let mut tune_guard = state.current_tune.lock().await;
-    *tune_guard = None;
-
-    Ok(())
+    Ok(state.close_project().await?)
 }
 
 /// Get information about the currently open project.
@@ -43,21 +26,7 @@ pub async fn close_project(state: tauri::State<'_, AppState>) -> Result<(), Stri
 pub async fn get_current_project(
     state: tauri::State<'_, AppState>,
 ) -> Result<Option<CurrentProjectInfo>, String> {
-    let proj_guard = state.current_project.lock().await;
-    let tune_modified = *state.tune_modified.lock().await;
-
-    Ok(proj_guard.as_ref().map(|project| CurrentProjectInfo {
-        name: project.config.name.clone(),
-        path: project.path.to_string_lossy().to_string(),
-        signature: project.config.signature.clone(),
-        has_tune: project.current_tune.is_some(),
-        tune_modified,
-        connection: ConnectionSettingsResponse {
-            port: project.config.connection.port.clone(),
-            baud_rate: project.config.connection.baud_rate,
-            auto_connect: project.config.settings.auto_connect,
-        },
-    }))
+    Ok(state.get_current_project().await?)
 }
 
 /// Update the serial connection settings for the current project.
@@ -75,18 +44,7 @@ pub async fn update_project_connection(
     port: Option<String>,
     baud_rate: u32,
 ) -> Result<(), String> {
-    let mut proj_guard = state.current_project.lock().await;
-    let project = proj_guard
-        .as_mut()
-        .ok_or_else(|| "No project open".to_string())?;
-
-    project.config.connection.port = port;
-    project.config.connection.baud_rate = baud_rate;
-    project
-        .save_config()
-        .map_err(|e| format!("Failed to save project config: {}", e))?;
-
-    Ok(())
+    Ok(state.update_project_connection(port, baud_rate).await?)
 }
 
 /// Update the auto-connect setting for the current project
@@ -95,15 +53,5 @@ pub async fn update_project_auto_connect(
     state: tauri::State<'_, AppState>,
     auto_connect: bool,
 ) -> Result<(), String> {
-    let mut proj_guard = state.current_project.lock().await;
-    let project = proj_guard
-        .as_mut()
-        .ok_or_else(|| "No project open".to_string())?;
-
-    project.config.settings.auto_connect = auto_connect;
-    project
-        .save_config()
-        .map_err(|e| format!("Failed to save project config: {}", e))?;
-
-    Ok(())
+    Ok(state.update_project_auto_connect(auto_connect).await?)
 }

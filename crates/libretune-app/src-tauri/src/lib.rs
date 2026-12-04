@@ -29,7 +29,7 @@ pub(crate) use libretune_session::signature::{
 };
 pub(crate) use libretune_session::types::{
     ConnectResult, ConnectionSettingsResponse, ConnectionStatus, ConstantInfo, CurrentProjectInfo,
-    MatchingIniInfo, SignatureMatchType, SignatureMismatchInfo, SyncProgress, SyncResult,
+    SignatureMatchType, SignatureMismatchInfo, SyncProgress, SyncResult,
 };
 
 // Tauri command imports — sorted alphabetically by module name.
