@@ -428,7 +428,7 @@ pub async fn send_autotune_recommendations(
     // function has always claimed it updated both.
     let mut cache_guard = state.tune_cache.lock().await;
     if let Some(cache) = cache_guard.as_mut() {
-        crate::commands::table_internals::mirror_write_into_tune(
+        libretune_session::table_internals::mirror_write_into_tune(
             &state,
             cache,
             &constant,

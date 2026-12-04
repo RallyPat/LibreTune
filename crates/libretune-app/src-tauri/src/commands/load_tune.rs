@@ -1,10 +1,10 @@
 //! load_tune command (extracted from lib.rs).
 
-use crate::commands::tune_info::TuneInfo;
 use crate::{
     find_matching_inis_internal, load_settings, AppState, SignatureMatchType, SignatureMismatchInfo,
 };
 use libretune_core::tune::{PageState, TuneCache, TuneFile};
+use libretune_session::tune_info::TuneInfo;
 use std::path::PathBuf;
 use tauri::Emitter;
 

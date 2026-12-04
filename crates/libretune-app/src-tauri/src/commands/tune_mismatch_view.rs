@@ -3,16 +3,16 @@
 //! Compare named constants only. Unused/padding bytes never create a page.
 //! Values are decoded from the mismatch snapshot — never live ECU reads.
 
-use crate::commands::constant_values::collect_scalar_constant_values;
 use crate::commands::curve_ops::CurveData;
 use crate::commands::menu::evaluate_visibility;
-use crate::commands::table_internals::{read_const_values, TableData};
 use crate::state::AppState;
 use libretune_core::ini::expression::StringContext;
 use libretune_core::ini::{
     Constant, DataType, DialogComponent, DialogDefinition, EcuDefinition, MenuItem,
 };
 use libretune_core::tune::{TuneCache, TuneFile};
+use libretune_session::constant_values::collect_scalar_constant_values;
+use libretune_session::table_internals::{read_const_values, TableData};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 

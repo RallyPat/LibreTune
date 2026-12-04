@@ -215,13 +215,14 @@ pub(crate) async fn start_autotune_inner(
             // alike (issue #132).
             if resolved_load_source == AutoTuneLoadSource::Map {
                 if let Some(algorithm) = def.constants.get("algorithm") {
-                    let value = crate::commands::constant_values::read_constant_from_cache_or_tune(
-                        "algorithm",
-                        algorithm,
-                        def.endianness,
-                        state.current_tune.lock().await.as_ref(),
-                        cache,
-                    );
+                    let value =
+                        libretune_session::constant_values::read_constant_from_cache_or_tune(
+                            "algorithm",
+                            algorithm,
+                            def.endianness,
+                            state.current_tune.lock().await.as_ref(),
+                            cache,
+                        );
                     if algorithm_selects_tps_load(value) {
                         tracing::info!(
                             value,

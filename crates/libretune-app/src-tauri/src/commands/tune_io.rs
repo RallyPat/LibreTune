@@ -63,7 +63,7 @@ pub async fn burn_to_ecu(
     force: Option<bool>,
 ) -> Result<(), String> {
     if !force.unwrap_or(false) {
-        let report = crate::commands::pin_conflicts::scan_pin_conflicts(&state).await?;
+        let report = libretune_session::pin_conflicts::scan_pin_conflicts(&state).await?;
         if report.has_conflicts() {
             return Err(report.summary());
         }

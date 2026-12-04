@@ -296,13 +296,20 @@ pub async fn load_log_file(path: String) -> Result<LoadedLogFile, String> {
 // Tooth/composite auto-save and graph-log setup still call these names;
 // they now go through the same user-folder fence as `commands::file_io`.
 #[tauri::command]
-pub async fn read_text_file(path: String) -> Result<String, String> {
-    crate::commands::file_io::read_file_contents(path).await
+pub async fn read_text_file(
+    state: tauri::State<'_, AppState>,
+    path: String,
+) -> Result<String, String> {
+    Ok(state.read_file_contents(path).await?)
 }
 
 #[tauri::command]
-pub async fn write_text_file(path: String, contents: String) -> Result<(), String> {
-    crate::commands::file_io::write_file_contents(path, contents).await
+pub async fn write_text_file(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    contents: String,
+) -> Result<(), String> {
+    Ok(state.write_file_contents(path, contents).await?)
 }
 
 // --- AI assistant read-tool support ---------------------------------------
