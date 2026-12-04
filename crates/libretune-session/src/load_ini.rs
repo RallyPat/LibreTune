@@ -101,212 +101,12 @@ impl Session {
                         Some(&tune),
                         cache_guard.as_ref(),
                     );
-                    use libretune_core::tune::TuneValue;
-
-                    let mut applied_count = 0;
-                    let mut skipped_count = 0;
-
-                    for (name, tune_value) in &tune.constants {
-                        if let Some(constant) = def_clone.constants.get(name) {
-                            // PC variables
-                            if constant.is_pc_variable {
-                                match tune_value {
-                                    TuneValue::Scalar(v) => {
-                                        cache_guard
-                                            .as_mut()
-                                            .unwrap()
-                                            .local_values
-                                            .insert(name.clone(), *v);
-                                        applied_count += 1;
-                                    }
-                                    TuneValue::Array(arr) if !arr.is_empty() => {
-                                        cache_guard
-                                            .as_mut()
-                                            .unwrap()
-                                            .local_values
-                                            .insert(name.clone(), arr[0]);
-                                        applied_count += 1;
-                                    }
-                                    _ => {
-                                        skipped_count += 1;
-                                    }
-                                }
-                                continue;
-                            }
-
-                            // Handle bits constants specially (they're packed, size_bytes() == 0)
-                            if constant.data_type == libretune_core::ini::DataType::Bits {
-                                let cache = cache_guard.as_mut().unwrap();
-                                // Bits constants: read current byte(s), modify the bits, write back
-                                let bit_pos = constant.bit_position.unwrap_or(0);
-                                let bit_size = constant.bit_size.unwrap_or(1);
-
-                                // Calculate which byte(s) contain the bits
-                                let byte_offset = (bit_pos / 8) as u16;
-                                let bit_in_byte = bit_pos % 8;
-
-                                // Calculate how many bytes we need
-                                let bits_remaining_after_first_byte =
-                                    bit_size.saturating_sub(8 - bit_in_byte);
-                                let bytes_needed = if bits_remaining_after_first_byte > 0 {
-                                    1 + bits_remaining_after_first_byte.div_ceil(8)
-                                } else {
-                                    1
-                                };
-                                let bytes_needed_usize = bytes_needed as usize;
-
-                                // Read current byte(s) value (or 0 if not present)
-                                let read_offset = constant.offset + byte_offset;
-                                let Some(mut current_bytes) = cache
-                                    .read_bytes(constant.page, read_offset, bytes_needed as u16)
-                                    .map(|s| s.to_vec())
-                                else {
-                                    skipped_count += 1;
-                                    continue;
-                                };
-                                if current_bytes.len() < bytes_needed_usize {
-                                    skipped_count += 1;
-                                    continue;
-                                }
-
-                                // Get the bit value from MSQ (index into bit_options)
-                                // MSQ can store bits constants as numeric indices, option strings, or booleans
-                                let bit_value = match tune_value {
-                                    TuneValue::Scalar(v) => *v as u32,
-                                    TuneValue::Array(arr) if !arr.is_empty() => arr[0] as u32,
-                                    TuneValue::Bool(b) => {
-                                        // Boolean values: true = 1, false = 0
-                                        // For bits constants with 2 options (like ["false", "true"]),
-                                        // boolean true maps to index 1, false to index 0
-                                        if *b {
-                                            1
-                                        } else {
-                                            0
-                                        }
-                                    }
-                                    TuneValue::String(s) => match constant.bit_value_for_label(s) {
-                                        Some(value) => value,
-                                        None => {
-                                            skipped_count += 1;
-                                            continue;
-                                        }
-                                    },
-                                    _ => {
-                                        skipped_count += 1;
-                                        continue;
-                                    }
-                                };
-
-                                // Modify the first byte
-                                let bits_in_first_byte = (8 - bit_in_byte).min(bit_size);
-                                let mask_first = if bits_in_first_byte >= 8 {
-                                    0xFF
-                                } else {
-                                    (1u8 << bits_in_first_byte) - 1
-                                };
-                                let value_first = (bit_value & mask_first as u32) as u8;
-                                current_bytes[0] = (current_bytes[0]
-                                    & !(mask_first << bit_in_byte))
-                                    | (value_first << bit_in_byte);
-
-                                // If bits span multiple bytes, modify additional bytes
-                                if bits_remaining_after_first_byte > 0 {
-                                    let mut bits_collected = bits_in_first_byte;
-                                    for i in 1..bytes_needed_usize.min(current_bytes.len()) {
-                                        let remaining_bits = bit_size - bits_collected;
-                                        if remaining_bits == 0 {
-                                            break;
-                                        }
-                                        let bits_from_this_byte = remaining_bits.min(8);
-                                        let mask = if bits_from_this_byte >= 8 {
-                                            0xFF
-                                        } else {
-                                            (1u8 << bits_from_this_byte) - 1
-                                        };
-                                        let value_from_bit =
-                                            ((bit_value >> bits_collected) & mask as u32) as u8;
-                                        current_bytes[i] =
-                                            (current_bytes[i] & !mask) | value_from_bit;
-                                        bits_collected += bits_from_this_byte;
-                                    }
-                                }
-
-                                // Write the modified byte(s) back
-                                if cache.write_bytes(constant.page, read_offset, &current_bytes) {
-                                    applied_count += 1;
-                                } else {
-                                    skipped_count += 1;
-                                }
-                                continue;
-                            }
-
-                            // Skip zero-size constants (shouldn't happen for non-bits)
-                            let length = constant.size_bytes() as u16;
-                            if length == 0 {
-                                skipped_count += 1;
-                                continue;
-                            }
-
-                            // Convert and write to cache
-                            let element_size = constant.data_type.size_bytes();
-                            let element_count = constant.shape.element_count();
-                            let mut raw_data = vec![0u8; length as usize];
-
-                            match tune_value {
-                                TuneValue::Scalar(v) => {
-                                    let raw_val = constant.display_to_raw_unclamped(*v);
-                                    constant.data_type.write_to_bytes(
-                                        &mut raw_data,
-                                        0,
-                                        raw_val,
-                                        def_clone.endianness,
-                                    );
-                                    if cache_guard.as_mut().unwrap().write_bytes(
-                                        constant.page,
-                                        constant.offset,
-                                        &raw_data,
-                                    ) {
-                                        applied_count += 1;
-                                    } else {
-                                        skipped_count += 1;
-                                    }
-                                }
-                                TuneValue::Array(arr) => {
-                                    let last_value = arr.last().copied().unwrap_or(0.0);
-
-                                    for i in 0..element_count {
-                                        let val = if i < arr.len() { arr[i] } else { last_value };
-                                        let raw_val = constant.display_to_raw_unclamped(val);
-                                        let offset = i * element_size;
-                                        constant.data_type.write_to_bytes(
-                                            &mut raw_data,
-                                            offset,
-                                            raw_val,
-                                            def_clone.endianness,
-                                        );
-                                    }
-
-                                    if cache_guard.as_mut().unwrap().write_bytes(
-                                        constant.page,
-                                        constant.offset,
-                                        &raw_data,
-                                    ) {
-                                        applied_count += 1;
-                                    } else {
-                                        skipped_count += 1;
-                                    }
-                                }
-                                TuneValue::String(_) | TuneValue::Bool(_) => {
-                                    skipped_count += 1;
-                                }
-                            }
-                        } else {
-                            skipped_count += 1;
-                        }
-                    }
-
-                    eprintln!("[DEBUG] load_ini: Re-applied tune constants - applied: {}, skipped: {}, total: {}", 
-                        applied_count, skipped_count, tune.constants.len());
+                    let stats = crate::tune_apply::apply_tune_to_cache(
+                        cache_guard.as_mut().unwrap(),
+                        &def_clone,
+                        &tune,
+                    );
+                    eprintln!("[DEBUG] load_ini: re-applied tune constants: {stats:?}");
 
                     // Emit event to notify UI that tune was re-applied
                     self.host.emit(Event::TuneLoaded(TuneSource::IniChanged));
@@ -415,8 +215,7 @@ mod tests {
         let ini = session.app_data_dir().join("test.ini");
         std::fs::write(&ini, TEST_INI).unwrap();
         let def = crate::test_fixtures::parse(TEST_INI);
-        *session.current_tune.lock().await =
-            Some(crate::test_fixtures::sample_tune(&def, Some(16)));
+        *session.current_tune.lock().await = Some(crate::test_fixtures::sample_tune(&def, Some(8)));
 
         session
             .load_ini(ini.to_string_lossy().into_owned())
@@ -440,6 +239,30 @@ mod tests {
         assert!(
             matches!(events[1], Event::DefinitionLoaded(_)),
             "{events:?}"
+        );
+    }
+
+    /// The tune's full page image wins over its named values here too, as it
+    /// does when a project opens; this path used to write them over it.
+    #[tokio::test]
+    async fn a_full_page_image_wins_when_the_ini_changes() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = Session::new(RecordingHost::new());
+        let ini = session.app_data_dir().join("test.ini");
+        std::fs::write(&ini, TEST_INI).unwrap();
+        let def = crate::test_fixtures::parse(TEST_INI);
+        *session.current_tune.lock().await =
+            Some(crate::test_fixtures::sample_tune(&def, Some(16)));
+
+        session
+            .load_ini(ini.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+
+        let cache = session.tune_cache.lock().await;
+        assert_eq!(
+            cache.as_ref().unwrap().get_page(0).unwrap(),
+            &[0xAA; 16][..]
         );
     }
 }
