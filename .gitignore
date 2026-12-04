@@ -39,3 +39,6 @@ dist/
 /releases/macos/
 /releases/windows/
 /releases/BUILD_INFO.txt.impeccable/
+
+# Python bytecode (scripts/*.py)
+__pycache__/

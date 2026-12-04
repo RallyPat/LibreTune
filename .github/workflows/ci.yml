@@ -141,6 +141,33 @@ jobs:
       - name: Run security audit
         run: cargo audit
 
+  # Line coverage of the library crates, written to the run's summary page.
+  # Informational: not in the `ci` job's `needs`, and no minimum percentage,
+  # so it never blocks a merge. Run the same thing locally with
+  # `scripts/coverage.sh`.
+  coverage:
+    name: Coverage (Rust)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/setup-rust
+        with:
+          components: llvm-tools-preview
+          cache_key: rust-coverage
+
+      # Core talks to serial ports through `serialport`, which links libudev.
+      - uses: ./.github/actions/setup-linux-deps
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Line coverage
+        run: scripts/coverage.sh --files >> "$GITHUB_STEP_SUMMARY"
+
   # Single required status for branch protection (avoids requiring every matrix job by name).
   ci:
     name: CI
