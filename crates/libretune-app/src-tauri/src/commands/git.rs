@@ -45,13 +45,8 @@ pub async fn git_diff(
 /// not what the ECU runs until it is written or burned, so it is marked
 /// modified.
 #[tauri::command]
-pub async fn git_checkout(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
-    sha: String,
-) -> Result<(), String> {
-    let tune_path = state.git_checkout(&sha).await?;
-    reload_restored_tune(app, state, tune_path).await
+pub async fn git_checkout(state: tauri::State<'_, AppState>, sha: String) -> Result<(), String> {
+    Ok(state.git_checkout_and_reload(&sha).await?)
 }
 
 #[tauri::command]
@@ -72,12 +67,10 @@ pub async fn git_create_branch(
 /// Switch branch and reload the tune it restored, as [`git_checkout`] does.
 #[tauri::command]
 pub async fn git_switch_branch(
-    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     name: String,
 ) -> Result<(), String> {
-    let tune_path = state.git_switch_branch(&name).await?;
-    reload_restored_tune(app, state, tune_path).await
+    Ok(state.git_switch_branch_and_reload(&name).await?)
 }
 
 #[tauri::command]
@@ -90,23 +83,4 @@ pub async fn git_current_branch(
 #[tauri::command]
 pub async fn git_has_changes(state: tauri::State<'_, AppState>) -> Result<bool, String> {
     Ok(state.git_has_changes().await?)
-}
-
-/// Reload the tune a checkout or branch switch wrote. Without it the cache,
-/// `current_tune` and the UI kept serving the previous tune, and the next
-/// save wrote it back over the restored file (ledger R9). Moves into the
-/// session together with `load_tune`.
-async fn reload_restored_tune(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
-    tune_path: std::path::PathBuf,
-) -> Result<(), String> {
-    crate::commands::load_tune::load_tune(
-        state.clone(),
-        app,
-        tune_path.to_string_lossy().to_string(),
-    )
-    .await?;
-    *state.tune_modified.lock().await = true;
-    Ok(())
 }

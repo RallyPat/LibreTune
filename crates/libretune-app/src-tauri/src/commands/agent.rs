@@ -1250,7 +1250,7 @@ pub async fn agent_apply_proposals(
     // are still validated and user-approved).
     let mut restore_point: Option<String> = None;
     if results.iter().any(|r| r.applied) {
-        match crate::commands::restore_points::create_restore_point_internal(&state).await {
+        match libretune_session::restore_points::create_restore_point_internal(&state).await {
             Ok(rp) => restore_point = Some(rp.filename),
             Err(e) => {
                 batch_warnings.push(format!("could not create a pre-apply restore point: {e}"))

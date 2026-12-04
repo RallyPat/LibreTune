@@ -215,6 +215,33 @@ impl Session {
     }
 }
 
+/// Checking out a commit or branch rewrites the project's tune file on disk.
+impl Session {
+    /// Check out `sha` and reload the tune it restored. Without the reload the
+    /// cache, `current_tune` and the UI kept serving the previous tune, and
+    /// the next save wrote it back over the restored file. The restored tune
+    /// is not what the ECU runs until it is written or burned, so it is
+    /// marked modified.
+    pub async fn git_checkout_and_reload(&self, sha: &str) -> SessionResult<()> {
+        let tune_path = self.git_checkout(sha).await?;
+        self.reload_restored_tune(tune_path).await
+    }
+
+    /// Switch branch and reload the tune it restored, as
+    /// [`Session::git_checkout_and_reload`] does.
+    pub async fn git_switch_branch_and_reload(&self, name: &str) -> SessionResult<()> {
+        let tune_path = self.git_switch_branch(name).await?;
+        self.reload_restored_tune(tune_path).await
+    }
+
+    async fn reload_restored_tune(&self, tune_path: PathBuf) -> SessionResult<()> {
+        self.load_tune(tune_path.to_string_lossy().into_owned())
+            .await?;
+        *self.tune_modified.lock().await = true;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
