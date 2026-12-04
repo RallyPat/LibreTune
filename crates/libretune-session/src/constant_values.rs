@@ -314,4 +314,29 @@ mod tests {
         assert_eq!(values.get("etbFunctions1").copied(), Some(1.0));
         assert_eq!(values.get("isEtbEnabled").copied(), Some(1.0));
     }
+
+    /// Visibility conditions and gauge ranges get every scalar's value; arrays
+    /// are left out.
+    #[tokio::test]
+    async fn all_constant_values_are_the_scalars() {
+        assert!(crate::Session::for_test()
+            .get_all_constant_values()
+            .await
+            .is_err());
+
+        let _symbols = crate::test_fixtures::INI_SYMBOLS.lock().await;
+        let session = crate::ini_meta::tests::session_with(crate::ini_meta::tests::META_INI).await;
+        let mut tune = TuneFile::new("meta test 1");
+        tune.constants
+            .insert("reqFuel".into(), TuneValue::Scalar(9.5));
+        tune.constants
+            .insert("nCylinders".into(), TuneValue::String("4".into()));
+        *session.current_tune.lock().await = Some(tune);
+
+        let values = session.get_all_constant_values().await.unwrap();
+        assert_eq!(values.get("reqFuel"), Some(&9.5));
+        assert_eq!(values.get("nCylinders"), Some(&3.0));
+        assert!(!values.contains_key("veTable"));
+        assert!(!values.contains_key("crankVals"));
+    }
 }

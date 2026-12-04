@@ -105,3 +105,62 @@ impl Session {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::ini_meta::tests::{session_with, META_INI};
+    use crate::test_fixtures::INI_SYMBOLS;
+    use crate::Session;
+    use libretune_core::tune::TuneCache;
+
+    /// Panels name a table by either its name or the map name menus use.
+    #[tokio::test]
+    async fn a_table_is_found_by_name_or_map_name() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(META_INI).await;
+        for name in ["veTable1Tbl", "veTable1Map"] {
+            let info = session.get_table_info(name.into()).await.unwrap();
+            assert_eq!(
+                (info.name.as_str(), info.title.as_str()),
+                ("veTable1Tbl", "VE Table")
+            );
+        }
+        let err = session.get_table_info("nope".into()).await.err().unwrap();
+        assert!(err.to_string().contains("'nope' not found"), "{err}");
+        assert!(Session::for_test()
+            .get_table_info("veTable1Tbl".into())
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn cache_status_reports_loaded_and_dirty_pages() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(META_INI).await;
+        assert!(
+            session.get_tune_cache_status().await.is_err(),
+            "no cache yet"
+        );
+
+        let cache = {
+            let def = session.definition.lock().await;
+            TuneCache::from_definition(def.as_ref().unwrap())
+        };
+        *session.tune_cache.lock().await = Some(cache);
+        let status = session.get_tune_cache_status().await.unwrap();
+        assert_eq!((status.total_pages, status.loaded_pages), (1, 0));
+        assert!(!status.fully_loaded && !status.has_dirty_data);
+
+        {
+            let mut guard = session.tune_cache.lock().await;
+            let cache = guard.as_mut().unwrap();
+            cache.load_page(0, vec![0; 64]);
+            assert!(cache.write_bytes(0, 0, &[1, 2]));
+        }
+        let status = session.get_tune_cache_status().await.unwrap();
+        assert_eq!(status.loaded_pages, 1);
+        assert!(status.fully_loaded && status.has_dirty_data);
+        assert_eq!(status.dirty_pages, [0]);
+        assert_eq!(status.dirty_byte_count, 2);
+    }
+}

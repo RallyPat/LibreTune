@@ -259,4 +259,100 @@ mod tests {
         });
         assert!(report.has_conflicts(), "a real conflict must still fire");
     }
+
+    /// A session whose INI has the fuel pump, fan and knock pins, the knock
+    /// field gated on `knock_mode`, and a tune putting all three on pin "3".
+    async fn session_with_pins(knock_mode: f64) -> crate::Session {
+        use libretune_core::tune::{TuneFile, TuneValue};
+        let mut def = EcuDefinition::default();
+        for n in ["fuelPumpPin", "fanPin", "knock_pin"] {
+            def.constants.insert(n.to_string(), pin_const(n));
+        }
+        def.dialogs.insert(
+            "outputs".to_string(),
+            DialogDefinition {
+                name: "outputs".to_string(),
+                title: "Outputs".to_string(),
+                components: vec![
+                    field("fuelPumpPin", None),
+                    field("fanPin", None),
+                    field("knock_pin", Some("knock_mode")),
+                ],
+                layout_hint: None,
+                topic_help: None,
+            },
+        );
+        let mut tune = TuneFile::new("pins");
+        for n in ["fuelPumpPin", "fanPin", "knock_pin"] {
+            tune.constants.insert(n.into(), TuneValue::Scalar(2.0));
+        }
+        tune.constants
+            .insert("knock_mode".into(), TuneValue::Scalar(knock_mode));
+        let session = crate::Session::for_test();
+        *session.definition.lock().await = Some(def);
+        *session.current_tune.lock().await = Some(tune);
+        session
+    }
+
+    fn conflicting(report: &PinConflictReport) -> Vec<Vec<String>> {
+        let mut sets: Vec<Vec<String>> = report
+            .conflicts
+            .iter()
+            .map(|c| {
+                let mut names = c.constants.clone();
+                names.sort();
+                names
+            })
+            .collect();
+        sets.sort();
+        sets
+    }
+
+    #[tokio::test]
+    async fn the_pre_burn_check_finds_pins_used_twice() {
+        let report = session_with_pins(1.0)
+            .await
+            .check_pin_conflicts()
+            .await
+            .unwrap();
+        assert_eq!(
+            conflicting(&report),
+            [["fanPin", "fuelPumpPin", "knock_pin"]]
+        );
+
+        // Knock detection off: its pin is not claimed.
+        let report = session_with_pins(0.0)
+            .await
+            .check_pin_conflicts()
+            .await
+            .unwrap();
+        assert_eq!(conflicting(&report), [["fanPin", "fuelPumpPin"]]);
+    }
+
+    #[tokio::test]
+    async fn assigning_a_taken_pin_is_refused_with_who_holds_it() {
+        let session = session_with_pins(0.0).await;
+        let err = deny_if_pin_conflict(&session, "fanPin", 2.0)
+            .await
+            .unwrap_err();
+        assert!(
+            err.contains("Pin '3'") && err.contains("fuelPumpPin"),
+            "{err}"
+        );
+        assert!(
+            !err.contains("knock_pin"),
+            "a switched-off feature holds no pin: {err}"
+        );
+
+        // A free pin, and "Board Default", are fine.
+        assert!(deny_if_pin_conflict(&session, "fanPin", 3.0).await.is_ok());
+        assert!(deny_if_pin_conflict(&session, "fanPin", 0.0).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn with_no_definition_there_is_nothing_to_check() {
+        let session = crate::Session::for_test();
+        assert!(session.check_pin_conflicts().await.is_err());
+        assert_eq!(pin_conflict_warning(&session, "fanPin", 2.0).await, None);
+    }
 }

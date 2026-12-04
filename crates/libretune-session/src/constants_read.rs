@@ -424,3 +424,263 @@ impl Session {
         Ok(0.0)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ini_meta::tests::{session_with, META_INI};
+    use crate::state::TuneMismatchSnapshot;
+    use crate::test_fixtures::{INI_SYMBOLS, TEST_INI};
+    use libretune_core::tune::{TuneCache, TuneFile, TuneValue};
+
+    /// The page as the ECU would hold it: reqFuel raw 120 (12.0 ms),
+    /// nCylinders bits 0011 under 0xA0 (index 3, "4"), and "MX5" as the
+    /// NUL-padded tune name.
+    fn page() -> Vec<u8> {
+        let mut page = vec![0u8; 64];
+        page[0] = 120;
+        page[1] = 0xA3;
+        page[40..43].copy_from_slice(b"MX5");
+        page
+    }
+
+    async fn with_cache(session: &Session, image: Vec<u8>) {
+        let mut cache = {
+            let def = session.definition.lock().await;
+            TuneCache::from_definition(def.as_ref().unwrap())
+        };
+        cache.load_page(0, image);
+        *session.tune_cache.lock().await = Some(cache);
+    }
+
+    async fn with_tune(session: &Session, values: &[(&str, TuneValue)]) {
+        let mut tune = TuneFile::new("meta test 1");
+        for (name, value) in values {
+            tune.constants.insert((*name).into(), value.clone());
+        }
+        *session.current_tune.lock().await = Some(tune);
+    }
+
+    async fn read(session: &Session) -> String {
+        session
+            .get_constant_string_value("tuneName".into())
+            .await
+            .unwrap()
+    }
+
+    async fn value(session: &Session, name: &str) -> f64 {
+        session.get_constant_value(name.into()).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn constant_metadata_names_its_kind() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(META_INI).await;
+
+        let req_fuel = session.get_constant("reqFuel".into()).await.unwrap();
+        assert_eq!(req_fuel.value_type, "scalar");
+        assert_eq!(req_fuel.units, "ms");
+        assert_eq!((req_fuel.min, req_fuel.max), (0.0, 25.5));
+        assert!(!req_fuel.requires_power_cycle);
+
+        let cylinders = session.get_constant("nCylinders".into()).await.unwrap();
+        assert_eq!(cylinders.value_type, "bits");
+        assert_eq!(cylinders.bit_options[3], "4");
+        assert!(cylinders.requires_power_cycle);
+
+        for (name, kind) in [
+            ("veTable", "array"),
+            ("tuneName", "string"),
+            ("rpmhigh", "scalar"),
+        ] {
+            let info = session.get_constant(name.into()).await.unwrap();
+            assert_eq!(info.value_type, kind, "{name}");
+        }
+        assert!(
+            session
+                .get_constant("rpmhigh".into())
+                .await
+                .unwrap()
+                .is_pc_variable
+        );
+    }
+
+    #[tokio::test]
+    async fn unknown_constants_and_a_missing_definition_are_errors() {
+        let session = Session::for_test();
+        assert!(session.get_constant("reqFuel".into()).await.is_err());
+        assert!(session.get_constant_value("reqFuel".into()).await.is_err());
+        assert!(session
+            .get_constant_string_value("tuneName".into())
+            .await
+            .is_err());
+
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(META_INI).await;
+        for err in [
+            session.get_constant("nope".into()).await.err(),
+            session.get_constant_value("nope".into()).await.err(),
+            session.get_constant_string_value("nope".into()).await.err(),
+        ] {
+            assert!(err.unwrap().to_string().contains("nope"));
+        }
+    }
+
+    /// A `<pageData>` MSQ has no named values; offline reads come from the
+    /// decoded page bytes.
+    #[tokio::test]
+    async fn offline_reads_fall_back_to_the_cache() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(META_INI).await;
+        with_cache(&session, page()).await;
+        with_tune(&session, &[]).await;
+
+        assert!((value(&session, "reqFuel").await - 12.0).abs() < 1e-9);
+        assert_eq!(value(&session, "nCylinders").await, 3.0);
+    }
+
+    /// A constants-only MSQ: the named value is the answer, even over the
+    /// cache bytes.
+    #[tokio::test]
+    async fn offline_reads_take_the_tunes_named_value_first() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(META_INI).await;
+        with_cache(&session, page()).await;
+        with_tune(
+            &session,
+            &[
+                ("reqFuel", TuneValue::Scalar(9.5)),
+                ("nCylinders", TuneValue::String("6".into())),
+                ("veTable", TuneValue::Array(vec![44.0, 45.0])),
+                ("crankVals", TuneValue::Array(vec![])),
+                ("mapBins", TuneValue::Bool(true)),
+                ("tuneName", TuneValue::String("Street".into())),
+            ],
+        )
+        .await;
+
+        assert_eq!(value(&session, "reqFuel").await, 9.5);
+        assert_eq!(value(&session, "nCylinders").await, 5.0); // "6" is index 5
+        assert_eq!(value(&session, "veTable").await, 44.0);
+        assert_eq!(value(&session, "crankVals").await, 0.0);
+        assert_eq!(value(&session, "mapBins").await, 1.0);
+        // A string on a non-bits constant is not a number.
+        assert_eq!(value(&session, "tuneName").await, 0.0);
+    }
+
+    #[tokio::test]
+    async fn a_bits_label_the_ini_does_not_have_reads_as_zero() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(META_INI).await;
+        with_tune(&session, &[("nCylinders", TuneValue::String("V12".into()))]).await;
+        assert_eq!(value(&session, "nCylinders").await, 0.0);
+        // A number the labels don't list is a raw value (see constant_values).
+        with_tune(&session, &[("nCylinders", TuneValue::String("7".into()))]).await;
+        assert_eq!(value(&session, "nCylinders").await, 6.0); // label "7"
+        with_tune(&session, &[("nCylinders", TuneValue::String("12".into()))]).await;
+        assert_eq!(value(&session, "nCylinders").await, 12.0);
+    }
+
+    /// During a signature mismatch the tune's named values may be stale, so
+    /// the page bytes are read instead.
+    #[tokio::test]
+    async fn a_tune_mismatch_reads_the_page_bytes_not_the_named_values() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(META_INI).await;
+        with_cache(&session, page()).await;
+        with_tune(
+            &session,
+            &[
+                ("reqFuel", TuneValue::Scalar(9.5)),
+                ("tuneName", TuneValue::String("Stale".into())),
+            ],
+        )
+        .await;
+        *session.tune_mismatch_snapshot.lock().await = Some(TuneMismatchSnapshot {
+            project_pages: Default::default(),
+            ecu_pages: Default::default(),
+        });
+
+        assert!(skip_live_ecu_read(&session).await);
+        assert!((value(&session, "reqFuel").await - 12.0).abs() < 1e-9);
+        assert_eq!(
+            session
+                .get_constant_string_value("tuneName".into())
+                .await
+                .unwrap(),
+            "MX5"
+        );
+    }
+
+    #[tokio::test]
+    async fn pc_variables_read_the_cache_then_the_ini_default_then_the_minimum() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(META_INI).await;
+        assert_eq!(value(&session, "rpmhigh").await, 7000.0); // defaultValue
+
+        with_cache(&session, page()).await;
+        session
+            .tune_cache
+            .lock()
+            .await
+            .as_mut()
+            .unwrap()
+            .local_values
+            .insert("rpmhigh".into(), 6200.0);
+        assert_eq!(value(&session, "rpmhigh").await, 6200.0);
+
+        // TEST_INI's rpmwarn has no default: its minimum.
+        let session = session_with(TEST_INI).await;
+        assert_eq!(value(&session, "rpmwarn").await, 0.0);
+    }
+
+    #[tokio::test]
+    async fn with_nothing_loaded_a_value_reads_as_zero() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(META_INI).await;
+        assert_eq!(value(&session, "reqFuel").await, 0.0);
+        assert_eq!(value(&session, "nCylinders").await, 0.0);
+        assert_eq!(
+            session
+                .get_constant_string_value("tuneName".into())
+                .await
+                .unwrap(),
+            ""
+        );
+    }
+
+    #[tokio::test]
+    async fn string_constants_read_from_the_tune_then_the_cache_then_its_pages() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(META_INI).await;
+        // A page image in the tune, no cache.
+        let mut tune = TuneFile::new("meta test 1");
+        tune.pages.insert(0, page());
+        *session.current_tune.lock().await = Some(tune);
+        assert_eq!(read(&session).await, "MX5");
+
+        // The cache, over the tune's page.
+        let mut cached = page();
+        cached[40..44].copy_from_slice(b"NA6C");
+        with_cache(&session, cached).await;
+        assert_eq!(read(&session).await, "NA6C");
+
+        // A named value, over both.
+        session
+            .current_tune
+            .lock()
+            .await
+            .as_mut()
+            .unwrap()
+            .constants
+            .insert("tuneName".into(), TuneValue::String("Street".into()));
+        assert_eq!(read(&session).await, "Street");
+
+        let err = session
+            .get_constant_string_value("reqFuel".into())
+            .await
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("not a string"), "{err}");
+    }
+}

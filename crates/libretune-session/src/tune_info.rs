@@ -53,3 +53,55 @@ impl Session {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::ini_meta::tests::{session_with, META_INI};
+    use crate::test_fixtures::INI_SYMBOLS;
+    use crate::Session;
+
+    #[tokio::test]
+    async fn with_no_tune_the_info_says_so() {
+        let info = Session::for_test().get_tune_info().await.unwrap();
+        assert!(!info.has_tune && !info.modified);
+        assert_eq!((info.path, info.signature.as_str()), (None, ""));
+    }
+
+    #[tokio::test]
+    async fn the_info_describes_the_loaded_tune() {
+        let session = Session::for_test();
+        *session.current_tune.lock().await =
+            Some(libretune_core::tune::TuneFile::new("speeduino 202501"));
+        *session.current_tune_path.lock().await = Some("/tunes/base.msq".into());
+        *session.tune_modified.lock().await = true;
+
+        let info = session.get_tune_info().await.unwrap();
+        assert!(info.has_tune && info.modified);
+        assert_eq!(info.signature, "speeduino 202501");
+        assert_eq!(info.path.as_deref(), Some("/tunes/base.msq"));
+    }
+
+    /// A new tune takes the INI's signature and starts unsaved and clean.
+    #[tokio::test]
+    async fn a_new_tune_replaces_the_loaded_one() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(META_INI).await;
+        *session.current_tune_path.lock().await = Some("/tunes/old.msq".into());
+        *session.tune_modified.lock().await = true;
+
+        session.new_tune().await.unwrap();
+
+        let info = session.get_tune_info().await.unwrap();
+        assert!(info.has_tune && !info.modified);
+        assert_eq!((info.signature.as_str(), info.path), ("meta test 1", None));
+        let tune = session.current_tune.lock().await;
+        assert!(tune.as_ref().unwrap().constants.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_new_tune_without_an_ini_has_an_unknown_signature() {
+        let session = Session::for_test();
+        session.new_tune().await.unwrap();
+        assert_eq!(session.get_tune_info().await.unwrap().signature, "Unknown");
+    }
+}
