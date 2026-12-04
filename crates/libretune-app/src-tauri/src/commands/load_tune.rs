@@ -8,30 +8,6 @@ use libretune_core::tune::{PageState, TuneCache, TuneFile};
 use std::path::PathBuf;
 use tauri::Emitter;
 
-/// Resolve INI scale/translate fields that are `{expression}` rather than a
-/// literal, now that tune values are known.
-///
-/// Speeduino's load axes scale by `{fuelLoadRes}`, which depends on the
-/// `algorithm` constant — unknowable while parsing the INI, so the field falls
-/// back to 1.0 and every load axis renders in raw storage units (8-50 instead
-/// of 16-100 kPa), which also mis-bins anything that looks a cell up by load.
-/// Run after the cache has been populated from the tune. Returns the number
-/// of scale/translate fields updated, so callers can refresh open tables only
-/// when something actually changed.
-pub(crate) async fn resolve_scales_from_tune(state: &AppState) -> usize {
-    let mut def_guard = state.definition.lock().await;
-    let Some(def) = def_guard.as_mut() else {
-        return 0;
-    };
-    let cache_guard = state.tune_cache.lock().await;
-    let tune_guard = state.current_tune.lock().await;
-    crate::commands::tune_apply::resolve_scales_for_tune(
-        def,
-        tune_guard.as_ref(),
-        cache_guard.as_ref(),
-    )
-}
-
 #[tauri::command]
 pub async fn load_tune(
     state: tauri::State<'_, AppState>,
@@ -73,7 +49,7 @@ pub async fn load_tune(
     drop(def_guard);
 
     if let Some(ref ini_sig) = current_ini_signature {
-        let match_type = crate::commands::signature_helpers::compare_signatures_with_prefix(
+        let match_type = libretune_session::signature::compare_signatures_with_prefix(
             &tune.signature,
             ini_sig,
             current_ini_prefix.as_deref(),
@@ -197,10 +173,14 @@ pub async fn load_tune(
 
         if let Some(cache) = cache_guard.as_mut() {
             if let Some(def) = def {
-                crate::commands::tune_apply::load_msq_pages_into_cache(cache, &tune);
-                crate::commands::tune_apply::resolve_scales_for_tune(def, Some(&tune), Some(cache));
+                libretune_session::tune_apply::load_msq_pages_into_cache(cache, &tune);
+                libretune_session::tune_apply::resolve_scales_for_tune(
+                    def,
+                    Some(&tune),
+                    Some(cache),
+                );
                 let complete_pages =
-                    crate::commands::tune_apply::pages_with_complete_page_data(def, &tune);
+                    libretune_session::tune_apply::pages_with_complete_page_data(def, &tune);
                 eprintln!(
                     "[DEBUG] load_tune: populated {} pages with content; {} complete pageData",
                     tune.pages.len(),
@@ -602,7 +582,7 @@ pub async fn load_tune(
     let has_page_data = tune
         .pages
         .values()
-        .any(|p| crate::commands::tune_apply::page_has_content(p));
+        .any(|p| libretune_session::tune_apply::page_has_content(p));
     if !has_page_data && tune.constants.is_empty() {
         return Err(format!(
             "No tune data could be read from {}; the project tune was left unchanged.",
@@ -617,7 +597,7 @@ pub async fn load_tune(
     // Tune values are now in place, so `{expression}` scales can be resolved.
     // Must run before any table is read: a load axis read beforehand would be
     // scaled by the 1.0 parse-time fallback.
-    resolve_scales_from_tune(&state).await;
+    state.resolve_scales_from_tune().await;
 
     // If a project is open, save the tune to the project's CurrentTune.msq
     // This ensures it will be auto-loaded next time the project is opened

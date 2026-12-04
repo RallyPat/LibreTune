@@ -36,8 +36,8 @@ pub async fn create_project(
     let mut def_guard = state.definition.lock().await;
     *def_guard = Some(def.clone());
     drop(def_guard);
-    crate::commands::data_logging::stop_recording_on_definition_change(&state).await;
-    crate::commands::realtime_stream::stop_streaming_on_definition_change(&state).await;
+    state.stop_recording_on_definition_change().await;
+    state.stop_streaming_on_definition_change().await;
 
     // Initialize TuneCache from definition
     let cache = TuneCache::from_definition(&def);
@@ -66,8 +66,8 @@ pub async fn create_project(
             {
                 let mut cache_guard = state.tune_cache.lock().await;
                 if let Some(cache) = cache_guard.as_mut() {
-                    crate::commands::tune_apply::load_msq_pages_into_cache(cache, &tune);
-                    crate::commands::tune_apply::resolve_scales_for_tune(
+                    libretune_session::tune_apply::load_msq_pages_into_cache(cache, &tune);
+                    libretune_session::tune_apply::resolve_scales_for_tune(
                         &mut def,
                         Some(&tune),
                         Some(cache),
@@ -169,7 +169,7 @@ pub async fn create_project(
     // load_tune"), so it must also run the deferred-scale resolution that
     // load_tune runs — otherwise a project opened offline keeps the 1.0
     // parse-time fallback and load axes render at raw scale.
-    crate::commands::load_tune::resolve_scales_from_tune(&state).await;
+    state.resolve_scales_from_tune().await;
 
     Ok(response)
 }
@@ -278,8 +278,8 @@ pub async fn open_project(
     let mut def_clone = def.clone();
     *def_guard = Some(def);
     drop(def_guard);
-    crate::commands::data_logging::stop_recording_on_definition_change(&state).await;
-    crate::commands::realtime_stream::stop_streaming_on_definition_change(&state).await;
+    state.stop_recording_on_definition_change().await;
+    state.stop_streaming_on_definition_change().await;
 
     // Save project path before moving project into mutex
     let project_path = project.path.clone();
@@ -325,8 +325,8 @@ pub async fn open_project(
 
         // Populate cache from project tune
         if let Some(cache) = cache_guard.as_mut() {
-            crate::commands::tune_apply::load_msq_pages_into_cache(cache, &tune);
-            crate::commands::tune_apply::resolve_scales_for_tune(
+            libretune_session::tune_apply::load_msq_pages_into_cache(cache, &tune);
+            libretune_session::tune_apply::resolve_scales_for_tune(
                 &mut def_clone,
                 Some(&tune),
                 Some(cache),
@@ -336,7 +336,7 @@ pub async fn open_project(
             use libretune_core::tune::TuneValue;
 
             let complete_pages =
-                crate::commands::tune_apply::pages_with_complete_page_data(&def_clone, &tune);
+                libretune_session::tune_apply::pages_with_complete_page_data(&def_clone, &tune);
 
             // Debug: Check if VE table constants are in the tune
             let ve_table_in_tune = tune.constants.contains_key("veTable");
@@ -656,7 +656,7 @@ pub async fn open_project(
     // it must also run load_tune's deferred-scale resolution — without it a
     // project opened offline keeps the 1.0 parse-time fallback and every
     // expression-scaled axis (Speeduino load axes) renders at raw scale.
-    crate::commands::load_tune::resolve_scales_from_tune(&state).await;
+    state.resolve_scales_from_tune().await;
 
     state.publish_load_audit().await;
 

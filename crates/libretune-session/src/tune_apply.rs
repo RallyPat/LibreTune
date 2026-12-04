@@ -66,7 +66,7 @@ pub fn resolve_scales_for_tune(
         .iter()
         .filter(|(_, c)| c.shape == Shape::Scalar)
         .map(|(name, c)| {
-            let v = crate::commands::constant_values::read_constant_from_cache_or_tune(
+            let v = crate::cache_read::read_constant_from_cache_or_tune(
                 name,
                 c,
                 def.endianness,
@@ -270,6 +270,28 @@ fn apply_bits_constant(
     }
 
     let _ = cache.write_bytes(constant.page, read_offset, &current_bytes);
+}
+
+impl crate::Session {
+    /// Resolve INI scale/translate fields that are `{expression}` rather than a
+    /// literal, now that tune values are known.
+    ///
+    /// Speeduino's load axes scale by `{fuelLoadRes}`, which depends on the
+    /// `algorithm` constant — unknowable while parsing the INI, so the field falls
+    /// back to 1.0 and every load axis renders in raw storage units (8-50 instead
+    /// of 16-100 kPa), which also mis-bins anything that looks a cell up by load.
+    /// Run after the cache has been populated from the tune. Returns the number
+    /// of scale/translate fields updated, so callers can refresh open tables only
+    /// when something actually changed.
+    pub async fn resolve_scales_from_tune(&self) -> usize {
+        let mut def_guard = self.definition.lock().await;
+        let Some(def) = def_guard.as_mut() else {
+            return 0;
+        };
+        let cache_guard = self.tune_cache.lock().await;
+        let tune_guard = self.current_tune.lock().await;
+        resolve_scales_for_tune(def, tune_guard.as_ref(), cache_guard.as_ref())
+    }
 }
 
 #[cfg(test)]

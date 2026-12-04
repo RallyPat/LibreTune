@@ -541,7 +541,7 @@ fn stream_context_filter(
     output_channels: Option<&HashMap<String, libretune_core::ini::OutputChannel>>,
     math_channels: &[libretune_core::project::UserMathChannel],
 ) -> std::collections::HashSet<String> {
-    use crate::commands::string_context::referenced_identifiers;
+    use libretune_session::string_context::referenced_identifiers;
 
     let mut names = std::collections::HashSet::new();
     if let Some(channels) = output_channels {
@@ -560,31 +560,6 @@ fn stream_context_filter(
         names.extend(referenced_identifiers(&channel.expression));
     }
     names
-}
-
-/// Aborts any in-progress realtime streaming task. Call this from every
-/// place that overwrites `state.definition` (reconnect to a different ECU,
-/// load a different INI, toggle demo mode, open a different project).
-///
-/// The running stream's output-channel layout and endianness are cached
-/// once at task-spawn time (`cached_def_data`, below) and never re-read —
-/// continuing to stream against a changed definition would silently
-/// misparse every subsequent tick's raw bytes (wrong offsets, wrong scale,
-/// wrong byte order) instead of failing, producing gauge values that look
-/// like real sensor readings but aren't. Fail closed: stop the stream
-/// instead, mirroring `stop_recording_on_definition_change`'s handling of
-/// the same class of problem for data logging. The frontend resumes by
-/// calling `start_realtime_stream` again, which re-caches against whatever
-/// definition is current at that point.
-pub(crate) async fn stop_streaming_on_definition_change(state: &AppState) {
-    let mut task_guard = state.streaming_task.lock().await;
-    if let Some(handle) = task_guard.take() {
-        handle.abort();
-        eprintln!(
-            "[WARN] Realtime streaming stopped: ECU definition changed mid-stream. \
-             Restart streaming to resume with the new definition."
-        );
-    }
 }
 
 #[tauri::command]
@@ -683,7 +658,7 @@ pub async fn start_realtime_stream(
             cached_def_data.as_ref().map(|(ch, _)| ch.as_ref()),
             &app_state.math_channels.lock().await,
         );
-        let mut string_ctx = crate::commands::string_context::build_string_context_filtered(
+        let mut string_ctx = libretune_session::string_context::build_string_context_filtered(
             &app_state,
             Some(&context_filter),
         )
@@ -697,7 +672,7 @@ pub async fn start_realtime_stream(
         let mut numeric_ctx = {
             let def = app_state.definition.lock().await;
             let tune = app_state.current_tune.lock().await;
-            crate::commands::string_context::numeric_context_from_tune_def(
+            libretune_session::string_context::numeric_context_from_tune_def(
                 tune.as_ref(),
                 def.as_ref(),
             )
@@ -756,7 +731,7 @@ pub async fn start_realtime_stream(
                     cached_def_data.as_ref().map(|(ch, _)| ch.as_ref()),
                     &app_state.math_channels.lock().await,
                 );
-                string_ctx = crate::commands::string_context::build_string_context_filtered(
+                string_ctx = libretune_session::string_context::build_string_context_filtered(
                     &app_state,
                     Some(&context_filter),
                 )
@@ -764,7 +739,7 @@ pub async fn start_realtime_stream(
                 numeric_ctx = {
                     let def = app_state.definition.lock().await;
                     let tune = app_state.current_tune.lock().await;
-                    crate::commands::string_context::numeric_context_from_tune_def(
+                    libretune_session::string_context::numeric_context_from_tune_def(
                         tune.as_ref(),
                         def.as_ref(),
                     )
@@ -1224,58 +1199,6 @@ mod dropped_sample_tests {
             "a drop while recording must be counted (D10)"
         );
         LOGGER_RECORDING.store(false, Relaxed); // leave the global clean
-    }
-}
-
-#[cfg(test)]
-mod stale_definition_guard_tests {
-    use super::*;
-
-    fn empty_state() -> AppState {
-        AppState::for_test()
-    }
-
-    /// Regression test for the bug found 2026-08-01: a running realtime
-    /// stream's cached output-channel layout/endianness was never
-    /// invalidated when `state.definition` changed mid-session, so it kept
-    /// silently misparsing every subsequent tick against the old layout.
-    /// `stop_streaming_on_definition_change` must actually abort the task
-    /// and clear the slot, not just log a warning.
-    #[tokio::test]
-    async fn aborts_and_clears_a_running_stream_task() {
-        let state = empty_state();
-
-        let still_running = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let still_running_clone = still_running.clone();
-        let handle = tokio::spawn(async move {
-            // Simulates the real streaming loop: runs until aborted.
-            loop {
-                still_running_clone.store(true, std::sync::atomic::Ordering::SeqCst);
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
-        });
-        *state.streaming_task.lock().await = Some(handle);
-
-        // Let the task actually start running before we abort it, so this
-        // test would fail if abort() were a no-op.
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        assert!(still_running.load(std::sync::atomic::Ordering::SeqCst));
-
-        stop_streaming_on_definition_change(&state).await;
-
-        assert!(
-            state.streaming_task.lock().await.is_none(),
-            "the task slot must be cleared so start_realtime_stream doesn't think a stream is still active"
-        );
-    }
-
-    #[tokio::test]
-    async fn does_nothing_when_no_stream_is_running() {
-        let state = empty_state();
-        // Must not panic when streaming_task is already None (e.g. never
-        // started, or already stopped).
-        stop_streaming_on_definition_change(&state).await;
-        assert!(state.streaming_task.lock().await.is_none());
     }
 }
 

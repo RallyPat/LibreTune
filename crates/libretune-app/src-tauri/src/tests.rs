@@ -1,14 +1,14 @@
 use super::*;
 use crate::commands::app_settings::{default_runtime_packet_mode, Settings};
-use crate::commands::signature_helpers::{
-    build_shallow_mismatch_info, compare_signatures, connect_to_ecu_simulated,
-    find_matching_inis_from_state, normalize_signature,
-};
 use crate::commands::util_helpers::parse_runtime_packet_mode;
 use crate::state::AppState;
 use libretune_core::ini::{EcuDefinition, Endianness, ProtocolSettings};
 use libretune_core::project::IniRepository;
 use libretune_core::protocol::ConnectionConfig;
+use libretune_session::signature::{
+    build_shallow_mismatch_info, compare_signatures, connect_to_ecu_simulated,
+    find_matching_inis_from_state, normalize_signature,
+};
 
 #[cfg(test)]
 mod runtime_mode_tests {
@@ -308,7 +308,7 @@ mod concurrency_tests {
 
         let built = tokio::time::timeout(
             Duration::from_secs(2),
-            crate::commands::string_context::build_string_context_filtered(&state, None),
+            libretune_session::string_context::build_string_context_filtered(&state, None),
         )
         .await;
         assert!(

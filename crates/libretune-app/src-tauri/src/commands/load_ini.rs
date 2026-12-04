@@ -3,12 +3,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::commands::string_context::refresh_inc_table_paths;
 use crate::paths::get_definitions_dir;
 use crate::{with_settings, AppState};
 use libretune_core::ini::EcuDefinition;
 use libretune_core::realtime::Evaluator;
 use libretune_core::tune::TuneCache;
+use libretune_session::string_context::refresh_inc_table_paths;
 use tauri::Emitter;
 
 #[tauri::command]
@@ -75,11 +75,11 @@ pub async fn load_ini(
             // OLD definition — stop it rather than silently mixing
             // incompatible data into the same log. See
             // stop_recording_on_definition_change for details.
-            crate::commands::data_logging::stop_recording_on_definition_change(&state).await;
+            state.stop_recording_on_definition_change().await;
             // Same problem for a running realtime stream: its cached
             // output-channel layout/endianness would go stale. See
             // stop_streaming_on_definition_change for details.
-            crate::commands::realtime_stream::stop_streaming_on_definition_change(&state).await;
+            state.stop_streaming_on_definition_change().await;
 
             // Cache output channels to avoid repeated cloning in realtime streaming loop
             let mut channels_cache_guard = state.cached_output_channels.lock().await;
@@ -100,11 +100,11 @@ pub async fn load_ini(
             // Re-apply current tune to new cache if we have one
             if let Some(tune) = current_tune {
                 eprintln!("[DEBUG] load_ini: Re-applying tune data to new INI definition");
-                crate::commands::tune_apply::load_msq_pages_into_cache(
+                libretune_session::tune_apply::load_msq_pages_into_cache(
                     cache_guard.as_mut().unwrap(),
                     &tune,
                 );
-                crate::commands::tune_apply::resolve_scales_for_tune(
+                libretune_session::tune_apply::resolve_scales_for_tune(
                     &mut def_clone,
                     Some(&tune),
                     cache_guard.as_ref(),
@@ -318,7 +318,7 @@ pub async fn load_ini(
                 let _ = app.emit("tune:loaded", "ini_changed");
             }
             drop(cache_guard);
-            crate::commands::load_tune::resolve_scales_from_tune(&state).await;
+            state.resolve_scales_from_tune().await;
 
             // Emit event to notify UI that definition is fully loaded with stats
             let _ = app.emit(

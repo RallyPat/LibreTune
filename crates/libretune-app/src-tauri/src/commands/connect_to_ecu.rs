@@ -194,7 +194,7 @@ pub async fn connect_to_ecu(
 
             // Check signature match and build mismatch info if needed
             let mismatch_info = if let Some(ref expected) = expected_signature {
-                let match_type = crate::commands::signature_helpers::compare_signatures_with_prefix(
+                let match_type = libretune_session::signature::compare_signatures_with_prefix(
                     &signature,
                     expected,
                     expected_prefix.as_deref(),

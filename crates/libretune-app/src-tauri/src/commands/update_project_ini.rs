@@ -38,8 +38,8 @@ pub async fn update_project_ini(
     let mut def_clone = new_def.clone();
     *def_guard = Some(new_def);
     drop(def_guard);
-    crate::commands::data_logging::stop_recording_on_definition_change(&state).await;
-    crate::commands::realtime_stream::stop_streaming_on_definition_change(&state).await;
+    state.stop_recording_on_definition_change().await;
+    state.stop_streaming_on_definition_change().await;
 
     // Update settings with new INI path
     with_settings(&app, |settings| settings.last_ini_path = Some(ini_path));
@@ -60,8 +60,8 @@ pub async fn update_project_ini(
     // Re-apply project tune constants with new definition
     if let Some(tune) = project_tune {
         if let Some(cache) = cache_guard.as_mut() {
-            crate::commands::tune_apply::load_msq_pages_into_cache(cache, &tune);
-            crate::commands::tune_apply::resolve_scales_for_tune(
+            libretune_session::tune_apply::load_msq_pages_into_cache(cache, &tune);
+            libretune_session::tune_apply::resolve_scales_for_tune(
                 &mut def_clone,
                 Some(&tune),
                 Some(cache),
@@ -158,7 +158,7 @@ pub async fn update_project_ini(
         }
     }
     drop(cache_guard);
-    crate::commands::load_tune::resolve_scales_from_tune(&state).await;
+    state.resolve_scales_from_tune().await;
 
     // If force_resync is requested and we're connected, trigger re-sync
     if force_resync {

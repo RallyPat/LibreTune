@@ -1,10 +1,10 @@
 //! Menu tree and searchable index commands.
 
 use crate::commands::constant_values::collect_scalar_constant_values;
-use crate::commands::string_context::build_string_context;
 use crate::state::AppState;
 use libretune_core::ini::expression::StringContext;
 use libretune_core::ini::{Menu, MenuItem};
+use libretune_session::string_context::build_string_context;
 use std::collections::HashMap;
 
 #[tauri::command]

@@ -7,6 +7,8 @@
 //! something changed. The Tauri app is a thin shell over it, and the planned
 //! GPUI app will be another. The shell implements [`Host`].
 
+pub mod cache_read;
+pub mod definition_change;
 pub mod error;
 pub mod events;
 pub mod git;
@@ -15,9 +17,13 @@ pub mod hotkeys;
 pub mod keychain;
 pub mod load_audit;
 pub mod settings;
+pub mod signature;
 pub mod state;
+pub mod string_context;
 #[cfg(feature = "test-support")]
 pub mod testing;
+pub mod tune_apply;
+pub mod types;
 
 pub use error::{SessionError, SessionResult};
 pub use events::Event;

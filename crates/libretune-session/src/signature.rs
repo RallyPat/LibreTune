@@ -1,13 +1,14 @@
 //! Signature comparison and INI matching helpers.
 
-use crate::{AppState, ConnectResult, MatchingIniInfo, SignatureMatchType, SignatureMismatchInfo};
+use crate::types::{ConnectResult, MatchingIniInfo, SignatureMatchType, SignatureMismatchInfo};
+use crate::Session;
 use libretune_core::protocol::ConnectionConfig;
 
 /// Normalize a signature string for robust comparison:
 /// - Lowercase
 /// - Replace non-alphanumeric characters with spaces
 /// - Collapse multiple spaces
-pub(crate) fn normalize_signature(s: &str) -> String {
+pub fn normalize_signature(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut last_was_space = false;
 
@@ -33,7 +34,7 @@ pub(crate) fn normalize_signature(s: &str) -> String {
 }
 
 /// Compare two signatures and determine match type using normalized strings
-pub(crate) fn compare_signatures(ecu_sig: &str, ini_sig: &str) -> SignatureMatchType {
+pub fn compare_signatures(ecu_sig: &str, ini_sig: &str) -> SignatureMatchType {
     compare_signatures_with_prefix(ecu_sig, ini_sig, None)
 }
 
@@ -41,7 +42,7 @@ pub(crate) fn compare_signatures(ecu_sig: &str, ini_sig: &str) -> SignatureMatch
 /// When `ini_prefix` is provided and the ECU signature starts with that prefix
 /// (after normalization), the match is upgraded to `Exact` even if the trailing
 /// build/version differs.
-pub(crate) fn compare_signatures_with_prefix(
+pub fn compare_signatures_with_prefix(
     ecu_sig: &str,
     ini_sig: &str,
     ini_prefix: Option<&str>,
@@ -128,7 +129,7 @@ pub(crate) fn compare_signatures_with_prefix(
 
 /// True when an ECU is connected and its signature fully mismatches the loaded INI.
 /// Offline (no connection) is never treated as a mismatch.
-pub(crate) async fn connected_signature_is_mismatch(state: &tauri::State<'_, AppState>) -> bool {
+pub async fn connected_signature_is_mismatch(state: &Session) -> bool {
     let ecu_sig = {
         let conn_guard = state.connection.lock().await;
         match conn_guard.as_ref().and_then(|c| c.signature()) {
@@ -145,9 +146,7 @@ pub(crate) async fn connected_signature_is_mismatch(state: &tauri::State<'_, App
 }
 
 /// Block dangerous table-size changes when ECU/INI signatures disagree.
-pub(crate) async fn assert_resize_allowed(
-    state: &tauri::State<'_, AppState>,
-) -> Result<(), String> {
+pub async fn assert_resize_allowed(state: &Session) -> Result<(), String> {
     if connected_signature_is_mismatch(state).await {
         return Err(
             "Cannot resize tables while the ECU signature does not match the loaded INI".into(),
@@ -158,7 +157,7 @@ pub(crate) async fn assert_resize_allowed(
 
 /// Build a shallow SignatureMismatchInfo (without resolving matching INIs) for testing
 #[allow(dead_code)]
-pub(crate) fn build_shallow_mismatch_info(
+pub fn build_shallow_mismatch_info(
     ecu_signature: &str,
     ini_signature: &str,
     current_ini_path: Option<String>,
@@ -173,17 +172,17 @@ pub(crate) fn build_shallow_mismatch_info(
     }
 }
 
-/// Find INI files that match the given ECU signature (uses tauri State wrapper)
-pub(crate) async fn find_matching_inis_internal(
-    state: &tauri::State<'_, AppState>,
+/// Find INI files that match the given ECU signature.
+pub async fn find_matching_inis_internal(
+    state: &Session,
     ecu_signature: &str,
 ) -> Vec<MatchingIniInfo> {
     find_matching_inis_from_state(state, ecu_signature).await
 }
 
-// Test-only helper: simulate the signature handling part of connect_to_ecu
-#[cfg(test)]
-pub(crate) async fn connect_to_ecu_simulated(state: &AppState, signature: &str) -> ConnectResult {
+/// Test helper: the signature handling of `connect_to_ecu`, without a port.
+#[cfg(any(test, feature = "test-support"))]
+pub async fn connect_to_ecu_simulated(state: &Session, signature: &str) -> ConnectResult {
     // If there's a loaded definition, compare signatures
     let (expected_signature, expected_prefix) = {
         let def_guard = state.definition.lock().await;
@@ -220,8 +219,8 @@ pub(crate) async fn connect_to_ecu_simulated(state: &AppState, signature: &str) 
 }
 
 // Helper that invokes the optional connection factory and builds a ConnectResult
-pub(crate) async fn call_connection_factory_and_build_result(
-    state: &AppState,
+pub async fn call_connection_factory_and_build_result(
+    state: &Session,
     config: ConnectionConfig,
 ) -> Result<ConnectResult, String> {
     // Read protocol settings and expected signature from state
@@ -273,9 +272,9 @@ pub(crate) async fn call_connection_factory_and_build_result(
     }
 }
 
-/// Test-friendly variant that operates on an AppState reference directly
-pub(crate) async fn find_matching_inis_from_state(
-    state: &AppState,
+/// Test-friendly variant that operates on an Session reference directly
+pub async fn find_matching_inis_from_state(
+    state: &Session,
     ecu_signature: &str,
 ) -> Vec<MatchingIniInfo> {
     let mut matches = Vec::new();

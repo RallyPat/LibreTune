@@ -1,9 +1,9 @@
 //! Miscellaneous tune commands: string constant updates, tune source switching.
 
-use crate::commands::tune_apply::materialize_project_pages;
 use crate::state::AppState;
 use libretune_core::ini::DataType;
 use libretune_core::tune::TuneFile;
+use libretune_session::tune_apply::materialize_project_pages;
 use tauri::Emitter;
 
 /// Update a string-type constant

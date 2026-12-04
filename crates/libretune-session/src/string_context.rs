@@ -1,6 +1,6 @@
 //! Build a snapshot-based [`StringContext`] for INI expression evaluation.
 
-use crate::state::AppState;
+use crate::Session;
 use libretune_core::ini::expression::StringContext;
 use libretune_core::ini::{DataType, EcuDefinition, IncTableCache};
 use libretune_core::project::Project;
@@ -80,7 +80,7 @@ pub fn numeric_context_from_tune_def(
 /// scan is deliberately over-inclusive - it returns every bare word, including
 /// function names and keywords - because a spurious extra entry costs one map
 /// insertion while a missing one would change the result.
-pub(crate) fn referenced_identifiers(expression: &str) -> std::collections::HashSet<String> {
+pub fn referenced_identifiers(expression: &str) -> std::collections::HashSet<String> {
     let mut out = std::collections::HashSet::new();
     let mut word = String::new();
     // A name cannot start with a digit, so a run beginning with one is a
@@ -186,8 +186,8 @@ fn interpolate_array(values: &[f64], index: f64) -> Option<f64> {
     Some(values[lo] + t * (values[hi] - values[lo]))
 }
 
-/// Snapshot AppState into a [`StringContext`] (closures hold owned data / Arcs).
-pub async fn build_string_context(state: &AppState) -> StringContext {
+/// Snapshot Session into a [`StringContext`] (closures hold owned data / Arcs).
+pub async fn build_string_context(state: &Session) -> StringContext {
     build_string_context_filtered(state, None).await
 }
 
@@ -205,7 +205,7 @@ pub async fn build_string_context(state: &AppState) -> StringContext {
 ///
 /// An expression names a few identifiers, so building the rest is pure waste.
 pub async fn build_string_context_filtered(
-    state: &AppState,
+    state: &Session,
     filter: NameFilter<'_>,
 ) -> StringContext {
     let def_guard = state.definition.lock().await;
@@ -275,7 +275,7 @@ pub async fn build_string_context_filtered(
     ctx
 }
 
-/// Build context from already-held definition/tune snapshots (no AppState locks).
+/// Build context from already-held definition/tune snapshots (no Session locks).
 #[allow(dead_code)]
 pub fn build_string_context_from_parts(
     def: Option<&EcuDefinition>,
@@ -367,9 +367,7 @@ mod numeric_context_tests {
             TuneValue::String("Throttle 1".into()),
         );
 
-        assert!(super::numeric_context_from_tune(Some(&tune))
-            .get("etbFunctions1")
-            .is_none());
+        assert!(!super::numeric_context_from_tune(Some(&tune)).contains_key("etbFunctions1"));
         assert_eq!(
             numeric_context_from_tune_def(Some(&tune), Some(&def)).get("etbFunctions1"),
             Some(&1.0)

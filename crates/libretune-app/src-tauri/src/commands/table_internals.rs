@@ -1,11 +1,11 @@
 //! TableData struct and internal table helpers (extracted from lib.rs).
 
-use crate::commands::string_context::{build_string_context_filtered, numeric_context_from_tune};
 use crate::state::AppState;
 use libretune_core::dynamic_table::{self, TableSizeInfo};
 use libretune_core::ini::expression::evaluate_display_string;
 use libretune_core::ini::Constant;
 use libretune_core::tune::{TuneFile, TuneValue};
+use libretune_session::string_context::{build_string_context_filtered, numeric_context_from_tune};
 use serde::Serialize;
 
 /// Keep the three representations of one constant in step.
@@ -307,7 +307,7 @@ pub(crate) async fn get_table_data_internal(
 
     let size_info = if let Some(mut dto) = size_dto {
         // Hide Set Size when a connected ECU fully mismatches the INI.
-        if crate::commands::signature_helpers::connected_signature_is_mismatch(state).await {
+        if libretune_session::signature::connected_signature_is_mismatch(state).await {
             dto.resizable = false;
         }
         Some(dto)
@@ -321,8 +321,8 @@ pub(crate) async fn get_table_data_internal(
     // table feel wedged with a live stream running (issue #132). Build only
     // the entries the labels can reference instead.
     let label_filter = {
-        let mut names = crate::commands::string_context::referenced_identifiers(&x_label);
-        names.extend(crate::commands::string_context::referenced_identifiers(
+        let mut names = libretune_session::string_context::referenced_identifiers(&x_label);
+        names.extend(libretune_session::string_context::referenced_identifiers(
             &y_label,
         ));
         names

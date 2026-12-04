@@ -1,8 +1,8 @@
 //! INI metadata commands (tables, curves, frontpage, gauges).
 
-use crate::commands::string_context::{build_string_context, numeric_context_from_tune};
 use crate::state::AppState;
 use libretune_core::ini::expression::evaluate_display_string;
+use libretune_session::string_context::{build_string_context, numeric_context_from_tune};
 use serde::Serialize;
 
 #[derive(Serialize)]
