@@ -90,6 +90,24 @@ MegaSquirt INIs bundled with a local TS install.
 ./ini-corpus-diff.sh --symbols LAMBDA   # with [SettingGroups] symbols defined
 ```
 
+### `coverage.sh` - Rust Line Coverage
+
+Runs the tests of the library crates under `cargo llvm-cov` and prints a
+Markdown table of line coverage per crate, with test code (`#[cfg(test)]`)
+left out of the count. CI runs it and posts the table on each run's summary
+page. Paste the table into a PR description when the PR adds or moves tests.
+
+```bash
+cargo install cargo-llvm-cov --locked && rustup component add llvm-tools-preview  # once
+./coverage.sh                                # all library crates, as CI reports
+./coverage.sh -p libretune-core --files      # one crate, with a per-file table
+```
+
+The Tauri app crate is left out unless named with `-p`: it needs the WebKit
+system libraries to build on Linux, and its logic is moving into library
+crates. The raw report is kept at `target/coverage/lcov.info` for editors and
+other tools.
+
 ### `setup-dev.sh` - One-Time Environment Setup
 
 Automatically installs and configures the complete development environment.

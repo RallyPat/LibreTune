@@ -194,6 +194,7 @@ The project aims to provide professional ECU tuning workflow and functionality w
 cargo build -p libretune-core
 cargo test -p libretune-core
 cargo clippy -p libretune-core
+scripts/coverage.sh                    # line coverage, test code excluded (needs cargo-llvm-cov)
 ```
 
 ### Frontend (React/Tauri)
