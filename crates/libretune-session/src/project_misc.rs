@@ -87,11 +87,15 @@ impl Session {
         //
         // Fall back to the old name-joined path if the project is not in the list
         // (e.g. an unreadable `project.json`), preserving the previous behaviour.
-        if project_name.trim().is_empty()
-            || !std::path::Path::new(&project_name)
-                .components()
-                .all(|c| matches!(c, std::path::Component::Normal(_)))
-        {
+        // Exactly one plain folder name: `MX5/projectCfg` would otherwise
+        // delete a folder inside another project, and the open-project check
+        // below, which compares names, would not notice.
+        let mut components = std::path::Path::new(&project_name).components();
+        let single_name = matches!(
+            (components.next(), components.next()),
+            (Some(std::path::Component::Normal(_)), None)
+        );
+        if project_name.trim().is_empty() || !single_name {
             return Err("Invalid project name".to_string().into());
         }
 
@@ -169,7 +173,15 @@ mod tests {
     #[tokio::test]
     async fn deleting_refuses_names_that_are_not_a_plain_folder_name() {
         let session = Session::for_test();
-        for name in ["", "   ", "../escape", "/absolute", "."] {
+        for name in [
+            "",
+            "   ",
+            "../escape",
+            "/absolute",
+            ".",
+            "MX5/projectCfg",
+            "a/b/c",
+        ] {
             let err = session.delete_project(name.into()).await.unwrap_err();
             assert_eq!(err.to_string(), "Invalid project name", "{name:?}");
         }
