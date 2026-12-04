@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use libretune_core::project::Project;
+use libretune_core::project::{IniRepository, Project};
 
 use crate::events::Event;
 
@@ -19,6 +19,21 @@ pub trait Host: Send + Sync + 'static {
     /// Tell the UI that something happened. Must not block: it is called
     /// from background tasks and with locks held.
     fn emit(&self, event: Event);
+
+    /// The folder holding the user's projects. Defaults to where
+    /// `libretune-core` puts them ([`Project::projects_dir`],
+    /// `~/Documents/LibreTuneProjects`), falling back to the app data folder
+    /// only when there is no home directory. Tests point it at a temporary
+    /// folder, so nothing they create or delete touches the user's projects.
+    fn projects_dir(&self) -> PathBuf {
+        Project::projects_dir().unwrap_or_else(|_| self.app_data_dir().join("projects"))
+    }
+
+    /// The folder of the local INI repository. Defaults to core's
+    /// [`IniRepository::default_path`]; tests point it at a temporary folder.
+    fn ini_repository_dir(&self) -> PathBuf {
+        IniRepository::default_path().unwrap_or_else(|_| self.app_data_dir().join("definitions"))
+    }
 }
 
 /// Where a session's files live, all derived from [`Host::app_data_dir`].
@@ -27,12 +42,10 @@ impl crate::Session {
         self.host.app_data_dir()
     }
 
-    /// Projects live where `libretune-core` creates and imports them
-    /// ([`Project::projects_dir`], `~/Documents/LibreTuneProjects`), so the
-    /// app and core cannot disagree. Falls back to the app data folder only
-    /// when that lookup fails (no home directory).
+    /// See [`Host::projects_dir`]. Every project path the session resolves
+    /// (create, list, import, delete) goes through this.
     pub fn projects_dir(&self) -> PathBuf {
-        Project::projects_dir().unwrap_or_else(|_| self.app_data_dir().join("projects"))
+        self.host.projects_dir()
     }
 
     pub fn definitions_dir(&self) -> PathBuf {

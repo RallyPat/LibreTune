@@ -42,3 +42,31 @@ impl Session {
         Ok(inis)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::Session;
+
+    #[tokio::test]
+    async fn a_new_install_has_no_inis_and_gets_a_definitions_folder() {
+        let session = Session::for_test();
+
+        assert!(session.get_available_inis().await.unwrap().is_empty());
+        assert!(session.definitions_dir().is_dir());
+    }
+
+    #[tokio::test]
+    async fn only_ini_files_are_listed_whatever_the_case_of_the_extension() {
+        let session = Session::for_test();
+        let dir = session.definitions_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        for file in ["speeduino.ini", "MS3.INI", "notes.txt", "ini"] {
+            std::fs::write(dir.join(file), "").unwrap();
+        }
+
+        let mut inis = session.get_available_inis().await.unwrap();
+        inis.sort();
+
+        assert_eq!(inis, vec!["MS3.INI", "speeduino.ini"]);
+    }
+}

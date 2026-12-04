@@ -99,7 +99,7 @@ impl Session {
             return Err("Invalid project name".to_string().into());
         }
 
-        let project_path = match Project::list_projects() {
+        let project_path = match Project::list_projects_in(&self.projects_dir()) {
             Ok(projects) => projects
                 .into_iter()
                 .find(|p| p.name == project_name)
@@ -168,8 +168,6 @@ mod tests {
         assert_eq!(err.to_string(), "File not found");
     }
 
-    /// Only the refusals are tested: a real deletion resolves the project
-    /// through the user's projects folder, which a test must not touch.
     #[tokio::test]
     async fn deleting_refuses_names_that_are_not_a_plain_folder_name() {
         let session = Session::for_test();
@@ -195,5 +193,60 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.to_string(), format!("Project '{name}' not found"));
+    }
+
+    #[tokio::test]
+    async fn deleting_removes_the_project_found_by_its_recorded_name() {
+        let session = Session::for_test();
+        let ini = session.app_data_dir().join("source.ini");
+        std::fs::write(&ini, crate::test_fixtures::TEST_INI).unwrap();
+        // `Project::create` sanitises the name for the folder, so the folder
+        // and the recorded name differ.
+        let project = libretune_core::project::Project::create(
+            "Car: one",
+            &ini,
+            "loader test 1",
+            Some(&session.projects_dir()),
+        )
+        .unwrap();
+        let keep = libretune_core::project::Project::create(
+            "Keep",
+            &ini,
+            "loader test 1",
+            Some(&session.projects_dir()),
+        )
+        .unwrap();
+
+        session.delete_project("Car: one".into()).await.unwrap();
+
+        assert!(!project.path.exists());
+        assert!(keep.path.exists());
+    }
+
+    #[tokio::test]
+    async fn the_open_project_cannot_be_deleted() {
+        let _symbols = crate::test_fixtures::INI_SYMBOLS.lock().await;
+        let session = Session::for_test();
+        let ini = session.app_data_dir().join("source.ini");
+        std::fs::write(&ini, crate::test_fixtures::TEST_INI).unwrap();
+        let project = libretune_core::project::Project::create(
+            "Open One",
+            &ini,
+            "loader test 1",
+            Some(&session.projects_dir()),
+        )
+        .unwrap();
+        session
+            .open_project(project.path.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+
+        let err = session.delete_project("Open One".into()).await.unwrap_err();
+
+        assert_eq!(
+            err.to_string(),
+            "Cannot delete the currently open project. Close it first."
+        );
+        assert!(project.path.exists());
     }
 }

@@ -215,6 +215,9 @@ mod tests {
         assert_eq!(host.events().len(), before);
     }
 
+    /// Like `load_ini` and unlike `open_project`, this writes the named values
+    /// even over a full-size page image (pinned until the tune-apply copies are
+    /// merged).
     #[tokio::test]
     async fn the_projects_tune_is_reapplied_under_the_new_ini() {
         let _symbols = INI_SYMBOLS.lock().await;

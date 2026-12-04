@@ -400,4 +400,46 @@ mod tests {
         assert!(session.definition.lock().await.is_none());
         assert!(host.events().is_empty());
     }
+
+    /// Loading another INI while a tune is open re-applies the tune under the
+    /// new definition and tells the UI to re-read its views.
+    ///
+    /// Unlike `open_project`, this path writes the named values even over a
+    /// full-size page image. The three copies of the tune apply are to be
+    /// merged in the next part; this pins today's behaviour until then.
+    #[tokio::test]
+    async fn an_open_tune_is_reapplied_under_the_new_ini() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let host = RecordingHost::new();
+        let session = Session::new(host.clone());
+        let ini = session.app_data_dir().join("test.ini");
+        std::fs::write(&ini, TEST_INI).unwrap();
+        let def = crate::test_fixtures::parse(TEST_INI);
+        *session.current_tune.lock().await =
+            Some(crate::test_fixtures::sample_tune(&def, Some(16)));
+
+        session
+            .load_ini(ini.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+
+        let cache = session.tune_cache.lock().await;
+        let cache = cache.as_ref().unwrap();
+        let value = crate::cache_read::read_constant_from_cache(
+            &def.constants["reqFuel"],
+            def.endianness,
+            cache,
+        );
+        assert!((value - 12.0).abs() < 1e-9, "{value}");
+        assert_eq!(cache.local_values.get("rpmwarn"), Some(&6500.0));
+        let events = host.events();
+        assert_eq!(
+            events[0],
+            Event::TuneLoaded(crate::events::TuneSource::IniChanged)
+        );
+        assert!(
+            matches!(events[1], Event::DefinitionLoaded(_)),
+            "{events:?}"
+        );
+    }
 }

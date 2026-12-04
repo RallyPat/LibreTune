@@ -2,7 +2,9 @@
 
 use crate::testing::RecordingHost;
 use crate::Session;
+use libretune_core::ini::EcuDefinition;
 use libretune_core::project::Project;
+use libretune_core::tune::{TuneFile, TuneValue};
 use std::sync::Arc;
 use tempfile::TempDir;
 
@@ -22,6 +24,10 @@ pageSize = 16
 page = 1
 reqFuel = scalar, U08, 0, "ms", 0.1, 0, 0, 25.5, 1
 nCylinders = bits, U08, 1, [0:3], "1", "2", "3", "4", "5", "6", "7", "8"
+veRow = array, U08, 2, [4], "%", 1, 0, 0, 255, 0
+
+[PcVariables]
+rpmwarn = scalar, U16, "rpm", 1, 0, 0, 30000, 0
 "#;
 
 /// An INI that branches on `CELSIUS`, like the Speeduino and MS INIs do.
@@ -72,4 +78,39 @@ pub async fn session_with_project(ini: &str) -> (Session, Arc<RecordingHost>, Te
         .await
         .unwrap();
     (session, host, dir)
+}
+
+/// A tune for [`TEST_INI`] holding one value of each kind: a scalar, a bits
+/// label, an array, a PC variable, and a constant the INI does not have.
+///
+/// With `page_image: Some(len)`, it also carries `len` bytes of 0xAA as the
+/// page's image (an MSQ's `<pageData>`), which the cache needs before it
+/// accepts constant writes into a page. A full-size image (16, the INI's page
+/// size) is authoritative when a project is opened; a shorter one, as from an
+/// older firmware's MSQ, has the named values written over it.
+pub fn sample_tune(def: &EcuDefinition, page_image: Option<usize>) -> TuneFile {
+    let mut tune = TuneFile::new(def.signature.clone());
+    if let Some(len) = page_image {
+        tune.pages
+            .insert(def.constants["reqFuel"].page, vec![0xAA; len]);
+    }
+    let values = [
+        ("reqFuel", TuneValue::Scalar(12.0)),
+        ("nCylinders", TuneValue::String("4".into())),
+        ("veRow", TuneValue::Array(vec![10.0, 20.0, 30.0, 40.0])),
+        ("rpmwarn", TuneValue::Scalar(6500.0)),
+        ("notInThisIni", TuneValue::Scalar(1.0)),
+    ];
+    for (name, value) in values {
+        tune.constants.insert(name.into(), value);
+    }
+    tune
+}
+
+/// Parse an INI's text. The caller must hold [`INI_SYMBOLS`].
+pub fn parse(ini: &str) -> EcuDefinition {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("parse.ini");
+    std::fs::write(&path, ini).unwrap();
+    EcuDefinition::from_file(&path).unwrap()
 }

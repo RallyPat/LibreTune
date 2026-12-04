@@ -16,7 +16,7 @@ pub struct IniEntryResponse {
 impl Session {
     /// Initialize the INI repository for managing ECU definition files.
     pub async fn init_ini_repository(&self) -> SessionResult<String> {
-        let repo = IniRepository::open(None)
+        let repo = IniRepository::open(Some(&self.host.ini_repository_dir()))
             .map_err(|e| format!("Failed to open INI repository: {}", e))?;
 
         let path = repo.path.to_string_lossy().to_string();
@@ -91,5 +91,90 @@ impl Session {
         Ok(repo
             .remove(&id)
             .map_err(|e| format!("Failed to remove INI: {}", e))?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::test_fixtures::{INI_SYMBOLS, TEST_INI};
+    use crate::Session;
+
+    #[tokio::test]
+    async fn nothing_works_before_the_repository_is_opened() {
+        let session = Session::for_test();
+        let expected = "INI repository not initialized";
+
+        let err = |e: crate::SessionError| e.to_string();
+        assert_eq!(
+            err(session.list_repository_inis().await.err().unwrap()),
+            expected
+        );
+        assert_eq!(
+            err(session.import_ini("x.ini".into()).await.err().unwrap()),
+            expected
+        );
+        assert_eq!(
+            err(session.scan_for_inis(".".into()).await.err().unwrap()),
+            expected
+        );
+        assert_eq!(
+            err(session.remove_ini("x".into()).await.unwrap_err()),
+            expected
+        );
+        // Matching is a lookup, not an action: with no repository there is
+        // simply nothing to match.
+        assert!(session
+            .find_matching_inis("loader test 1".into())
+            .await
+            .unwrap()
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_ini_is_imported_listed_matched_and_removed() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = Session::for_test();
+        let path = session.init_ini_repository().await.unwrap();
+        assert!(std::path::Path::new(&path).is_dir());
+        assert!(session.list_repository_inis().await.unwrap().is_empty());
+        let source = session.app_data_dir().join("loader.ini");
+        std::fs::write(&source, TEST_INI).unwrap();
+
+        let entry = session
+            .import_ini(source.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+
+        assert_eq!(entry.signature, "loader test 1");
+        let listed = session.list_repository_inis().await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, entry.id);
+        let matches = session
+            .find_matching_inis("loader test 1".into())
+            .await
+            .unwrap();
+        assert!(matches.iter().any(|m| m.signature == "loader test 1"));
+
+        session.remove_ini(entry.id.clone()).await.unwrap();
+        assert!(session.list_repository_inis().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn scanning_a_folder_imports_the_inis_in_it() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = Session::for_test();
+        session.init_ini_repository().await.unwrap();
+        let folder = session.app_data_dir().join("downloads");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("one.ini"), TEST_INI).unwrap();
+        std::fs::write(folder.join("readme.txt"), "not an ini").unwrap();
+
+        let imported = session
+            .scan_for_inis(folder.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+
+        assert_eq!(imported.len(), 1, "{imported:?}");
+        assert_eq!(session.list_repository_inis().await.unwrap().len(), 1);
     }
 }

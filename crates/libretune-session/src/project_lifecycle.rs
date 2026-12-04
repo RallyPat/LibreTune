@@ -30,7 +30,7 @@ impl Session {
         let signature = def.signature.clone();
 
         // Create the project with optional imported tune
-        let mut project = Project::create(&name, &ini_path, &signature, None)
+        let mut project = Project::create(&name, &ini_path, &signature, Some(&self.projects_dir()))
             .map_err(|e| format!("Failed to create project: {}", e))?;
 
         // Store current project and load its definition first (needed for applying tune)
@@ -715,5 +715,244 @@ mod tests {
             "{err}"
         );
         assert!(session.current_project.lock().await.is_none());
+    }
+
+    use crate::cache_read::{read_constant_from_cache, read_constant_from_cache_or_tune};
+    use crate::test_fixtures::{parse, sample_tune};
+
+    /// A project on disk whose `CurrentTune.msq` is [`sample_tune`].
+    fn project_with_saved_tune(page_image: Option<usize>) -> (tempfile::TempDir, Project) {
+        let (dir, project) = make_project(TEST_INI);
+        let def = parse(TEST_INI);
+        sample_tune(&def, page_image)
+            .save(project.path.join("CurrentTune.msq"))
+            .unwrap();
+        (dir, project)
+    }
+
+    /// A page image shorter than the INI's page (an older firmware's MSQ) is
+    /// loaded, and the named values are written over it.
+    #[tokio::test]
+    async fn opening_a_project_applies_its_saved_tune_to_the_cache() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let host = RecordingHost::new();
+        let session = Session::new(host.clone());
+        let (_dir, project) = project_with_saved_tune(Some(8));
+        let path = project.path.to_string_lossy().into_owned();
+
+        let info = session.open_project(path.clone()).await.unwrap();
+
+        assert!(info.has_tune);
+        let def = session.definition.lock().await;
+        let def = def.as_ref().unwrap();
+        let cache = session.tune_cache.lock().await;
+        let cache = cache.as_ref().unwrap();
+        let read =
+            |name: &str| read_constant_from_cache(&def.constants[name], def.endianness, cache);
+        assert!((read("reqFuel") - 12.0).abs() < 1e-9);
+        assert_eq!(read("nCylinders"), 3.0, "the label \"4\" is option index 3");
+        let ve = &def.constants["veRow"];
+        assert_eq!(
+            cache.read_bytes(ve.page, ve.offset, 4).unwrap(),
+            &[10, 20, 30, 40]
+        );
+        assert_eq!(cache.local_values.get("rpmwarn"), Some(&6500.0));
+        assert!(session.current_tune.lock().await.is_some());
+        assert_eq!(
+            *session.current_tune_path.lock().await,
+            Some(project.path.join("CurrentTune.msq"))
+        );
+        assert_eq!(session.load_settings().last_project_path, Some(path));
+        let events = host.events();
+        let tune_loaded = events
+            .iter()
+            .position(|e| *e == Event::TuneLoaded(TuneSource::Project));
+        let audit = events.iter().position(|e| matches!(e, Event::LoadAudit(_)));
+        assert!(tune_loaded.is_some() && tune_loaded < audit, "{events:?}");
+    }
+
+    /// A full-size page image is authoritative: the named values on that page
+    /// are not written over it. PC variables, which have no page, still are.
+    #[tokio::test]
+    async fn a_full_page_image_wins_over_the_named_values_on_that_page() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = Session::for_test();
+        let (_dir, project) = project_with_saved_tune(Some(16));
+
+        session
+            .open_project(project.path.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+
+        let def = session.definition.lock().await;
+        let def = def.as_ref().unwrap();
+        let cache = session.tune_cache.lock().await;
+        let cache = cache.as_ref().unwrap();
+        let req_fuel = read_constant_from_cache(&def.constants["reqFuel"], def.endianness, cache);
+        assert!(
+            (req_fuel - 17.0).abs() < 1e-9,
+            "0xAA at scale 0.1, not 12: {req_fuel}"
+        );
+        assert_eq!(cache.local_values.get("rpmwarn"), Some(&6500.0));
+    }
+
+    /// An MSQ that stores only named values has no page images, so the cache
+    /// refuses every constant write (it never invents bytes that could be
+    /// burned). The project still opens, and offline reads come from the tune.
+    #[tokio::test]
+    async fn a_tune_without_page_images_opens_and_is_read_from_the_tune() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = Session::for_test();
+        let (_dir, project) = project_with_saved_tune(None);
+
+        session
+            .open_project(project.path.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+
+        let def = session.definition.lock().await;
+        let def = def.as_ref().unwrap();
+        let req_fuel = &def.constants["reqFuel"];
+        let cache = session.tune_cache.lock().await;
+        let cache = cache.as_ref().unwrap();
+        assert!(cache
+            .read_bytes(req_fuel.page, req_fuel.offset, 1)
+            .is_none());
+        let tune = session.current_tune.lock().await;
+        let value = read_constant_from_cache_or_tune(
+            "reqFuel",
+            req_fuel,
+            def.endianness,
+            tune.as_ref(),
+            Some(cache),
+        );
+        assert_eq!(value, 12.0);
+    }
+
+    #[tokio::test]
+    async fn a_project_without_a_tune_opens_with_an_empty_cache_and_no_tune_event() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let host = RecordingHost::new();
+        let session = Session::new(host.clone());
+        let (_dir, project) = make_project(TEST_INI);
+
+        let info = session
+            .open_project(project.path.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+
+        assert!(!info.has_tune);
+        assert!(session.tune_cache.lock().await.is_some());
+        assert!(session.current_tune.lock().await.is_none());
+        assert!(!host
+            .events()
+            .iter()
+            .any(|e| matches!(e, Event::TuneLoaded(_))));
+    }
+
+    /// A session with the INI repository open and [`TEST_INI`] imported.
+    async fn session_with_repository() -> (Session, String) {
+        let session = Session::for_test();
+        session.init_ini_repository().await.unwrap();
+        let source = session.app_data_dir().join("loader.ini");
+        std::fs::write(&source, TEST_INI).unwrap();
+        let entry = session
+            .import_ini(source.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+        let id = id_of(&entry);
+        (session, id)
+    }
+
+    fn id_of(entry: &crate::ini_repository::IniEntryResponse) -> String {
+        serde_json::to_value(entry).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    #[tokio::test]
+    async fn creating_a_project_puts_it_in_the_projects_folder_and_opens_it() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, ini_id) = session_with_repository().await;
+
+        let info = session
+            .create_project("My Car".into(), ini_id, None)
+            .await
+            .unwrap();
+
+        assert_eq!(info.name, "My Car");
+        assert_eq!(info.signature, "loader test 1");
+        assert!(std::path::Path::new(&info.path).starts_with(session.projects_dir()));
+        assert_eq!(
+            session
+                .current_project
+                .lock()
+                .await
+                .as_ref()
+                .unwrap()
+                .config
+                .name,
+            "My Car"
+        );
+        let def = session.definition.lock().await;
+        assert_eq!(def.as_ref().unwrap().signature, "loader test 1");
+        let tune = session.current_tune.lock().await;
+        assert_eq!(tune.as_ref().unwrap().signature, "loader test 1");
+        assert_eq!(session.list_projects().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn creating_a_project_from_a_tune_imports_and_applies_it() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, ini_id) = session_with_repository().await;
+        let msq = session.app_data_dir().join("base.msq");
+        sample_tune(&parse(TEST_INI), Some(8)).save(&msq).unwrap();
+
+        let info = session
+            .create_project(
+                "From Tune".into(),
+                ini_id,
+                Some(msq.to_string_lossy().into_owned()),
+            )
+            .await
+            .unwrap();
+
+        assert!(info.has_tune);
+        let saved = Project::open(&info.path).unwrap();
+        assert!(matches!(
+            saved.current_tune.unwrap().constants.get("reqFuel"),
+            Some(libretune_core::tune::TuneValue::Scalar(v)) if *v == 12.0
+        ));
+        let def = session.definition.lock().await;
+        let def = def.as_ref().unwrap();
+        let cache = session.tune_cache.lock().await;
+        let value = read_constant_from_cache(
+            &def.constants["reqFuel"],
+            def.endianness,
+            cache.as_ref().unwrap(),
+        );
+        assert!((value - 12.0).abs() < 1e-9, "{value}");
+    }
+
+    #[tokio::test]
+    async fn creating_a_project_needs_the_repository_and_a_known_ini() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = Session::for_test();
+        let err = session
+            .create_project("Car".into(), "any".into(), None)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(err.to_string(), "INI repository not initialized");
+
+        session.init_ini_repository().await.unwrap();
+        let err = session
+            .create_project("Car".into(), "missing".into(), None)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(err.to_string(), "INI 'missing' not found in repository");
+        assert!(session.list_projects().await.unwrap().is_empty());
     }
 }

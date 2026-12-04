@@ -585,15 +585,19 @@ impl Project {
 
     /// List all projects in the default projects directory
     pub fn list_projects() -> io::Result<Vec<ProjectInfo>> {
-        let projects_dir = Self::projects_dir()?;
+        Self::list_projects_in(&Self::projects_dir()?)
+    }
 
+    /// List the projects in `projects_dir`, newest first. A missing folder
+    /// has no projects.
+    pub fn list_projects_in(projects_dir: &Path) -> io::Result<Vec<ProjectInfo>> {
         if !projects_dir.exists() {
             return Ok(Vec::new());
         }
 
         let mut projects = Vec::new();
 
-        for entry in fs::read_dir(&projects_dir)? {
+        for entry in fs::read_dir(projects_dir)? {
             let entry = entry?;
             let path = entry.path();
 

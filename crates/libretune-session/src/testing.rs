@@ -1,5 +1,5 @@
-//! A [`Host`] for tests: a temporary app data folder, and a record of the
-//! events sent.
+//! A [`Host`] for tests: a temporary app data folder (which also holds the
+//! projects and the INI repository), and a record of the events sent.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -40,6 +40,14 @@ impl Host for RecordingHost {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push(event);
+    }
+
+    fn projects_dir(&self) -> PathBuf {
+        self.dir.path().join("projects")
+    }
+
+    fn ini_repository_dir(&self) -> PathBuf {
+        self.dir.path().join("ini-repository")
     }
 }
 
