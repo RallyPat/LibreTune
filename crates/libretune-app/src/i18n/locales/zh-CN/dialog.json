@@ -1,0 +1,33 @@
+{
+  "cellEdit": {
+    "title": "编辑单元格数值",
+    "decreaseBy1": "减 1",
+    "decreaseByPoint1": "减 0.1",
+    "increaseBy1": "加 1",
+    "increaseByPoint1": "加 0.1",
+    "validNumber": "请输入有效的数字",
+    "valueAtLeast": "数值不得小于 {{min}}",
+    "valueAtMost": "数值不得大于 {{max}}"
+  },
+  "settings": {
+    "title": "设置",
+    "language": "语言",
+    "languageDescription": "界面显示语言，修改后无需重启。"
+  },
+  "newProject": {
+    "title": "新建项目",
+    "projectName": "项目名称",
+    "iniFile": "INI 定义文件",
+    "create": "创建"
+  },
+  "loadAudit": {
+    "title": "项目已加载",
+    "prompt": "项目加载过程中出现 {{errors}} 个错误、{{warnings}} 个警告。是否现在查看？",
+    "notNow": "暂不查看",
+    "review": "查看",
+    "reviewTitle": "项目加载检查",
+    "counts": "{{errors}} 个错误，{{warnings}} 个警告",
+    "error": "错误：",
+    "warning": "警告："
+  }
+}

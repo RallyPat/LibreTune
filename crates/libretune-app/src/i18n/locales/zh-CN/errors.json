@@ -1,0 +1,9 @@
+{
+  "generic": "出现错误",
+  "loadFailed": "加载失败：{{detail}}",
+  "saveFailed": "保存失败：{{detail}}",
+  "connectFailed": "无法连接 ECU：{{detail}}",
+  "timeout": "操作超时",
+  "notConnected": "ECU 未连接",
+  "noProject": "未打开任何项目"
+}
