@@ -19,7 +19,7 @@ fn entry() -> Result<keyring::Entry, String> {
 }
 
 /// Store `key` in the OS keychain, replacing any previous value.
-pub(crate) fn store(key: &str) -> Result<(), String> {
+pub fn store(key: &str) -> Result<(), String> {
     let entry = entry()?;
     // set_password overwrites on every mainstream backend, but a few map it
     // onto create-only semantics; delete-then-set is portable and cheap.
@@ -30,7 +30,7 @@ pub(crate) fn store(key: &str) -> Result<(), String> {
 }
 
 /// Read the key from the OS keychain. `None` when absent or unavailable.
-pub(crate) fn load() -> Option<String> {
+pub fn load() -> Option<String> {
     let entry = entry().ok()?;
     match entry.get_password() {
         Ok(k) => Some(k),
@@ -40,7 +40,7 @@ pub(crate) fn load() -> Option<String> {
 }
 
 /// Remove the key from the OS keychain (best-effort).
-pub(crate) fn delete() {
+pub fn delete() {
     if let Ok(entry) = entry() {
         let _ = entry.delete_credential();
     }

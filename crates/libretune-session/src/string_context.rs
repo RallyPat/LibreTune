@@ -1,9 +1,8 @@
 //! Build a snapshot-based [`StringContext`] for INI expression evaluation.
 
-use crate::state::AppState;
+use crate::Session;
 use libretune_core::ini::expression::StringContext;
 use libretune_core::ini::{DataType, EcuDefinition, IncTableCache};
-use libretune_core::project::Project;
 use libretune_core::protocol::ConnectionState;
 use libretune_core::tune::{TuneFile, TuneValue};
 use std::collections::HashMap;
@@ -80,7 +79,7 @@ pub fn numeric_context_from_tune_def(
 /// scan is deliberately over-inclusive - it returns every bare word, including
 /// function names and keywords - because a spurious extra entry costs one map
 /// insertion while a missing one would change the result.
-pub(crate) fn referenced_identifiers(expression: &str) -> std::collections::HashSet<String> {
+pub fn referenced_identifiers(expression: &str) -> std::collections::HashSet<String> {
     let mut out = std::collections::HashSet::new();
     let mut word = String::new();
     // A name cannot start with a digit, so a run beginning with one is a
@@ -186,8 +185,8 @@ fn interpolate_array(values: &[f64], index: f64) -> Option<f64> {
     Some(values[lo] + t * (values[hi] - values[lo]))
 }
 
-/// Snapshot AppState into a [`StringContext`] (closures hold owned data / Arcs).
-pub async fn build_string_context(state: &AppState) -> StringContext {
+/// Snapshot Session into a [`StringContext`] (closures hold owned data / Arcs).
+pub async fn build_string_context(state: &Session) -> StringContext {
     build_string_context_filtered(state, None).await
 }
 
@@ -205,7 +204,7 @@ pub async fn build_string_context(state: &AppState) -> StringContext {
 ///
 /// An expression names a few identifiers, so building the rest is pure waste.
 pub async fn build_string_context_filtered(
-    state: &AppState,
+    state: &Session,
     filter: NameFilter<'_>,
 ) -> StringContext {
     let def_guard = state.definition.lock().await;
@@ -233,9 +232,7 @@ pub async fn build_string_context_filtered(
     let bit_options = bit_options_map(def_guard.as_ref(), filter);
     let arrays = array_map_from_tune(tune_guard.as_ref(), filter);
 
-    let projects_dir = Project::projects_dir()
-        .map(|p| p.display().to_string())
-        .unwrap_or_default();
+    let projects_dir = state.projects_dir().display().to_string();
     let working_dir = project_guard
         .as_ref()
         .map(|p| p.path.display().to_string())
@@ -272,46 +269,6 @@ pub async fn build_string_context_filtered(
             .and_then(|table| table.lookup(lookup))
     }));
 
-    ctx
-}
-
-/// Build context from already-held definition/tune snapshots (no AppState locks).
-#[allow(dead_code)]
-pub fn build_string_context_from_parts(
-    def: Option<&EcuDefinition>,
-    tune: Option<&TuneFile>,
-    working_dir: String,
-    is_online: bool,
-    start_time: f64,
-    cache: Arc<Mutex<IncTableCache>>,
-) -> StringContext {
-    let string_values = string_map_from_tune(tune, def, None);
-    let bit_options = bit_options_map(def, None);
-    let arrays = array_map_from_tune(tune, None);
-    let projects_dir = Project::projects_dir()
-        .map(|p| p.display().to_string())
-        .unwrap_or_default();
-
-    let mut ctx = StringContext {
-        start_time: Some(start_time),
-        ..Default::default()
-    };
-    ctx.get_string_value = Some(Box::new(move |name| string_values.get(name).cloned()));
-    ctx.get_bit_options = Some(Box::new(move |name| bit_options.get(name).cloned()));
-    ctx.get_projects_dir = Some(Box::new(move || projects_dir.clone()));
-    ctx.get_working_dir = Some(Box::new(move || working_dir.clone()));
-    ctx.is_online = Some(Box::new(move || is_online));
-    ctx.array_value = Some(Box::new(move |name, index| {
-        arrays.get(name).and_then(|v| interpolate_array(v, index))
-    }));
-    ctx.table_lookup = Some(Box::new(move |filename, lookup| {
-        let Ok(mut cache) = cache.lock() else {
-            return None;
-        };
-        cache
-            .get_or_load(filename)
-            .and_then(|table| table.lookup(lookup))
-    }));
     ctx
 }
 
@@ -367,12 +324,151 @@ mod numeric_context_tests {
             TuneValue::String("Throttle 1".into()),
         );
 
-        assert!(super::numeric_context_from_tune(Some(&tune))
-            .get("etbFunctions1")
-            .is_none());
+        assert!(!super::numeric_context_from_tune(Some(&tune)).contains_key("etbFunctions1"));
         assert_eq!(
             numeric_context_from_tune_def(Some(&tune), Some(&def)).get("etbFunctions1"),
             Some(&1.0)
         );
+    }
+}
+
+#[cfg(test)]
+mod context_tests {
+    use super::*;
+    use crate::test_fixtures::{session_with_project, INI_SYMBOLS};
+    use std::collections::HashSet;
+
+    const STRING_INI: &str = r#"
+[MegaTune]
+signature = "context test 1"
+
+[Constants]
+endianness = little
+nPages = 1
+pageSize = 32
+
+page = 1
+nCylinders = bits, U08, 0, [0:3], "1", "2", "3", "4", "5", "6", "7", "8"
+veRow = array, U08, 1, [4], "%", 1, 0, 0, 255, 0
+vehicleName = string, ASCII, 8, 16
+"#;
+
+    fn sample_tune() -> TuneFile {
+        let mut tune = TuneFile::new("context test 1");
+        let values = [
+            ("vehicleName", TuneValue::String("Miata".into())),
+            // A label stored for a bits constant is not a string value.
+            ("nCylinders", TuneValue::String("4".into())),
+            ("veRow", TuneValue::Array(vec![10.0, 20.0, 30.0, 40.0])),
+        ];
+        for (name, value) in values {
+            tune.constants.insert(name.into(), value);
+        }
+        tune
+    }
+
+    #[tokio::test]
+    async fn the_context_reads_the_open_projects_tune_and_definition() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, _dir) = session_with_project(STRING_INI).await;
+        *session.current_tune.lock().await = Some(sample_tune());
+        let project_path = session
+            .current_project
+            .lock()
+            .await
+            .as_ref()
+            .unwrap()
+            .path
+            .clone();
+
+        let ctx = build_string_context(&session).await;
+
+        let string = ctx.get_string_value.as_ref().unwrap();
+        assert_eq!(string("vehicleName").as_deref(), Some("Miata"));
+        assert_eq!(string("nCylinders"), None);
+        let options = ctx.get_bit_options.as_ref().unwrap();
+        assert_eq!(options("nCylinders").unwrap()[3], "4");
+        let array = ctx.array_value.as_ref().unwrap();
+        assert_eq!(array("veRow", 1.5), Some(25.0));
+        assert_eq!(array("missing", 0.0), None);
+        assert_eq!(
+            (ctx.get_projects_dir.as_ref().unwrap())(),
+            session.projects_dir().display().to_string()
+        );
+        assert_eq!(
+            (ctx.get_working_dir.as_ref().unwrap())(),
+            project_path.display().to_string()
+        );
+        assert!(!(ctx.is_online.as_ref().unwrap())());
+        assert_eq!(ctx.start_time, Some(session.app_start_epoch));
+    }
+
+    #[tokio::test]
+    async fn a_filtered_context_holds_only_the_names_asked_for() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, _dir) = session_with_project(STRING_INI).await;
+        *session.current_tune.lock().await = Some(sample_tune());
+        let names: HashSet<String> = ["veRow".to_string()].into();
+
+        let ctx = build_string_context_filtered(&session, Some(&names)).await;
+
+        assert_eq!(
+            (ctx.array_value.as_ref().unwrap())("veRow", 0.0),
+            Some(10.0)
+        );
+        assert_eq!(
+            (ctx.get_string_value.as_ref().unwrap())("vehicleName"),
+            None
+        );
+        assert_eq!((ctx.get_bit_options.as_ref().unwrap())("nCylinders"), None);
+    }
+
+    #[tokio::test]
+    async fn demo_mode_streaming_counts_as_online() {
+        let session = crate::Session::for_test();
+        *session.demo_mode.lock().await = true;
+        *session.streaming_task.lock().await = Some(tokio::spawn(async {}));
+
+        let ctx = build_string_context(&session).await;
+
+        assert!((ctx.is_online.as_ref().unwrap())());
+    }
+
+    #[test]
+    fn arrays_are_interpolated_and_clamped_to_their_ends() {
+        let v = [10.0, 20.0, 40.0];
+        assert_eq!(interpolate_array(&[], 1.0), None);
+        assert_eq!(interpolate_array(&v, -3.0), Some(10.0));
+        assert_eq!(interpolate_array(&v, 0.5), Some(15.0));
+        assert_eq!(interpolate_array(&v, 1.25), Some(25.0));
+        assert_eq!(interpolate_array(&v, 2.0), Some(40.0));
+        assert_eq!(interpolate_array(&v, 9.0), Some(40.0));
+    }
+
+    #[test]
+    fn numeric_context_takes_scalars_bools_first_elements_and_pc_variables() {
+        let mut tune = TuneFile::new("x");
+        tune.constants.insert("a".into(), TuneValue::Scalar(2.5));
+        tune.constants.insert("b".into(), TuneValue::Bool(true));
+        tune.constants
+            .insert("c".into(), TuneValue::Array(vec![7.0, 8.0]));
+        tune.constants.insert("d".into(), TuneValue::Array(vec![]));
+        tune.constants
+            .insert("e".into(), TuneValue::String("label".into()));
+        tune.pc_variables
+            .insert("pc".into(), TuneValue::Scalar(42.0));
+
+        let ctx = numeric_context_from_tune(Some(&tune));
+
+        assert_eq!(ctx.get("a"), Some(&2.5));
+        assert_eq!(ctx.get("b"), Some(&1.0));
+        assert_eq!(ctx.get("c"), Some(&7.0));
+        assert_eq!(ctx.get("pc"), Some(&42.0));
+        assert!(!ctx.contains_key("d"));
+        assert!(
+            !ctx.contains_key("e"),
+            "a label needs the INI to become a number"
+        );
+        assert!(numeric_context_from_tune(None).is_empty());
     }
 }

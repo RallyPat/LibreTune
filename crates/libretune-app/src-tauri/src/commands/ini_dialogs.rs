@@ -1,10 +1,10 @@
 //! INI dialog/indicator/port-editor/help/expression query commands.
 
-use crate::commands::string_context::{build_string_context_filtered, referenced_identifiers};
 use crate::port_editor::{load_port_editor_store, save_port_editor_store, PortEditorAssignment};
 use crate::state::AppState;
 use libretune_core::ini::expression::{evaluate, evaluate_display_string, Parser};
 use libretune_core::ini::{DialogDefinition, HelpTopic};
+use libretune_session::string_context::{build_string_context_filtered, referenced_identifiers};
 use std::collections::HashMap;
 
 /// Evaluates an INI expression (visibility condition) with given context values.

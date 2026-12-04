@@ -95,7 +95,7 @@ pub fn split_constant_fields(value: &str) -> Vec<String> {
     split_ini_line(strip_slash_comment(value))
         .into_iter()
         .flat_map(|field| split_on_bare_whitespace(&field))
-        .flat_map(|field| split_glued_offset(field))
+        .flat_map(split_glued_offset)
         .filter(|field| !field.is_empty())
         .collect()
 }

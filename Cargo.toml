@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/libretune-core",
+    "crates/libretune-session",
     "crates/libretune-app/src-tauri",
 ]
 

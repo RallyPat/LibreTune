@@ -87,9 +87,7 @@ pub async fn connect_to_ecu(
         && state.current_project.lock().await.is_some()
     {
         if let Some(ini_path) = load_settings(&app).last_ini_path.clone() {
-            if let Err(e) =
-                crate::commands::load_ini::load_ini(app.clone(), state.clone(), ini_path).await
-            {
+            if let Err(e) = crate::commands::load_ini::load_ini(state.clone(), ini_path).await {
                 eprintln!(
                     "[WARN] connect_to_ecu: INI re-read failed ({e}); using cached definition"
                 );
@@ -194,7 +192,7 @@ pub async fn connect_to_ecu(
 
             // Check signature match and build mismatch info if needed
             let mismatch_info = if let Some(ref expected) = expected_signature {
-                let match_type = crate::commands::signature_helpers::compare_signatures_with_prefix(
+                let match_type = libretune_session::signature::compare_signatures_with_prefix(
                     &signature,
                     expected,
                     expected_prefix.as_deref(),

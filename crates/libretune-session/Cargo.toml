@@ -1,0 +1,37 @@
+[package]
+name = "libretune-session"
+description = "LibreTune's application state and operations, independent of any UI toolkit"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+# This crate must never depend on a UI toolkit (Tauri, GPUI, ...): both the
+# current Tauri app and the planned GPUI app sit on top of it. CI checks this
+# with scripts/check-session-deps.sh.
+
+[features]
+# `testing::RecordingHost` and `Session::for_test`, for this crate's tests and
+# for the apps' tests.
+test-support = ["dep:tempfile"]
+
+[dependencies]
+libretune-core = { path = "../libretune-core" }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+chrono = { workspace = true }
+tracing = { workspace = true }
+# OS keychain storage for the AI assistant API key (graceful fallback to the
+# settings file when no keychain backend is available, e.g. headless Linux).
+keyring = { version = "3", features = [
+    "windows-native",
+    "apple-native",
+    "linux-native",
+] }
+tempfile = { version = "3", optional = true }
+
+[dev-dependencies]
+libretune-session = { path = ".", features = ["test-support"] }

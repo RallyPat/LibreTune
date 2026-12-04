@@ -114,7 +114,7 @@ pub async fn write_project_tune_to_ecu(
     let mut pages: Vec<(u8, Vec<u8>)> = tune
         .pages
         .iter()
-        .filter(|(_, v)| crate::commands::tune_apply::page_has_content(v))
+        .filter(|(_, v)| libretune_session::tune_apply::page_has_content(v))
         .map(|(k, v)| (*k, v.clone()))
         .collect();
     pages.sort_by_key(|(p, _)| *p);

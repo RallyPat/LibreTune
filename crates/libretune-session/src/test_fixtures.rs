@@ -1,0 +1,116 @@
+//! Shared fixtures for the session's own tests.
+
+use crate::testing::RecordingHost;
+use crate::Session;
+use libretune_core::ini::EcuDefinition;
+use libretune_core::project::Project;
+use libretune_core::tune::{TuneFile, TuneValue};
+use std::sync::Arc;
+use tempfile::TempDir;
+
+/// A small but complete INI: one page with a scalar and a bits constant.
+pub const TEST_INI: &str = r#"
+[MegaTune]
+signature = "loader test 1"
+
+[TunerStudio]
+signature = "loader test 1"
+
+[Constants]
+endianness = little
+nPages = 1
+pageSize = 16
+
+page = 1
+reqFuel = scalar, U08, 0, "ms", 0.1, 0, 0, 25.5, 1
+nCylinders = bits, U08, 1, [0:3], "1", "2", "3", "4", "5", "6", "7", "8"
+veRow = array, U08, 2, [4], "%", 1, 0, 0, 255, 0
+
+[PcVariables]
+rpmwarn = scalar, U16, "rpm", 1, 0, 0, 30000, 0
+"#;
+
+/// An INI that branches on `CELSIUS`, like the Speeduino and MS INIs do.
+pub const CELSIUS_INI: &str = r#"
+[MegaTune]
+signature = "units test 1"
+
+[Constants]
+endianness = little
+nPages = 1
+pageSize = 16
+
+page = 1
+#if CELSIUS
+crankingTemp = scalar, U08, 0, "C", 1, -40, -40, 215, 0
+#else
+crankingTemp = scalar, U08, 0, "F", 1.8, -40, -40, 419, 0
+#endif
+"#;
+
+/// The parser's default symbols (`CELSIUS` and the like) are process-wide, and
+/// loading an INI or a project seeds them. Every test that does either holds
+/// this lock, so parallel tests cannot see each other's symbols.
+pub static INI_SYMBOLS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// A project on disk, made from `ini`, under a temporary folder.
+pub fn make_project(ini: &str) -> (TempDir, Project) {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.ini");
+    std::fs::write(&source, ini).unwrap();
+    let signature = ini
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("signature = "))
+        .map(|s| s.trim_matches('"').to_string())
+        .unwrap_or_default();
+    let project = Project::create("Fixture", &source, &signature, Some(dir.path())).unwrap();
+    (dir, project)
+}
+
+/// A session that has opened a project made from `ini`. The caller must hold
+/// [`INI_SYMBOLS`]. The temporary folder lives as long as the returned guard.
+pub async fn session_with_project(ini: &str) -> (Session, Arc<RecordingHost>, TempDir) {
+    let host = RecordingHost::new();
+    let session = Session::new(host.clone());
+    let (dir, project) = make_project(ini);
+    session
+        .open_project(project.path.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    (session, host, dir)
+}
+
+/// A tune for [`TEST_INI`] holding one value of each kind: a scalar, a bits
+/// label, an array, a PC variable, and a constant the INI does not have.
+///
+/// With `page_image: Some(len)`, it also carries `len` bytes of 0xAA as the
+/// page's image (an MSQ's `<pageData>`), which the cache needs before it
+/// accepts constant writes into a page. A full-size image (16, the INI's page
+/// size) is authoritative when a project is opened; a shorter one, as from an
+/// older firmware's MSQ, has the named values written over it.
+pub fn sample_tune(def: &EcuDefinition, page_image: Option<usize>) -> TuneFile {
+    let mut tune = TuneFile::new(def.signature.clone());
+    if let Some(len) = page_image {
+        tune.pages
+            .insert(def.constants["reqFuel"].page, vec![0xAA; len]);
+    }
+    let values = [
+        ("reqFuel", TuneValue::Scalar(12.0)),
+        ("nCylinders", TuneValue::String("4".into())),
+        ("veRow", TuneValue::Array(vec![10.0, 20.0, 30.0, 40.0])),
+        ("rpmwarn", TuneValue::Scalar(6500.0)),
+        ("notInThisIni", TuneValue::Scalar(1.0)),
+    ];
+    for (name, value) in values {
+        tune.constants.insert(name.into(), value);
+    }
+    tune
+}
+
+/// Parse an INI's text. The caller must hold [`INI_SYMBOLS`].
+pub fn parse(ini: &str) -> EcuDefinition {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("parse.ini");
+    std::fs::write(&path, ini).unwrap();
+    EcuDefinition::from_file(&path).unwrap()
+}

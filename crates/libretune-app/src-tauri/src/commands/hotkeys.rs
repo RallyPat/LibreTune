@@ -1,38 +1,33 @@
-//! Hotkey bindings and onboarding state Tauri commands.
+//! Hotkey bindings and onboarding state; the work is in
+//! `libretune_session::hotkeys`.
 
 use std::collections::HashMap;
-use tauri::Emitter;
 
-use crate::{load_settings, with_settings};
+use crate::state::AppState;
 
-/// Get current hotkey bindings from settings.
 #[tauri::command]
-pub async fn get_hotkey_bindings(app: tauri::AppHandle) -> Result<HashMap<String, String>, String> {
-    let settings = load_settings(&app);
-    Ok(settings.hotkey_bindings.clone())
+pub async fn get_hotkey_bindings(
+    state: tauri::State<'_, AppState>,
+) -> Result<HashMap<String, String>, String> {
+    Ok(state.hotkey_bindings())
 }
 
-/// Save hotkey bindings to settings.
 #[tauri::command]
 pub async fn save_hotkey_bindings(
-    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
     bindings: HashMap<String, String>,
 ) -> Result<(), String> {
-    with_settings(&app, |settings| settings.hotkey_bindings = bindings);
-    let _ = app.emit("settings:hotkeys_changed", ());
+    state.save_hotkey_bindings(bindings);
     Ok(())
 }
 
-/// Mark onboarding as completed.
 #[tauri::command]
-pub async fn mark_onboarding_completed(app: tauri::AppHandle) -> Result<(), String> {
-    with_settings(&app, |settings| settings.onboarding_completed = true);
+pub async fn mark_onboarding_completed(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.mark_onboarding_completed();
     Ok(())
 }
 
-/// Check if onboarding has been completed.
 #[tauri::command]
-pub async fn is_onboarding_completed(app: tauri::AppHandle) -> Result<bool, String> {
-    let settings = load_settings(&app);
-    Ok(settings.onboarding_completed)
+pub async fn is_onboarding_completed(state: tauri::State<'_, AppState>) -> Result<bool, String> {
+    Ok(state.is_onboarding_completed())
 }

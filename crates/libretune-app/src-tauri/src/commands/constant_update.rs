@@ -44,7 +44,7 @@ async fn resolve_scales_if_needed(app: &tauri::AppHandle, state: &AppState, name
         return;
     }
 
-    let resolved = crate::commands::load_tune::resolve_scales_from_tune(state).await;
+    let resolved = state.resolve_scales_from_tune().await;
     if resolved > 0 {
         // Axis scales changed: open tables and dialogs must re-read their
         // bins. `tune:loaded` is the established refresh signal (consumed by

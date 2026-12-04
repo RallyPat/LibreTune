@@ -1,10 +1,10 @@
-//! Public(crate) type definitions exposed by Tauri commands.
+//! Response types the UI receives from session operations.
 
 use libretune_core::protocol::ConnectionState;
 use serde::Serialize;
 
 #[derive(Serialize)]
-pub(crate) struct ConnectionStatus {
+pub struct ConnectionStatus {
     pub state: ConnectionState,
     pub signature: Option<String>,
     pub has_definition: bool,
@@ -15,7 +15,7 @@ pub(crate) struct ConnectionStatus {
 /// Signature match type for comparing ECU and INI signatures
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum SignatureMatchType {
+pub enum SignatureMatchType {
     /// Signatures match exactly
     Exact,
     /// Signatures match partially (one contains the other, version diff)
@@ -26,7 +26,7 @@ pub(crate) enum SignatureMatchType {
 
 /// Information about a signature mismatch for the frontend
 #[derive(Serialize, Clone)]
-pub(crate) struct SignatureMismatchInfo {
+pub struct SignatureMismatchInfo {
     /// The signature reported by the ECU
     pub ecu_signature: String,
     /// The signature expected by the loaded INI file
@@ -41,7 +41,7 @@ pub(crate) struct SignatureMismatchInfo {
 
 /// Information about an INI that matches the ECU signature
 #[derive(Serialize, Clone)]
-pub(crate) struct MatchingIniInfo {
+pub struct MatchingIniInfo {
     /// Repository ID (usable with `create_project` / `remove_ini`)
     pub id: String,
     /// Path to the INI file
@@ -56,7 +56,7 @@ pub(crate) struct MatchingIniInfo {
 
 /// Result of ECU connection attempt
 #[derive(Serialize)]
-pub(crate) struct ConnectResult {
+pub struct ConnectResult {
     /// The signature reported by the ECU
     pub signature: String,
     /// Mismatch info if signatures don't match exactly
@@ -65,7 +65,7 @@ pub(crate) struct ConnectResult {
 
 /// Result of ECU sync operation
 #[derive(Serialize)]
-pub(crate) struct SyncResult {
+pub struct SyncResult {
     /// Whether all pages synced successfully
     pub success: bool,
     /// Number of pages successfully synced
@@ -80,7 +80,7 @@ pub(crate) struct SyncResult {
 
 /// Extended constant info for frontend with value_type field
 #[derive(Serialize)]
-pub(crate) struct ConstantInfo {
+pub struct ConstantInfo {
     pub name: String,
     pub label: Option<String>,
     pub units: String,
@@ -98,7 +98,7 @@ pub(crate) struct ConstantInfo {
 }
 /// Sync response with progress information
 #[derive(Serialize)]
-pub(crate) struct SyncProgress {
+pub struct SyncProgress {
     pub current_page: u8,
     pub total_pages: u8,
     pub bytes_read: usize,
@@ -109,7 +109,7 @@ pub(crate) struct SyncProgress {
 }
 
 #[derive(Serialize)]
-pub(crate) struct CurrentProjectInfo {
+pub struct CurrentProjectInfo {
     pub name: String,
     pub path: String,
     pub signature: String,
@@ -119,7 +119,7 @@ pub(crate) struct CurrentProjectInfo {
 }
 
 #[derive(Serialize)]
-pub(crate) struct ConnectionSettingsResponse {
+pub struct ConnectionSettingsResponse {
     pub port: Option<String>,
     pub baud_rate: u32,
     pub auto_connect: bool,

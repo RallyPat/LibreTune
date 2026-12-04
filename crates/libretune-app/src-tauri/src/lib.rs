@@ -5,37 +5,31 @@
 //! under `commands/`. State definitions live in `state.rs`. This file
 //! intentionally contains no business logic — only registration glue.
 
-use libretune_core::autotune::AutoTuneState;
-use libretune_core::datalog::DataLogger;
-use libretune_core::project::OnlineIniRepository;
-use tokio::sync::Mutex;
-
 mod commands;
+mod host;
 mod mcp;
 mod paths;
 mod port_editor; // used by commands/ini_dialogs.rs
 mod state;
 
-use state::{AppState, AutoTuneLoadSource, RpmState, RpmStateTracker, StreamStats};
+use state::{AppState, AutoTuneLoadSource, RpmState, StreamStats};
 
 // Re-exports for cross-module use within the crate.
-pub(crate) use commands::app_settings::{
-    get_commit_message_format, load_settings, with_settings, Settings,
-};
-pub(crate) use commands::signature_helpers::{
-    call_connection_factory_and_build_result, find_matching_inis_internal,
-};
+pub(crate) use commands::app_settings::{load_settings, with_settings, Settings};
 pub(crate) use commands::table_internals::{
     get_table_data_internal, update_constant_array_internal, update_table_z_values_internal,
     TableData,
 };
-pub(crate) use commands::types::{
-    ConnectResult, ConnectionSettingsResponse, ConnectionStatus, ConstantInfo, CurrentProjectInfo,
-    MatchingIniInfo, SignatureMatchType, SignatureMismatchInfo, SyncProgress, SyncResult,
-};
 pub(crate) use commands::util_helpers::{
     get_conn_lock_holder, parse_runtime_packet_mode, read_raw_value, set_conn_lock_holder,
     stream_log,
+};
+pub(crate) use libretune_session::signature::{
+    call_connection_factory_and_build_result, find_matching_inis_internal,
+};
+pub(crate) use libretune_session::types::{
+    ConnectResult, ConnectionStatus, ConstantInfo, SignatureMatchType, SignatureMismatchInfo,
+    SyncProgress, SyncResult,
 };
 
 // Tauri command imports — sorted alphabetically by module name.
@@ -217,43 +211,6 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .manage(AppState {
-            connection: Mutex::new(None),
-            connection_transition: Mutex::new(()),
-            connection_generation: std::sync::atomic::AtomicU64::new(0),
-            definition: Mutex::new(None),
-            autotune_state: Mutex::new(AutoTuneState::new()),
-            autotune_secondary_state: Mutex::new(AutoTuneState::new()),
-            autotune_config: Mutex::new(None),
-            streaming_task: Mutex::new(None),
-            autotune_send_task: Mutex::new(None),
-            // Background task for connection metrics emission
-            metrics_task: Mutex::new(None),
-            current_tune: Mutex::new(None),
-            current_tune_path: Mutex::new(None),
-            tune_modified: Mutex::new(false),
-            data_logger: Mutex::new(DataLogger::default()),
-            current_project: Mutex::new(None),
-            ini_repository: Mutex::new(None),
-            online_ini_repository: Mutex::new(OnlineIniRepository::new()),
-            tune_cache: Mutex::new(None),
-            tune_mismatch_snapshot: Mutex::new(None),
-            load_audit: Mutex::new(Vec::new()),
-            demo_mode: Mutex::new(false),
-            console_history: Mutex::new(Vec::new()),
-            rpm_state_tracker: Mutex::new(RpmStateTracker::new()),
-            wasm_plugin_manager: Mutex::new(None),
-
-            migration_report: Mutex::new(None),
-            evaluator: Mutex::new(None),
-            connection_factory: Mutex::new(None),
-            cached_output_channels: Mutex::new(None),
-            math_channels: Mutex::new(Vec::new()),
-            stream_stats: Mutex::new(StreamStats::default()),
-            agent_task: Mutex::new(None),
-            app_start_epoch: AppState::process_start_epoch(),
-            inc_table_cache: AppState::new_inc_table_cache(),
-        })
         .invoke_handler(tauri::generate_handler![
             slcan_start,
             slcan_stop,
@@ -540,6 +497,15 @@ pub fn run() {
         ])
         .manage(mcp::server::McpServerState::default())
         .setup(|app| {
+            // Managed here rather than with `.manage()` above because the
+            // session's host needs the app handle. Commands only run once
+            // setup has returned, so none can miss it.
+            tauri::Manager::manage(
+                app,
+                AppState::new(std::sync::Arc::new(host::TauriHost::new(
+                    app.handle().clone(),
+                ))),
+            );
             // Restart the MCP server if the user left it enabled last run.
             // Spawned rather than awaited: a busy port must not block the
             // window from opening, and the failure surfaces in the Settings

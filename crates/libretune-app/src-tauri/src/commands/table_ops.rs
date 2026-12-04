@@ -81,7 +81,7 @@ pub async fn resize_table_size(
     new_cols: usize,
     new_rows: usize,
 ) -> Result<TableData, String> {
-    crate::commands::signature_helpers::assert_resize_allowed(&state).await?;
+    libretune_session::signature::assert_resize_allowed(&state).await?;
 
     let (cols_const, rows_const, shared_tables, x_first, y_first) = {
         let def_guard = state.definition.lock().await;

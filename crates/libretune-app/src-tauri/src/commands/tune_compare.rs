@@ -42,7 +42,7 @@ pub async fn merge_from_tune(
                 .iter()
                 .filter_map(|n| Some((n.clone(), source.constants.get(n)?.clone())))
                 .collect();
-            super::tune_apply::apply_tune_constants_to_cache(
+            libretune_session::tune_apply::apply_tune_constants_to_cache(
                 cache,
                 def,
                 &selected,

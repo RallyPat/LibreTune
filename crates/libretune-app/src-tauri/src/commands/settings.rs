@@ -198,8 +198,8 @@ fn apply_setting(settings: &mut Settings, key: &str, value: &str) -> Result<(), 
             // Prefer the OS keychain for the secret; when no backend is
             // available, fall back to the settings file (previous behavior).
             if value.is_empty() {
-                crate::commands::ai_keychain::delete();
-            } else if crate::commands::ai_keychain::store(value).is_err() {
+                libretune_session::keychain::delete();
+            } else if libretune_session::keychain::store(value).is_err() {
                 eprintln!(
                     "[WARN] no OS keychain available; storing the AI API key in settings.json"
                 );

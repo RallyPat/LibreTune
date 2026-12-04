@@ -1,13 +1,14 @@
 //! Signature comparison and INI matching helpers.
 
-use crate::{AppState, ConnectResult, MatchingIniInfo, SignatureMatchType, SignatureMismatchInfo};
+use crate::types::{ConnectResult, MatchingIniInfo, SignatureMatchType, SignatureMismatchInfo};
+use crate::Session;
 use libretune_core::protocol::ConnectionConfig;
 
 /// Normalize a signature string for robust comparison:
 /// - Lowercase
 /// - Replace non-alphanumeric characters with spaces
 /// - Collapse multiple spaces
-pub(crate) fn normalize_signature(s: &str) -> String {
+pub fn normalize_signature(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut last_was_space = false;
 
@@ -33,7 +34,7 @@ pub(crate) fn normalize_signature(s: &str) -> String {
 }
 
 /// Compare two signatures and determine match type using normalized strings
-pub(crate) fn compare_signatures(ecu_sig: &str, ini_sig: &str) -> SignatureMatchType {
+pub fn compare_signatures(ecu_sig: &str, ini_sig: &str) -> SignatureMatchType {
     compare_signatures_with_prefix(ecu_sig, ini_sig, None)
 }
 
@@ -41,7 +42,7 @@ pub(crate) fn compare_signatures(ecu_sig: &str, ini_sig: &str) -> SignatureMatch
 /// When `ini_prefix` is provided and the ECU signature starts with that prefix
 /// (after normalization), the match is upgraded to `Exact` even if the trailing
 /// build/version differs.
-pub(crate) fn compare_signatures_with_prefix(
+pub fn compare_signatures_with_prefix(
     ecu_sig: &str,
     ini_sig: &str,
     ini_prefix: Option<&str>,
@@ -128,7 +129,7 @@ pub(crate) fn compare_signatures_with_prefix(
 
 /// True when an ECU is connected and its signature fully mismatches the loaded INI.
 /// Offline (no connection) is never treated as a mismatch.
-pub(crate) async fn connected_signature_is_mismatch(state: &tauri::State<'_, AppState>) -> bool {
+pub async fn connected_signature_is_mismatch(state: &Session) -> bool {
     let ecu_sig = {
         let conn_guard = state.connection.lock().await;
         match conn_guard.as_ref().and_then(|c| c.signature()) {
@@ -145,9 +146,7 @@ pub(crate) async fn connected_signature_is_mismatch(state: &tauri::State<'_, App
 }
 
 /// Block dangerous table-size changes when ECU/INI signatures disagree.
-pub(crate) async fn assert_resize_allowed(
-    state: &tauri::State<'_, AppState>,
-) -> Result<(), String> {
+pub async fn assert_resize_allowed(state: &Session) -> Result<(), String> {
     if connected_signature_is_mismatch(state).await {
         return Err(
             "Cannot resize tables while the ECU signature does not match the loaded INI".into(),
@@ -158,7 +157,7 @@ pub(crate) async fn assert_resize_allowed(
 
 /// Build a shallow SignatureMismatchInfo (without resolving matching INIs) for testing
 #[allow(dead_code)]
-pub(crate) fn build_shallow_mismatch_info(
+pub fn build_shallow_mismatch_info(
     ecu_signature: &str,
     ini_signature: &str,
     current_ini_path: Option<String>,
@@ -173,17 +172,17 @@ pub(crate) fn build_shallow_mismatch_info(
     }
 }
 
-/// Find INI files that match the given ECU signature (uses tauri State wrapper)
-pub(crate) async fn find_matching_inis_internal(
-    state: &tauri::State<'_, AppState>,
+/// Find INI files that match the given ECU signature.
+pub async fn find_matching_inis_internal(
+    state: &Session,
     ecu_signature: &str,
 ) -> Vec<MatchingIniInfo> {
     find_matching_inis_from_state(state, ecu_signature).await
 }
 
-// Test-only helper: simulate the signature handling part of connect_to_ecu
-#[cfg(test)]
-pub(crate) async fn connect_to_ecu_simulated(state: &AppState, signature: &str) -> ConnectResult {
+/// Test helper: the signature handling of `connect_to_ecu`, without a port.
+#[cfg(any(test, feature = "test-support"))]
+pub async fn connect_to_ecu_simulated(state: &Session, signature: &str) -> ConnectResult {
     // If there's a loaded definition, compare signatures
     let (expected_signature, expected_prefix) = {
         let def_guard = state.definition.lock().await;
@@ -220,8 +219,8 @@ pub(crate) async fn connect_to_ecu_simulated(state: &AppState, signature: &str) 
 }
 
 // Helper that invokes the optional connection factory and builds a ConnectResult
-pub(crate) async fn call_connection_factory_and_build_result(
-    state: &AppState,
+pub async fn call_connection_factory_and_build_result(
+    state: &Session,
     config: ConnectionConfig,
 ) -> Result<ConnectResult, String> {
     // Read protocol settings and expected signature from state
@@ -273,9 +272,9 @@ pub(crate) async fn call_connection_factory_and_build_result(
     }
 }
 
-/// Test-friendly variant that operates on an AppState reference directly
-pub(crate) async fn find_matching_inis_from_state(
-    state: &AppState,
+/// Test-friendly variant that operates on an Session reference directly
+pub async fn find_matching_inis_from_state(
+    state: &Session,
     ecu_signature: &str,
 ) -> Vec<MatchingIniInfo> {
     let mut matches = Vec::new();
@@ -305,4 +304,266 @@ pub(crate) async fn find_matching_inis_from_state(
     });
 
     matches
+}
+
+#[cfg(test)]
+mod signature_tests {
+    use super::*;
+    use crate::types::SignatureMatchType;
+    use crate::Session;
+    use libretune_core::ini::EcuDefinition;
+    use libretune_core::project::IniRepository;
+
+    #[test]
+    fn test_normalize_signature_basic() {
+        assert_eq!(
+            normalize_signature("Speeduino 2023-05"),
+            "speeduino 2023 05"
+        );
+        assert_eq!(
+            normalize_signature("  RusEFI_v1.2.3 (build#42) "),
+            "rusefi v1 2 3 build 42"
+        );
+        assert_eq!(normalize_signature("MegaSquirt"), "megasquirt");
+    }
+
+    #[test]
+    fn test_compare_signatures_exact_and_partial() {
+        // Exact after normalization
+        assert_eq!(
+            compare_signatures("Speeduino 2023.05", "speeduino 2023-05"),
+            SignatureMatchType::Exact
+        );
+
+        // Partial when base matches but versions differ
+        assert_eq!(
+            compare_signatures("rusEFI v1.2.3", "rusEFI v1.2.4"),
+            SignatureMatchType::Partial
+        );
+
+        // Partial when one contains the other
+        assert_eq!(
+            compare_signatures("Speeduino build 202305 extra", "speeduino 202305"),
+            SignatureMatchType::Partial
+        );
+
+        // Mismatch for different families
+        assert_eq!(
+            compare_signatures("unrelated device", "another device"),
+            SignatureMatchType::Mismatch
+        );
+    }
+
+    #[test]
+    fn test_build_shallow_mismatch_info() {
+        let info = build_shallow_mismatch_info(
+            "Speeduino 2023-05",
+            "Speeduino 2023-04",
+            Some("/path/test.ini".to_string()),
+        );
+        assert_eq!(info.match_type, SignatureMatchType::Partial);
+        assert_eq!(info.ecu_signature, "Speeduino 2023-05");
+        assert_eq!(info.ini_signature, "Speeduino 2023-04");
+        assert_eq!(info.current_ini_path.unwrap(), "/path/test.ini");
+        assert!(info.matching_inis.is_empty());
+
+        let info2 = build_shallow_mismatch_info("FooBar", "BazQux", None);
+        assert_eq!(info2.match_type, SignatureMatchType::Mismatch);
+    }
+
+    #[tokio::test]
+    async fn test_find_matching_inis_and_build_info_partial() {
+        use std::fs::write;
+        use tempfile::tempdir;
+
+        // Create a temporary repository and a sample INI with a Speeduino signature
+        let dir = tempdir().expect("tempdir");
+        let ini_path = dir.path().join("speedy.ini");
+        let content = r#"[MegaTune]
+name = "Speedy"
+signature = "Speeduino 2023-04"
+"#;
+        write(&ini_path, content).expect("write ini");
+
+        // Open repository and import the ini
+        let mut repo = IniRepository::open(Some(dir.path())).expect("open repo");
+        let _id = repo.import(&ini_path).expect("import");
+
+        // Build a minimal session with this repo
+        let state = {
+            let mut state = Session::for_test();
+            *state.ini_repository.get_mut() = Some(repo);
+            state
+        };
+
+        let matches = find_matching_inis_from_state(&state, "Speeduino 2023-05").await;
+        // We expect at least one match (the one we imported)
+        assert!(!matches.is_empty());
+        assert!(matches
+            .iter()
+            .any(|e| e.signature.to_lowercase().contains("speeduino")));
+
+        // Build mismatch info using our helper and attach matching INIs
+        let mut info = build_shallow_mismatch_info(
+            "Speeduino 2023-05",
+            "Speeduino 2023-04",
+            Some("test.ini".to_string()),
+        );
+        info.matching_inis = matches;
+
+        assert_eq!(info.match_type, SignatureMatchType::Partial);
+        assert_eq!(info.current_ini_path.unwrap(), "test.ini");
+        assert!(!info.matching_inis.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_find_matching_inis_and_build_info_mismatch() {
+        use std::fs::write;
+        use tempfile::tempdir;
+
+        // Create temporary repo with a Speeduino ini
+        let dir = tempdir().expect("tempdir");
+        let ini_path = dir.path().join("speedy.ini");
+        let content = r#"[MegaTune]
+name = "Speedy"
+signature = "Speeduino 2023-04"
+"#;
+        write(&ini_path, content).expect("write ini");
+
+        let mut repo = IniRepository::open(Some(dir.path())).expect("open repo");
+        let _id = repo.import(&ini_path).expect("import");
+
+        let state = {
+            let mut state = Session::for_test();
+            *state.ini_repository.get_mut() = Some(repo);
+            state
+        };
+
+        let matches = find_matching_inis_from_state(&state, "Speeduino 2023-05").await;
+        // Using a completely different signature should yield no matches
+        // (We already have a Speeduino INI in the repo)
+        assert!(matches
+            .iter()
+            .any(|e| e.signature.to_lowercase().contains("speeduino")));
+
+        // Build mismatch info for an unrelated ECU signature
+        let mut info = build_shallow_mismatch_info("FooBar 1.0", "Speeduino 2023-04", None);
+        info.matching_inis = Vec::new();
+        assert_eq!(info.match_type, SignatureMatchType::Mismatch);
+        assert!(info.matching_inis.is_empty());
+    }
+
+    // Explicit simulated connect tests: ensure connect-like behavior returns mismatch_info
+    #[tokio::test]
+    async fn test_connect_simulated_partial_and_mismatch() {
+        use std::fs::write;
+        use tempfile::tempdir;
+
+        // Create temporary repo and a Speeduino INI
+        let dir = tempdir().expect("tempdir");
+        let ini_path = dir.path().join("speedy.ini");
+        let content = r#"[MegaTune]
+name = "Speedy"
+signature = "Speeduino 2023-04"
+"#;
+        write(&ini_path, content).expect("write ini");
+
+        let mut repo = IniRepository::open(Some(dir.path())).expect("open repo");
+        let _id = repo.import(&ini_path).expect("import");
+
+        // Build AppState with a loaded definition that expects the Speeduino 2023-04 signature
+        let def = EcuDefinition::from_str(
+            r#"[MegaTune]
+signature = "Speeduino 2023-04"
+"#,
+        )
+        .expect("parse def");
+
+        let state = {
+            let mut state = Session::for_test();
+            *state.definition.get_mut() = Some(def);
+            *state.ini_repository.get_mut() = Some(repo);
+            state
+        };
+
+        // Partial match case
+        let result_partial = connect_to_ecu_simulated(&state, "Speeduino 2023-05").await;
+        assert_eq!(
+            result_partial.mismatch_info.as_ref().unwrap().match_type,
+            SignatureMatchType::Partial
+        );
+        assert!(!result_partial
+            .mismatch_info
+            .as_ref()
+            .unwrap()
+            .matching_inis
+            .is_empty());
+
+        // Mismatch case
+        let result_mismatch = connect_to_ecu_simulated(&state, "UnrelatedDevice 1.0").await;
+        assert_eq!(
+            result_mismatch.mismatch_info.as_ref().unwrap().match_type,
+            SignatureMatchType::Mismatch
+        );
+        assert!(result_mismatch
+            .mismatch_info
+            .as_ref()
+            .unwrap()
+            .matching_inis
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_call_connection_factory_and_build_result_helper() {
+        use std::fs::write;
+        use std::sync::Arc;
+        use tempfile::tempdir;
+
+        // Create temp repo with Speeduino INI
+        let dir = tempdir().expect("tempdir");
+        let ini_path = dir.path().join("speedy.ini");
+        let content = r#"[MegaTune]
+name = "Speedy"
+signature = "Speeduino 2023-04"
+"#;
+        write(&ini_path, content).expect("write ini");
+        let mut repo = IniRepository::open(Some(dir.path())).expect("open repo");
+        let _id = repo.import(&ini_path).expect("import");
+
+        // Build a minimal AppState with repo and expected definition
+        let state = {
+            let mut state = Session::for_test();
+            *state.definition.get_mut() = Some(
+                EcuDefinition::from_str(r#"[MegaTune] signature = "Speeduino 2023-04" "#)
+                    .expect("parse def"),
+            );
+            *state.ini_repository.get_mut() = Some(repo);
+            state
+        };
+
+        // Install factory returning a partial matching signature
+        let factory: Arc<crate::state::ConnectionFactory> =
+            Arc::new(|_cfg, _p, _e| Ok("Speeduino 2023-05".to_string()));
+        *state.connection_factory.lock().await = Some(factory);
+
+        let res = call_connection_factory_and_build_result(&state, ConnectionConfig::default())
+            .await
+            .expect("factory ok");
+        assert_eq!(
+            res.mismatch_info.as_ref().unwrap().match_type,
+            SignatureMatchType::Partial
+        );
+        assert!(!res.mismatch_info.as_ref().unwrap().matching_inis.is_empty());
+
+        // Install factory that returns Err
+        let factory_err: Arc<crate::state::ConnectionFactory> =
+            Arc::new(|_cfg, _p, _e| Err("fail".to_string()));
+        *state.connection_factory.lock().await = Some(factory_err);
+
+        let err = call_connection_factory_and_build_result(&state, ConnectionConfig::default())
+            .await
+            .err()
+            .expect("err expected");
+        assert!(err.contains("Factory-based connect failed"));
+    }
 }

@@ -1,9 +1,9 @@
 //! sync_ecu_data command (extracted from lib.rs).
 
-use crate::commands::tune_apply::materialize_project_pages;
 use crate::state::TuneMismatchSnapshot;
 use crate::{set_conn_lock_holder, AppState, SyncProgress, SyncResult};
 use libretune_core::tune::TuneFile;
+use libretune_session::tune_apply::materialize_project_pages;
 use std::collections::HashMap;
 use tauri::Emitter;
 
@@ -319,7 +319,7 @@ pub async fn sync_ecu_data(
     // `{fuelLoadRes}`), so resolve them here too — connecting to an ECU
     // without loading a tune file must not leave load axes on the 1.0
     // parse-time fallback.
-    crate::commands::load_tune::resolve_scales_from_tune(&state).await;
+    state.resolve_scales_from_tune().await;
 
     if pages_failed == 0 {
         let _ = app.emit("tune:loaded", "ecu-sync");

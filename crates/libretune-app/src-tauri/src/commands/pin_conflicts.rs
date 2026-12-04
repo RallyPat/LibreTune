@@ -28,7 +28,7 @@ use std::collections::HashMap;
 /// An unparseable or unevaluatable condition keeps the constant in the scan:
 /// a missed conflict is worse than a spurious one.
 fn disabled_pin_constants(def: &EcuDefinition, tune: Option<&TuneFile>) -> HashMap<String, bool> {
-    let context = crate::commands::string_context::numeric_context_from_tune_def(tune, Some(def));
+    let context = libretune_session::string_context::numeric_context_from_tune_def(tune, Some(def));
     let mut out = HashMap::new();
 
     for dialog in def.dialogs.values() {

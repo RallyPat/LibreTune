@@ -630,7 +630,7 @@ fn short_bits_options_issue(
     at: SourceLocation,
 ) -> Option<LoadIssue> {
     let bits = constant.bit_size?;
-    if constant.data_type != DataType::Bits || bits < 8 || bits > 16 {
+    if constant.data_type != DataType::Bits || !(8..=16).contains(&bits) {
         return None;
     }
     let expected = 1usize << bits;
