@@ -1230,48 +1230,9 @@ mod dropped_sample_tests {
 #[cfg(test)]
 mod stale_definition_guard_tests {
     use super::*;
-    use crate::state::{RpmStateTracker, StreamStats};
-    use libretune_core::autotune::AutoTuneState;
-    use libretune_core::datalog::DataLogger;
-    use libretune_core::project::{IniRepository, OnlineIniRepository};
-    use tokio::sync::Mutex;
 
     fn empty_state() -> AppState {
-        AppState {
-            connection: Mutex::new(None),
-            connection_transition: Mutex::new(()),
-            connection_generation: std::sync::atomic::AtomicU64::new(0),
-            definition: Mutex::new(None),
-            autotune_state: Mutex::new(AutoTuneState::new()),
-            autotune_secondary_state: Mutex::new(AutoTuneState::new()),
-            autotune_config: Mutex::new(None),
-            streaming_task: Mutex::new(None),
-            autotune_send_task: Mutex::new(None),
-            metrics_task: Mutex::new(None),
-            current_tune: Mutex::new(None),
-            current_tune_path: Mutex::new(None),
-            tune_modified: Mutex::new(false),
-            data_logger: Mutex::new(DataLogger::default()),
-            current_project: Mutex::new(None),
-            ini_repository: Mutex::new(None::<IniRepository>),
-            online_ini_repository: Mutex::new(OnlineIniRepository::new()),
-            tune_cache: Mutex::new(None),
-            tune_mismatch_snapshot: Mutex::new(None),
-            load_audit: Mutex::new(Vec::new()),
-            demo_mode: Mutex::new(false),
-            console_history: Mutex::new(Vec::new()),
-            rpm_state_tracker: Mutex::new(RpmStateTracker::new()),
-            wasm_plugin_manager: Mutex::new(None),
-            migration_report: Mutex::new(None),
-            evaluator: Mutex::new(None),
-            cached_output_channels: Mutex::new(None),
-            connection_factory: Mutex::new(None::<std::sync::Arc<crate::state::ConnectionFactory>>),
-            math_channels: Mutex::new(Vec::new()),
-            stream_stats: Mutex::new(StreamStats::default()),
-            agent_task: Mutex::new(None),
-            app_start_epoch: AppState::process_start_epoch(),
-            inc_table_cache: AppState::new_inc_table_cache(),
-        }
+        AppState::for_test()
     }
 
     /// Regression test for the bug found 2026-08-01: a running realtime

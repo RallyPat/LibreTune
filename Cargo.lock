@@ -2585,6 +2585,7 @@ dependencies = [
  "dirs 5.0.1",
  "keyring",
  "libretune-core",
+ "libretune-session",
  "rand 0.8.5",
  "reqwest 0.12.28",
  "ring",
@@ -2641,6 +2642,20 @@ dependencies = [
  "wasmtime",
  "wat",
  "zstd",
+]
+
+[[package]]
+name = "libretune-session"
+version = "0.1.0"
+dependencies = [
+ "libretune-core",
+ "libretune-session",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

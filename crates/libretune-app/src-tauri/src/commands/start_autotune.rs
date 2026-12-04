@@ -1548,13 +1548,9 @@ mod target_afr_resolution_tests {
 #[cfg(test)]
 mod restart_preservation_tests {
     use super::*;
-    use crate::state::{AppState, RpmStateTracker, StreamStats};
-    use libretune_core::autotune::{AutoTuneRecommendation, AutoTuneState};
-    use libretune_core::datalog::DataLogger;
-    use libretune_core::ini::{IncTableCache, Shape};
-    use libretune_core::project::OnlineIniRepository;
-    use std::sync::Arc;
-    use tokio::sync::Mutex;
+    use crate::state::AppState;
+    use libretune_core::autotune::AutoTuneRecommendation;
+    use libretune_core::ini::Shape;
 
     /// A definition with two Ve-role fuel tables (`veTable1Tbl`/`veTable2Tbl`),
     /// no constants — axis bins come from the deterministic fallbacks, so the
@@ -1578,41 +1574,10 @@ mod restart_preservation_tests {
     }
 
     fn app_state(def: EcuDefinition, cache: Option<TuneCache>) -> AppState {
-        AppState {
-            connection: Mutex::new(None),
-            connection_transition: Mutex::new(()),
-            connection_generation: std::sync::atomic::AtomicU64::new(0),
-            definition: Mutex::new(Some(def)),
-            autotune_state: Mutex::new(AutoTuneState::new()),
-            autotune_secondary_state: Mutex::new(AutoTuneState::new()),
-            autotune_config: Mutex::new(None),
-            connection_factory: Mutex::new(None),
-            streaming_task: Mutex::new(None),
-            autotune_send_task: Mutex::new(None),
-            metrics_task: Mutex::new(None),
-            current_tune: Mutex::new(None),
-            current_tune_path: Mutex::new(None),
-            tune_modified: Mutex::new(false),
-            data_logger: Mutex::new(DataLogger::default()),
-            current_project: Mutex::new(None),
-            ini_repository: Mutex::new(None),
-            online_ini_repository: Mutex::new(OnlineIniRepository::new()),
-            tune_cache: Mutex::new(cache),
-            tune_mismatch_snapshot: Mutex::new(None),
-            load_audit: Mutex::new(Vec::new()),
-            demo_mode: Mutex::new(false),
-            wasm_plugin_manager: Mutex::new(None),
-            migration_report: Mutex::new(None),
-            evaluator: Mutex::new(None),
-            cached_output_channels: Mutex::new(None),
-            console_history: Mutex::new(Vec::new()),
-            rpm_state_tracker: Mutex::new(RpmStateTracker::new()),
-            math_channels: Mutex::new(Vec::new()),
-            stream_stats: Mutex::new(StreamStats::default()),
-            agent_task: Mutex::new(None),
-            app_start_epoch: 0.0,
-            inc_table_cache: Arc::new(std::sync::Mutex::new(IncTableCache::default())),
-        }
+        let mut state = AppState::for_test();
+        *state.definition.get_mut() = Some(def);
+        *state.tune_cache.get_mut() = cache;
+        state
     }
 
     async fn start(state: &AppState, primary: &str, secondary: Option<&str>) -> Result<(), String> {

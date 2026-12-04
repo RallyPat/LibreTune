@@ -50,6 +50,9 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace -- -D warnings
 
+      - name: Session crate has no UI toolkit dependencies
+        run: scripts/check-session-deps.sh
+
       - name: Verify build info format
         run: cargo test --package libretune-app --test build_info -- --nocapture
 

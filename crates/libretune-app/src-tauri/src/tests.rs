@@ -6,11 +6,9 @@ use crate::commands::signature_helpers::{
 };
 use crate::commands::util_helpers::parse_runtime_packet_mode;
 use crate::state::AppState;
-use libretune_core::autotune::AutoTuneState;
 use libretune_core::ini::{EcuDefinition, Endianness, ProtocolSettings};
 use libretune_core::project::IniRepository;
 use libretune_core::protocol::ConnectionConfig;
-use tokio::sync::Mutex;
 
 #[cfg(test)]
 mod runtime_mode_tests {
@@ -105,41 +103,11 @@ mod concurrency_tests {
         let def =
             EcuDefinition::from_file(dev_path.to_string_lossy().as_ref()).expect("Load demo INI");
 
-        let state = Arc::new(AppState {
-            connection: Mutex::new(Some(Connection::new(ConnectionConfig::default()))),
-            connection_transition: Mutex::new(()),
-            connection_generation: std::sync::atomic::AtomicU64::new(0),
-            definition: Mutex::new(Some(def)),
-            autotune_state: Mutex::new(AutoTuneState::new()),
-            autotune_secondary_state: Mutex::new(AutoTuneState::new()),
-            autotune_config: Mutex::new(None),
-            streaming_task: Mutex::new(None),
-            autotune_send_task: Mutex::new(None),
-            metrics_task: Mutex::new(None),
-            current_tune: Mutex::new(None),
-            current_tune_path: Mutex::new(None),
-            tune_modified: Mutex::new(false),
-            data_logger: Mutex::new(DataLogger::default()),
-            current_project: Mutex::new(None),
-            ini_repository: Mutex::new(None),
-            online_ini_repository: Mutex::new(OnlineIniRepository::new()),
-            tune_cache: Mutex::new(None),
-            tune_mismatch_snapshot: Mutex::new(None),
-            load_audit: Mutex::new(Vec::new()),
-            demo_mode: Mutex::new(false),
-            console_history: Mutex::new(Vec::new()),
-            rpm_state_tracker: Mutex::new(RpmStateTracker::new()),
-            wasm_plugin_manager: Mutex::new(None),
-
-            migration_report: Mutex::new(None),
-            evaluator: Mutex::new(None),
-            cached_output_channels: Mutex::new(None),
-            connection_factory: Mutex::new(None),
-            math_channels: Mutex::new(Vec::new()),
-            stream_stats: Mutex::new(StreamStats::default()),
-            agent_task: Mutex::new(None),
-            app_start_epoch: AppState::process_start_epoch(),
-            inc_table_cache: AppState::new_inc_table_cache(),
+        let state = Arc::new({
+            let mut state = AppState::for_test();
+            *state.connection.get_mut() = Some(Connection::new(ConnectionConfig::default()));
+            *state.definition.get_mut() = Some(def);
+            state
         });
 
         // Simulate execute_controller_command pattern: lock def -> sleep -> lock conn
@@ -190,40 +158,11 @@ mod concurrency_tests {
         let def =
             EcuDefinition::from_file(dev_path.to_string_lossy().as_ref()).expect("Load demo INI");
 
-        Arc::new(AppState {
-            connection: Mutex::new(Some(Connection::new(ConnectionConfig::default()))),
-            connection_transition: Mutex::new(()),
-            connection_generation: std::sync::atomic::AtomicU64::new(0),
-            definition: Mutex::new(Some(def)),
-            autotune_state: Mutex::new(AutoTuneState::new()),
-            autotune_secondary_state: Mutex::new(AutoTuneState::new()),
-            autotune_config: Mutex::new(None),
-            streaming_task: Mutex::new(None),
-            autotune_send_task: Mutex::new(None),
-            metrics_task: Mutex::new(None),
-            current_tune: Mutex::new(None),
-            current_tune_path: Mutex::new(None),
-            tune_modified: Mutex::new(false),
-            data_logger: Mutex::new(DataLogger::default()),
-            current_project: Mutex::new(None),
-            ini_repository: Mutex::new(None),
-            online_ini_repository: Mutex::new(OnlineIniRepository::new()),
-            tune_cache: Mutex::new(None),
-            tune_mismatch_snapshot: Mutex::new(None),
-            load_audit: Mutex::new(Vec::new()),
-            demo_mode: Mutex::new(false),
-            console_history: Mutex::new(Vec::new()),
-            rpm_state_tracker: Mutex::new(RpmStateTracker::new()),
-            wasm_plugin_manager: Mutex::new(None),
-            migration_report: Mutex::new(None),
-            evaluator: Mutex::new(None),
-            cached_output_channels: Mutex::new(None),
-            connection_factory: Mutex::new(None),
-            math_channels: Mutex::new(Vec::new()),
-            stream_stats: Mutex::new(StreamStats::default()),
-            agent_task: Mutex::new(None),
-            app_start_epoch: AppState::process_start_epoch(),
-            inc_table_cache: AppState::new_inc_table_cache(),
+        Arc::new({
+            let mut state = AppState::for_test();
+            *state.connection.get_mut() = Some(Connection::new(ConnectionConfig::default()));
+            *state.definition.get_mut() = Some(def);
+            state
         })
     }
 
@@ -596,41 +535,10 @@ signature = "Speeduino 2023-04"
         let _id = repo.import(&ini_path).expect("import");
 
         // Build minimal AppState with this repo
-        let state = AppState {
-            connection: Mutex::new(None),
-            connection_transition: Mutex::new(()),
-            connection_generation: std::sync::atomic::AtomicU64::new(0),
-            definition: Mutex::new(None),
-            autotune_state: Mutex::new(AutoTuneState::default()),
-            autotune_secondary_state: Mutex::new(AutoTuneState::default()),
-            autotune_config: Mutex::new(None),
-            streaming_task: Mutex::new(None),
-            autotune_send_task: Mutex::new(None),
-            metrics_task: Mutex::new(None),
-            current_tune: Mutex::new(None),
-            current_tune_path: Mutex::new(None),
-            tune_modified: Mutex::new(false),
-            data_logger: Mutex::new(DataLogger::default()),
-            current_project: Mutex::new(None),
-            ini_repository: Mutex::new(Some(repo)),
-            online_ini_repository: Mutex::new(OnlineIniRepository::new()),
-            tune_cache: Mutex::new(None),
-            tune_mismatch_snapshot: Mutex::new(None),
-            load_audit: Mutex::new(Vec::new()),
-            demo_mode: Mutex::new(false),
-            console_history: Mutex::new(Vec::new()),
-            rpm_state_tracker: Mutex::new(RpmStateTracker::new()),
-            wasm_plugin_manager: Mutex::new(None),
-
-            migration_report: Mutex::new(None),
-            evaluator: Mutex::new(None),
-            cached_output_channels: Mutex::new(None),
-            connection_factory: Mutex::new(None),
-            math_channels: Mutex::new(Vec::new()),
-            stream_stats: Mutex::new(StreamStats::default()),
-            agent_task: Mutex::new(None),
-            app_start_epoch: AppState::process_start_epoch(),
-            inc_table_cache: AppState::new_inc_table_cache(),
+        let state = {
+            let mut state = AppState::for_test();
+            *state.ini_repository.get_mut() = Some(repo);
+            state
         };
 
         let matches = find_matching_inis_from_state(&state, "Speeduino 2023-05").await;
@@ -670,41 +578,10 @@ signature = "Speeduino 2023-04"
         let mut repo = IniRepository::open(Some(dir.path())).expect("open repo");
         let _id = repo.import(&ini_path).expect("import");
 
-        let state = AppState {
-            connection: Mutex::new(None),
-            connection_transition: Mutex::new(()),
-            connection_generation: std::sync::atomic::AtomicU64::new(0),
-            definition: Mutex::new(None),
-            autotune_state: Mutex::new(AutoTuneState::default()),
-            autotune_secondary_state: Mutex::new(AutoTuneState::default()),
-            autotune_config: Mutex::new(None),
-            streaming_task: Mutex::new(None),
-            autotune_send_task: Mutex::new(None),
-            metrics_task: Mutex::new(None),
-            current_tune: Mutex::new(None),
-            current_tune_path: Mutex::new(None),
-            tune_modified: Mutex::new(false),
-            data_logger: Mutex::new(DataLogger::default()),
-            current_project: Mutex::new(None),
-            ini_repository: Mutex::new(Some(repo)),
-            online_ini_repository: Mutex::new(OnlineIniRepository::new()),
-            tune_cache: Mutex::new(None),
-            tune_mismatch_snapshot: Mutex::new(None),
-            load_audit: Mutex::new(Vec::new()),
-            demo_mode: Mutex::new(false),
-            console_history: Mutex::new(Vec::new()),
-            rpm_state_tracker: Mutex::new(RpmStateTracker::new()),
-            wasm_plugin_manager: Mutex::new(None),
-
-            migration_report: Mutex::new(None),
-            evaluator: Mutex::new(None),
-            cached_output_channels: Mutex::new(None),
-            connection_factory: Mutex::new(None),
-            math_channels: Mutex::new(Vec::new()),
-            stream_stats: Mutex::new(StreamStats::default()),
-            agent_task: Mutex::new(None),
-            app_start_epoch: AppState::process_start_epoch(),
-            inc_table_cache: AppState::new_inc_table_cache(),
+        let state = {
+            let mut state = AppState::for_test();
+            *state.ini_repository.get_mut() = Some(repo);
+            state
         };
 
         let matches = find_matching_inis_from_state(&state, "Speeduino 2023-05").await;
@@ -747,41 +624,11 @@ signature = "Speeduino 2023-04"
         )
         .expect("parse def");
 
-        let state = AppState {
-            connection: Mutex::new(None),
-            connection_transition: Mutex::new(()),
-            connection_generation: std::sync::atomic::AtomicU64::new(0),
-            definition: Mutex::new(Some(def)),
-            autotune_state: Mutex::new(AutoTuneState::default()),
-            autotune_secondary_state: Mutex::new(AutoTuneState::default()),
-            autotune_config: Mutex::new(None),
-            streaming_task: Mutex::new(None),
-            autotune_send_task: Mutex::new(None),
-            metrics_task: Mutex::new(None),
-            current_tune: Mutex::new(None),
-            current_tune_path: Mutex::new(None),
-            tune_modified: Mutex::new(false),
-            data_logger: Mutex::new(DataLogger::default()),
-            current_project: Mutex::new(None),
-            ini_repository: Mutex::new(Some(repo)),
-            online_ini_repository: Mutex::new(OnlineIniRepository::new()),
-            tune_cache: Mutex::new(None),
-            tune_mismatch_snapshot: Mutex::new(None),
-            load_audit: Mutex::new(Vec::new()),
-            demo_mode: Mutex::new(false),
-            console_history: Mutex::new(Vec::new()),
-            rpm_state_tracker: Mutex::new(RpmStateTracker::new()),
-            wasm_plugin_manager: Mutex::new(None),
-
-            migration_report: Mutex::new(None),
-            evaluator: Mutex::new(None),
-            cached_output_channels: Mutex::new(None),
-            connection_factory: Mutex::new(None),
-            math_channels: Mutex::new(Vec::new()),
-            stream_stats: Mutex::new(StreamStats::default()),
-            agent_task: Mutex::new(None),
-            app_start_epoch: AppState::process_start_epoch(),
-            inc_table_cache: AppState::new_inc_table_cache(),
+        let state = {
+            let mut state = AppState::for_test();
+            *state.definition.get_mut() = Some(def);
+            *state.ini_repository.get_mut() = Some(repo);
+            state
         };
 
         // Partial match case
@@ -829,48 +676,14 @@ signature = "Speeduino 2023-04"
         let _id = repo.import(&ini_path).expect("import");
 
         // Build a minimal AppState with repo and expected definition
-        let state = AppState {
-            connection: Mutex::new(None),
-            connection_transition: Mutex::new(()),
-            connection_generation: std::sync::atomic::AtomicU64::new(0),
-            definition: Mutex::new(Some(
-                EcuDefinition::from_str(
-                    r#"[MegaTune]
-signature = "Speeduino 2023-04"
-"#,
-                )
-                .expect("parse def"),
-            )),
-            autotune_state: Mutex::new(AutoTuneState::default()),
-            autotune_secondary_state: Mutex::new(AutoTuneState::default()),
-            autotune_config: Mutex::new(None),
-            streaming_task: Mutex::new(None),
-            autotune_send_task: Mutex::new(None),
-            metrics_task: Mutex::new(None),
-            current_tune: Mutex::new(None),
-            current_tune_path: Mutex::new(None),
-            tune_modified: Mutex::new(false),
-            data_logger: Mutex::new(DataLogger::default()),
-            current_project: Mutex::new(None),
-            ini_repository: Mutex::new(Some(repo)),
-            online_ini_repository: Mutex::new(OnlineIniRepository::new()),
-            tune_cache: Mutex::new(None),
-            tune_mismatch_snapshot: Mutex::new(None),
-            load_audit: Mutex::new(Vec::new()),
-            demo_mode: Mutex::new(false),
-            console_history: Mutex::new(Vec::new()),
-            rpm_state_tracker: Mutex::new(RpmStateTracker::new()),
-            wasm_plugin_manager: Mutex::new(None),
-
-            migration_report: Mutex::new(None),
-            evaluator: Mutex::new(None),
-            cached_output_channels: Mutex::new(None),
-            connection_factory: Mutex::new(None),
-            math_channels: Mutex::new(Vec::new()),
-            stream_stats: Mutex::new(StreamStats::default()),
-            agent_task: Mutex::new(None),
-            app_start_epoch: AppState::process_start_epoch(),
-            inc_table_cache: AppState::new_inc_table_cache(),
+        let state = {
+            let mut state = AppState::for_test();
+            *state.definition.get_mut() = Some(
+                EcuDefinition::from_str(r#"[MegaTune] signature = "Speeduino 2023-04" "#)
+                    .expect("parse def"),
+            );
+            *state.ini_repository.get_mut() = Some(repo);
+            state
         };
 
         // Install factory returning a partial matching signature
