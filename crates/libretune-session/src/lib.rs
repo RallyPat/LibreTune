@@ -29,6 +29,8 @@ pub mod signature;
 pub mod state;
 pub mod string_context;
 pub mod temperature_units;
+#[cfg(test)]
+mod test_fixtures;
 #[cfg(feature = "test-support")]
 pub mod testing;
 pub mod ts_import;

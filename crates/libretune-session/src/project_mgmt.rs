@@ -100,3 +100,69 @@ impl Session {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::test_fixtures::{session_with_project, INI_SYMBOLS, TEST_INI};
+    use crate::Session;
+    use libretune_core::project::Project;
+    use libretune_core::tune::TuneFile;
+
+    #[tokio::test]
+    async fn with_no_project_open_there_is_nothing_to_report_or_change() {
+        let session = Session::for_test();
+
+        assert!(session.get_current_project().await.unwrap().is_none());
+        session.close_project().await.unwrap();
+        let err = session
+            .update_project_connection(Some("COM3".into()), 115_200)
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), "No project open");
+        let err = session.update_project_auto_connect(true).await.unwrap_err();
+        assert_eq!(err.to_string(), "No project open");
+    }
+
+    #[tokio::test]
+    async fn the_open_project_is_described_and_its_connection_saved_to_disk() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, _dir) = session_with_project(TEST_INI).await;
+
+        let info = session.get_current_project().await.unwrap().unwrap();
+        assert_eq!(info.name, "Fixture");
+        assert_eq!(info.signature, "loader test 1");
+        assert!(!info.tune_modified);
+
+        session
+            .update_project_connection(Some("/dev/ttyUSB0".into()), 57_600)
+            .await
+            .unwrap();
+        session.update_project_auto_connect(true).await.unwrap();
+
+        let info = session.get_current_project().await.unwrap().unwrap();
+        assert_eq!(info.connection.port.as_deref(), Some("/dev/ttyUSB0"));
+        assert_eq!(info.connection.baud_rate, 57_600);
+        assert!(info.connection.auto_connect);
+        let saved = Project::open(&info.path).unwrap();
+        assert_eq!(
+            saved.config.connection.port.as_deref(),
+            Some("/dev/ttyUSB0")
+        );
+        assert_eq!(saved.config.connection.baud_rate, 57_600);
+        assert!(saved.config.settings.auto_connect);
+    }
+
+    #[tokio::test]
+    async fn closing_the_project_drops_its_definition_and_tune() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, _dir) = session_with_project(TEST_INI).await;
+        *session.current_tune.lock().await = Some(TuneFile::new("loader test 1"));
+
+        session.close_project().await.unwrap();
+
+        assert!(session.current_project.lock().await.is_none());
+        assert!(session.definition.lock().await.is_none());
+        assert!(session.current_tune.lock().await.is_none());
+        assert!(session.get_current_project().await.unwrap().is_none());
+    }
+}

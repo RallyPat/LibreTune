@@ -341,30 +341,15 @@ impl Session {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
     use crate::events::Event;
+    use crate::test_fixtures::{INI_SYMBOLS, TEST_INI};
     use crate::testing::RecordingHost;
-
-    pub(crate) const TEST_INI: &str = r#"
-[MegaTune]
-signature = "loader test 1"
-
-[TunerStudio]
-signature = "loader test 1"
-
-[Constants]
-endianness = little
-nPages = 1
-pageSize = 16
-
-page = 1
-reqFuel = scalar, U08, 0, "ms", 0.1, 0, 0, 25.5, 1
-nCylinders = bits, U08, 1, [0:3], "1", "2", "3", "4", "5", "6", "7", "8"
-"#;
 
     #[tokio::test]
     async fn loading_an_ini_sets_the_definition_and_tells_the_ui() {
+        let _symbols = INI_SYMBOLS.lock().await;
         let host = RecordingHost::new();
         let session = Session::new(host.clone());
         let ini = session.app_data_dir().join("test.ini");
@@ -393,6 +378,7 @@ nCylinders = bits, U08, 1, [0:3], "1", "2", "3", "4", "5", "6", "7", "8"
     /// A bare file name is looked up in the app's definitions folder.
     #[tokio::test]
     async fn a_relative_ini_name_is_found_in_the_definitions_folder() {
+        let _symbols = INI_SYMBOLS.lock().await;
         let session = Session::for_test();
         std::fs::create_dir_all(session.definitions_dir()).unwrap();
         std::fs::write(session.definitions_dir().join("test.ini"), TEST_INI).unwrap();
@@ -404,6 +390,7 @@ nCylinders = bits, U08, 1, [0:3], "1", "2", "3", "4", "5", "6", "7", "8"
 
     #[tokio::test]
     async fn an_ini_that_does_not_exist_is_an_error_and_loads_nothing() {
+        let _symbols = INI_SYMBOLS.lock().await;
         let host = RecordingHost::new();
         let session = Session::new(host.clone());
 

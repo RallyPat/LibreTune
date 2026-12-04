@@ -157,3 +157,99 @@ impl Session {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::test_fixtures::{session_with_project, CELSIUS_INI, INI_SYMBOLS, TEST_INI};
+    use crate::Session;
+    use libretune_core::project::Properties;
+
+    #[tokio::test]
+    async fn without_a_definition_there_is_no_status() {
+        let err = Session::for_test()
+            .get_temperature_units_status()
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), "Definition not loaded");
+    }
+
+    #[tokio::test]
+    async fn an_ini_that_branches_on_celsius_asks_until_the_project_answers() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, _dir) = session_with_project(CELSIUS_INI).await;
+
+        let status = session.get_temperature_units_status().await.unwrap();
+        assert!(status.ini_uses_celsius);
+        assert!(status.needs_choice);
+        assert_eq!(status.source, "default");
+
+        let hint = session.set_temperature_units(true).await.unwrap();
+        assert!(hint.reload_required);
+        assert_eq!(hint.ecu_settings, "CELSIUS|");
+        let props = Properties::load(std::path::Path::new(&hint.saved_to)).unwrap();
+        assert_eq!(props.get("ecuSettings").unwrap(), "CELSIUS|");
+
+        let status = session.get_temperature_units_status().await.unwrap();
+        assert!(!status.needs_choice);
+        assert_eq!(status.source, "project");
+    }
+
+    /// Other tokens in `ecuSettings` belong to whoever wrote them.
+    #[tokio::test]
+    async fn the_choice_changes_only_the_celsius_token() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, _dir) = session_with_project(CELSIUS_INI).await;
+        let ini = session
+            .current_project
+            .lock()
+            .await
+            .as_ref()
+            .unwrap()
+            .ini_path();
+        let props_path = ini.parent().unwrap().join("project.properties");
+        std::fs::write(
+            &props_path,
+            "projectName=Fixture\necuSettings=AFR|LAMBDA|\n",
+        )
+        .unwrap();
+
+        let hint = session.set_temperature_units(true).await.unwrap();
+        assert_eq!(hint.ecu_settings, "AFR|LAMBDA|CELSIUS|");
+
+        let hint = session.set_temperature_units(false).await.unwrap();
+        assert_eq!(hint.ecu_settings, "AFR|LAMBDA|");
+        let props = Properties::load(&props_path).unwrap();
+        assert_eq!(props.get("ecuSettings").unwrap(), "AFR|LAMBDA|");
+        assert_eq!(props.get("projectName").unwrap(), "Fixture");
+    }
+
+    #[tokio::test]
+    async fn a_units_preference_already_answers_the_question() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, _dir) = session_with_project(CELSIUS_INI).await;
+        session.with_settings(|s| s.units_system = "metric".into());
+
+        let status = session.get_temperature_units_status().await.unwrap();
+        assert!(!status.needs_choice);
+        assert_eq!(status.source, "preference");
+    }
+
+    #[tokio::test]
+    async fn an_ini_without_a_celsius_branch_has_nothing_to_ask() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, _dir) = session_with_project(TEST_INI).await;
+
+        let status = session.get_temperature_units_status().await.unwrap();
+        assert!(!status.ini_uses_celsius);
+        assert!(!status.needs_choice);
+    }
+
+    #[tokio::test]
+    async fn the_choice_needs_an_open_project() {
+        let err = Session::for_test()
+            .set_temperature_units(true)
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), "No project open");
+    }
+}

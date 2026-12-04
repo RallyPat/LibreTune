@@ -682,6 +682,7 @@ mod tests {
         )
         .unwrap();
 
+        let _symbols = crate::test_fixtures::INI_SYMBOLS.blocking_lock();
         seed_symbols_from_project(&cfg.join("mainController.ini"), &Settings::default());
 
         let symbols = PROJECT_SYMBOLS.read().unwrap().clone().unwrap();

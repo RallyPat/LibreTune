@@ -125,3 +125,63 @@ impl Session {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::Session;
+    use libretune_core::tune::{TuneFile, TuneValue};
+
+    #[tokio::test]
+    async fn msq_info_describes_a_saved_tune() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("base.msq");
+        let mut tune = TuneFile::new("speeduino 202501");
+        tune.author = Some("tester".into());
+        tune.constants
+            .insert("reqFuel".into(), TuneValue::Scalar(12.0));
+        tune.constants
+            .insert("nCylinders".into(), TuneValue::Scalar(4.0));
+        tune.save(&path).unwrap();
+
+        let info = Session::for_test()
+            .get_msq_info(path.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+
+        assert_eq!(info["signature"], "speeduino 202501");
+        assert_eq!(info["file_name"], "base.msq");
+        assert_eq!(info["constant_count"], 2);
+        assert_eq!(info["author"], "tester");
+        assert!(info["file_size"].as_u64().unwrap() > 0);
+    }
+
+    #[tokio::test]
+    async fn msq_info_for_a_missing_file_is_an_error() {
+        let err = Session::for_test()
+            .get_msq_info("/nonexistent/base.msq".into())
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), "File not found");
+    }
+
+    /// Only the refusals are tested: a real deletion resolves the project
+    /// through the user's projects folder, which a test must not touch.
+    #[tokio::test]
+    async fn deleting_refuses_names_that_are_not_a_plain_folder_name() {
+        let session = Session::for_test();
+        for name in ["", "   ", "../escape", "/absolute", "."] {
+            let err = session.delete_project(name.into()).await.unwrap_err();
+            assert_eq!(err.to_string(), "Invalid project name", "{name:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn deleting_a_project_that_does_not_exist_is_an_error() {
+        let name = format!("no-such-project-{}", std::process::id());
+        let err = Session::for_test()
+            .delete_project(name.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), format!("Project '{name}' not found"));
+    }
+}

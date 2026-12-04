@@ -172,3 +172,104 @@ impl Session {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::cache_read::read_constant_from_cache;
+    use crate::events::{Event, TuneSource};
+    use crate::test_fixtures::{session_with_project, INI_SYMBOLS, TEST_INI};
+    use libretune_core::project::Project;
+    use libretune_core::tune::{TuneFile, TuneValue};
+
+    fn newer_ini(dir: &std::path::Path) -> String {
+        let path = dir.join("newer.ini");
+        std::fs::write(&path, TEST_INI.replace("loader test 1", "loader test 2")).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    #[tokio::test]
+    async fn the_new_ini_replaces_the_projects_copy_and_definition() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, host, dir) = session_with_project(TEST_INI).await;
+        let before = host.events().len();
+        let new_ini = newer_ini(dir.path());
+
+        session
+            .update_project_ini(new_ini.clone(), false)
+            .await
+            .unwrap();
+
+        let def = session.definition.lock().await;
+        assert_eq!(def.as_ref().unwrap().signature, "loader test 2");
+        let project = session.current_project.lock().await;
+        let project = project.as_ref().unwrap();
+        assert_eq!(project.config.signature, "loader test 2");
+        let copied = std::fs::read_to_string(project.ini_path()).unwrap();
+        assert!(copied.contains("loader test 2"));
+        assert_eq!(
+            Project::open(&project.path).unwrap().config.signature,
+            "loader test 2"
+        );
+        assert_eq!(session.load_settings().last_ini_path, Some(new_ini));
+        // No tune to re-apply and no ECU to resync: the UI is not told anything.
+        assert_eq!(host.events().len(), before);
+    }
+
+    #[tokio::test]
+    async fn the_projects_tune_is_reapplied_under_the_new_ini() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, host, dir) = session_with_project(TEST_INI).await;
+        // The tune carries the page image, as an MSQ with `<pageData>` does;
+        // the cache refuses constant writes into a page it has no image of.
+        let mut tune = TuneFile::new("loader test 1");
+        tune.pages.insert(0, vec![0xAA; 16]);
+        tune.constants
+            .insert("reqFuel".into(), TuneValue::Scalar(12.0));
+        session
+            .current_project
+            .lock()
+            .await
+            .as_mut()
+            .unwrap()
+            .current_tune = Some(tune);
+
+        session
+            .update_project_ini(newer_ini(dir.path()), true)
+            .await
+            .unwrap();
+
+        let def = session.definition.lock().await;
+        let def = def.as_ref().unwrap();
+        let cache = session.tune_cache.lock().await;
+        let req_fuel = read_constant_from_cache(
+            &def.constants["reqFuel"],
+            def.endianness,
+            cache.as_ref().unwrap(),
+        );
+        assert!((req_fuel - 12.0).abs() < 1e-9, "{req_fuel}");
+        let events = host.events();
+        assert_eq!(
+            events.last(),
+            Some(&Event::TuneLoaded(TuneSource::IniUpdated)),
+            "force_resync with no ECU connected must not ask for a resync"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_ini_changes_nothing() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, _dir) = session_with_project(TEST_INI).await;
+
+        let err = session
+            .update_project_ini("/nonexistent/newer.ini".into(), false)
+            .await
+            .unwrap_err();
+
+        assert!(
+            err.to_string().starts_with("Failed to parse INI file"),
+            "{err}"
+        );
+        let def = session.definition.lock().await;
+        assert_eq!(def.as_ref().unwrap().signature, "loader test 1");
+    }
+}

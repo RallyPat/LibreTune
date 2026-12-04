@@ -661,24 +661,22 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_fixtures::{make_project, INI_SYMBOLS, TEST_INI};
     use crate::testing::RecordingHost;
 
     #[tokio::test]
     async fn opening_a_project_loads_its_ini_and_publishes_the_audit() {
+        let _symbols = INI_SYMBOLS.lock().await;
         let host = RecordingHost::new();
         let session = Session::new(host.clone());
-        let dir = tempfile::tempdir().unwrap();
-        let ini = dir.path().join("source.ini");
-        std::fs::write(&ini, crate::load_ini::tests::TEST_INI).unwrap();
-        let project =
-            Project::create("Loader Test", &ini, "loader test 1", Some(dir.path())).unwrap();
+        let (_dir, project) = make_project(TEST_INI);
 
         let info = session
             .open_project(project.path.to_string_lossy().into_owned())
             .await
             .unwrap();
 
-        assert_eq!(info.name, "Loader Test");
+        assert_eq!(info.name, "Fixture");
         assert_eq!(
             session
                 .current_project
@@ -688,7 +686,7 @@ mod tests {
                 .unwrap()
                 .config
                 .name,
-            "Loader Test"
+            "Fixture"
         );
         let def = session.definition.lock().await;
         assert_eq!(def.as_ref().unwrap().signature, "loader test 1");
@@ -701,6 +699,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_folder_that_is_not_a_project_is_an_error() {
+        let _symbols = INI_SYMBOLS.lock().await;
         let session = Session::for_test();
         let dir = tempfile::tempdir().unwrap();
 
