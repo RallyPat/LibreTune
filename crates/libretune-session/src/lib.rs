@@ -9,8 +9,11 @@
 
 pub mod error;
 pub mod events;
+pub mod git;
 pub mod host;
+pub mod hotkeys;
 pub mod keychain;
+pub mod load_audit;
 pub mod settings;
 pub mod state;
 #[cfg(feature = "test-support")]

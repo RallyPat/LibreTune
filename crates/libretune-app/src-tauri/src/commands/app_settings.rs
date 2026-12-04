@@ -14,7 +14,3 @@ pub(crate) fn load_settings(app: &tauri::AppHandle) -> Settings {
 pub(crate) fn with_settings<R>(app: &tauri::AppHandle, f: impl FnOnce(&mut Settings) -> R) -> R {
     app.state::<AppState>().with_settings(f)
 }
-
-pub(crate) fn get_commit_message_format(app: &tauri::AppHandle) -> String {
-    load_settings(app).commit_message_format
-}

@@ -1352,10 +1352,10 @@ pub async fn agent_apply_proposals(
                     .await
                 {
                     Ok(()) => {
-                        match crate::commands::git::commit_project_state(&state, &message).await {
+                        match state.commit_project_state(&message).await {
                             Ok(sha) => auto_committed = Some(sha),
-                            // "no git repository" is a skip, not a failure.
-                            Err(e) if e.contains("no git repository") => {}
+                            // No repository is a skip, not a failure.
+                            Err(libretune_session::SessionError::NoGitRepository) => {}
                             Err(e) => {
                                 batch_warnings
                                     .push(format!("tune saved, but the auto-commit failed: {e}"));

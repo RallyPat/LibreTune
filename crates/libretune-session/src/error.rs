@@ -6,6 +6,9 @@
 pub enum SessionError {
     #[error("No project open")]
     NoProject,
+    /// The open project is not a git repository.
+    #[error("no git repository")]
+    NoGitRepository,
     #[error("{0}")]
     Failed(String),
 }

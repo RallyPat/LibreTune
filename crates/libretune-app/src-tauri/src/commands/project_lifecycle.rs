@@ -658,7 +658,7 @@ pub async fn open_project(
     // expression-scaled axis (Speeduino load axes) renders at raw scale.
     crate::commands::load_tune::resolve_scales_from_tune(&state).await;
 
-    crate::commands::load_audit::publish_load_audit(&app, &state).await;
+    state.publish_load_audit().await;
 
     Ok(response)
 }

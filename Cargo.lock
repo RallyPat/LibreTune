@@ -2647,6 +2647,7 @@ dependencies = [
 name = "libretune-session"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "keyring",
  "libretune-core",
  "libretune-session",
