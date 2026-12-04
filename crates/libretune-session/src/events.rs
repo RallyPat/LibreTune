@@ -7,6 +7,9 @@
 //! into this crate.
 
 use serde::Serialize;
+
+use crate::types::SignatureMismatchInfo;
+use libretune_core::tune::MigrationReport;
 use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -22,6 +25,11 @@ pub enum Event {
     /// The project's INI was replaced while connected: the ECU pages must be
     /// synced again.
     IniResyncRequired,
+    /// A tune (or ECU) signature differs from the loaded INI's, and the INI
+    /// repository has better matches to offer.
+    SignatureMismatch(SignatureMismatchInfo),
+    /// A loaded tune was saved with a different INI layout; what changed.
+    MigrationNeeded(MigrationReport),
 }
 
 /// Where a newly loaded tune came from (the `tune:loaded` payload).
@@ -33,6 +41,8 @@ pub enum TuneSource {
     IniUpdated,
     /// Loaded with the project.
     Project,
+    /// Loaded from a tune file the user picked.
+    File,
 }
 
 impl TuneSource {
@@ -41,6 +51,7 @@ impl TuneSource {
             TuneSource::IniChanged => "ini_changed",
             TuneSource::IniUpdated => "ini_updated",
             TuneSource::Project => "project",
+            TuneSource::File => "file",
         }
     }
 }
@@ -71,6 +82,8 @@ impl Event {
             Event::DefinitionLoaded(_) => "definition:loaded",
             Event::TuneLoaded(_) => "tune:loaded",
             Event::IniResyncRequired => "ini:changed",
+            Event::SignatureMismatch(_) => "signature:mismatch",
+            Event::MigrationNeeded(_) => "tune:migration_needed",
         }
     }
 
@@ -82,6 +95,8 @@ impl Event {
             Event::DefinitionLoaded(summary) => to_value(summary),
             Event::TuneLoaded(source) => Value::from(source.as_str()),
             Event::IniResyncRequired => Value::from("resync_required"),
+            Event::SignatureMismatch(info) => to_value(info),
+            Event::MigrationNeeded(report) => to_value(report),
         }
     }
 }
@@ -95,6 +110,7 @@ fn to_value(payload: &impl Serialize) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::SignatureMatchType;
     use serde_json::json;
 
     /// The frontend's `listen(...)` calls depend on these exact names and
@@ -146,6 +162,38 @@ mod tests {
                 Event::IniResyncRequired,
                 "ini:changed",
                 json!("resync_required"),
+            ),
+            (
+                Event::TuneLoaded(TuneSource::File),
+                "tune:loaded",
+                json!("file"),
+            ),
+            (
+                Event::SignatureMismatch(SignatureMismatchInfo {
+                    ecu_signature: "speeduino 202501".into(),
+                    ini_signature: "speeduino 202310".into(),
+                    match_type: SignatureMatchType::Partial,
+                    current_ini_path: Some("/defs/speeduino.ini".into()),
+                    matching_inis: vec![],
+                }),
+                "signature:mismatch",
+                json!({ "ecu_signature": "speeduino 202501", "ini_signature": "speeduino 202310",
+                        "match_type": "partial", "current_ini_path": "/defs/speeduino.ini",
+                        "matching_inis": [] }),
+            ),
+            (
+                Event::MigrationNeeded(MigrationReport {
+                    missing_in_tune: vec!["newThing".into()],
+                    severity: "low".into(),
+                    ..Default::default()
+                }),
+                "tune:migration_needed",
+                serde_json::to_value(MigrationReport {
+                    missing_in_tune: vec!["newThing".into()],
+                    severity: "low".into(),
+                    ..Default::default()
+                })
+                .unwrap(),
             ),
         ];
         for (event, name, payload) in cases {

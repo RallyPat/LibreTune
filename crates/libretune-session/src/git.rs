@@ -215,6 +215,33 @@ impl Session {
     }
 }
 
+/// Checking out a commit or branch rewrites the project's tune file on disk.
+impl Session {
+    /// Check out `sha` and reload the tune it restored. Without the reload the
+    /// cache, `current_tune` and the UI kept serving the previous tune, and
+    /// the next save wrote it back over the restored file. The restored tune
+    /// is not what the ECU runs until it is written or burned, so it is
+    /// marked modified.
+    pub async fn git_checkout_and_reload(&self, sha: &str) -> SessionResult<()> {
+        let tune_path = self.git_checkout(sha).await?;
+        self.reload_restored_tune(tune_path).await
+    }
+
+    /// Switch branch and reload the tune it restored, as
+    /// [`Session::git_checkout_and_reload`] does.
+    pub async fn git_switch_branch_and_reload(&self, name: &str) -> SessionResult<()> {
+        let tune_path = self.git_switch_branch(name).await?;
+        self.reload_restored_tune(tune_path).await
+    }
+
+    async fn reload_restored_tune(&self, tune_path: PathBuf) -> SessionResult<()> {
+        self.load_tune(tune_path.to_string_lossy().into_owned())
+            .await?;
+        *self.tune_modified.lock().await = true;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,5 +335,115 @@ mod tests {
             "{}",
             history[0].message
         );
+    }
+
+    /// Reloading after a checkout or branch switch (see
+    /// `reload_restored_tune`): the restored tune must reach the cache and
+    /// `current_tune`, and is marked modified.
+    mod reload {
+        use super::*;
+        use crate::cache_read::read_constant_from_cache;
+        use crate::events::{Event, TuneSource};
+        use crate::test_fixtures::{parse, sample_tune, INI_SYMBOLS, TEST_INI};
+        use libretune_core::tune::TuneValue;
+
+        /// Load a tune whose reqFuel is `value` into the open project (which
+        /// saves it as the project's CurrentTune.msq).
+        async fn load_req_fuel(session: &Session, dir: &std::path::Path, value: f64) {
+            let mut tune = sample_tune(&parse(TEST_INI), Some(8));
+            tune.constants
+                .insert("reqFuel".into(), TuneValue::Scalar(value));
+            let path = dir.join(format!("req-{value}.msq"));
+            tune.save(&path).unwrap();
+            session
+                .load_tune(path.to_string_lossy().into_owned())
+                .await
+                .unwrap();
+        }
+
+        /// reqFuel as the cache and `current_tune` hold it.
+        async fn req_fuel(session: &Session) -> (f64, Option<f64>) {
+            let def = session.definition.lock().await;
+            let def = def.as_ref().unwrap();
+            let cache = session.tune_cache.lock().await;
+            let cached = read_constant_from_cache(
+                &def.constants["reqFuel"],
+                def.endianness,
+                cache.as_ref().unwrap(),
+            );
+            let current = session.current_tune.lock().await;
+            let in_tune = match current.as_ref().unwrap().constants.get("reqFuel") {
+                Some(TuneValue::Scalar(v)) => Some(*v),
+                _ => None,
+            };
+            ((cached * 10.0).round() / 10.0, in_tune)
+        }
+
+        #[tokio::test]
+        async fn checking_out_a_commit_reloads_the_tune_it_restored() {
+            let _symbols = INI_SYMBOLS.lock().await;
+            let (session, host, dir) = crate::test_fixtures::session_with_project(TEST_INI).await;
+            load_req_fuel(&session, dir.path(), 12.0).await;
+            session.git_init_project().await.unwrap();
+            let first = session.git_history(None).await.unwrap()[0].sha.clone();
+            load_req_fuel(&session, dir.path(), 15.0).await;
+            session
+                .git_commit(Some("Leaner".into()), None)
+                .await
+                .unwrap();
+            assert_eq!(req_fuel(&session).await, (15.0, Some(15.0)));
+
+            session.git_checkout_and_reload(&first).await.unwrap();
+
+            assert_eq!(req_fuel(&session).await, (12.0, Some(12.0)));
+            assert!(*session.tune_modified.lock().await);
+            assert_eq!(
+                host.events().last(),
+                Some(&Event::TuneLoaded(TuneSource::File))
+            );
+        }
+
+        #[tokio::test]
+        async fn switching_branch_reloads_the_tune_it_restored() {
+            let _symbols = INI_SYMBOLS.lock().await;
+            let (session, _host, dir) = crate::test_fixtures::session_with_project(TEST_INI).await;
+            load_req_fuel(&session, dir.path(), 12.0).await;
+            session.git_init_project().await.unwrap();
+            let main = session.git_current_branch().await.unwrap().unwrap();
+            session.git_create_branch("lean").await.unwrap();
+            session.git_switch_branch_and_reload("lean").await.unwrap();
+            load_req_fuel(&session, dir.path(), 15.0).await;
+            session
+                .git_commit(Some("Leaner".into()), None)
+                .await
+                .unwrap();
+
+            session.git_switch_branch_and_reload(&main).await.unwrap();
+
+            assert_eq!(req_fuel(&session).await, (12.0, Some(12.0)));
+            assert!(*session.tune_modified.lock().await);
+            assert_eq!(session.git_current_branch().await.unwrap(), Some(main));
+        }
+
+        #[tokio::test]
+        async fn a_failed_checkout_reloads_nothing() {
+            let _symbols = INI_SYMBOLS.lock().await;
+            let (session, host, dir) = crate::test_fixtures::session_with_project(TEST_INI).await;
+            load_req_fuel(&session, dir.path(), 12.0).await;
+            session.git_init_project().await.unwrap();
+            let events = host.events().len();
+
+            assert!(session
+                .git_checkout_and_reload("0000000000000000000000000000000000000000")
+                .await
+                .is_err());
+            assert!(session
+                .git_switch_branch_and_reload("no-such")
+                .await
+                .is_err());
+
+            assert!(!*session.tune_modified.lock().await);
+            assert_eq!(host.events().len(), events);
+        }
     }
 }

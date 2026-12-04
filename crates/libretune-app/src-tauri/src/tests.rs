@@ -422,7 +422,7 @@ mod concurrency_tests {
 
         let s = state.clone();
         let saver = tokio::spawn(async move {
-            crate::commands::save_tune::save_tune_inner(&s, Some(target)).await
+            libretune_session::save_tune::save_tune_inner(&s, Some(target)).await
         });
 
         tokio::time::sleep(Duration::from_millis(100)).await;

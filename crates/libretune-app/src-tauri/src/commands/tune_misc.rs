@@ -271,11 +271,9 @@ pub async fn use_ecu_tune(
 
     *state.tune_mismatch_snapshot.lock().await = None;
 
-    crate::commands::save_tune::save_tune(
-        state.clone(),
-        Some(tune_path.to_string_lossy().to_string()),
-    )
-    .await?;
+    state
+        .save_tune(Some(tune_path.to_string_lossy().to_string()))
+        .await?;
 
     {
         let saved = state.current_tune.lock().await.clone();

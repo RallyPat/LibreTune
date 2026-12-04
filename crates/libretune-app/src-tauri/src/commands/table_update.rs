@@ -65,7 +65,7 @@ pub async fn update_table_data(
 
     // Always write to TuneCache if available (enables offline editing)
     if let Some(cache) = cache_guard.as_mut() {
-        crate::commands::table_internals::mirror_write_into_tune(
+        libretune_session::table_internals::mirror_write_into_tune(
             &state,
             cache,
             &constant,

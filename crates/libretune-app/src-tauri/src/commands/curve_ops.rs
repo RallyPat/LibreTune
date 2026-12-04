@@ -246,7 +246,7 @@ pub async fn get_curve_data(
     // Lock order: connection before current_tune, matching the convention used
     // by every write path (get_constant_value, update_constant, etc.) — the
     // reverse order deadlocks against those.
-    let skip_live = crate::commands::constants_read::skip_live_ecu_read(&state).await;
+    let skip_live = libretune_session::constants_read::skip_live_ecu_read(&state).await;
     let mut conn_guard = state.connection.lock().await;
     let tune_guard = state.current_tune.lock().await;
     let mut conn = if skip_live { None } else { conn_guard.as_mut() };

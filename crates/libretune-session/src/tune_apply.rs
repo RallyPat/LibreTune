@@ -111,7 +111,7 @@ pub fn materialize_project_pages(
     resolve_scales_for_tune(def, Some(project_tune), Some(&cache));
 
     // Only overlay named constants onto pages that still need them.
-    apply_tune_constants_to_cache(&mut cache, def, project_tune, &complete_pages);
+    let _ = apply_tune_constants_to_cache(&mut cache, def, project_tune, &complete_pages);
 
     let mut pages = HashMap::new();
     for page in 0..cache.page_count() {
@@ -124,89 +124,133 @@ pub fn materialize_project_pages(
     pages
 }
 
+/// What [`apply_tune_constants_to_cache`] did with each of a tune's constants.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ApplyStats {
+    /// Written into the page bytes.
+    pub applied: usize,
+    /// PC variables, stored in the cache's `local_values`.
+    pub pc_variables: usize,
+    /// Left alone because the tune carries that page's full image, which wins.
+    pub on_complete_page: usize,
+    /// Not in the definition, zero-sized, or a value the constant cannot take.
+    pub skipped: usize,
+    /// The cache refused the write: the page has no image loaded, or the
+    /// constant runs past its end.
+    pub failed: usize,
+}
+
+/// Apply `tune` onto a cache whose page images are already loaded: every
+/// named constant, except those on pages the tune carries a complete image
+/// for (see the module doc). This is the one way a loaded tune reaches the
+/// cache: opening a project, loading a tune file, changing or updating the
+/// INI, and importing a tune into a new project all go through it.
+pub fn apply_tune_to_cache(
+    cache: &mut TuneCache,
+    def: &EcuDefinition,
+    tune: &TuneFile,
+) -> ApplyStats {
+    let complete_pages = pages_with_complete_page_data(def, tune);
+    apply_tune_constants_to_cache(cache, def, tune, &complete_pages)
+}
+
 /// Overlay `tune.constants` onto an existing cache (bits use read-modify-write).
 ///
 /// Constants whose page is in `skip_pages` are ignored (complete pageData wins).
+/// Arrays shorter than the constant repeat their last value.
 pub fn apply_tune_constants_to_cache(
     cache: &mut TuneCache,
     def: &EcuDefinition,
     tune: &TuneFile,
     skip_pages: &HashSet<u8>,
-) {
+) -> ApplyStats {
+    let mut stats = ApplyStats::default();
     for (name, tune_value) in &tune.constants {
         let Some(constant) = def.constants.get(name) else {
+            stats.skipped += 1;
             continue;
         };
-        if !constant.is_pc_variable && skip_pages.contains(&constant.page) {
-            continue;
-        }
         if constant.is_pc_variable {
             match tune_value {
                 TuneValue::Scalar(v) => {
                     cache.local_values.insert(name.clone(), *v);
+                    stats.pc_variables += 1;
                 }
                 TuneValue::Array(arr) if !arr.is_empty() => {
                     cache.local_values.insert(name.clone(), arr[0]);
+                    stats.pc_variables += 1;
                 }
-                _ => {}
+                _ => stats.skipped += 1,
             }
             continue;
         }
-
-        if constant.data_type == DataType::Bits {
-            apply_bits_constant(cache, constant, tune_value);
+        if skip_pages.contains(&constant.page) {
+            stats.on_complete_page += 1;
             continue;
         }
-
-        let length = constant.size_bytes() as u16;
-        if length == 0 {
-            continue;
-        }
-
-        let element_size = constant.data_type.size_bytes();
-        let element_count = constant.shape.element_count();
-        let mut raw_data = vec![0u8; length as usize];
-
-        match tune_value {
-            TuneValue::Scalar(v) => {
-                let raw_val = constant.display_to_raw_unclamped(*v);
-                constant
-                    .data_type
-                    .write_to_bytes(&mut raw_data, 0, raw_val, def.endianness);
-                let _ = cache.write_bytes(constant.page, constant.offset, &raw_data);
-            }
-            TuneValue::Array(arr) => {
-                let last_value = arr.last().copied().unwrap_or(0.0);
-                for i in 0..element_count {
-                    let val = if i < arr.len() { arr[i] } else { last_value };
-                    let raw_val = constant.display_to_raw_unclamped(val);
-                    let offset = i * element_size;
-                    constant.data_type.write_to_bytes(
-                        &mut raw_data,
-                        offset,
-                        raw_val,
-                        def.endianness,
-                    );
-                }
-                let _ = cache.write_bytes(constant.page, constant.offset, &raw_data);
-            }
-            TuneValue::String(s) if constant.data_type == DataType::String => {
-                let max_len = length as usize;
-                let mut bytes = vec![0u8; max_len];
-                let copy_len = s.len().min(max_len);
-                bytes[..copy_len].copy_from_slice(&s.as_bytes()[..copy_len]);
-                let _ = cache.write_bytes(constant.page, constant.offset, &bytes);
-            }
-            TuneValue::Bool(_) | TuneValue::String(_) => {}
+        let written = if constant.data_type == DataType::Bits {
+            apply_bits_constant(cache, constant, tune_value)
+        } else {
+            write_constant(cache, def, constant, tune_value)
+        };
+        match written {
+            Some(true) => stats.applied += 1,
+            Some(false) => stats.failed += 1,
+            None => stats.skipped += 1,
         }
     }
+    stats
+}
+
+/// Encode a non-bits value at the constant's offset. `None` when there is
+/// nothing to write (zero size, or a value type the constant cannot hold);
+/// otherwise whether the cache took the bytes.
+fn write_constant(
+    cache: &mut TuneCache,
+    def: &EcuDefinition,
+    constant: &libretune_core::ini::Constant,
+    tune_value: &TuneValue,
+) -> Option<bool> {
+    let length = constant.size_bytes();
+    if length == 0 {
+        return None;
+    }
+    let element_size = constant.data_type.size_bytes();
+    let mut raw_data = vec![0u8; length];
+    match tune_value {
+        TuneValue::Scalar(v) => {
+            let raw_val = constant.display_to_raw_unclamped(*v);
+            constant
+                .data_type
+                .write_to_bytes(&mut raw_data, 0, raw_val, def.endianness);
+        }
+        TuneValue::Array(arr) => {
+            let last_value = arr.last().copied().unwrap_or(0.0);
+            for i in 0..constant.shape.element_count() {
+                let val = arr.get(i).copied().unwrap_or(last_value);
+                let raw_val = constant.display_to_raw_unclamped(val);
+                constant.data_type.write_to_bytes(
+                    &mut raw_data,
+                    i * element_size,
+                    raw_val,
+                    def.endianness,
+                );
+            }
+        }
+        TuneValue::String(s) if constant.data_type == DataType::String => {
+            let copy_len = s.len().min(length);
+            raw_data[..copy_len].copy_from_slice(&s.as_bytes()[..copy_len]);
+        }
+        TuneValue::Bool(_) | TuneValue::String(_) => return None,
+    }
+    Some(cache.write_bytes(constant.page, constant.offset, &raw_data))
 }
 
 fn apply_bits_constant(
     cache: &mut TuneCache,
     constant: &libretune_core::ini::Constant,
     tune_value: &TuneValue,
-) {
+) -> Option<bool> {
     let bit_pos = constant.bit_position.unwrap_or(0);
     let bit_size = constant.bit_size.unwrap_or(1);
     let byte_offset = (bit_pos / 8) as u16;
@@ -223,21 +267,18 @@ fn apply_bits_constant(
     let mut current_bytes: Vec<u8> =
         match cache.read_bytes(constant.page, read_offset, bytes_needed as u16) {
             Some(s) => s.to_vec(),
-            None => return,
+            None => return Some(false),
         };
     if current_bytes.len() < bytes_needed_usize {
-        return;
+        return Some(false);
     }
 
     let bit_value = match tune_value {
         TuneValue::Scalar(v) => *v as u32,
         TuneValue::Array(arr) if !arr.is_empty() => arr[0] as u32,
         TuneValue::Bool(b) => u32::from(*b),
-        TuneValue::String(s) => match constant.bit_value_for_label(s) {
-            Some(value) => value,
-            None => return,
-        },
-        _ => return,
+        TuneValue::String(s) => constant.bit_value_for_label(s)?,
+        _ => return None,
     };
 
     let bits_in_first_byte = (8 - bit_in_byte).min(bit_size);
@@ -269,7 +310,7 @@ fn apply_bits_constant(
         }
     }
 
-    let _ = cache.write_bytes(constant.page, read_offset, &current_bytes);
+    Some(cache.write_bytes(constant.page, read_offset, &current_bytes))
 }
 
 impl crate::Session {
@@ -297,8 +338,108 @@ impl crate::Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_fixtures::{parse, sample_tune, INI_SYMBOLS, TEST_INI};
     use libretune_core::ini::{Constant, DataType, EcuDefinition};
     use std::collections::HashMap;
+
+    /// Apply `tune` the way every loader does: page images first, then the
+    /// named constants.
+    fn load(def: &EcuDefinition, tune: &TuneFile) -> (TuneCache, ApplyStats) {
+        let mut cache = TuneCache::from_definition(def);
+        load_msq_pages_into_cache(&mut cache, tune);
+        let stats = apply_tune_to_cache(&mut cache, def, tune);
+        (cache, stats)
+    }
+
+    #[test]
+    fn apply_counts_what_happened_to_each_constant() {
+        let _symbols = INI_SYMBOLS.blocking_lock();
+        let def = parse(TEST_INI);
+        // A short image: loaded, but not complete, so the named values apply.
+        let (cache, stats) = load(&def, &sample_tune(&def, Some(8)));
+        assert_eq!(
+            stats,
+            ApplyStats {
+                applied: 3,      // reqFuel, nCylinders, veRow
+                pc_variables: 1, // rpmwarn
+                skipped: 1,      // notInThisIni
+                ..ApplyStats::default()
+            }
+        );
+        assert_eq!(cache.local_values.get("rpmwarn"), Some(&6500.0));
+        // reqFuel 12.0 at scale 0.1; nCylinders "4" is bit value 3 over 0xAA;
+        // veRow as is.
+        assert_eq!(
+            cache.read_bytes(0, 0, 6).unwrap(),
+            &[120, 0xA3, 10, 20, 30, 40]
+        );
+    }
+
+    #[test]
+    fn a_complete_image_wins_for_every_loader() {
+        let _symbols = INI_SYMBOLS.blocking_lock();
+        let def = parse(TEST_INI);
+        let (cache, stats) = load(&def, &sample_tune(&def, Some(16)));
+        assert_eq!(
+            stats,
+            ApplyStats {
+                on_complete_page: 3,
+                pc_variables: 1,
+                skipped: 1,
+                ..ApplyStats::default()
+            }
+        );
+        assert_eq!(cache.get_page(0).unwrap(), &[0xAA; 16][..]);
+    }
+
+    #[test]
+    fn constants_for_a_page_with_no_image_fail_and_are_counted() {
+        let _symbols = INI_SYMBOLS.blocking_lock();
+        let def = parse(TEST_INI);
+        let (_, stats) = load(&def, &sample_tune(&def, None));
+        assert_eq!(
+            stats,
+            ApplyStats {
+                failed: 3,
+                pc_variables: 1,
+                skipped: 1,
+                ..ApplyStats::default()
+            }
+        );
+    }
+
+    /// `update_project_ini` and the tune import in `create_project` used to
+    /// skip bits constants (their byte size is 0), so an INI update or an
+    /// imported tune lost every bits setting. They are written now, into
+    /// their own bits only.
+    #[test]
+    fn a_bits_value_is_applied_into_its_own_bits() {
+        let _symbols = INI_SYMBOLS.blocking_lock();
+        let def = parse(TEST_INI);
+        let mut tune = TuneFile::new("loader test 1");
+        tune.pages.insert(0, vec![0xAA; 8]);
+        tune.constants
+            .insert("nCylinders".into(), TuneValue::Scalar(3.0));
+        let (cache, stats) = load(&def, &tune);
+        assert_eq!(stats.applied, 1);
+        assert_eq!(cache.read_bytes(0, 1, 1).unwrap(), &[0xA3]);
+    }
+
+    /// The tune import in `create_project` used to drop an array whose
+    /// length differed from the INI's; the other loaders repeated its last
+    /// value, which all of them do now.
+    #[test]
+    fn a_short_array_repeats_its_last_value() {
+        let _symbols = INI_SYMBOLS.blocking_lock();
+        let def = parse(TEST_INI);
+        let mut tune = TuneFile::new("loader test 1");
+        tune.pages.insert(0, vec![0; 8]);
+        tune.pages.get_mut(&0).unwrap()[7] = 1; // not an all-zero page
+        tune.constants
+            .insert("veRow".into(), TuneValue::Array(vec![10.0, 20.0]));
+        let (cache, _) = load(&def, &tune);
+        assert_eq!(cache.read_bytes(0, 2, 4).unwrap(), &[10, 20, 20, 20]);
+    }
 
     fn tiny_def() -> EcuDefinition {
         let mut def = EcuDefinition {

@@ -9,7 +9,7 @@ use super::ConstantManifestEntry;
 use crate::ini::EcuDefinition;
 
 /// A report of differences between a tune's saved manifest and current INI
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct MigrationReport {
     /// Constants in the new INI that weren't in the tune
     pub missing_in_tune: Vec<String>,
@@ -40,7 +40,7 @@ pub struct MigrationReport {
 }
 
 /// Details about a constant that changed between INI versions
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConstantChange {
     /// Constant name
     pub name: String,

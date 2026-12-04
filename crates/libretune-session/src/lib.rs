@@ -8,26 +8,38 @@
 //! GPUI app will be another. The shell implements [`Host`].
 
 pub mod available_inis;
+pub mod base_map;
 pub mod cache_read;
+pub mod cache_status;
+pub mod constant_values;
+pub mod constants_read;
+pub mod csv_io;
 pub mod definition_change;
 pub mod error;
 pub mod events;
+pub mod file_io;
 pub mod find_inis;
 pub mod git;
 pub mod host;
 pub mod hotkeys;
+pub mod ini_meta;
 pub mod ini_repository;
 pub mod keychain;
 pub mod load_audit;
 pub mod load_ini;
+pub mod load_tune;
+pub mod pin_conflicts;
 pub mod project_lifecycle;
 pub mod project_listing;
 pub mod project_mgmt;
 pub mod project_misc;
+pub mod restore_points;
+pub mod save_tune;
 pub mod settings;
 pub mod signature;
 pub mod state;
 pub mod string_context;
+pub mod table_internals;
 pub mod temperature_units;
 #[cfg(test)]
 mod test_fixtures;
@@ -35,6 +47,10 @@ mod test_fixtures;
 pub mod testing;
 pub mod ts_import;
 pub mod tune_apply;
+pub mod tune_compare;
+pub mod tune_health;
+pub mod tune_info;
+pub mod tune_migration;
 pub mod types;
 pub mod update_project_ini;
 

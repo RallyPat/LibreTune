@@ -13,7 +13,7 @@
 use libretune_core::datalog::analysis::{AnalysisResult, AnalysisSpec};
 use serde::Serialize;
 
-use crate::commands::file_io::resolve_user_path;
+use libretune_session::file_io::resolve_user_path;
 
 /// What to analyse, as the UI asks for it. Mirrors
 /// [`AnalysisSpec`] field for field; kept as a separate wire type so the core

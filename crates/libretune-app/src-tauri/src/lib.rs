@@ -16,10 +16,6 @@ use state::{AppState, AutoTuneLoadSource, RpmState, StreamStats};
 
 // Re-exports for cross-module use within the crate.
 pub(crate) use commands::app_settings::{load_settings, with_settings, Settings};
-pub(crate) use commands::table_internals::{
-    get_table_data_internal, update_constant_array_internal, update_table_z_values_internal,
-    TableData,
-};
 pub(crate) use commands::util_helpers::{
     get_conn_lock_holder, parse_runtime_packet_mode, read_raw_value, set_conn_lock_holder,
     stream_log,
@@ -27,9 +23,13 @@ pub(crate) use commands::util_helpers::{
 pub(crate) use libretune_session::signature::{
     call_connection_factory_and_build_result, find_matching_inis_internal,
 };
+pub(crate) use libretune_session::table_internals::{
+    get_table_data_internal, update_constant_array_internal, update_table_z_values_internal,
+    TableData,
+};
 pub(crate) use libretune_session::types::{
-    ConnectResult, ConnectionStatus, ConstantInfo, SignatureMatchType, SignatureMismatchInfo,
-    SyncProgress, SyncResult,
+    ConnectResult, ConnectionStatus, SignatureMatchType, SignatureMismatchInfo, SyncProgress,
+    SyncResult,
 };
 
 // Tauri command imports — sorted alphabetically by module name.

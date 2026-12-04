@@ -74,7 +74,7 @@ pub(crate) async fn update_constant_internal(
 
     // Block assigning a pin that another output already uses (rusEFI Settings Error).
     if constant.data_type == libretune_core::ini::DataType::Bits {
-        crate::commands::pin_conflicts::deny_if_pin_conflict(state, &name, value).await?;
+        libretune_session::pin_conflicts::deny_if_pin_conflict(state, &name, value).await?;
     }
 
     let mut conn_guard = state.connection.lock().await;
@@ -281,5 +281,5 @@ pub async fn update_constant_array(
     if values.is_empty() {
         return Err("No values provided".to_string());
     }
-    crate::commands::table_internals::update_constant_array_internal(&state, &name, values).await
+    libretune_session::table_internals::update_constant_array_internal(&state, &name, values).await
 }

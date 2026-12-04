@@ -25,7 +25,7 @@ pub enum SignatureMatchType {
 }
 
 /// Information about a signature mismatch for the frontend
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct SignatureMismatchInfo {
     /// The signature reported by the ECU
     pub ecu_signature: String,
@@ -40,7 +40,7 @@ pub struct SignatureMismatchInfo {
 }
 
 /// Information about an INI that matches the ECU signature
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct MatchingIniInfo {
     /// Repository ID (usable with `create_project` / `remove_ini`)
     pub id: String,

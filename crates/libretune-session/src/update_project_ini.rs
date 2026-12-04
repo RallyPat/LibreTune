@@ -66,91 +66,8 @@ impl Session {
                     Some(cache),
                 );
 
-                // Apply constants from tune file to cache (same logic as open_project)
-                use libretune_core::tune::TuneValue;
-
-                let mut applied_count = 0;
-                let mut skipped_count = 0;
-                let mut failed_count = 0;
-
-                for (name, tune_value) in &tune.constants {
-                    if let Some(constant) = def_clone.constants.get(name) {
-                        // PC variables are stored locally
-                        if constant.is_pc_variable {
-                            match tune_value {
-                                TuneValue::Scalar(v) => {
-                                    cache.local_values.insert(name.clone(), *v);
-                                    applied_count += 1;
-                                }
-                                TuneValue::Array(arr) if !arr.is_empty() => {
-                                    cache.local_values.insert(name.clone(), arr[0]);
-                                    applied_count += 1;
-                                }
-                                _ => {
-                                    skipped_count += 1;
-                                }
-                            }
-                            continue;
-                        }
-
-                        let length = constant.size_bytes() as u16;
-                        if length == 0 {
-                            skipped_count += 1;
-                            continue;
-                        }
-
-                        let element_size = constant.data_type.size_bytes();
-                        let element_count = constant.shape.element_count();
-                        let mut raw_data = vec![0u8; length as usize];
-
-                        match tune_value {
-                            TuneValue::Scalar(v) => {
-                                let raw_val = constant.display_to_raw_unclamped(*v);
-                                constant.data_type.write_to_bytes(
-                                    &mut raw_data,
-                                    0,
-                                    raw_val,
-                                    def_clone.endianness,
-                                );
-                                if cache.write_bytes(constant.page, constant.offset, &raw_data) {
-                                    applied_count += 1;
-                                } else {
-                                    failed_count += 1;
-                                }
-                            }
-                            TuneValue::Array(arr) => {
-                                // Handle size mismatches
-                                let last_value = arr.last().copied().unwrap_or(0.0);
-
-                                for i in 0..element_count {
-                                    let val = if i < arr.len() { arr[i] } else { last_value };
-                                    let raw_val = constant.display_to_raw_unclamped(val);
-                                    let offset = i * element_size;
-                                    constant.data_type.write_to_bytes(
-                                        &mut raw_data,
-                                        offset,
-                                        raw_val,
-                                        def_clone.endianness,
-                                    );
-                                }
-
-                                if cache.write_bytes(constant.page, constant.offset, &raw_data) {
-                                    applied_count += 1;
-                                } else {
-                                    failed_count += 1;
-                                }
-                            }
-                            TuneValue::String(_) | TuneValue::Bool(_) => {
-                                skipped_count += 1;
-                            }
-                        }
-                    } else {
-                        skipped_count += 1;
-                    }
-                }
-
-                eprintln!("[DEBUG] update_project_ini: Re-applied tune constants - applied: {}, failed: {}, skipped: {}, total: {}", 
-                    applied_count, failed_count, skipped_count, tune.constants.len());
+                let stats = crate::tune_apply::apply_tune_to_cache(cache, &def_clone, &tune);
+                eprintln!("[DEBUG] update_project_ini: re-applied tune constants: {stats:?}");
 
                 // Emit event to notify UI that tune data was re-applied
                 self.host.emit(Event::TuneLoaded(TuneSource::IniUpdated));
@@ -222,10 +139,11 @@ mod tests {
     async fn the_projects_tune_is_reapplied_under_the_new_ini() {
         let _symbols = INI_SYMBOLS.lock().await;
         let (session, host, dir) = session_with_project(TEST_INI).await;
-        // The tune carries the page image, as an MSQ with `<pageData>` does;
+        // The tune carries a page image, as an MSQ with `<pageData>` does;
         // the cache refuses constant writes into a page it has no image of.
+        // A short one, so the named value is what lands (a full one wins).
         let mut tune = TuneFile::new("loader test 1");
-        tune.pages.insert(0, vec![0xAA; 16]);
+        tune.pages.insert(0, vec![0xAA; 8]);
         tune.constants
             .insert("reqFuel".into(), TuneValue::Scalar(12.0));
         session

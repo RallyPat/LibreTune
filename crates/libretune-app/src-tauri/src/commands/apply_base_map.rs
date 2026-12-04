@@ -95,7 +95,7 @@ pub async fn apply_base_map(
                 .write_to_bytes(&mut raw_data, offset, raw_val, endianness);
         }
 
-        crate::commands::table_internals::sync_constant_into_tune(
+        libretune_session::table_internals::sync_constant_into_tune(
             cache,
             tune,
             constant,
@@ -138,7 +138,7 @@ pub async fn apply_base_map(
                 .write_to_bytes(&mut raw_data, offset, raw_val, endianness);
         }
 
-        crate::commands::table_internals::sync_constant_into_tune(
+        libretune_session::table_internals::sync_constant_into_tune(
             cache,
             tune,
             constant,
@@ -314,7 +314,7 @@ pub async fn apply_base_map(
                 constant
                     .data_type
                     .write_to_bytes(&mut raw_data, 0, raw_val, endianness);
-                crate::commands::table_internals::sync_constant_into_tune(
+                libretune_session::table_internals::sync_constant_into_tune(
                     cache,
                     tune,
                     constant,
@@ -342,7 +342,7 @@ pub async fn apply_base_map(
                     constant
                         .data_type
                         .write_to_bytes(&mut raw_data, 0, raw_val, endianness);
-                    crate::commands::table_internals::sync_constant_into_tune(
+                    libretune_session::table_internals::sync_constant_into_tune(
                         cache,
                         tune,
                         constant,

@@ -538,11 +538,11 @@ impl LiveReadExecutor {
         let state = self.app.state::<AppState>();
 
         // 1. Current grid + bins via the same reader the table editors use.
-        let t = match crate::commands::table_internals::get_table_data_internal(&state, name).await
-        {
-            Ok(t) => t,
-            Err(e) => return json_err(&format!("could not read table '{name}': {e}")),
-        };
+        let t =
+            match libretune_session::table_internals::get_table_data_internal(&state, name).await {
+                Ok(t) => t,
+                Err(e) => return json_err(&format!("could not read table '{name}': {e}")),
+            };
 
         // 2. Role + dimensionality from the definition.
         let (role, is_3d) = {
@@ -1084,9 +1084,12 @@ async fn append_pin_conflict_warnings(app: &tauri::AppHandle, proposal: &mut Pro
         else {
             continue;
         };
-        if let Some(warning) =
-            crate::commands::pin_conflicts::pin_conflict_warning(&state, constant_name, *new_value)
-                .await
+        if let Some(warning) = libretune_session::pin_conflicts::pin_conflict_warning(
+            &state,
+            constant_name,
+            *new_value,
+        )
+        .await
         {
             match &mut pa.validation {
                 ValidationResult::Ok { warnings } => warnings.push(warning),
@@ -1247,7 +1250,7 @@ pub async fn agent_apply_proposals(
     // are still validated and user-approved).
     let mut restore_point: Option<String> = None;
     if results.iter().any(|r| r.applied) {
-        match crate::commands::restore_points::create_restore_point_internal(&state).await {
+        match libretune_session::restore_points::create_restore_point_internal(&state).await {
             Ok(rp) => restore_point = Some(rp.filename),
             Err(e) => {
                 batch_warnings.push(format!("could not create a pre-apply restore point: {e}"))
@@ -1258,7 +1261,7 @@ pub async fn agent_apply_proposals(
     for (table_name, indexes) in &table_groups {
         let outcome: Result<(), String> = async {
             let mut t =
-                crate::commands::table_internals::get_table_data_internal(&state, table_name)
+                libretune_session::table_internals::get_table_data_internal(&state, table_name)
                     .await?;
 
             // Batch drift check (before mutating): individually-bounded edits
@@ -1277,7 +1280,7 @@ pub async fn agent_apply_proposals(
                 .map(|&i| request.actions[i].clone())
                 .collect();
             libretune_core::agent::apply_table_actions_to_grid(&mut t.z_values, &actions)?;
-            crate::commands::table_internals::update_table_z_values_internal(
+            libretune_session::table_internals::update_table_z_values_internal(
                 &state, table_name, t.z_values,
             )
             .await
