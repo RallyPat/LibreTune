@@ -290,6 +290,7 @@ impl Session {
 mod tests {
     use crate::test_fixtures::{parse, sample_tune, INI_SYMBOLS, TEST_INI};
     use crate::Session;
+    use libretune_core::tune::{TuneCache, TuneFile, TuneValue};
 
     /// With no path given and none known, the tune goes to the host's
     /// projects folder, as every other project path the session makes does.
@@ -307,6 +308,109 @@ mod tests {
         assert_eq!(saved, expected.to_string_lossy());
         assert!(expected.exists());
         assert_eq!(*session.current_tune_path.lock().await, Some(expected));
+    }
+
+    /// TEST_INI with a string constant after veRow.
+    fn ini_with_string() -> String {
+        TEST_INI.replace(
+            "veRow = array, U08, 2, [4], \"%\", 1, 0, 0, 255, 0\n",
+            "veRow = array, U08, 2, [4], \"%\", 1, 0, 0, 255, 0\nboardName = string, ASCII, 6, 8\n",
+        )
+    }
+
+    /// A session with `ini` loaded and `tune` applied, as after a load.
+    async fn loaded(ini: &str, tune: TuneFile) -> Session {
+        let session = Session::for_test();
+        let def = parse(ini);
+        let mut cache = TuneCache::from_definition(&def);
+        crate::tune_apply::load_msq_pages_into_cache(&mut cache, &tune);
+        crate::tune_apply::apply_tune_to_cache(&mut cache, &def, &tune);
+        *session.tune_cache.lock().await = Some(cache);
+        *session.current_tune.lock().await = Some(tune);
+        *session.definition.lock().await = Some(def);
+        session
+    }
+
+    /// What is in the cache is what gets saved: values edited offline, bits
+    /// as their labels, PC variables, strings as text, and the page image.
+    #[tokio::test]
+    async fn saving_writes_the_cache_into_a_readable_tune() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let ini = ini_with_string();
+        let mut tune = sample_tune(&parse(&ini), Some(16));
+        tune.pages.get_mut(&0).unwrap()[6..14].copy_from_slice(b"Proteus\0");
+        let session = loaded(&ini, tune).await;
+        // An offline edit: reqFuel 15.0 (raw 150), and a PC variable.
+        {
+            let mut cache = session.tune_cache.lock().await;
+            let cache = cache.as_mut().unwrap();
+            assert!(cache.write_bytes(0, 0, &[150]));
+            cache.local_values.insert("rpmwarn".into(), 7000.0);
+        }
+        *session.tune_modified.lock().await = true;
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("sub").join("saved.msq");
+
+        let saved = session
+            .save_tune_as(out.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+
+        assert_eq!(saved, out.to_string_lossy());
+        let back = TuneFile::load(&out).unwrap();
+        let get = |n: &str| back.constants.get(n).cloned();
+        assert!(matches!(get("reqFuel"), Some(TuneValue::Scalar(v)) if (v - 15.0).abs() < 1e-9));
+        assert!(matches!(get("rpmwarn"), Some(TuneValue::Scalar(v)) if v == 7000.0));
+        // 0xAA's low four bits are 10: the eleventh slot, past the labels.
+        assert!(
+            matches!(get("nCylinders"), Some(TuneValue::String(s)) if s == "10"),
+            "{:?}",
+            get("nCylinders")
+        );
+        assert!(matches!(get("veRow"), Some(TuneValue::Array(a)) if a == vec![170.0; 4]));
+        assert!(
+            matches!(get("boardName"), Some(TuneValue::String(s)) if s == "Proteus"),
+            "{:?}",
+            get("boardName")
+        );
+        assert_eq!(back.pages.get(&0).map(|p| p.len()), Some(16));
+        assert!(
+            back.constant_manifest.is_some(),
+            "saved with the INI's manifest"
+        );
+        assert!(back.ini_metadata.is_some());
+        assert_eq!(*session.current_tune_path.lock().await, Some(out));
+        assert!(!*session.tune_modified.lock().await);
+    }
+
+    /// Without a path, the tune goes back where it came from.
+    #[tokio::test]
+    async fn saving_without_a_path_rewrites_the_current_file() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = loaded(TEST_INI, sample_tune(&parse(TEST_INI), Some(8))).await;
+        let dir = tempfile::tempdir().unwrap();
+        let current = dir.path().join("current.msq");
+        *session.current_tune_path.lock().await = Some(current.clone());
+
+        let saved = session.save_tune(None).await.unwrap();
+
+        assert_eq!(saved, current.to_string_lossy());
+        let back = TuneFile::load(&current).unwrap();
+        assert!(
+            matches!(back.constants.get("reqFuel"), Some(TuneValue::Scalar(v)) if (v - 12.0).abs() < 1e-9)
+        );
+    }
+
+    #[tokio::test]
+    async fn saving_needs_a_tune_and_an_ini() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = Session::for_test();
+        let err = session.save_tune(None).await.unwrap_err();
+        assert_eq!(err.to_string(), "No tune loaded");
+
+        *session.current_tune.lock().await = Some(TuneFile::new("loader test 1"));
+        let err = session.save_tune(None).await.unwrap_err();
+        assert_eq!(err.to_string(), "Definition not loaded");
     }
 }
 

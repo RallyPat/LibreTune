@@ -149,3 +149,138 @@ impl Session {
             .map_err(|e| format!("Failed to delete restore point: {}", e))?)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cache_read::read_constant_from_cache;
+    use crate::events::{Event, TuneSource};
+    use crate::test_fixtures::{parse, sample_tune, session_with_project, INI_SYMBOLS, TEST_INI};
+    use crate::SessionError;
+    use libretune_core::tune::{TuneFile, TuneValue};
+
+    fn set_req_fuel(tune: &mut TuneFile, value: f64) {
+        tune.constants
+            .insert("reqFuel".into(), TuneValue::Scalar(value));
+    }
+
+    fn req_fuel(tune: &TuneFile) -> Option<f64> {
+        match tune.constants.get("reqFuel") {
+            Some(TuneValue::Scalar(v)) => Some(*v),
+            _ => None,
+        }
+    }
+
+    #[tokio::test]
+    async fn without_a_project_there_are_no_restore_points() {
+        let session = Session::for_test();
+        let no_project = SessionError::from("No project open");
+        assert_eq!(
+            session.create_restore_point().await.unwrap_err(),
+            no_project
+        );
+        assert_eq!(session.list_restore_points().await.unwrap_err(), no_project);
+        assert_eq!(
+            session
+                .load_restore_point("x.msq".into())
+                .await
+                .unwrap_err(),
+            no_project
+        );
+        assert_eq!(
+            session
+                .delete_restore_point("x.msq".into())
+                .await
+                .unwrap_err(),
+            no_project
+        );
+    }
+
+    /// Create, list, load and delete. The point holds the tune as edited
+    /// (the in-memory tune, not the project's copy from when it opened), and
+    /// loading it puts that tune back everywhere it is read from.
+    #[tokio::test]
+    async fn a_restore_point_round_trips_the_edited_tune() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, host, dir) = session_with_project(TEST_INI).await;
+        let msq = dir.path().join("start.msq");
+        sample_tune(&parse(TEST_INI), Some(8)).save(&msq).unwrap();
+        session
+            .load_tune(msq.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+        // An edit, as the edit commands make it: in `current_tune` only.
+        set_req_fuel(session.current_tune.lock().await.as_mut().unwrap(), 15.0);
+
+        let point = session.create_restore_point().await.unwrap();
+
+        assert!(point.size_bytes > 0);
+        assert!(std::path::Path::new(&point.path).exists());
+        let listed = session.list_restore_points().await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].filename, point.filename);
+        assert_eq!(req_fuel(&TuneFile::load(&point.path).unwrap()), Some(15.0));
+
+        // Move on, then restore.
+        set_req_fuel(session.current_tune.lock().await.as_mut().unwrap(), 20.0);
+        session
+            .load_restore_point(point.filename.clone())
+            .await
+            .unwrap();
+
+        assert_eq!(
+            req_fuel(session.current_tune.lock().await.as_ref().unwrap()),
+            Some(15.0)
+        );
+        let project_tune = session
+            .current_project
+            .lock()
+            .await
+            .as_ref()
+            .unwrap()
+            .current_tune
+            .clone()
+            .unwrap();
+        assert_eq!(req_fuel(&project_tune), Some(15.0), "the project copy too");
+        {
+            let def = session.definition.lock().await;
+            let def = def.as_ref().unwrap();
+            let cache = session.tune_cache.lock().await;
+            let value = read_constant_from_cache(
+                &def.constants["reqFuel"],
+                def.endianness,
+                cache.as_ref().unwrap(),
+            );
+            assert!((value - 15.0).abs() < 1e-9, "{value}");
+        }
+        assert!(
+            *session.tune_modified.lock().await,
+            "a restored tune is not what the ECU runs until written"
+        );
+        assert_eq!(
+            host.events().last(),
+            Some(&Event::TuneLoaded(TuneSource::File))
+        );
+
+        session
+            .delete_restore_point(point.filename.clone())
+            .await
+            .unwrap();
+        assert!(session.list_restore_points().await.unwrap().is_empty());
+        assert!(session.delete_restore_point(point.filename).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn loading_an_unknown_restore_point_changes_nothing() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, host, _dir) = session_with_project(TEST_INI).await;
+        let events = host.events().len();
+
+        assert!(session
+            .load_restore_point("never-made.msq".into())
+            .await
+            .is_err());
+        assert!(!*session.tune_modified.lock().await);
+        assert_eq!(host.events().len(), events);
+    }
+}
