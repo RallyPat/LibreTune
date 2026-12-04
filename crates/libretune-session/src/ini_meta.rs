@@ -101,6 +101,26 @@ fn gauge_expr_context(
     cache: Option<&libretune_core::tune::TuneCache>,
 ) -> std::collections::HashMap<String, f64> {
     let mut ctx = super::constant_values::collect_scalar_constant_values(def, tune, cache);
+    // PC variables are not in the page bytes that collection reads, so it
+    // gives them 0, which used to shadow the default below: a tune without
+    // `rpmhigh` drew the tachometer from 0 to 0. Take them from where the
+    // session keeps them (the cache's local values, which loading a tune
+    // fills), then the tune, then the INI default.
+    for (name, constant) in &def.constants {
+        if !constant.is_pc_variable {
+            continue;
+        }
+        let value = cache
+            .and_then(|c| c.local_values.get(name).copied())
+            .or_else(|| match tune?.constants.get(name)? {
+                libretune_core::tune::TuneValue::Scalar(v) => Some(*v),
+                _ => None,
+            })
+            .or_else(|| def.default_values.get(name).copied());
+        if let Some(value) = value {
+            ctx.insert(name.clone(), value);
+        }
+    }
     for (name, value) in &def.default_values {
         ctx.entry(name.clone()).or_insert(*value);
     }
@@ -276,5 +296,208 @@ impl Session {
         let ctx = gauge_expr_context(def, tune_guard.as_ref(), cache_guard.as_ref());
 
         Ok(gauge_to_info(gauge, &ctx, &string_ctx))
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::test_fixtures::{parse, INI_SYMBOLS};
+
+    /// An INI with one of each thing the metadata commands list: a table, a
+    /// curve, two gauges (one ranged by a PC variable's expression), a front
+    /// page, a string constant and a constant that needs a power cycle.
+    pub(crate) const META_INI: &str = r#"
+[MegaTune]
+signature = "meta test 1"
+
+[Constants]
+endianness = little
+nPages = 1
+pageSize = 64
+
+page = 1
+reqFuel = scalar, U08, 0, "ms", 0.1, 0, 0, 25.5, 1
+nCylinders = bits, U08, 1, [0:3], "1", "2", "3", "4", "5", "6", "7", "8"
+veTable = array, U08, 8, [4x4], "%", 1, 0, 0, 255, 0
+rpmBins = array, U08, 24, [4], "rpm", 100, 0, 0, 25500, 0
+mapBins = array, U08, 28, [4], "kPa", 1, 0, 0, 255, 0
+crankBins = array, U08, 32, [4], "C", 1, -40, -40, 215, 0
+crankVals = array, U08, 36, [4], "%", 1, 0, 0, 255, 0
+tuneName = string, ASCII, 40, 8
+
+[PcVariables]
+rpmhigh = scalar, U16, "rpm", 1, 0, 0, 30000, 0
+
+[ConstantsExtensions]
+requiresPowerCycle = nCylinders
+defaultValue = rpmhigh, 7000
+
+[TableEditor]
+table = veTable1Tbl, veTable1Map, "VE Table", 1
+   xBins = rpmBins, rpm
+   yBins = mapBins, map
+   zBins = veTable
+
+[CurveEditor]
+curve = crankCurve, "Cranking Enrichment"
+   xBins = crankBins, coolant
+   yBins = crankVals
+
+[GaugeConfigurations]
+tachometer = rpm, "Engine Speed", "RPM", 0, {rpmhigh}, 300, 600, 3000, 5000, 0, 0
+mapGauge = map, "MAP", "kPa", 0, 255, 0, 20, 200, 245, 0, 0
+
+[FrontPage]
+gauge1 = tachometer
+gauge2 = mapGauge
+indicator = { running }, "Not Running", "Running", white, black, green, black
+"#;
+
+    /// A session with [`META_INI`] loaded and no project. The caller holds
+    /// [`INI_SYMBOLS`].
+    pub(crate) async fn session_with(ini: &str) -> Session {
+        let session = Session::for_test();
+        *session.definition.lock().await = Some(parse(ini));
+        session
+    }
+
+    #[tokio::test]
+    async fn tables_and_curves_are_listed_by_title() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(META_INI).await;
+
+        let tables = session.get_tables().await.unwrap();
+        assert_eq!(
+            tables
+                .iter()
+                .map(|t| (t.name.as_str(), t.title.as_str()))
+                .collect::<Vec<_>>(),
+            [("veTable1Tbl", "VE Table")]
+        );
+        let curves = session.get_curves().await.unwrap();
+        assert_eq!(
+            curves
+                .iter()
+                .map(|c| (c.name.as_str(), c.title.as_str()))
+                .collect::<Vec<_>>(),
+            [("crankCurve", "Cranking Enrichment")]
+        );
+        assert_eq!(
+            session.list_tunable_tables().await.unwrap(),
+            ["veTable1Tbl"]
+        );
+        assert!(session.list_trim_tables().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_front_page_lists_its_gauges_and_indicators() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(META_INI).await;
+
+        let fp = session.get_frontpage().await.unwrap().expect("front page");
+        assert_eq!(fp.gauges, ["tachometer", "mapGauge"]);
+        assert_eq!(fp.indicators.len(), 1);
+        let ind = &fp.indicators[0];
+        assert_eq!(ind.expression, "running");
+        assert_eq!(
+            (ind.label_off.as_str(), ind.label_on.as_str()),
+            ("Not Running", "Running")
+        );
+        assert_eq!(
+            ind.bg_on,
+            libretune_core::ini::FrontPageIndicator::color_to_css("green")
+        );
+    }
+
+    #[tokio::test]
+    async fn an_ini_without_a_front_page_has_none() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(crate::test_fixtures::TEST_INI).await;
+        assert!(session.get_frontpage().await.unwrap().is_none());
+        assert!(session.get_gauge_configs().await.unwrap().is_empty());
+    }
+
+    /// `{rpmhigh}` is a PC variable: with no tune it is the INI's default, and
+    /// the tune's value wins once one is loaded.
+    #[tokio::test]
+    async fn gauge_ranges_resolve_their_expressions() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(META_INI).await;
+
+        let tach = session.get_gauge_config("tachometer".into()).await.unwrap();
+        assert_eq!(
+            (tach.channel.as_str(), tach.title.as_str()),
+            ("rpm", "Engine Speed")
+        );
+        assert_eq!(tach.hi, 7000.0);
+        assert_eq!(
+            (
+                tach.low_danger,
+                tach.low_warning,
+                tach.high_warning,
+                tach.high_danger
+            ),
+            (300.0, 600.0, 3000.0, 5000.0)
+        );
+
+        let mut tune = libretune_core::tune::TuneFile::new("meta test 1");
+        tune.constants.insert(
+            "rpmhigh".into(),
+            libretune_core::tune::TuneValue::Scalar(6500.0),
+        );
+        *session.current_tune.lock().await = Some(tune);
+        let gauges = session.get_gauge_configs().await.unwrap();
+        assert_eq!(gauges.len(), 2);
+        let tach = gauges.iter().find(|g| g.name == "tachometer").unwrap();
+        assert_eq!(tach.hi, 6500.0);
+        let map = gauges.iter().find(|g| g.name == "mapGauge").unwrap();
+        assert_eq!((map.lo, map.hi), (0.0, 255.0));
+    }
+
+    /// Editing a PC variable changes the cache's local value, which then wins
+    /// over the tune it was loaded from.
+    #[tokio::test]
+    async fn a_pc_variable_in_the_cache_ranges_the_gauge() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(META_INI).await;
+        let mut cache = {
+            let def = session.definition.lock().await;
+            libretune_core::tune::TuneCache::from_definition(def.as_ref().unwrap())
+        };
+        cache.local_values.insert("rpmhigh".into(), 8000.0);
+        *session.tune_cache.lock().await = Some(cache);
+        let tach = session.get_gauge_config("tachometer".into()).await.unwrap();
+        assert_eq!(tach.hi, 8000.0);
+    }
+
+    #[tokio::test]
+    async fn an_unknown_gauge_is_an_error() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(META_INI).await;
+        let err = session.get_gauge_config("nope".into()).await.err().unwrap();
+        assert!(err.to_string().contains("nope"), "{err}");
+    }
+
+    /// An expression that cannot be resolved is NaN (the frontend keeps its
+    /// own value), never a made-up placeholder.
+    #[test]
+    fn an_unresolvable_gauge_field_is_nan_and_a_literal_is_kept() {
+        let ctx = std::collections::HashMap::from([("x".to_string(), 2.0)]);
+        assert_eq!(resolve_gauge_field(5.0, None, &ctx), 5.0);
+        assert_eq!(resolve_gauge_field(5.0, Some("x * 3"), &ctx), 6.0);
+        assert!(resolve_gauge_field(5.0, Some("!@#"), &ctx).is_nan());
+    }
+
+    #[tokio::test]
+    async fn every_listing_needs_a_definition() {
+        let session = Session::for_test();
+        assert!(session.get_tables().await.is_err());
+        assert!(session.get_curves().await.is_err());
+        assert!(session.list_tunable_tables().await.is_err());
+        assert!(session.list_trim_tables().await.is_err());
+        assert!(session.get_frontpage().await.is_err());
+        assert!(session.get_gauge_configs().await.is_err());
+        assert!(session.get_gauge_config("tachometer".into()).await.is_err());
     }
 }
