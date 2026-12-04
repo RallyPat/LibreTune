@@ -54,6 +54,37 @@ pub fn truncate_imported_array(mut values: Vec<f64>, elem_count: usize) -> Vec<f
     values
 }
 
+/// Write one scalar constant into the cache.
+///
+/// A bits constant goes into its own bits through the shared tune-apply path;
+/// writing it as a plain byte wiped the other settings packed into that byte
+/// (a CSV import or a reset of `nCylinders` cleared its neighbours).
+///
+/// Anything else is encoded with the INI's declared endianness.
+/// `encode_constant_value` hardcoded big-endian, byte-swapping every
+/// multi-byte scalar on little-endian ECUs (Speeduino/rusEFI) — observed
+/// live: mapMax 260 written as 1025, boostSens 2000 as 53255.
+fn write_scalar(
+    cache: &mut libretune_core::tune::TuneCache,
+    def: &libretune_core::ini::EcuDefinition,
+    constant: &libretune_core::ini::Constant,
+    raw_value: f64,
+    display_value: f64,
+) {
+    if constant.data_type == DataType::Bits {
+        let mut one = libretune_core::tune::TuneFile::new("");
+        one.constants
+            .insert(constant.name.clone(), TuneValue::Scalar(display_value));
+        crate::tune_apply::apply_tune_constants_to_cache(cache, def, &one, &Default::default());
+        return;
+    }
+    let mut bytes = vec![0u8; constant.data_type.size_bytes()];
+    constant
+        .data_type
+        .write_to_bytes(&mut bytes, 0, raw_value, def.endianness);
+    cache.write_bytes(constant.page, constant.offset, &bytes);
+}
+
 impl Session {
     /// Reset all tune values to their INI-defined defaults
     pub async fn reset_tune_to_defaults(&self) -> SessionResult<u32> {
@@ -102,15 +133,7 @@ impl Session {
             tune.constants
                 .insert(name.clone(), TuneValue::Scalar(default_value));
 
-            // Encode with the INI's declared endianness. encode_constant_value
-            // hardcoded big-endian, byte-swapping every multi-byte scalar on
-            // little-endian ECUs (Speeduino/rusEFI) — observed live: mapMax 260
-            // written as 1025, boostSens 2000 as 53255.
-            let mut bytes = vec![0u8; constant.data_type.size_bytes()];
-            constant
-                .data_type
-                .write_to_bytes(&mut bytes, 0, raw_value, def.endianness);
-            cache.write_bytes(constant.page, constant.offset, &bytes);
+            write_scalar(cache, def, constant, raw_value, default_value);
             reset_count += 1;
         }
 
@@ -428,15 +451,7 @@ impl Session {
             tune.constants
                 .insert(name.to_string(), TuneValue::Scalar(clamped_value));
 
-            // Encode with the INI's declared endianness. encode_constant_value
-            // hardcoded big-endian, byte-swapping every multi-byte scalar on
-            // little-endian ECUs (Speeduino/rusEFI) — observed live: mapMax 260
-            // written as 1025, boostSens 2000 as 53255.
-            let mut bytes = vec![0u8; constant.data_type.size_bytes()];
-            constant
-                .data_type
-                .write_to_bytes(&mut bytes, 0, raw_value, def.endianness);
-            cache.write_bytes(constant.page, constant.offset, &bytes);
+            write_scalar(cache, def, constant, raw_value, clamped_value);
             import_count += 1;
         }
 
@@ -539,6 +554,7 @@ rpmwarn = scalar, U16, "rpm", 1, 0, 0, 30000, 0
 defaultValue = reqFuel, 10.5
 defaultValue = mapMax, 260
 defaultValue = rpmwarn, 7000
+defaultValue = nCylinders, 5
 "#;
 
     /// reqFuel 12.0, nCylinders "4" with 0xA0 in the byte's other bits,
@@ -592,6 +608,7 @@ defaultValue = rpmwarn, 7000
 
         let bytes = page(&session).await;
         assert_eq!(bytes[0], 120);
+        assert_eq!(bytes[1], 0x53); // nCylinders back in its own bits; 0x50 is the scramble
         assert_eq!(&bytes[2..8], &image()[2..8]);
         assert_eq!(&bytes[8..], &[0x55; 8]); // no constant there: untouched
         let tune = session.current_tune.lock().await;
@@ -638,17 +655,37 @@ defaultValue = rpmwarn, 7000
         let _symbols = INI_SYMBOLS.lock().await;
         let session = csv_session().await;
 
-        assert_eq!(session.reset_tune_to_defaults().await.unwrap(), 3);
+        assert_eq!(session.reset_tune_to_defaults().await.unwrap(), 4);
 
         let bytes = page(&session).await;
         assert_eq!(bytes[0], 105); // 10.5 ms
         assert_eq!(&bytes[6..8], &260u16.to_le_bytes()); // little-endian, as declared
-        assert_eq!(bytes[1], 0xA3); // no default: untouched
+        assert_eq!(bytes[2..6], [10, 20, 30, 40]); // arrays have no default
+                                                   // nCylinders "6" (bit value 5) in its own bits; 0xA0 is other settings.
+        assert_eq!(bytes[1], 0xA5);
         let cache = session.tune_cache.lock().await;
         assert_eq!(
             cache.as_ref().unwrap().local_values.get("rpmwarn"),
             Some(&7000.0)
         );
+    }
+
+    /// The import used to write a bits value as the whole byte, wiping the
+    /// other settings packed into it.
+    #[tokio::test]
+    async fn an_import_writes_a_bits_field_into_its_own_bits() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = csv_session().await;
+        let dir = tempfile::tempdir().unwrap();
+        let csv = dir.path().join("in.csv");
+        std::fs::write(&csv, "Name,Page,Offset,Value\nnCylinders,0,1,5\n").unwrap();
+
+        session
+            .import_tune_from_csv(csv.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+
+        assert_eq!(page(&session).await[1], 0xA5);
     }
 
     #[tokio::test]
