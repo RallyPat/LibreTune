@@ -1,0 +1,61 @@
+{
+  "file": {
+    "title": "&文件",
+    "newProject": "&新建项目…\tCtrl+N",
+    "importProject": "&导入 TS 项目…",
+    "closeProject": "&关闭项目",
+    "saveTune": "&保存调校\tCtrl+S",
+    "saveTuneAs": "&调校另存为…",
+    "loadTune": "&载入调校…",
+    "createRestorePoint": "&创建还原点",
+    "restorePoints": "&还原点…",
+    "tuneHistory": "&调校历史…",
+    "burnToEcu": "&烧录至 ECU\tCtrl+B",
+    "exit": "&退出",
+    "settings": "&设置…"
+  },
+  "edit": {
+    "title": "&编辑",
+    "undo": "&撤销\tCtrl+Z",
+    "redo": "&重做\tCtrl+Y",
+    "cut": "&剪切\tCtrl+X",
+    "copy": "&复制\tCtrl+C",
+    "paste": "&粘贴\tCtrl+V",
+    "resetToDefaults": "&恢复默认值"
+  },
+  "view": {
+    "title": "&视图",
+    "dashboard": "&仪表板",
+    "toggleSidebar": "切换&侧边栏",
+    "theme": "&主题"
+  },
+  "tools": {
+    "title": "&工具",
+    "autotune": "&自动调校",
+    "dataLogging": "&数据记录",
+    "outputChannelStatus": "&输出通道状态",
+    "toothLogger": "&齿信号记录器",
+    "compositeLogger": "&复合信号记录器",
+    "triggerScope": "触发&示波器",
+    "ecuConsole": "&ECU 控制台",
+    "ecuLuaEditor": "ECU &Lua 编辑器",
+    "updateFirmware": "更新 ECU &固件…",
+    "enterDfuMode": "进入 &DFU 模式…",
+    "tableCompare": "表格&比较",
+    "tuneFileDiff": "调校文件&差异…",
+    "dynoData": "&测功机数据…",
+    "mathChannels": "&数学通道…",
+    "tpsCalibration": "校准&节气门位置传感器…",
+    "generateBaseMap": "生成&基础映射表…",
+    "plugins": "&插件…",
+    "aiAssistant": "&AI 助手",
+    "ecuConnection": "&ECU 连接…",
+    "checkUpdates": "检查&更新…"
+  },
+  "help": {
+    "title": "&帮助",
+    "userManual": "&用户手册",
+    "keyboardShortcuts": "&键盘快捷键",
+    "about": "&关于 LibreTune"
+  }
+}

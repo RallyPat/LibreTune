@@ -6,6 +6,8 @@ import ptBRMenu from '../locales/pt-BR/menu.json';
 import ptBRCommon from '../locales/pt-BR/common.json';
 import huHUMenu from '../locales/hu-HU/menu.json';
 import huHUCommon from '../locales/hu-HU/common.json';
+import zhCNMenu from '../locales/zh-CN/menu.json';
+import zhCNCommon from '../locales/zh-CN/common.json';
 
 /**
  * Helper: collect the full set of dotted key paths from a nested object.
@@ -39,6 +41,7 @@ describe('i18n bootstrap', () => {
     expect(codes).toContain('en');
     expect(codes).toContain('pt-BR');
     expect(codes).toContain('hu-HU');
+    expect(codes).toContain('zh-CN');
   });
 
   it('resolves an English key', async () => {
@@ -90,6 +93,7 @@ describe('locale key parity', () => {
     en: { menu: enMenu, common: enCommon },
     'pt-BR': { menu: ptBRMenu, common: ptBRCommon },
     'hu-HU': { menu: huHUMenu, common: huHUCommon },
+    'zh-CN': { menu: zhCNMenu, common: zhCNCommon },
   } as const;
 
   for (const ns of ['menu', 'common'] as const) {
