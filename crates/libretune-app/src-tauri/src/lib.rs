@@ -28,8 +28,8 @@ pub(crate) use libretune_session::signature::{
     call_connection_factory_and_build_result, find_matching_inis_internal,
 };
 pub(crate) use libretune_session::types::{
-    ConnectResult, ConnectionSettingsResponse, ConnectionStatus, ConstantInfo, CurrentProjectInfo,
-    SignatureMatchType, SignatureMismatchInfo, SyncProgress, SyncResult,
+    ConnectResult, ConnectionStatus, ConstantInfo, SignatureMatchType, SignatureMismatchInfo,
+    SyncProgress, SyncResult,
 };
 
 // Tauri command imports — sorted alphabetically by module name.

@@ -510,14 +510,7 @@ async fn install_bundled_ini(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| ini.display().to_string());
-    match update_project_ini(
-        app.clone(),
-        state.clone(),
-        ini.to_string_lossy().into_owned(),
-        false,
-    )
-    .await
-    {
+    match update_project_ini(state.clone(), ini.to_string_lossy().into_owned(), false).await {
         Ok(()) => push_log(
             app,
             log,

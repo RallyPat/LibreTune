@@ -19,6 +19,8 @@ pub mod hotkeys;
 pub mod ini_repository;
 pub mod keychain;
 pub mod load_audit;
+pub mod load_ini;
+pub mod project_lifecycle;
 pub mod project_listing;
 pub mod project_mgmt;
 pub mod project_misc;
@@ -32,6 +34,7 @@ pub mod testing;
 pub mod ts_import;
 pub mod tune_apply;
 pub mod types;
+pub mod update_project_ini;
 
 pub use error::{SessionError, SessionResult};
 pub use events::Event;

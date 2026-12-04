@@ -87,9 +87,7 @@ pub async fn connect_to_ecu(
         && state.current_project.lock().await.is_some()
     {
         if let Some(ini_path) = load_settings(&app).last_ini_path.clone() {
-            if let Err(e) =
-                crate::commands::load_ini::load_ini(app.clone(), state.clone(), ini_path).await
-            {
+            if let Err(e) = crate::commands::load_ini::load_ini(state.clone(), ini_path).await {
                 eprintln!(
                     "[WARN] connect_to_ecu: INI re-read failed ({e}); using cached definition"
                 );
