@@ -236,9 +236,7 @@ pub async fn save_tune_inner(
     } else {
         // Generate default path in projects directory
         let filename = format!("{}.msq", tune.signature.replace(' ', "_"));
-        libretune_core::project::Project::projects_dir()
-            .map_err(|e| format!("Failed to get projects directory: {}", e))?
-            .join(filename)
+        state.projects_dir().join(filename)
     };
 
     // Everything the write needs is now decided. Hand the finished tune to a
@@ -285,6 +283,30 @@ impl Session {
     /// Returns: The path where the tune was saved
     pub async fn save_tune_as(&self, path: String) -> SessionResult<String> {
         self.save_tune(Some(path)).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::test_fixtures::{parse, sample_tune, INI_SYMBOLS, TEST_INI};
+    use crate::Session;
+
+    /// With no path given and none known, the tune goes to the host's
+    /// projects folder, as every other project path the session makes does.
+    #[tokio::test]
+    async fn an_unnamed_tune_is_saved_in_the_hosts_projects_folder() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = Session::for_test();
+        let def = parse(TEST_INI);
+        *session.current_tune.lock().await = Some(sample_tune(&def, None));
+        *session.definition.lock().await = Some(def);
+
+        let saved = session.save_tune(None).await.unwrap();
+
+        let expected = session.projects_dir().join("loader_test_1.msq");
+        assert_eq!(saved, expected.to_string_lossy());
+        assert!(expected.exists());
+        assert_eq!(*session.current_tune_path.lock().await, Some(expected));
     }
 }
 
