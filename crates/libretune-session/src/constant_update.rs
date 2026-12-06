@@ -75,6 +75,9 @@ pub async fn update_constant_internal(
             tune.constants
                 .insert(name, libretune_core::tune::TuneValue::Scalar(value));
         }
+        // A PC variable is saved with the tune, so editing it is an unsaved
+        // change like any other.
+        *state.tune_modified.lock().await = true;
         return Ok(());
     }
 
@@ -427,6 +430,10 @@ mod tests {
             tune_value(&session, "rpmwarn").await,
             Some(TuneValue::Scalar(v)) if v == 7000.0
         ));
+        assert!(
+            *session.tune_modified.lock().await,
+            "a PC variable is saved with the tune"
+        );
     }
 
     #[tokio::test]

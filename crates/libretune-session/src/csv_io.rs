@@ -144,6 +144,9 @@ impl Session {
                 skipped_no_default
             );
         }
+        if reset_count > 0 {
+            *self.tune_modified.lock().await = true;
+        }
         Ok(reset_count)
     }
 
@@ -466,6 +469,9 @@ impl Session {
             }
         }
 
+        if import_count > 0 {
+            *self.tune_modified.lock().await = true;
+        }
         Ok(import_count)
     }
 }
@@ -604,7 +610,9 @@ defaultValue = nCylinders, 5
             let mut cache = session.tune_cache.lock().await;
             cache.as_mut().unwrap().load_page(0, vec![0x55; 16]);
         }
+        assert!(!*session.tune_modified.lock().await);
         assert_eq!(session.import_tune_from_csv(csv).await.unwrap(), 5);
+        assert!(*session.tune_modified.lock().await, "an import is unsaved");
 
         let bytes = page(&session).await;
         assert_eq!(bytes[0], 120);
@@ -655,7 +663,9 @@ defaultValue = nCylinders, 5
         let _symbols = INI_SYMBOLS.lock().await;
         let session = csv_session().await;
 
+        assert!(!*session.tune_modified.lock().await);
         assert_eq!(session.reset_tune_to_defaults().await.unwrap(), 4);
+        assert!(*session.tune_modified.lock().await, "a reset is unsaved");
 
         let bytes = page(&session).await;
         assert_eq!(bytes[0], 105); // 10.5 ms
