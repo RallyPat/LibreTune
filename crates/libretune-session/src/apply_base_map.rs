@@ -81,8 +81,7 @@ impl Session {
                     table_name,
                     flat.len(),
                     expected
-                )
-                );
+                ));
             }
 
             let element_size = constant.data_type.size_bytes();
