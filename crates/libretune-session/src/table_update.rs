@@ -137,3 +137,56 @@ impl Session {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::table_internals::get_table_data_internal;
+    use crate::table_internals::table_tests::{table_image, table_session};
+    use crate::test_fixtures::INI_SYMBOLS;
+
+    #[tokio::test]
+    async fn a_table_edit_reaches_the_cache_the_tune_and_the_modified_flag() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = table_session(table_image()).await;
+        let z = vec![
+            vec![60.0, 60.5, 61.0, 61.5],
+            vec![62.0, 62.5, 63.0, 63.5],
+            vec![64.0, 64.5, 65.0, 65.5],
+        ];
+
+        session
+            .update_table_data("veTbl".into(), z.clone())
+            .await
+            .unwrap();
+
+        let table = get_table_data_internal(&session, "veTbl").await.unwrap();
+        assert_eq!(table.z_values, z);
+        let tune = session.current_tune.lock().await;
+        // VE scale 0.5: 60.0 is raw 120, the table's first cell at offset 8.
+        assert_eq!(tune.as_ref().unwrap().pages[&0][8], 120);
+        assert_eq!(tune.as_ref().unwrap().pages[&0][19], 131);
+        drop(tune);
+        assert!(*session.tune_modified.lock().await);
+    }
+
+    #[tokio::test]
+    async fn a_table_edit_of_the_wrong_size_or_table_changes_nothing() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = table_session(table_image()).await;
+
+        let err = session
+            .update_table_data("veTbl".into(), vec![vec![1.0, 2.0]])
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("expected 12, got 2"), "{err}");
+        let err = session
+            .update_table_data("noSuchTable".into(), vec![vec![1.0]])
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("noSuchTable"), "{err}");
+
+        let table = get_table_data_internal(&session, "veTbl").await.unwrap();
+        assert_eq!(table.z_values[0], vec![50.0, 50.5, 51.0, 51.5]);
+        assert!(!*session.tune_modified.lock().await);
+    }
+}

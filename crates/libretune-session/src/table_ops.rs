@@ -339,3 +339,351 @@ impl Session {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::table_internals::get_table_data_internal;
+    use crate::table_internals::table_tests::{table_image, table_session};
+    use crate::test_fixtures::{parse, INI_SYMBOLS};
+    use crate::Session;
+    use libretune_core::tune::{TuneCache, TuneFile};
+
+    /// The table as [`table_image`] fills it: 50.0 rising by 0.5 per column
+    /// and 2.0 per row.
+    fn original() -> Vec<Vec<f64>> {
+        vec![
+            vec![50.0, 50.5, 51.0, 51.5],
+            vec![52.0, 52.5, 53.0, 53.5],
+            vec![54.0, 54.5, 55.0, 55.5],
+        ]
+    }
+
+    /// Every cell equals [`original`] except those listed.
+    fn original_with(changes: &[((usize, usize), f64)]) -> Vec<Vec<f64>> {
+        let mut z = original();
+        for &((r, c), v) in changes {
+            z[r][c] = v;
+        }
+        z
+    }
+
+    /// What the op returned is what the session now holds.
+    async fn stored(session: &Session) -> Vec<Vec<f64>> {
+        get_table_data_internal(session, "veTbl")
+            .await
+            .unwrap()
+            .z_values
+    }
+
+    #[tokio::test]
+    async fn set_equal_scale_and_offset_change_only_the_selected_cells() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = table_session(table_image()).await;
+
+        let t = session
+            .set_cells_equal("veTbl".into(), vec![(0, 0), (1, 1)], 60.0)
+            .await
+            .unwrap();
+        let expected = original_with(&[((0, 0), 60.0), ((1, 1), 60.0)]);
+        assert_eq!(t.z_values, expected);
+        assert_eq!(stored(&session).await, expected);
+
+        let t = session
+            .scale_cells("veTbl".into(), vec![(2, 0)], 2.0)
+            .await
+            .unwrap();
+        assert_eq!(t.z_values[2][0], 108.0);
+        assert_eq!(t.z_values[2][1], 54.5);
+
+        let t = session
+            .add_offset("veTbl".into(), vec![(2, 3)], -5.5)
+            .await
+            .unwrap();
+        assert_eq!(t.z_values[2][3], 50.0);
+        assert_eq!(t.z_values[2][2], 55.0);
+        assert_eq!(stored(&session).await, t.z_values);
+        assert!(*session.tune_modified.lock().await);
+    }
+
+    #[tokio::test]
+    async fn linear_interpolation_runs_along_the_chosen_axis() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = table_session(table_image()).await;
+        session
+            .set_cells_equal("veTbl".into(), vec![(0, 3)], 54.5)
+            .await
+            .unwrap();
+        let row: Vec<_> = (0..4).map(|c| (0, c)).collect();
+
+        let t = session
+            .interpolate_linear("veTbl".into(), row, "row".into())
+            .await
+            .unwrap();
+
+        assert_eq!(t.z_values[0], vec![50.0, 51.5, 53.0, 54.5]);
+        assert_eq!(t.z_values[1], original()[1]);
+        assert_eq!(stored(&session).await, t.z_values);
+
+        let col: Vec<_> = (0..3).map(|r| (r, 1)).collect();
+        session
+            .set_cells_equal("veTbl".into(), vec![(1, 1)], 70.0)
+            .await
+            .unwrap();
+        let t = session
+            .interpolate_linear("veTbl".into(), col, "COL".into())
+            .await
+            .unwrap();
+        // Column 1 runs 51.5 (row 0, from above) to 54.5.
+        assert_eq!(t.z_values[1][1], 53.0);
+
+        let err = session
+            .interpolate_linear("veTbl".into(), vec![(0, 0)], "diagonal".into())
+            .await
+            .err()
+            .expect("must fail");
+        assert!(
+            err.to_string().contains("Invalid interpolation axis"),
+            "{err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn fill_copies_the_first_selected_cell_right_or_down() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = table_session(table_image()).await;
+
+        let t = session
+            .fill_region("veTbl".into(), vec![(1, 0), (1, 1), (1, 2)], "right".into())
+            .await
+            .unwrap();
+        assert_eq!(t.z_values[1], vec![52.0, 52.0, 52.0, 53.5]);
+
+        let t = session
+            .fill_region("veTbl".into(), vec![(0, 3), (1, 3), (2, 3)], "Down".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            t.z_values.iter().map(|r| r[3]).collect::<Vec<_>>(),
+            vec![51.5, 51.5, 51.5]
+        );
+        assert_eq!(stored(&session).await, t.z_values);
+
+        let err = session
+            .fill_region("veTbl".into(), vec![(0, 0)], "up".into())
+            .await
+            .err()
+            .expect("must fail");
+        assert!(err.to_string().contains("Invalid fill direction"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn smoothing_pulls_a_spike_toward_its_neighbours() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = table_session(table_image()).await;
+        session
+            .set_cells_equal("veTbl".into(), vec![(1, 1)], 100.0)
+            .await
+            .unwrap();
+
+        let t = session
+            .smooth_table("veTbl".into(), 1.0, vec![(1, 1)])
+            .await
+            .unwrap();
+
+        let spike = t.z_values[1][1];
+        assert!(spike < 100.0 && spike > 52.5, "{spike}");
+        assert_eq!(t.z_values, original_with(&[((1, 1), spike)]));
+        assert_eq!(stored(&session).await, t.z_values);
+    }
+
+    #[tokio::test]
+    async fn cell_interpolation_rebuilds_the_inside_from_the_corners() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = table_session(table_image()).await;
+        session
+            .set_cells_equal("veTbl".into(), vec![(1, 1), (1, 2)], 0.0)
+            .await
+            .unwrap();
+        let all: Vec<_> = (0..3).flat_map(|r| (0..4).map(move |c| (r, c))).collect();
+
+        // The original table is bilinear, so the corners give it back.
+        session
+            .interpolate_cells("veTbl".into(), all)
+            .await
+            .unwrap();
+
+        let after = stored(&session).await;
+        for (got, want) in after.iter().flatten().zip(original().iter().flatten()) {
+            assert!((got - want).abs() < 1e-9, "{after:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn rebinning_moves_the_axis_and_resamples_the_cells() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = table_session(table_image()).await;
+        let x = vec![1000.0, 2000.0, 3000.0, 4000.0];
+        // 76 kPa sits 52% of the way from the 50 to the 100 kPa row.
+        let y = vec![50.0, 76.0, 150.0];
+
+        let t = session
+            .rebin_table("veTbl".into(), x.clone(), y.clone(), true)
+            .await
+            .unwrap();
+
+        assert_eq!(t.y_bins, y);
+        let back = get_table_data_internal(&session, "veTbl").await.unwrap();
+        assert_eq!(back.x_bins, x);
+        assert_eq!(back.y_bins, y);
+        // 51.04 and so on: the ECU's copy holds them at the table's 0.5
+        // resolution (raw 102 = 51.0).
+        let cache = session.tune_cache.lock().await;
+        assert_eq!(
+            cache.as_ref().unwrap().read_bytes(0, 12, 4).unwrap(),
+            &[102, 103, 104, 105]
+        );
+        drop(cache);
+        for (got, want) in back.z_values[1].iter().zip([51.04, 51.54, 52.04, 52.54]) {
+            assert!((got - want).abs() < 1e-9, "{:?}", back.z_values[1]);
+        }
+        assert_eq!(back.z_values[0], original()[0]);
+        assert_eq!(back.z_values[2], original()[2]);
+    }
+
+    #[tokio::test]
+    async fn every_op_names_a_table_it_cannot_find() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = table_session(table_image()).await;
+        let t = || "nope".to_string();
+        let errors = [
+            session.rebin_table(t(), vec![], vec![], true).await.err(),
+            session.add_offset(t(), vec![], 1.0).await.err(),
+            session.smooth_table(t(), 1.0, vec![]).await.err(),
+            session.interpolate_cells(t(), vec![]).await.err(),
+            session.scale_cells(t(), vec![], 1.0).await.err(),
+            session.set_cells_equal(t(), vec![], 1.0).await.err(),
+            session.resize_table_size(t(), 2, 2).await.err(),
+        ];
+        for err in errors {
+            let err = err.expect("must fail").to_string();
+            assert!(err.contains("nope"), "{err}");
+        }
+    }
+
+    /// A 4x4 table whose active size lives in `veTableCols` / `veTableRows`
+    /// (2 to 4 each), as rusEFI and epicEFI declare theirs.
+    const RESIZE_INI: &str = r#"
+[MegaTune]
+signature = "resize test 1"
+
+[Constants]
+endianness = little
+nPages = 1
+pageSize = 32
+
+page = 1
+veTableRows = scalar, U08, 0, "", 1, 0, 2, 4, 0
+veTableCols = scalar, U08, 1, "", 1, 0, 2, 4, 0
+veTable = array, U08, 2, [{veTableCols}x{veTableRows}], "%", 1, 0, 0, 255, 0
+veLoadBins = array, U08, 18, [{veTableRows}], "kPa", 1, 0, 0, 255, 0
+veRpmBins = array, U08, 22, [{veTableCols}], "RPM", 100, 0, 0, 25500, 0
+reqFuel = scalar, U08, 26, "ms", 0.1, 0, 0, 25.5, 1
+
+[ConstantsExtensions]
+defaultValue = veTableRows, 4
+defaultValue = veTableCols, 4
+maximumElements = veTable, 16
+
+[TableEditor]
+table = veTable1, veTableMap, "VE Table", 1
+  xBins = veRpmBins, rpm
+  yBins = veLoadBins, map
+  zBins = veTable
+"#;
+
+    /// 4x4: RPM 1000-4000, load 20-80, cell (r, c) = 20 + 10r + c.
+    async fn resize_session() -> Session {
+        let def = parse(RESIZE_INI);
+        let mut page = vec![0u8; 32];
+        page[0] = 4;
+        page[1] = 4;
+        for r in 0..4 {
+            for c in 0..4 {
+                page[2 + r * 4 + c] = (20 + 10 * r + c) as u8;
+            }
+        }
+        page[18..22].copy_from_slice(&[20, 40, 60, 80]);
+        page[22..26].copy_from_slice(&[10, 20, 30, 40]);
+        let session = Session::for_test();
+        let mut cache = TuneCache::from_definition(&def);
+        cache.load_page(0, page.clone());
+        let mut tune = TuneFile::new(def.signature.clone());
+        tune.pages.insert(0, page);
+        *session.definition.lock().await = Some(def);
+        *session.tune_cache.lock().await = Some(cache);
+        *session.current_tune.lock().await = Some(tune);
+        session
+    }
+
+    #[tokio::test]
+    async fn resizing_writes_the_new_size_and_resamples_offline() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = resize_session().await;
+        let before = get_table_data_internal(&session, "veTable1").await.unwrap();
+        assert_eq!((before.x_bins.len(), before.y_bins.len()), (4, 4));
+
+        let t = session
+            .resize_table_size("veTable1".into(), 2, 3)
+            .await
+            .unwrap();
+
+        assert_eq!(t.x_bins, vec![1000.0, 4000.0]);
+        assert_eq!(t.y_bins, vec![20.0, 50.0, 80.0]);
+        // Load 50 sits halfway between rows 1 and 2.
+        assert_eq!(
+            t.z_values,
+            vec![vec![20.0, 23.0], vec![35.0, 38.0], vec![50.0, 53.0]]
+        );
+        let cache = session.tune_cache.lock().await;
+        assert_eq!(
+            cache.as_ref().unwrap().read_bytes(0, 0, 2).unwrap(),
+            &[3, 2],
+            "rows, cols"
+        );
+        drop(cache);
+        let again = get_table_data_internal(&session, "veTable1").await.unwrap();
+        assert_eq!(again.z_values, t.z_values);
+    }
+
+    #[tokio::test]
+    async fn resizing_refuses_sizes_out_of_range_and_fixed_tables() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = resize_session().await;
+        let err = session
+            .resize_table_size("veTable1".into(), 5, 2)
+            .await
+            .err()
+            .expect("must fail");
+        assert!(!err.to_string().is_empty());
+        let size = session
+            .tune_cache
+            .lock()
+            .await
+            .as_ref()
+            .unwrap()
+            .read_bytes(0, 0, 2)
+            .unwrap()
+            .to_vec();
+        assert_eq!(size, vec![4, 4], "a refused resize changes nothing");
+        drop(_symbols);
+
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = table_session(table_image()).await;
+        let err = session
+            .resize_table_size("veTbl".into(), 2, 2)
+            .await
+            .err()
+            .expect("must fail");
+        assert!(err.to_string().contains("not resizable"), "{err}");
+    }
+}
