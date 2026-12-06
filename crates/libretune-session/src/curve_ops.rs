@@ -388,6 +388,23 @@ impl Session {
             (x_ctx, x_const, y_ctx, y_const)
         };
 
+        // Check both sizes before writing either: a valid X followed by a
+        // wrong-sized Y used to leave the bins written (to the ECU too, when
+        // connected) behind the error.
+        for (values, constant) in [(&x_values, &x_const), (&y_values, &y_const)] {
+            if let Some(values) = values {
+                if values.len() != constant.shape.element_count() {
+                    return Err(format!(
+                        "Invalid data size for {}: expected {}, got {}",
+                        constant.name,
+                        constant.shape.element_count(),
+                        values.len()
+                    )
+                    .into());
+                }
+            }
+        }
+
         let mut conn_guard = self.connection.lock().await;
         let mut cache_guard = self.tune_cache.lock().await;
         let mut tune_guard = self.current_tune.lock().await;
@@ -495,5 +512,65 @@ mod read_const_from_source_tests {
             TuneValue::Array(vec![1.0, 2.0, 3.0, 4.0]),
         );
         assert_eq!(offline(Some(&t)).unwrap(), vec![1.0, 2.0, 3.0, 4.0]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ini_meta::tests::{session_with, META_INI};
+    use crate::test_fixtures::INI_SYMBOLS;
+    use libretune_core::tune::TuneCache;
+
+    /// `crankCurve` in [`META_INI`]: coolant bins at 32 (raw − 40 °C) and
+    /// enrichment values at 36, as both the cache's and the tune's page.
+    fn curve_image() -> Vec<u8> {
+        let mut page = vec![0u8; 64];
+        page[32..36].copy_from_slice(&[40, 60, 80, 120]);
+        page[36..40].copy_from_slice(&[150, 130, 110, 100]);
+        page
+    }
+
+    /// The caller holds [`INI_SYMBOLS`].
+    async fn curve_session() -> Session {
+        let session = session_with(META_INI).await;
+        let def = session.definition.lock().await.clone().unwrap();
+        let mut cache = TuneCache::from_definition(&def);
+        cache.load_page(0, curve_image());
+        let mut tune = TuneFile::new(def.signature.clone());
+        tune.pages.insert(0, curve_image());
+        *session.tune_cache.lock().await = Some(cache);
+        *session.current_tune.lock().await = Some(tune);
+        session
+    }
+
+    async fn cache_bytes(session: &Session, offset: u16) -> Vec<u8> {
+        let cache = session.tune_cache.lock().await;
+        cache
+            .as_ref()
+            .unwrap()
+            .read_bytes(0, offset, 4)
+            .unwrap()
+            .to_vec()
+    }
+
+    /// Both arrays are checked before either is written: a valid X with a
+    /// wrong-sized Y must not leave the bins edited behind the error.
+    #[tokio::test]
+    async fn a_wrong_sized_y_does_not_leave_x_written() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = curve_session().await;
+
+        let result = session
+            .update_curve_data(
+                "crankCurve".into(),
+                Some(vec![1.0, 2.0]),
+                Some(vec![-10.0, 10.0, 30.0, 70.0]),
+            )
+            .await;
+
+        assert!(result.is_err());
+        assert_eq!(cache_bytes(&session, 32).await, [40, 60, 80, 120]);
+        assert!(!*session.tune_modified.lock().await);
     }
 }
