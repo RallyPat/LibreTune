@@ -335,6 +335,39 @@ impl Session {
             for (name, val) in &map {
                 if let Some(v) = val.as_f64() {
                     if let Some(constant) = def.constants.get(name.as_str()) {
+                        // `nCylinders`, `injType` and `sparkMode` are bits
+                        // fields in real INIs, sharing a byte with other
+                        // settings. Writing the value as the whole byte at the
+                        // constant's offset cleared those and put it in the
+                        // wrong bits; the shared apply path writes only its
+                        // own bits.
+                        if constant.data_type == libretune_core::ini::DataType::Bits {
+                            let mut one = TuneFile::new("");
+                            one.constants
+                                .insert(name.clone(), libretune_core::tune::TuneValue::Scalar(v));
+                            crate::tune_apply::apply_tune_constants_to_cache(
+                                cache,
+                                def,
+                                &one,
+                                &Default::default(),
+                            );
+                            let bit_end = u16::from(constant.bit_position.unwrap_or(0))
+                                + u16::from(constant.bit_size.unwrap_or(1));
+                            if let Some(bytes) = cache.read_bytes(
+                                constant.page,
+                                constant.offset,
+                                bit_end.div_ceil(8),
+                            ) {
+                                let bytes = bytes.to_vec();
+                                tune.patch_page_bytes(constant.page, constant.offset, &bytes);
+                            }
+                            tune.set_constant_with_page(
+                                name.clone(),
+                                libretune_core::tune::TuneValue::Scalar(v),
+                                constant.page,
+                            );
+                            continue;
+                        }
                         let raw_val = constant.display_to_raw(v);
                         let element_size = constant.data_type.size_bytes();
                         let mut raw_data = vec![0u8; element_size];
@@ -402,5 +435,72 @@ impl Session {
             applied, errors
         );
         Ok(serde_json::Value::Object(result))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ini_meta::tests::META_INI;
+    use crate::test_fixtures::{parse, INI_SYMBOLS};
+    use crate::testing::RecordingHost;
+    use libretune_core::tune::TuneValue;
+
+    /// A generated map for a 2.0 L four-cylinder petrol engine, 800-7000 rpm.
+    async fn base_map() -> serde_json::Value {
+        Session::for_test()
+            .generate_base_map(
+                4,
+                2000.0,
+                440.0,
+                "gasoline".into(),
+                "na".into(),
+                "four_stroke".into(),
+                "sequential".into(),
+                "cop".into(),
+                800,
+                7000,
+                None,
+                None,
+            )
+            .await
+            .unwrap()
+    }
+
+    /// [`META_INI`] loaded with `page` in the cache, no tune and no project.
+    /// The caller holds [`INI_SYMBOLS`].
+    async fn session(page: Vec<u8>) -> (Session, std::sync::Arc<RecordingHost>) {
+        let host = RecordingHost::new();
+        let session = Session::new(host.clone());
+        let def = parse(META_INI);
+        let mut cache = TuneCache::from_definition(&def);
+        cache.load_page(0, page);
+        *session.definition.lock().await = Some(def);
+        *session.tune_cache.lock().await = Some(cache);
+        (session, host)
+    }
+
+    /// `nCylinders` is a bits field ([0:3] of byte 1 in [`META_INI`]), as it
+    /// is in real INIs, where other settings share its byte. Applying the
+    /// map's `nCylinders = 4` used to write 4 as the whole byte.
+    #[tokio::test]
+    async fn a_bits_scalar_is_written_into_its_own_bits() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let mut page = vec![0u8; 64];
+        page[1] = 0xA0;
+        let (session, _) = session(page).await;
+
+        session.apply_base_map(base_map().await).await.unwrap();
+
+        let cache = session.tune_cache.lock().await;
+        assert_eq!(
+            cache.as_ref().unwrap().read_bytes(0, 1, 1).unwrap(),
+            &[0xA4]
+        );
+        let tune = session.current_tune.lock().await;
+        assert!(matches!(
+            tune.as_ref().unwrap().constants.get("nCylinders"),
+            Some(TuneValue::Scalar(v)) if *v == 4.0
+        ));
     }
 }
