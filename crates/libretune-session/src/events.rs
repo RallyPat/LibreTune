@@ -43,6 +43,11 @@ pub enum TuneSource {
     Project,
     /// Loaded from a tune file the user picked.
     File,
+    /// An edited constant changed an INI `{expression}` scale, so values
+    /// shown through it must be read again.
+    ScalesResolved,
+    /// A generated base map was written over the tune.
+    BaseMap,
 }
 
 impl TuneSource {
@@ -52,6 +57,8 @@ impl TuneSource {
             TuneSource::IniUpdated => "ini_updated",
             TuneSource::Project => "project",
             TuneSource::File => "file",
+            TuneSource::ScalesResolved => "scales-resolved",
+            TuneSource::BaseMap => "base-map",
         }
     }
 }
@@ -167,6 +174,16 @@ mod tests {
                 Event::TuneLoaded(TuneSource::File),
                 "tune:loaded",
                 json!("file"),
+            ),
+            (
+                Event::TuneLoaded(TuneSource::ScalesResolved),
+                "tune:loaded",
+                json!("scales-resolved"),
+            ),
+            (
+                Event::TuneLoaded(TuneSource::BaseMap),
+                "tune:loaded",
+                json!("base-map"),
             ),
             (
                 Event::SignatureMismatch(SignatureMismatchInfo {

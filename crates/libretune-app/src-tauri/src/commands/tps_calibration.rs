@@ -172,13 +172,13 @@ pub async fn write_tps_calibration(
     };
     validate_span(min_value, max_value, min_allowed, max_allowed)?;
 
-    crate::commands::constant_update::update_constant_internal(
+    libretune_session::constant_update::update_constant_internal(
         &state,
         min_constant,
         min_value.round(),
     )
     .await?;
-    crate::commands::constant_update::update_constant_internal(
+    libretune_session::constant_update::update_constant_internal(
         &state,
         max_constant,
         max_value.round(),

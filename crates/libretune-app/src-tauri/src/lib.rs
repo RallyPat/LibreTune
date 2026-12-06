@@ -23,10 +23,7 @@ pub(crate) use commands::util_helpers::{
 pub(crate) use libretune_session::signature::{
     call_connection_factory_and_build_result, find_matching_inis_internal,
 };
-pub(crate) use libretune_session::table_internals::{
-    get_table_data_internal, update_constant_array_internal, update_table_z_values_internal,
-    TableData,
-};
+pub(crate) use libretune_session::table_internals::{get_table_data_internal, TableData};
 pub(crate) use libretune_session::types::{
     ConnectResult, ConnectionStatus, SignatureMatchType, SignatureMismatchInfo, SyncProgress,
     SyncResult,

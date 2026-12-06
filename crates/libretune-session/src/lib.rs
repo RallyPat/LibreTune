@@ -7,18 +7,23 @@
 //! something changed. The Tauri app is a thin shell over it, and the planned
 //! GPUI app will be another. The shell implements [`Host`].
 
+pub mod apply_base_map;
 pub mod available_inis;
 pub mod base_map;
 pub mod cache_read;
 pub mod cache_status;
+pub mod constant_update;
 pub mod constant_values;
 pub mod constants_read;
 pub mod csv_io;
+pub mod curve_ops;
 pub mod definition_change;
 pub mod error;
 pub mod events;
 pub mod file_io;
 pub mod find_inis;
+pub mod generate_table;
+pub mod get_table_data;
 pub mod git;
 pub mod host;
 pub mod hotkeys;
@@ -28,6 +33,7 @@ pub mod keychain;
 pub mod load_audit;
 pub mod load_ini;
 pub mod load_tune;
+pub mod menu;
 pub mod pin_conflicts;
 pub mod project_lifecycle;
 pub mod project_listing;
@@ -39,7 +45,11 @@ pub mod settings;
 pub mod signature;
 pub mod state;
 pub mod string_context;
+pub mod table_compare;
+pub mod table_file_io;
 pub mod table_internals;
+pub mod table_ops;
+pub mod table_update;
 pub mod temperature_units;
 #[cfg(test)]
 mod test_fixtures;
@@ -51,6 +61,7 @@ pub mod tune_compare;
 pub mod tune_health;
 pub mod tune_info;
 pub mod tune_migration;
+pub mod tune_mismatch_view;
 pub mod types;
 pub mod update_project_ini;
 

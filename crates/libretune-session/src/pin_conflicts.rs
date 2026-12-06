@@ -154,7 +154,7 @@ impl Session {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use libretune_core::ini::{Constant, DataType, DialogDefinition, Shape};
 
@@ -262,7 +262,7 @@ mod tests {
 
     /// A session whose INI has the fuel pump, fan and knock pins, the knock
     /// field gated on `knock_mode`, and a tune putting all three on pin "3".
-    async fn session_with_pins(knock_mode: f64) -> crate::Session {
+    pub(crate) async fn session_with_pins(knock_mode: f64) -> crate::Session {
         use libretune_core::tune::{TuneFile, TuneValue};
         let mut def = EcuDefinition::default();
         for n in ["fuelPumpPin", "fanPin", "knock_pin"] {
