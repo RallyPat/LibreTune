@@ -212,8 +212,10 @@ pub async fn update_constant_internal(
         .write_to_bytes(&mut raw_data, 0, raw_val, endianness);
 
     // Always write to TuneCache if available (enables offline editing)
+    let mut stored = false;
     if let Some(cache) = cache_guard.as_mut() {
         if cache.write_bytes(constant.page, constant.offset, &raw_data) {
+            stored = true;
             // Also update TuneFile in memory
             let mut tune_guard = state.current_tune.lock().await;
             if let Some(tune) = tune_guard.as_mut() {
@@ -228,6 +230,12 @@ pub async fn update_constant_internal(
             // Mark tune as modified
             *state.tune_modified.lock().await = true;
         }
+    }
+
+    // Neither the cache (no page image, e.g. a constants-only MSQ) nor an ECU
+    // took the value: reporting success would drop the edit silently.
+    if !stored && conn_guard.is_none() {
+        return Err(format!("Cannot update constant '{name}': page not loaded"));
     }
 
     // Write to ECU if connected (optional - offline mode works without this)
@@ -370,6 +378,27 @@ mod tests {
 
         assert!(err.contains("page not loaded"), "{err}");
         assert!(tune_value(&session, "nCylinders").await.is_none());
+        assert!(!*session.tune_modified.lock().await);
+    }
+
+    /// A tune opened from a constants-only MSQ has no page images. An offline
+    /// scalar edit there used to return Ok while storing nothing (the cache
+    /// refused the write, so neither the tune nor the modified flag changed),
+    /// and the UI showed the old value again with no error. It is refused now,
+    /// as the bits path already was.
+    #[tokio::test]
+    async fn a_scalar_edit_with_no_page_and_no_ecu_is_refused_not_dropped() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session(None).await;
+
+        let err = session
+            .update_constant("reqFuel".into(), 12.0)
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(err.contains("page not loaded"), "{err}");
+        assert!(tune_value(&session, "reqFuel").await.is_none());
         assert!(!*session.tune_modified.lock().await);
     }
 
