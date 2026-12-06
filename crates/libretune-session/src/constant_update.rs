@@ -276,3 +276,253 @@ impl Session {
         Ok(crate::table_internals::update_constant_array_internal(self, &name, values).await?)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_fixtures::{parse, INI_SYMBOLS, TEST_INI};
+    use crate::testing::RecordingHost;
+    use libretune_core::ini::{Constant, DataType, EcuDefinition, OutputChannel, Shape};
+    use libretune_core::tune::{TuneCache, TuneFile, TuneValue};
+
+    /// [`TEST_INI`] loaded, with `image` as both the cache's and the tune's
+    /// page (or no page at all). The caller must hold [`INI_SYMBOLS`].
+    async fn session(image: Option<Vec<u8>>) -> Session {
+        let session = Session::for_test();
+        let def = parse(TEST_INI);
+        let mut cache = TuneCache::from_definition(&def);
+        let mut tune = TuneFile::new(def.signature.clone());
+        if let Some(image) = image {
+            tune.pages.insert(0, image.clone());
+            cache.load_page(0, image);
+        }
+        *session.definition.lock().await = Some(def);
+        *session.tune_cache.lock().await = Some(cache);
+        *session.current_tune.lock().await = Some(tune);
+        session
+    }
+
+    async fn page(session: &Session) -> (Vec<u8>, Vec<u8>) {
+        let cache = session.tune_cache.lock().await;
+        let tune = session.current_tune.lock().await;
+        (
+            cache.as_ref().unwrap().get_page(0).unwrap().to_vec(),
+            tune.as_ref().unwrap().pages[&0].clone(),
+        )
+    }
+
+    async fn tune_value(session: &Session, name: &str) -> Option<TuneValue> {
+        let tune = session.current_tune.lock().await;
+        tune.as_ref().unwrap().constants.get(name).cloned()
+    }
+
+    #[tokio::test]
+    async fn an_offline_edit_reaches_the_cache_the_tune_and_the_modified_flag() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session(Some(vec![0xAA; 16])).await;
+
+        session
+            .update_constant("reqFuel".into(), 12.0)
+            .await
+            .unwrap();
+
+        let (cache, tune) = page(&session).await;
+        assert_eq!(cache[0], 120, "12.0 ms at scale 0.1");
+        assert_eq!(tune[0], 120);
+        assert_eq!(&cache[1..], &[0xAA; 15][..], "nothing else moves");
+        assert!(matches!(
+            tune_value(&session, "reqFuel").await,
+            Some(TuneValue::Scalar(v)) if v == 12.0
+        ));
+        assert!(*session.tune_modified.lock().await);
+    }
+
+    #[tokio::test]
+    async fn a_bits_edit_keeps_the_other_bits_of_its_byte() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session(Some(vec![0xAA; 16])).await;
+
+        session
+            .update_constant("nCylinders".into(), 3.0)
+            .await
+            .unwrap();
+
+        let (cache, tune) = page(&session).await;
+        assert_eq!(cache[1], 0xA3, "bits [0:3] = 3 over 0xAA");
+        assert_eq!(tune[1], 0xA3);
+        assert!(matches!(
+            tune_value(&session, "nCylinders").await,
+            Some(TuneValue::Scalar(v)) if v == 3.0
+        ));
+        assert!(*session.tune_modified.lock().await);
+    }
+
+    #[tokio::test]
+    async fn a_bits_edit_with_no_page_and_no_ecu_is_refused() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session(None).await;
+
+        let err = session
+            .update_constant("nCylinders".into(), 3.0)
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(err.contains("page not loaded"), "{err}");
+        assert!(tune_value(&session, "nCylinders").await.is_none());
+        assert!(!*session.tune_modified.lock().await);
+    }
+
+    #[tokio::test]
+    async fn a_pc_variable_goes_to_the_local_values_and_the_tune() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session(Some(vec![0xAA; 16])).await;
+
+        session
+            .update_constant("rpmwarn".into(), 7000.0)
+            .await
+            .unwrap();
+
+        let cache = session.tune_cache.lock().await;
+        assert_eq!(
+            cache.as_ref().unwrap().local_values.get("rpmwarn"),
+            Some(&7000.0)
+        );
+        assert_eq!(
+            cache.as_ref().unwrap().get_page(0).unwrap(),
+            &[0xAA; 16][..],
+            "a PC variable is not in the ECU pages"
+        );
+        drop(cache);
+        assert!(matches!(
+            tune_value(&session, "rpmwarn").await,
+            Some(TuneValue::Scalar(v)) if v == 7000.0
+        ));
+    }
+
+    #[tokio::test]
+    async fn an_edit_needs_a_definition_and_a_known_constant() {
+        let session = Session::for_test();
+        let err = session
+            .update_constant("reqFuel".into(), 1.0)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("Definition not loaded"), "{err}");
+
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = self::session(Some(vec![0; 16])).await;
+        let err = session
+            .update_constant("noSuchThing".into(), 1.0)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("noSuchThing"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn assigning_a_pin_another_output_holds_is_refused_and_changes_nothing() {
+        let session = crate::pin_conflicts::tests::session_with_pins(0.0).await;
+
+        let err = session
+            .update_constant("fanPin".into(), 2.0)
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(err.contains("fuelPumpPin"), "{err}");
+        assert!(!*session.tune_modified.lock().await);
+    }
+
+    /// `fuelLoadBins` scales by `{fuelLoadRes}`, an output channel computed
+    /// from `algorithm`: the Speeduino shape of issue #132.
+    fn scale_def() -> EcuDefinition {
+        let mut def = EcuDefinition {
+            n_pages: 1,
+            page_sizes: vec![18],
+            ..EcuDefinition::default()
+        };
+        let mut bins = Constant::new("fuelLoadBins", 0, 0, DataType::U08);
+        bins.shape = Shape::Array1D(16);
+        bins.scale_expr = Some("fuelLoadRes".into());
+        bins.scale = 1.0; // parse-time fallback
+        bins.max = 255.0;
+        def.constants.insert(bins.name.clone(), bins);
+        let mut algorithm = Constant::new("algorithm", 0, 16, DataType::Bits);
+        algorithm.bit_position = Some(0);
+        algorithm.bit_size = Some(2);
+        algorithm.bit_options = vec!["MAP".into(), "TPS".into(), "IMAP/EMAP".into()];
+        def.constants.insert("algorithm".into(), algorithm);
+        let mut other = Constant::new("other", 0, 17, DataType::U08);
+        other.max = 255.0;
+        def.constants.insert("other".into(), other);
+        def.output_channels.insert(
+            "fuelLoadRes".into(),
+            OutputChannel {
+                name: "fuelLoadRes".into(),
+                expression: Some("((algorithm == 0) || (algorithm == 2)) ? 2.000 : 0.500".into()),
+                ..Default::default()
+            },
+        );
+        def
+    }
+
+    #[tokio::test]
+    async fn an_edit_that_changes_a_dynamic_scale_asks_open_tables_to_reload() {
+        let host = RecordingHost::new();
+        let session = Session::new(host.clone());
+        let def = scale_def();
+        let mut cache = TuneCache::from_definition(&def);
+        let mut image = vec![0u8; 18];
+        image[16] = 1; // TPS
+        cache.load_page(0, image.clone());
+        let mut tune = TuneFile::new("scales");
+        tune.pages.insert(0, image);
+        *session.definition.lock().await = Some(def);
+        *session.tune_cache.lock().await = Some(cache);
+        *session.current_tune.lock().await = Some(tune);
+
+        // Not a feeder: no event.
+        session.update_constant("other".into(), 5.0).await.unwrap();
+        assert!(host.events().is_empty(), "{:?}", host.events());
+
+        // MAP: the load axis now scales by 2.0.
+        session
+            .update_constant("algorithm".into(), 0.0)
+            .await
+            .unwrap();
+        assert_eq!(
+            host.events(),
+            vec![Event::TuneLoaded(TuneSource::ScalesResolved)]
+        );
+        let def = session.definition.lock().await;
+        assert_eq!(def.as_ref().unwrap().constants["fuelLoadBins"].scale, 2.0);
+        drop(def);
+
+        // IMAP/EMAP: same scale, nothing to reload.
+        session
+            .update_constant("algorithm".into(), 2.0)
+            .await
+            .unwrap();
+        assert_eq!(host.events().len(), 1, "{:?}", host.events());
+    }
+
+    #[tokio::test]
+    async fn an_array_edit_writes_every_element_and_refuses_an_empty_one() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session(Some(vec![0xAA; 16])).await;
+
+        session
+            .update_constant_array("veRow".into(), vec![1.0, 2.0, 3.0, 4.0])
+            .await
+            .unwrap();
+        let (cache, tune) = page(&session).await;
+        assert_eq!(&cache[2..6], &[1, 2, 3, 4]);
+        assert_eq!(&tune[2..6], &[1, 2, 3, 4]);
+        assert!(*session.tune_modified.lock().await);
+
+        let err = session
+            .update_constant_array("veRow".into(), vec![])
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("No values"), "{err}");
+    }
+}
