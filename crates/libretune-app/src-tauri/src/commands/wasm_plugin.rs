@@ -240,13 +240,13 @@ async fn build_plugin_data_snapshot(state: &tauri::State<'_, AppState>) -> Plugi
 /// Execute a WASM plugin by name against a fresh snapshot of current
 /// tune/table/channel data. Any `set_constant` proposal the plugin made
 /// (only reachable if `WriteConstants` was granted at load time) is applied
-/// afterward via the same [`crate::commands::constant_update::update_constant`]
+/// afterward via the same [`libretune_session::Session::update_constant`]
 /// path a user-driven edit takes; `execute_action` proposals are returned
 /// unapplied.
 #[tauri::command]
 pub async fn execute_wasm_plugin(
     name: String,
-    app: tauri::AppHandle,
+    _app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<WasmPluginExecutionResult, String> {
     let snapshot = build_plugin_data_snapshot(&state).await;
@@ -264,25 +264,16 @@ pub async fn execute_wasm_plugin(
             WasmPluginProposal::SetConstant {
                 name: const_name,
                 value,
-            } => {
-                match crate::commands::constant_update::update_constant(
-                    state.clone(),
-                    app.clone(),
-                    const_name.clone(),
+            } => match state.update_constant(const_name.clone(), value).await {
+                Ok(()) => applied_constants.push(AppliedConstant {
+                    name: const_name,
                     value,
-                )
-                .await
-                {
-                    Ok(()) => applied_constants.push(AppliedConstant {
-                        name: const_name,
-                        value,
-                    }),
-                    Err(e) => eprintln!(
-                        "[WARN] plugin '{}' proposed constant '{}' = {} but the write failed: {}",
-                        name, const_name, value, e
-                    ),
-                }
-            }
+                }),
+                Err(e) => eprintln!(
+                    "[WARN] plugin '{}' proposed constant '{}' = {} but the write failed: {}",
+                    name, const_name, value, e
+                ),
+            },
             WasmPluginProposal::ExecuteAction { action_json } => {
                 unapplied_actions.push(action_json);
             }

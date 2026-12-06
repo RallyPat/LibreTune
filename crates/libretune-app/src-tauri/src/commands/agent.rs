@@ -1310,7 +1310,7 @@ pub async fn agent_apply_proposals(
             ..
         } = action
         {
-            if let Err(e) = crate::commands::constant_update::update_constant_internal(
+            if let Err(e) = libretune_session::constant_update::update_constant_internal(
                 &state,
                 constant_name.clone(),
                 *new_value,
