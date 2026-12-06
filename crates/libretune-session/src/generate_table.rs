@@ -271,4 +271,202 @@ mod tests {
         assert_eq!(role_to_kind(TableRole::WarmupEnrichment), None);
         assert_eq!(role_to_kind(TableRole::Other), None);
     }
+
+    use crate::ini_meta::tests::{session_with, META_INI};
+    use crate::test_fixtures::INI_SYMBOLS;
+
+    /// The engine options a test changes; everything else is a 2.0 L
+    /// four-cylinder petrol engine idling at 800 and revving to 7000.
+    struct Options {
+        table: &'static str,
+        rpm: Vec<f64>,
+        load: Vec<f64>,
+        fuel: &'static str,
+        chamber: Option<&'static str>,
+        rebuild_axes: bool,
+    }
+
+    impl Default for Options {
+        fn default() -> Self {
+            Options {
+                table: "veTable1Tbl",
+                rpm: vec![1000.0, 2500.0, 4000.0, 6000.0],
+                load: vec![30.0, 60.0, 80.0, 100.0],
+                fuel: "gasoline",
+                chamber: None,
+                rebuild_axes: false,
+            }
+        }
+    }
+
+    async fn generate(session: &Session, o: Options) -> SessionResult<serde_json::Value> {
+        session
+            .generate_table_values(
+                o.table.into(),
+                o.rpm,
+                o.load,
+                4,
+                2000.0,
+                440.0,
+                o.fuel.into(),
+                "na".into(),
+                "four_stroke".into(),
+                "sequential".into(),
+                "cop".into(),
+                800,
+                7000,
+                None,
+                None,
+                None,
+                None,
+                o.chamber.map(Into::into),
+                Some(o.rebuild_axes),
+            )
+            .await
+    }
+
+    fn grid(value: &serde_json::Value) -> Vec<Vec<f64>> {
+        serde_json::from_value(value["z_values"].clone()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_ve_table_is_generated_over_its_own_axes() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(META_INI).await;
+
+        let out = generate(&session, Options::default()).await.unwrap();
+
+        assert_eq!(out["table_type"], "ve");
+        assert_eq!(
+            out["x_bins"],
+            serde_json::json!([1000.0, 2500.0, 4000.0, 6000.0])
+        );
+        let z = grid(&out);
+        // One row per load bin, one column per RPM bin.
+        assert_eq!((z.len(), z[0].len()), (4, 4));
+        assert!(z.iter().flatten().all(|v| *v > 0.0 && *v <= 150.0), "{z:?}");
+        // More load fills the cylinder better.
+        assert!(z[3][2] > z[0][2], "{z:?}");
+    }
+
+    #[tokio::test]
+    async fn rebuilt_axes_span_idle_to_redline_at_the_tables_size() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(META_INI).await;
+
+        let out = generate(
+            &session,
+            Options {
+                rebuild_axes: true,
+                ..Options::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let x: Vec<f64> = serde_json::from_value(out["x_bins"].clone()).unwrap();
+        let y: Vec<f64> = serde_json::from_value(out["y_bins"].clone()).unwrap();
+        assert_eq!((x.len(), y.len()), (4, 4));
+        assert!(x.windows(2).all(|w| w[0] < w[1]), "{x:?}");
+        assert!(x[0] <= 800.0 + 1.0 && x[3] >= 7000.0 - 1.0, "{x:?}");
+        assert!(y.windows(2).all(|w| w[0] < w[1]), "{y:?}");
+    }
+
+    #[tokio::test]
+    async fn only_ve_ignition_and_afr_tables_can_be_generated() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(crate::table_internals::table_tests::TABLE_INI).await;
+        let err = generate(
+            &session,
+            Options {
+                table: "veTbl",
+                ..Options::default()
+            },
+        )
+        .await
+        .err()
+        .unwrap();
+        assert!(
+            err.to_string()
+                .contains("No generator is available for 'veTbl'"),
+            "{err}"
+        );
+
+        let err = generate(
+            &session,
+            Options {
+                table: "nope",
+                ..Options::default()
+            },
+        )
+        .await
+        .err()
+        .unwrap();
+        assert!(err.to_string().contains("'nope' not found"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn empty_axes_and_unknown_options_are_refused() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(META_INI).await;
+
+        let err = generate(
+            &session,
+            Options {
+                rpm: vec![],
+                ..Options::default()
+            },
+        )
+        .await
+        .err()
+        .unwrap();
+        assert!(err.to_string().contains("axes are empty"), "{err}");
+        let err = generate(
+            &session,
+            Options {
+                fuel: "diesel",
+                ..Options::default()
+            },
+        )
+        .await
+        .err()
+        .unwrap();
+        assert!(
+            err.to_string().contains("Unknown fuel type: diesel"),
+            "{err}"
+        );
+        let err = generate(
+            &session,
+            Options {
+                chamber: Some("hemi"),
+                ..Options::default()
+            },
+        )
+        .await
+        .err()
+        .unwrap();
+        assert!(
+            err.to_string().contains("Unknown combustion chamber: hemi"),
+            "{err}"
+        );
+        // A known chamber is accepted.
+        generate(
+            &session,
+            Options {
+                chamber: Some("quench"),
+                ..Options::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let err = generate(&Session::for_test(), Options::default())
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            err.to_string().contains("No ECU definition loaded"),
+            "{err}"
+        );
+    }
 }

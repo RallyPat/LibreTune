@@ -503,4 +503,147 @@ mod tests {
             Some(TuneValue::Scalar(v)) if *v == 4.0
         ));
     }
+
+    fn read(cache: &TuneCache, offset: u16, len: u16) -> Vec<u8> {
+        cache.read_bytes(0, offset, len).unwrap().to_vec()
+    }
+
+    #[tokio::test]
+    async fn a_base_map_fills_the_tables_axes_and_req_fuel() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, host) = session(vec![0u8; 64]).await;
+        let map = base_map().await;
+        let req_fuel = map["req_fuel"].as_f64().unwrap();
+
+        let result = session.apply_base_map(map).await.unwrap();
+
+        let applied: Vec<String> = serde_json::from_value(result["applied"].clone()).unwrap();
+        assert!(
+            applied.contains(&"VE Table (VE 4x4)".to_string()),
+            "{applied:?}"
+        );
+        assert!(
+            applied.contains(&format!("reqFuel = {:.1} ms", req_fuel)),
+            "{applied:?}"
+        );
+        assert_eq!(result["errors"], serde_json::json!([]));
+
+        {
+            let cache = session.tune_cache.lock().await;
+            let cache = cache.as_ref().unwrap();
+            // VE cells: 16 sane values. RPM axis (x100): idle to redline.
+            let ve = read(cache, 8, 16);
+            assert!(ve.iter().all(|v| (10..=150).contains(v)), "{ve:?}");
+            let rpm = read(cache, 24, 4);
+            assert_eq!((rpm[0], rpm[3]), (8, 70), "{rpm:?}");
+            assert!(rpm.windows(2).all(|w| w[0] < w[1]), "{rpm:?}");
+            assert_eq!(read(cache, 0, 1), [(req_fuel * 10.0).round() as u8]);
+        }
+
+        // A tune is created for the values, matching the cache.
+        let tune = session.current_tune.lock().await;
+        let tune = tune.as_ref().unwrap();
+        assert_eq!(tune.signature, "meta test 1");
+        assert!(matches!(
+            tune.constants.get("veTable"),
+            Some(TuneValue::Array(v)) if v.len() == 16
+        ));
+        assert!(*session.tune_modified.lock().await);
+        assert_eq!(
+            host.events().last(),
+            Some(&Event::TuneLoaded(TuneSource::BaseMap))
+        );
+    }
+
+    /// With a project open the tune is saved to it at once, so "Use Project
+    /// Tune" finds a file even for a project that started without one.
+    #[tokio::test]
+    async fn with_a_project_open_the_tune_is_saved_to_it() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, _dir) = crate::test_fixtures::session_with_project(META_INI).await;
+
+        let result = session.apply_base_map(base_map().await).await.unwrap();
+
+        assert_eq!(result["errors"], serde_json::json!([]));
+        let path = session.current_tune_path.lock().await.clone().unwrap();
+        let project_tune = session
+            .current_project
+            .lock()
+            .await
+            .as_ref()
+            .unwrap()
+            .current_tune_path();
+        assert_eq!(path, project_tune);
+        let saved = TuneFile::load(&path).unwrap();
+        assert!(matches!(
+            saved.constants.get("veTable"),
+            Some(TuneValue::Array(v)) if v.len() == 16
+        ));
+        assert!(!*session.tune_modified.lock().await);
+    }
+
+    /// [`META_INI`]-less sessions: `ini` loaded with an empty cache.
+    async fn bare_session(ini: &str) -> (Session, std::sync::Arc<RecordingHost>) {
+        let host = RecordingHost::new();
+        let session = Session::new(host.clone());
+        let def = parse(ini);
+        *session.tune_cache.lock().await = Some(TuneCache::from_definition(&def));
+        *session.definition.lock().await = Some(def);
+        (session, host)
+    }
+
+    #[tokio::test]
+    async fn an_ini_with_none_of_the_known_tables_gets_only_req_fuel() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, host) = bare_session(crate::table_internals::table_tests::TABLE_INI).await;
+        let map = base_map().await;
+        let req_fuel = map["req_fuel"].as_f64().unwrap();
+
+        let result = session.apply_base_map(map).await.unwrap();
+
+        assert_eq!(
+            result["applied"],
+            serde_json::json!([format!("reqFuel = {:.1} ms", req_fuel)])
+        );
+        assert_eq!(result["errors"], serde_json::json!([]));
+        assert_eq!(host.events(), [Event::TuneLoaded(TuneSource::BaseMap)]);
+    }
+
+    #[tokio::test]
+    async fn an_ini_with_nothing_to_apply_says_so_and_sends_no_event() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, host) = bare_session(crate::test_fixtures::CELSIUS_INI).await;
+
+        let result = session.apply_base_map(base_map().await).await.unwrap();
+
+        assert_eq!(result["applied"], serde_json::json!([]));
+        assert_eq!(
+            result["errors"],
+            serde_json::json!(["No matching tables found in the loaded INI definition"])
+        );
+        assert!(host.events().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_map_without_an_engine_spec_or_a_session_without_an_ini_is_refused() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _) = session(vec![0u8; 64]).await;
+        let err = session
+            .apply_base_map(serde_json::json!({ "req_fuel": 10.0 }))
+            .await
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("Missing engine_spec"), "{err}");
+        assert!(session.current_tune.lock().await.is_none());
+
+        let err = Session::for_test()
+            .apply_base_map(base_map().await)
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            err.to_string().contains("No ECU definition loaded"),
+            "{err}"
+        );
+    }
 }

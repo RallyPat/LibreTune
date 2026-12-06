@@ -88,3 +88,128 @@ impl Session {
         Ok(get_table_data_internal(self, &table_name).await?)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::table_internals::table_tests::{table_image, table_session};
+    use crate::test_fixtures::INI_SYMBOLS;
+
+    fn grid(data: &crate::table_internals::TableData) -> (Vec<f64>, Vec<f64>, Vec<Vec<f64>>) {
+        (
+            data.x_bins.clone(),
+            data.y_bins.clone(),
+            data.z_values.clone(),
+        )
+    }
+
+    /// Another tune for the same table: other axes and cells.
+    fn other_image() -> Vec<u8> {
+        let mut page = table_image();
+        page[0..4].copy_from_slice(&[8, 16, 24, 32]);
+        page[4..7].copy_from_slice(&[20, 40, 60]);
+        page[8..20].fill(80);
+        page
+    }
+
+    #[tokio::test]
+    async fn an_exported_table_imports_into_another_tune_unchanged() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ve.table").to_string_lossy().into_owned();
+        let source = table_session(table_image()).await;
+        source
+            .export_table_to_file("veTbl".into(), path.clone())
+            .await
+            .unwrap();
+
+        let target = table_session(other_image()).await;
+        let imported = target
+            .import_table_from_file("veTbl".into(), path)
+            .await
+            .unwrap();
+
+        let expected = grid(&get_table_data_internal(&source, "veTbl").await.unwrap());
+        assert_eq!(grid(&imported), expected);
+        assert_eq!(
+            grid(&get_table_data_internal(&target, "veTbl").await.unwrap()),
+            expected
+        );
+        // Axes and cells reach the tune's page too, and the tune is modified.
+        let tune = target.current_tune.lock().await;
+        assert_eq!(
+            &tune.as_ref().unwrap().pages[&0][..20],
+            &table_image()[..20]
+        );
+        drop(tune);
+        assert!(*target.tune_modified.lock().await);
+    }
+
+    #[tokio::test]
+    async fn a_file_of_another_size_is_refused_and_changes_nothing() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("small.table");
+        let xml = write_table_file(
+            "rpmBins",
+            "mapBins",
+            &[1000.0, 2000.0],
+            &[50.0, 100.0],
+            &[vec![1.0, 2.0], vec![3.0, 4.0]],
+        )
+        .unwrap();
+        std::fs::write(&path, xml).unwrap();
+        let session = table_session(table_image()).await;
+        let before = grid(&get_table_data_internal(&session, "veTbl").await.unwrap());
+
+        let err = session
+            .import_table_from_file("veTbl".into(), path.to_string_lossy().into_owned())
+            .await
+            .err()
+            .unwrap();
+
+        assert!(
+            err.to_string()
+                .contains("is 4x3 in this project, but the file is 2x2"),
+            "{err}"
+        );
+        assert_eq!(
+            grid(&get_table_data_internal(&session, "veTbl").await.unwrap()),
+            before
+        );
+        assert!(!*session.tune_modified.lock().await);
+    }
+
+    #[tokio::test]
+    async fn unreadable_files_and_unknown_tables_are_errors() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let session = table_session(table_image()).await;
+
+        let missing = dir
+            .path()
+            .join("missing.table")
+            .to_string_lossy()
+            .into_owned();
+        let err = session
+            .import_table_from_file("veTbl".into(), missing)
+            .await
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("Failed to read"), "{err}");
+
+        let garbage = dir.path().join("garbage.table");
+        std::fs::write(&garbage, "not a table").unwrap();
+        assert!(session
+            .import_table_from_file("veTbl".into(), garbage.to_string_lossy().into_owned())
+            .await
+            .is_err());
+
+        let out = dir.path().join("out.table").to_string_lossy().into_owned();
+        assert!(session
+            .export_table_to_file("nope".into(), out.clone())
+            .await
+            .is_err());
+        assert!(!std::path::Path::new(&out).exists());
+    }
+}

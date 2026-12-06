@@ -162,3 +162,150 @@ impl Session {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_fixtures::{parse, INI_SYMBOLS};
+
+    /// Two 3x3 tables over the same axes and a 2x2 one, VE scaled by 0.5.
+    const COMPARE_INI: &str = r#"
+[MegaTune]
+signature = "compare test 1"
+
+[Constants]
+endianness = little
+nPages = 1
+pageSize = 48
+
+page = 1
+rpmBins = array, U08, 0, [3], "rpm", 100, 0, 0, 25500, 0
+mapBins = array, U08, 3, [3], "kPa", 1, 0, 0, 255, 0
+veA = array, U08, 8, [3x3], "%", 0.5, 0, 0, 127.5, 1
+veB = array, U08, 17, [3x3], "%", 0.5, 0, 0, 127.5, 1
+smallX = array, U08, 26, [2], "rpm", 100, 0, 0, 25500, 0
+smallY = array, U08, 28, [2], "kPa", 1, 0, 0, 255, 0
+small = array, U08, 30, [2x2], "%", 1, 0, 0, 255, 0
+
+[TableEditor]
+table = aTbl, aMap, "A", 1
+    xBins = rpmBins, rpm
+    yBins = mapBins, map
+    zBins = veA
+table = bTbl, bMap, "B", 1
+    xBins = rpmBins, rpm
+    yBins = mapBins, map
+    zBins = veB
+table = cTbl, cMap, "C", 1
+    xBins = smallX, rpm
+    yBins = smallY, map
+    zBins = small
+"#;
+
+    /// Table A is 0, 50.5, 51.0 ... (raw 0, 101 ... 108); B differs at the
+    /// first cell (5.0, from A's 0) and at row 1, column 2 (60.0 against 52.5).
+    fn image() -> Vec<u8> {
+        let mut page = vec![0u8; 48];
+        page[0..3].copy_from_slice(&[10, 30, 60]);
+        page[3..6].copy_from_slice(&[40, 70, 100]);
+        for i in 0..9 {
+            page[8 + i] = 100 + i as u8;
+            page[17 + i] = 100 + i as u8;
+        }
+        page[8] = 0;
+        page[17] = 10;
+        page[17 + 5] = 120;
+        page
+    }
+
+    /// The caller holds [`INI_SYMBOLS`].
+    async fn session(page: Option<Vec<u8>>) -> Session {
+        let session = Session::for_test();
+        let def = parse(COMPARE_INI);
+        let mut cache = TuneCache::from_definition(&def);
+        if let Some(page) = page {
+            cache.load_page(0, page);
+        }
+        *session.definition.lock().await = Some(def);
+        *session.tune_cache.lock().await = Some(cache);
+        session
+    }
+
+    #[tokio::test]
+    async fn differing_cells_are_listed_with_their_change() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session(Some(image())).await;
+
+        let result = session
+            .compare_tables("aTbl".into(), "bTbl".into())
+            .await
+            .unwrap();
+
+        assert_eq!((result.rows, result.cols, result.diff_count), (3, 3, 2));
+        let cells: Vec<_> = result
+            .differences
+            .iter()
+            .map(|d| (d.row, d.col, d.value_a, d.value_b, d.diff))
+            .collect();
+        assert_eq!(cells, [(0, 0, 0.0, 5.0, 5.0), (1, 2, 52.5, 60.0, 7.5)]);
+        // From zero, any change counts as 100%.
+        assert_eq!(result.differences[0].percent_diff, 100.0);
+        assert!((result.differences[1].percent_diff - 7.5 / 52.5 * 100.0).abs() < 1e-9);
+        assert_eq!(result.max_diff, 7.5);
+        assert_eq!(result.avg_diff, 6.25);
+    }
+
+    #[tokio::test]
+    async fn a_table_against_itself_has_no_differences() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session(Some(image())).await;
+
+        // By map name, as the menus refer to tables.
+        let result = session
+            .compare_tables("aMap".into(), "aTbl".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            (result.diff_count, result.max_diff, result.avg_diff),
+            (0, 0.0, 0.0)
+        );
+    }
+
+    #[tokio::test]
+    async fn tables_of_different_sizes_or_unknown_tables_are_refused() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session(Some(image())).await;
+
+        let err = session
+            .compare_tables("aTbl".into(), "cTbl".into())
+            .await
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("dimensions don't match"), "{err}");
+        let err = session
+            .compare_tables("aTbl".into(), "nope".into())
+            .await
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("'nope' not found"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn tables_are_compared_only_from_a_loaded_page() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let err = session(None)
+            .await
+            .compare_tables("aTbl".into(), "bTbl".into())
+            .await
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("Page 0 not loaded"), "{err}");
+
+        let err = Session::for_test()
+            .compare_tables("aTbl".into(), "bTbl".into())
+            .await
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("Definition not loaded"), "{err}");
+    }
+}

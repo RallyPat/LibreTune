@@ -520,7 +520,7 @@ mod tests {
     use super::*;
     use crate::ini_meta::tests::{session_with, META_INI};
     use crate::test_fixtures::INI_SYMBOLS;
-    use libretune_core::tune::TuneCache;
+    use libretune_core::tune::{TuneCache, TuneValue};
 
     /// `crankCurve` in [`META_INI`]: coolant bins at 32 (raw − 40 °C) and
     /// enrichment values at 36, as both the cache's and the tune's page.
@@ -554,6 +554,97 @@ mod tests {
             .to_vec()
     }
 
+    #[tokio::test]
+    async fn a_curve_reads_its_bins_in_display_units() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = curve_session().await;
+
+        let curve = session.get_curve_data("crankCurve".into()).await.unwrap();
+        assert_eq!(curve.name, "crankCurve");
+        assert_eq!(curve.title, "Cranking Enrichment");
+        assert_eq!(curve.x_bins, [0.0, 20.0, 40.0, 80.0]);
+        assert_eq!(curve.y_bins, [150.0, 130.0, 110.0, 100.0]);
+    }
+
+    #[tokio::test]
+    async fn an_unknown_curve_or_no_definition_is_an_error() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = curve_session().await;
+        let err = session.get_curve_data("nope".into()).await.err().unwrap();
+        assert!(err.to_string().contains("'nope' not found"), "{err}");
+
+        let empty = Session::for_test();
+        let err = empty
+            .get_curve_data("crankCurve".into())
+            .await
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("Definition not loaded"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn an_edit_reaches_the_cache_the_tune_and_the_modified_flag() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = curve_session().await;
+
+        session
+            .update_curve_data(
+                "crankCurve".into(),
+                Some(vec![160.0, 140.0, 120.0, 100.0]),
+                Some(vec![-10.0, 10.0, 30.0, 70.0]),
+            )
+            .await
+            .unwrap();
+
+        // Display to raw: bins add the 40 °C offset back.
+        assert_eq!(cache_bytes(&session, 32).await, [30, 50, 70, 110]);
+        assert_eq!(cache_bytes(&session, 36).await, [160, 140, 120, 100]);
+        {
+            let tune = session.current_tune.lock().await;
+            let tune = tune.as_ref().unwrap();
+            assert!(matches!(
+                tune.constants.get("crankVals"),
+                Some(TuneValue::Array(v)) if v == &[160.0, 140.0, 120.0, 100.0]
+            ));
+            assert_eq!(
+                &tune.pages[&0][32..40],
+                &[30, 50, 70, 110, 160, 140, 120, 100]
+            );
+        }
+        assert!(*session.tune_modified.lock().await);
+        let curve = session.get_curve_data("crankCurve".into()).await.unwrap();
+        assert_eq!(curve.x_bins, [-10.0, 10.0, 30.0, 70.0]);
+    }
+
+    #[tokio::test]
+    async fn only_the_values_given_are_written() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = curve_session().await;
+
+        session
+            .update_curve_data("crankCurve".into(), Some(vec![1.0, 2.0, 3.0, 4.0]), None)
+            .await
+            .unwrap();
+
+        assert_eq!(cache_bytes(&session, 32).await, [40, 60, 80, 120]);
+        assert_eq!(cache_bytes(&session, 36).await, [1, 2, 3, 4]);
+    }
+
+    #[tokio::test]
+    async fn a_wrong_sized_edit_changes_nothing() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = curve_session().await;
+
+        let err = session
+            .update_curve_data("crankCurve".into(), Some(vec![1.0, 2.0, 3.0]), None)
+            .await
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("expected 4, got 3"), "{err}");
+        assert_eq!(cache_bytes(&session, 36).await, [150, 130, 110, 100]);
+        assert!(!*session.tune_modified.lock().await);
+    }
+
     /// Both arrays are checked before either is written: a valid X with a
     /// wrong-sized Y must not leave the bins edited behind the error.
     #[tokio::test]
@@ -572,5 +663,34 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(cache_bytes(&session, 32).await, [40, 60, 80, 120]);
         assert!(!*session.tune_modified.lock().await);
+    }
+
+    #[tokio::test]
+    async fn an_edit_needs_values_a_known_curve_and_a_cache() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = curve_session().await;
+        let err = session
+            .update_curve_data("crankCurve".into(), None, None)
+            .await
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("No curve values"), "{err}");
+        let err = session
+            .update_curve_data("nope".into(), Some(vec![1.0; 4]), None)
+            .await
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("Curve nope not found"), "{err}");
+
+        let no_cache = session_with(META_INI).await;
+        let err = no_cache
+            .update_curve_data("crankCurve".into(), Some(vec![1.0; 4]), None)
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            err.to_string().contains("Tune cache not initialized"),
+            "{err}"
+        );
     }
 }
