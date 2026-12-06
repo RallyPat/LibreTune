@@ -311,3 +311,266 @@ impl Session {
         Ok(index)
     }
 }
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::ini_meta::tests::session_with;
+    use crate::test_fixtures::INI_SYMBOLS;
+    use libretune_core::tune::{TuneFile, TuneValue};
+
+    /// An INI with a menu of each kind of item: a dialog whose panel nests
+    /// another dialog, a separator, a dialog shown by a condition, one whose
+    /// condition can't be parsed, a table, and a group holding a child.
+    pub(crate) const MENU_INI: &str = r#"
+[MegaTune]
+signature = "menu test 1"
+
+[Constants]
+endianness = little
+nPages = 1
+pageSize = 32
+
+page = 1
+reqFuel = scalar, U08, 0, "ms", 0.1, 0, 0, 25.5, 1
+nCylinders = bits, U08, 1, [0:3], "1", "2", "3", "4", "5", "6", "7", "8"
+idleMode = bits, U08, 2, [0:1], "Off", "On"
+veTable = array, U08, 8, [2x2], "%", 1, 0, 0, 255, 0
+rpmBins = array, U08, 12, [2], "rpm", 100, 0, 0, 25500, 0
+mapBins = array, U08, 14, [2], "kPa", 1, 0, 0, 255, 0
+tuneName = string, ASCII, 16, 8
+warmBins = array, U08, 24, [2], "C", 1, -40, -40, 215, 0
+warmVals = array, U08, 26, [2], "%", 1, 0, 0, 255, 0
+
+[TableEditor]
+table = veTable1Tbl, veTable1Map, "VE Table", 1
+   xBins = rpmBins, rpm
+   yBins = mapBins, map
+   zBins = veTable
+
+[CurveEditor]
+curve = warmupCurve, "Warmup Enrichment"
+   columnLabel = "Coolant", "Enrichment"
+   xBins = warmBins, coolant
+   yBins = warmVals
+
+[Menu]
+menu = "&Fuel"
+   subMenu = engineSetup, "Engine Setup"
+   subMenu = std_separator
+   subMenu = idleSettings, "Idle", { idleMode == 1 }, {}
+   subMenu = brokenDialog, "Broken", { (( }, {}
+   subMenu = veTable1Tbl, "VE Table"
+   groupMenu = "Advanced"
+   groupChildMenu = engineSetup, "Engine Setup again"
+   subMenu = std_realtime, "Dashboard", { idleMode == 1 }, {}
+
+[UserDefined]
+dialog = injectorPanel, "Injectors"
+   field = "Required fuel", reqFuel
+dialog = engineSetup, "Engine Setup"
+   field = "Cylinders", nCylinders
+   panel = injectorPanel
+dialog = idleSettings, "Idle settings"
+   field = "Idle mode", idleMode
+dialog = loopA, "Loop A"
+   field = "Fuel A", reqFuel
+   panel = loopB
+dialog = loopB, "Loop B"
+   panel = loopA
+"#;
+
+    /// `(visible, enabled)` of the first item labelled `label`, at any depth.
+    fn flags(items: &[MenuItem], label: &str) -> Option<(bool, bool)> {
+        items.iter().find_map(|item| match item {
+            MenuItem::Dialog {
+                label: l,
+                visible,
+                enabled,
+                ..
+            }
+            | MenuItem::Table {
+                label: l,
+                visible,
+                enabled,
+                ..
+            }
+            | MenuItem::Std {
+                label: l,
+                visible,
+                enabled,
+                ..
+            }
+            | MenuItem::Help {
+                label: l,
+                visible,
+                enabled,
+                ..
+            } if l == label => Some((*visible, *enabled)),
+            MenuItem::SubMenu {
+                label: l,
+                items,
+                visible,
+                enabled,
+                ..
+            } => {
+                if l == label {
+                    Some((*visible, *enabled))
+                } else {
+                    flags(items, label)
+                }
+            }
+            _ => None,
+        })
+    }
+
+    async fn session_with_idle_mode(mode: &str) -> Session {
+        let session = session_with(MENU_INI).await;
+        let mut tune = TuneFile::new("menu test 1");
+        tune.constants
+            .insert("idleMode".into(), TuneValue::String(mode.into()));
+        *session.current_tune.lock().await = Some(tune);
+        session
+    }
+
+    #[tokio::test]
+    async fn the_menu_tree_keeps_every_item_and_flags_its_visibility() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with_idle_mode("Off").await;
+
+        let menus = session.get_menu_tree(None).await.unwrap();
+        assert_eq!(menus.len(), 1);
+        let items = &menus[0].items;
+        // Nothing is filtered out: hidden items stay, so search finds them.
+        assert_eq!(items.len(), 7, "{items:?}");
+        assert!(matches!(items[1], MenuItem::Separator));
+        assert!(matches!(items[4], MenuItem::Table { .. }));
+        assert_eq!(flags(items, "Engine Setup"), Some((true, true)));
+        assert_eq!(flags(items, "Idle"), Some((false, true)));
+        assert_eq!(flags(items, "VE Table"), Some((true, true)));
+        // A group's children are flagged too.
+        assert_eq!(flags(items, "Advanced"), Some((true, true)));
+        assert_eq!(flags(items, "Engine Setup again"), Some((true, true)));
+        // Built-in targets are flagged like the rest.
+        assert!(matches!(items[6], MenuItem::Std { .. }));
+        assert_eq!(flags(items, "Dashboard"), Some((false, true)));
+    }
+
+    #[tokio::test]
+    async fn a_condition_is_evaluated_against_the_tune() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with_idle_mode("On").await;
+
+        let menus = session.get_menu_tree(None).await.unwrap();
+        assert_eq!(flags(&menus[0].items, "Idle"), Some((true, true)));
+    }
+
+    #[tokio::test]
+    async fn a_condition_that_cannot_be_parsed_leaves_the_item_visible() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with_idle_mode("Off").await;
+
+        let menus = session.get_menu_tree(None).await.unwrap();
+        assert_eq!(flags(&menus[0].items, "Broken"), Some((true, true)));
+    }
+
+    #[tokio::test]
+    async fn values_from_the_caller_join_the_condition_context() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with_idle_mode("Off").await;
+
+        let extra = HashMap::from([("idleMode".to_string(), 1.0)]);
+        let menus = session.get_menu_tree(Some(extra)).await.unwrap();
+        assert_eq!(flags(&menus[0].items, "Idle"), Some((true, true)));
+    }
+
+    #[tokio::test]
+    async fn the_menu_tree_and_index_need_a_definition() {
+        let session = Session::for_test();
+        assert!(session.get_menu_tree(None).await.is_err());
+        assert!(session.get_searchable_index().await.is_err());
+    }
+
+    #[test]
+    fn a_missing_condition_is_visible_and_a_false_one_is_not() {
+        let strings = StringContext::default();
+        let context = HashMap::from([("idleMode".to_string(), 0.0)]);
+        assert!(evaluate_visibility(&None, &context, &strings));
+        assert!(!evaluate_visibility(
+            &Some("idleMode == 1".into()),
+            &context,
+            &strings
+        ));
+        assert!(evaluate_visibility(
+            &Some("idleMode == 0".into()),
+            &context,
+            &strings
+        ));
+    }
+
+    #[tokio::test]
+    async fn the_search_index_reaches_into_nested_panels() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(MENU_INI).await;
+
+        let index = session.get_searchable_index().await.unwrap();
+        let engine = &index["engineSetup"];
+        for term in [
+            "Engine Setup",
+            "Cylinders",
+            "nCylinders",
+            "Injectors",
+            "Required fuel",
+            "reqFuel",
+        ] {
+            assert!(engine.iter().any(|t| t == term), "{term} in {engine:?}");
+        }
+        // The nested panel is also indexed on its own.
+        assert!(index["injectorPanel"].iter().any(|t| t == "reqFuel"));
+    }
+
+    #[tokio::test]
+    async fn the_search_index_lists_tables_by_title_and_constants() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(MENU_INI).await;
+
+        let index = session.get_searchable_index().await.unwrap();
+        let mut terms = index["veTable1Tbl"].clone();
+        terms.sort();
+        assert_eq!(
+            terms,
+            ["VE Table", "mapBins", "rpmBins", "veTable", "veTable1Map"]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_search_index_lists_curves_by_title_labels_and_constants() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(MENU_INI).await;
+
+        let index = session.get_searchable_index().await.unwrap();
+        let mut terms = index["warmupCurve"].clone();
+        terms.sort();
+        assert_eq!(
+            terms,
+            [
+                "Coolant",
+                "Enrichment",
+                "Warmup Enrichment",
+                "warmBins",
+                "warmVals"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn panels_that_include_each_other_are_indexed_once() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(MENU_INI).await;
+
+        let index = session.get_searchable_index().await.unwrap();
+        let a = &index["loopA"];
+        assert_eq!(a.iter().filter(|t| *t == "Loop A").count(), 1, "{a:?}");
+        assert_eq!(a.iter().filter(|t| *t == "Loop B").count(), 1, "{a:?}");
+    }
+}

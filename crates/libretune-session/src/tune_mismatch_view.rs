@@ -733,4 +733,142 @@ mod tests {
         assert_eq!(curves["warmup"].x_bins, vec![1.0, 2.0, 3.0, 4.0]);
         assert_eq!(curves["warmup"].y_bins, vec![10.0, 20.0, 30.0, 40.0]);
     }
+
+    /// The session commands, on `menu::tests::MENU_INI`. Its page: reqFuel at
+    /// 0, nCylinders bits at 1, idleMode bits at 2, veTable 2x2 at 8, rpmBins
+    /// at 12, mapBins at 14, tuneName (8 chars) at 16.
+    mod session {
+        use super::super::*;
+        use crate::ini_meta::tests::session_with;
+        use crate::menu::tests::MENU_INI;
+        use crate::state::TuneMismatchSnapshot;
+        use crate::test_fixtures::INI_SYMBOLS;
+
+        fn page(edit: impl FnOnce(&mut Vec<u8>)) -> HashMap<u8, Vec<u8>> {
+            let mut page = vec![0u8; 32];
+            page[0] = 100; // reqFuel 10.0
+            page[1] = 3; // 4 cylinders
+            page[8..12].copy_from_slice(&[50, 60, 70, 80]);
+            page[12..14].copy_from_slice(&[10, 60]);
+            page[14..16].copy_from_slice(&[30, 100]);
+            page[16..20].copy_from_slice(b"base");
+            edit(&mut page);
+            HashMap::from([(0u8, page)])
+        }
+
+        /// The ECU holds the base page; the project changed reqFuel, the
+        /// first VE cell and the tune name, and turned idle off where the
+        /// ECU has it on.
+        async fn session_with_mismatch() -> Session {
+            let session = session_with(MENU_INI).await;
+            *session.tune_mismatch_snapshot.lock().await = Some(TuneMismatchSnapshot {
+                project_pages: page(|p| {
+                    p[0] = 120;
+                    p[8] = 55;
+                    p[16..20].copy_from_slice(b"mine");
+                }),
+                ecu_pages: page(|p| p[2] = 1),
+            });
+            session
+        }
+
+        #[tokio::test]
+        async fn without_a_snapshot_there_is_nothing_to_show() {
+            let _symbols = INI_SYMBOLS.lock().await;
+            let session = session_with(MENU_INI).await;
+
+            let err = session.get_tune_mismatch_dialog_index().await.err();
+            assert!(err.unwrap().to_string().contains("Re-sync"));
+            let err = session
+                .get_tune_mismatch_dialog_view("engineSetup".into())
+                .await
+                .err();
+            assert!(err.unwrap().to_string().contains("Re-sync"));
+        }
+
+        #[tokio::test]
+        async fn the_index_lists_each_menu_page_with_differences_once() {
+            let _symbols = INI_SYMBOLS.lock().await;
+            let session = session_with_mismatch().await;
+
+            let index = session.get_tune_mismatch_dialog_index().await.unwrap();
+            let entries: Vec<_> = index
+                .iter()
+                .map(|e| (e.name.as_str(), e.title.as_str(), e.changed_count))
+                .collect();
+            assert_eq!(
+                entries,
+                [
+                    // reqFuel, from the nested injector panel. Listed once,
+                    // though the group menu links it again.
+                    ("engineSetup", "Engine Setup", 1),
+                    // Its condition holds for the ECU's value, so it shows.
+                    ("idleSettings", "Idle settings", 1),
+                    // No dialog embeds the table, so it is its own page,
+                    // titled by its menu label.
+                    ("veTable1Tbl", "VE Table", 1),
+                ]
+            );
+        }
+
+        #[tokio::test]
+        async fn a_dialog_view_decodes_both_sides_from_the_snapshot() {
+            let _symbols = INI_SYMBOLS.lock().await;
+            let session = session_with_mismatch().await;
+
+            let view = session
+                .get_tune_mismatch_dialog_view("engineSetup".into())
+                .await
+                .unwrap();
+            assert_eq!(view.title, "Engine Setup");
+            assert_eq!(view.changed_names, ["reqFuel"]);
+            assert!((view.project_numbers["reqFuel"] - 12.0).abs() < 1e-9);
+            assert!((view.ecu_numbers["reqFuel"] - 10.0).abs() < 1e-9);
+            assert_eq!(view.project_strings["tuneName"], "mine");
+            assert_eq!(view.ecu_strings["tuneName"], "base");
+            assert!(view.project_tables.is_empty());
+        }
+
+        #[tokio::test]
+        async fn a_table_page_is_shown_as_a_dialog_holding_the_table() {
+            let _symbols = INI_SYMBOLS.lock().await;
+            let session = session_with_mismatch().await;
+
+            let view = session
+                .get_tune_mismatch_dialog_view("veTable1Tbl".into())
+                .await
+                .unwrap();
+            assert!(matches!(
+                view.definition.components.as_slice(),
+                [DialogComponent::Table { name }] if name == "veTable1Tbl"
+            ));
+            assert_eq!(view.changed_names, ["veTable"]);
+            // Keyed by the table's name and by its map constant.
+            for key in ["veTable1Tbl", "veTable"] {
+                assert_eq!(
+                    view.project_tables[key].z_values,
+                    [[55.0, 60.0], [70.0, 80.0]],
+                    "{key}"
+                );
+                assert_eq!(
+                    view.ecu_tables[key].z_values,
+                    [[50.0, 60.0], [70.0, 80.0]],
+                    "{key}"
+                );
+            }
+            assert_eq!(view.project_tables["veTable1Tbl"].x_bins, [1000.0, 6000.0]);
+        }
+
+        #[tokio::test]
+        async fn an_unknown_page_is_an_error() {
+            let _symbols = INI_SYMBOLS.lock().await;
+            let session = session_with_mismatch().await;
+
+            let err = session
+                .get_tune_mismatch_dialog_view("nope".into())
+                .await
+                .err();
+            assert_eq!(err.unwrap().to_string(), "Dialog nope not found");
+        }
+    }
 }
