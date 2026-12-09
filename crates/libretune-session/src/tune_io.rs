@@ -159,8 +159,7 @@ impl Session {
     ///
     /// Returns: Sorted vector of tune file paths
     pub async fn list_tune_files(&self) -> SessionResult<Vec<String>> {
-        let projects_dir = libretune_core::project::Project::projects_dir()
-            .map_err(|e| format!("Failed to get projects directory: {}", e))?;
+        let projects_dir = self.projects_dir();
 
         // Ensure directory exists
         std::fs::create_dir_all(&projects_dir)
@@ -229,5 +228,34 @@ impl Session {
     pub async fn execute_controller_command(&self, command_name: String) -> SessionResult<()> {
         let bytes = resolve_controller_command(self, &command_name).await?;
         Ok(send_controller_command_bytes(self, &bytes).await?)
+    }
+}
+
+#[cfg(test)]
+mod list_tests {
+    use crate::Session;
+
+    #[tokio::test]
+    async fn tune_files_are_listed_from_the_hosts_projects_folder() {
+        let session = Session::for_test();
+        let projects = session.projects_dir();
+        std::fs::create_dir_all(projects.join("Miata")).unwrap();
+        std::fs::write(projects.join("Miata").join("CurrentTune.msq"), "").unwrap();
+        std::fs::write(projects.join("Miata").join("notes.txt"), "").unwrap();
+        std::fs::write(projects.join("loose.msq"), "").unwrap();
+        std::fs::write(projects.join("loose.json"), "").unwrap();
+        std::fs::write(projects.join("readme.md"), "").unwrap();
+
+        let tunes = session.list_tune_files().await.unwrap();
+
+        let expected: Vec<String> = [
+            projects.join("Miata").join("CurrentTune.msq"),
+            projects.join("loose.json"),
+            projects.join("loose.msq"),
+        ]
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+        assert_eq!(tunes, expected);
     }
 }
