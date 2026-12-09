@@ -175,6 +175,18 @@ struct Pipe {
     /// When the current incomplete frame last made progress. Reset by every
     /// write that adds bytes, so [`FRAME_TIMEOUT`] measures silence.
     partial_since: Option<Instant>,
+    /// A scripted diagnostic logger, when a test has set one up. See
+    /// [`EcuSimulator::script_tooth_logger`].
+    logger: Option<ScriptedLogger>,
+}
+
+/// The tooth logger as Speeduino declares it: `H` starts it, `h` stops it,
+/// and each `T` read hands back the next buffer.
+#[derive(Debug, Default)]
+struct ScriptedLogger {
+    buffers: VecDeque<Vec<u8>>,
+    running: bool,
+    reads: usize,
 }
 
 impl Pipe {
@@ -224,6 +236,7 @@ impl Pipe {
             framing: Framing::of(def),
             order_latched: false,
             partial_since: None,
+            logger: None,
         }
     }
 
@@ -471,6 +484,23 @@ fn respond(cmd: &[u8], pipe: &mut Pipe, enveloped: bool) -> Vec<u8> {
     // would fail every rusEFI-family handshake, which asks with `S`.
     if cmd_byte == pipe.query_cmd {
         return ok(pipe.signature.as_bytes().to_vec());
+    }
+    if let Some(logger) = pipe.logger.as_mut() {
+        match cmd_byte {
+            b'H' => {
+                logger.running = true;
+                return ok(Vec::new());
+            }
+            b'h' => {
+                logger.running = false;
+                return ok(Vec::new());
+            }
+            b'T' => {
+                logger.reads += 1;
+                return ok(logger.buffers.pop_front().unwrap_or_default());
+            }
+            _ => {}
+        }
     }
     match cmd_byte {
         b'Q' => ok(pipe.signature.as_bytes().to_vec()),
@@ -871,6 +901,28 @@ impl EcuSimulator {
         }
     }
 
+    /// Answer the tooth logger's commands (`H` start, `h` stop, `T` read)
+    /// on a framed link: each read returns the next of `buffers`, then empty
+    /// buffers once they run out. Without this the simulator has no logger
+    /// and refuses those commands like any other unknown one.
+    pub fn script_tooth_logger(&self, buffers: Vec<Vec<u8>>) {
+        let mut p = self.pipe.lock().unwrap_or_else(|e| e.into_inner());
+        p.logger = Some(ScriptedLogger {
+            buffers: buffers.into(),
+            ..Default::default()
+        });
+    }
+
+    /// Whether the scripted tooth logger was started and not yet stopped,
+    /// and how many reads it has answered.
+    pub fn tooth_logger_state(&self) -> (bool, usize) {
+        let p = self.pipe.lock().unwrap_or_else(|e| e.into_inner());
+        p.logger
+            .as_ref()
+            .map(|l| (l.running, l.reads))
+            .unwrap_or_default()
+    }
+
     /// Simulate the cable being unplugged (and plugged back in).
     pub fn set_link_dropped(&self, dropped: bool) {
         self.pipe.lock().unwrap_or_else(|e| e.into_inner()).dropped = dropped;
@@ -958,6 +1010,32 @@ mod tests {
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => Vec::new(),
             Err(error) => panic!("read failed: {error}"),
         }
+    }
+
+    #[test]
+    fn a_scripted_tooth_logger_serves_its_buffers_in_order() {
+        let sim = EcuSimulator::from_definition(&enveloped_definition());
+        let mut channel = sim.channel();
+        let mut ask = |payload: &[u8]| {
+            channel
+                .write_all(&Packet::new(payload.to_vec()).to_bytes())
+                .expect("frame accepted");
+            Packet::from_bytes(&read_n(&mut channel, 64))
+                .expect("framed reply")
+                .payload
+        };
+
+        // No logger yet: refused like any unknown command.
+        assert_eq!(ask(b"H"), vec![RC_UNKNOWN_ERR]);
+
+        sim.script_tooth_logger(vec![vec![1, 2, 3, 4], vec![5, 6, 7, 8]]);
+        assert_eq!(ask(b"H"), vec![RC_OK]);
+        assert_eq!(sim.tooth_logger_state(), (true, 0));
+        assert_eq!(ask(b"T\x00\x01\xFC\x00\x01\xFC"), vec![RC_OK, 1, 2, 3, 4]);
+        assert_eq!(ask(b"T"), vec![RC_OK, 5, 6, 7, 8]);
+        assert_eq!(ask(b"T"), vec![RC_OK], "then empty buffers");
+        assert_eq!(ask(b"h"), vec![RC_OK]);
+        assert_eq!(sim.tooth_logger_state(), (false, 3));
     }
 
     #[test]
