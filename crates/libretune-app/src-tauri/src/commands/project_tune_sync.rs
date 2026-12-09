@@ -90,7 +90,7 @@ pub(crate) fn write_pages_and_burn<C: PageWriteTarget + ?Sized>(
 /// not burn or restart the stream again.
 #[tauri::command]
 pub async fn write_project_tune_to_ecu(
-    app: tauri::AppHandle,
+    _app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
     // Lock order: definition before current_project, matching apply_base_map —
@@ -119,9 +119,7 @@ pub async fn write_project_tune_to_ecu(
         .collect();
     pages.sort_by_key(|(p, _)| *p);
     if pages.is_empty() {
-        let _ =
-            crate::commands::realtime_stream::start_realtime_stream(app, state.clone(), Some(50))
-                .await;
+        let _ = state.start_realtime_stream(Some(50)).await;
         return Err(
             "Tune has no real page data to write (empty or all zeros). Sync from the ECU first."
                 .into(),
@@ -139,9 +137,7 @@ pub async fn write_project_tune_to_ecu(
     if let Err(e) = write_result {
         // The stream was paused for the write; bring it back before surfacing
         // the failure.
-        let _ =
-            crate::commands::realtime_stream::start_realtime_stream(app, state.clone(), Some(50))
-                .await;
+        let _ = state.start_realtime_stream(Some(50)).await;
         return Err(e);
     }
 
@@ -165,8 +161,7 @@ pub async fn write_project_tune_to_ecu(
     *state.tune_modified.lock().await = false;
     drop(tune_guard);
 
-    let _ =
-        crate::commands::realtime_stream::start_realtime_stream(app, state.clone(), Some(50)).await;
+    let _ = state.start_realtime_stream(Some(50)).await;
 
     Ok(())
 }

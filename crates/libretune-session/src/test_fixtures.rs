@@ -1,5 +1,6 @@
 //! Shared fixtures for the session's own tests.
 
+use crate::events::Event;
 use crate::testing::RecordingHost;
 use crate::Session;
 use libretune_core::ini::EcuDefinition;
@@ -153,4 +154,63 @@ pub async fn ecu_page(session: &Session, page: u8) -> Vec<u8> {
         .expect("connected")
         .read_page(page)
         .expect("read the page from the ECU")
+}
+
+/// An INI with output channels the simulated ECU fills in: raw channels, a
+/// computed channel built on one of them, and a computed channel that reads
+/// a tune constant.
+pub const STREAM_INI: &str = r#"
+[MegaTune]
+signature = "stream test 1"
+
+[TunerStudio]
+signature = "stream test 1"
+
+[Constants]
+endianness = little
+nPages = 1
+pageSize = 16
+
+page = 1
+reqFuel = scalar, U08, 0, "ms", 0.1, 0, 0, 25.5, 1
+
+[OutputChannels]
+ochBlockSize = 16
+secl = scalar, U08, 0, "s", 1, 0
+rpm = scalar, U16, 4, "rpm", 1, 0
+map = scalar, U16, 6, "kPa", 1, 0
+tps = scalar, U08, 8, "%", 1, 0
+rpmDoubled = { rpm * 2 }
+fuelMs = { reqFuel * 10 }
+"#;
+
+/// A session that loaded [`STREAM_INI`] the way the app does (so it has the
+/// output-channel cache and the evaluator), with no project. The caller must
+/// hold [`INI_SYMBOLS`]; the folder holding the INI lives as long as the guard.
+pub async fn stream_session() -> (Arc<Session>, Arc<RecordingHost>, TempDir) {
+    let dir = TempDir::new().unwrap();
+    let ini = dir.path().join("stream.ini");
+    std::fs::write(&ini, STREAM_INI).unwrap();
+    let host = RecordingHost::new();
+    let session = Arc::new(Session::new(host.clone()));
+    session
+        .load_ini(ini.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    (session, host, dir)
+}
+
+/// Wait up to five seconds for an event `pick` accepts, and return what it
+/// picked.
+pub async fn wait_for_event<T>(host: &RecordingHost, pick: impl Fn(Event) -> Option<T>) -> T {
+    for _ in 0..500 {
+        if let Some(found) = host.events().into_iter().find_map(&pick) {
+            return found;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!(
+        "the event never arrived; got {:?}",
+        host.events().iter().map(Event::name).collect::<Vec<_>>()
+    );
 }

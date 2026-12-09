@@ -605,12 +605,9 @@ impl LiveReadExecutor {
         let y_bins: &[f64] = if is_3d { &t.y_bins } else { &[] };
         // Operating point from a one-shot realtime poll. Best-effort: no
         // connection / no rpm channel just means no operating point.
-        let operating_point = crate::commands::realtime_get::realtime_snapshot_internal(&state)
-            .await
-            .ok()
-            .and_then(|data| {
-                build_operating_point(&data, &t.x_bins, &t.y_bins, &t.x_axis_name, &t.y_axis_name)
-            });
+        let operating_point = state.get_realtime_data().await.ok().and_then(|data| {
+            build_operating_point(&data, &t.x_bins, &t.y_bins, &t.x_axis_name, &t.y_axis_name)
+        });
         let inputs = TuneContextInputs {
             table_values: &t.z_values,
             x_bins: &t.x_bins,
@@ -639,7 +636,7 @@ impl LiveReadExecutor {
     /// curated to the tuning-relevant subset so the payload stays small.
     async fn exec_realtime_snapshot(&self) -> String {
         let state = self.app.state::<AppState>();
-        match crate::commands::realtime_get::realtime_snapshot_internal(&state).await {
+        match state.get_realtime_data().await {
             Ok(data) => {
                 let curated = curate_snapshot_channels(&data);
                 serde_json::to_string(&serde_json::json!({

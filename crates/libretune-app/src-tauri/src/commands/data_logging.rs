@@ -56,7 +56,7 @@ pub async fn start_logging(
     // stream adds via apply_channel_aliases, so recorded logs
     // use the same channel names as the dashboards and graph pages.
     let mut probe: HashMap<String, f64> = channels.iter().map(|c| (c.clone(), 0.0)).collect();
-    super::realtime_stream::apply_channel_aliases(&mut probe);
+    libretune_session::realtime_stream::apply_channel_aliases(&mut probe);
     for name in probe.keys() {
         if !channels.iter().any(|c| c == name) {
             channels.push(name.clone());

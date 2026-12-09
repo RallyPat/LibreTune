@@ -10,9 +10,11 @@ use serde::Serialize;
 
 use crate::metrics::ConnectionMetrics;
 use crate::slcan::CanFrame;
+use crate::state::RpmState;
 use crate::types::{SignatureMismatchInfo, SyncProgress};
 use libretune_core::tune::MigrationReport;
 use serde_json::Value;
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
@@ -46,6 +48,13 @@ pub enum Event {
     PageLoaded { page: u8, error: Option<String> },
     /// A frame arrived from the SLCAN adapter.
     SlcanFrame(CanFrame),
+    /// One frame of the realtime stream: every channel's current value.
+    RealtimeUpdate(HashMap<String, f64>),
+    /// A realtime stream tick could not read the ECU.
+    RealtimeError(String),
+    /// The engine was keyed on or off (RPM crossed the key-on threshold, or
+    /// stayed below it for the key-off timeout).
+    KeyStateChanged(RpmState),
 }
 
 /// Which pages differ between the ECU and the project (the `tune:mismatch`
@@ -125,6 +134,9 @@ impl Event {
             Event::PageLoadingStarted { .. } | Event::PageLoadingComplete => "cache:loading",
             Event::PageLoaded { .. } => "cache:page_loaded",
             Event::SlcanFrame(_) => "slcan:frame",
+            Event::RealtimeUpdate(_) => "realtime:update",
+            Event::RealtimeError(_) => "realtime:error",
+            Event::KeyStateChanged(_) => "realtime:key_state_changed",
         }
     }
 
@@ -153,6 +165,10 @@ impl Event {
                 error: Some(error),
             } => serde_json::json!({ "page": page, "success": false, "error": error }),
             Event::SlcanFrame(frame) => to_value(frame),
+            Event::RealtimeUpdate(channels) => to_value(channels),
+            Event::RealtimeError(error) => Value::from(error.as_str()),
+            Event::KeyStateChanged(RpmState::On) => Value::from("on"),
+            Event::KeyStateChanged(RpmState::Off) => Value::from("off"),
         }
     }
 }
@@ -363,6 +379,29 @@ mod tests {
                 "slcan:frame",
                 json!({ "timestampMs": 12, "id": "1A0", "extended": false, "remote": false,
                         "data": "0102" }),
+            ),
+            (
+                Event::RealtimeUpdate(HashMap::from([
+                    ("rpm".to_string(), 850.0),
+                    ("map".to_string(), 34.5),
+                ])),
+                "realtime:update",
+                json!({ "rpm": 850.0, "map": 34.5 }),
+            ),
+            (
+                Event::RealtimeError("Connection timeout".into()),
+                "realtime:error",
+                json!("Connection timeout"),
+            ),
+            (
+                Event::KeyStateChanged(RpmState::On),
+                "realtime:key_state_changed",
+                json!("on"),
+            ),
+            (
+                Event::KeyStateChanged(RpmState::Off),
+                "realtime:key_state_changed",
+                json!("off"),
             ),
         ];
         for (event, name, payload) in cases {
