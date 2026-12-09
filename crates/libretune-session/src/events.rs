@@ -89,6 +89,9 @@ pub enum TuneSource {
     BaseMap,
     /// Read from the connected ECU.
     EcuSync,
+    /// The ECU's tune was kept over the project's after a mismatch, and
+    /// saved as the project's tune.
+    Ecu,
 }
 
 impl TuneSource {
@@ -101,6 +104,7 @@ impl TuneSource {
             TuneSource::ScalesResolved => "scales-resolved",
             TuneSource::BaseMap => "base-map",
             TuneSource::EcuSync => "ecu-sync",
+            TuneSource::Ecu => "ecu",
         }
     }
 }
@@ -415,6 +419,11 @@ mod tests {
             (Event::DemoChanged(true), "demo:changed", json!(true)),
             (Event::DemoChanged(false), "demo:changed", json!(false)),
             (Event::DefinitionChanged, "definition:changed", json!(null)),
+            (
+                Event::TuneLoaded(TuneSource::Ecu),
+                "tune:loaded",
+                json!("ecu"),
+            ),
         ];
         for (event, name, payload) in cases {
             assert_eq!(event.name(), name);

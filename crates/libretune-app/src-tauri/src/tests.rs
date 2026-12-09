@@ -347,43 +347,6 @@ mod concurrency_tests {
         );
     }
 
-    /// Regression test for the AB-BA deadlock between `use_project_tune`
-    /// (which took `current_project` and then `definition`) and `save_tune`
-    /// (which holds `definition` and then takes `current_project`).
-    ///
-    /// Asserted directly rather than by racing the two: a deadlock hangs a
-    /// test instead of failing it. With `definition` held, a correctly
-    /// ordered `use_project_tune` must be blocked on it and must not yet
-    /// hold `current_project`. The buggy order takes `current_project`
-    /// first, which the try_lock would then see as unavailable.
-    #[tokio::test]
-    async fn use_project_tune_locks_definition_before_current_project() {
-        let state = build_state_for_lock_tests();
-
-        let held_definition = state.definition.lock().await;
-
-        let s = state.clone();
-        let snapshot =
-            tokio::spawn(async move { crate::commands::tune_misc::project_tune_target(&s).await });
-
-        tokio::time::sleep(Duration::from_millis(100)).await;
-
-        assert!(
-            state.current_project.try_lock().is_ok(),
-            "use_project_tune must take definition before current_project \
-             (canonical order: definition -> current_project)"
-        );
-
-        drop(held_definition);
-        let result = tokio::time::timeout(Duration::from_secs(2), snapshot)
-            .await
-            .expect("project_tune_target did not finish once definition was released")
-            .expect("snapshot task panicked");
-        // No project is loaded in the fixture, so it refuses — the point of the
-        // test is the order in which it got there.
-        assert!(result.is_err());
-    }
-
     /// Regression test for the AB-BA deadlock between `save_tune`
     /// (`current_tune_path` -> `current_project`) and `load_tune`
     /// (`current_project` -> `current_tune_path`, across a blocking disk

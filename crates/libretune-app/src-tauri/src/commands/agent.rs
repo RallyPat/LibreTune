@@ -1348,9 +1348,7 @@ pub async fn agent_apply_proposals(
         let message = ai_commit_message(&applied);
         match settings.auto_commit_on_save.as_str() {
             "always" => {
-                match crate::commands::project_tune_sync::save_tune_to_project_internal(&state)
-                    .await
-                {
+                match state.save_tune_to_project().await {
                     Ok(()) => {
                         match state.commit_project_state(&message).await {
                             Ok(sha) => auto_committed = Some(sha),
