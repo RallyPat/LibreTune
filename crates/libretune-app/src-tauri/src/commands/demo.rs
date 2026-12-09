@@ -321,7 +321,7 @@ mod demo_mode_tests {
 
     /// A bare [`AppState`] with every field at its empty default.
     fn test_state() -> AppState {
-        AppState::for_test()
+        AppState::new(crate::state::Session::for_test())
     }
 
     /// The bundled demo INI, the one demo mode actually loads.

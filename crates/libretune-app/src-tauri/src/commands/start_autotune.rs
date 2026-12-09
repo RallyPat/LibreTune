@@ -1575,10 +1575,10 @@ mod restart_preservation_tests {
     }
 
     fn app_state(def: EcuDefinition, cache: Option<TuneCache>) -> AppState {
-        let mut state = AppState::for_test();
+        let mut state = crate::state::Session::for_test();
         *state.definition.get_mut() = Some(def);
         *state.tune_cache.get_mut() = cache;
-        state
+        AppState::new(state)
     }
 
     async fn start(state: &AppState, primary: &str, secondary: Option<&str>) -> Result<(), String> {

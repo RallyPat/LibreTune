@@ -499,8 +499,8 @@ pub fn run() {
             // setup has returned, so none can miss it.
             tauri::Manager::manage(
                 app,
-                AppState::new(std::sync::Arc::new(host::TauriHost::new(
-                    app.handle().clone(),
+                std::sync::Arc::new(crate::state::Session::new(std::sync::Arc::new(
+                    host::TauriHost::new(app.handle().clone()),
                 ))),
             );
             // Restart the MCP server if the user left it enabled last run.
