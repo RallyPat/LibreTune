@@ -42,7 +42,9 @@ fn resolve_command_bytes(
     current_values: &std::collections::HashMap<String, u8>,
     visited: &mut std::collections::HashSet<String>,
 ) -> Result<Vec<u8>, String> {
-    // Prevent infinite recursion
+    // Prevent infinite recursion. `visited` holds the commands being
+    // resolved right now, not every one seen: a chain may use the same
+    // command twice, and only a command that reaches itself is a loop.
     if visited.contains(command_name) {
         return Err(format!(
             "Circular command reference detected: {}",
@@ -73,6 +75,7 @@ fn resolve_command_bytes(
         }
     }
 
+    visited.remove(command_name);
     Ok(result)
 }
 
@@ -278,6 +281,8 @@ mod tests {
             r#"
 cmd_a = "\x01\x02"
 cmd_b = cmd_a, "\x03"
+cmd_twice = cmd_a, "\x03", cmd_a
+cmd_diamond = cmd_b, cmd_a
 loop_a = loop_b
 loop_b = loop_a
 dangling = "\x09", nowhere
@@ -352,6 +357,27 @@ poke = "\x2A"
         assert_eq!(
             resolve_controller_command(&session, "cmd_b").await.unwrap(),
             [1, 2, 3]
+        );
+    }
+
+    /// A chain may use the same command more than once, directly or through
+    /// another command. Only a command that reaches itself is a loop.
+    #[tokio::test]
+    async fn a_command_used_twice_is_not_a_loop() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session(&commands_ini()).await;
+
+        assert_eq!(
+            resolve_controller_command(&session, "cmd_twice")
+                .await
+                .unwrap(),
+            [1, 2, 3, 1, 2]
+        );
+        assert_eq!(
+            resolve_controller_command(&session, "cmd_diamond")
+                .await
+                .unwrap(),
+            [1, 2, 3, 1, 2]
         );
     }
 
