@@ -125,11 +125,13 @@ impl Session {
                     )
                     .into());
                 }
-                // A write that never went out (not connected, port gone) keeps
-                // the existing offline-tolerant behaviour: the edit is already in
-                // the local tune cache above.
+                // A write that never went out (the port is gone, the link
+                // timed out). Offline editing never gets here: with no
+                // connection the edit only goes to the cache, above. Once
+                // connected, the table on screen would show values the ECU
+                // does not hold, and a burn would not burn them.
                 Err(e) => {
-                    eprintln!("[WARN] Failed to write to ECU (offline mode?): {}", e);
+                    return Err(format!("Failed to write table {table_name} to ECU: {e}").into());
                 }
             }
         }
@@ -222,5 +224,30 @@ mod tests {
         assert_eq!(ecu_page(&session, 0).await, edited_image());
         let cache = session.tune_cache.lock().await;
         assert_eq!(cache.as_ref().unwrap().get_page(0).unwrap(), edited_image());
+    }
+
+    /// While connected, a write that never reaches the ECU is a failure: the
+    /// table on screen would otherwise show values the engine is not
+    /// running, and a later burn would not burn them. Offline editing never
+    /// gets here; with no connection the edit only goes to the cache.
+    #[tokio::test]
+    async fn a_connected_table_edit_that_cannot_reach_the_ecu_is_an_error() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, ecu) =
+            connect_with_ecu_page(table_session(table_image()).await, &table_image()).await;
+        ecu.set_link_dropped(true);
+
+        let err = session
+            .update_table_data("veTbl".into(), edited_z())
+            .await
+            .expect_err("the ECU never got the table");
+
+        assert!(err.to_string().contains("veTbl"), "{err}");
+        // The cache keeps the edit, so re-sending it is one more edit away.
+        let cache = session.tune_cache.lock().await;
+        assert_eq!(cache.as_ref().unwrap().get_page(0).unwrap(), edited_image());
+        drop(cache);
+        ecu.set_link_dropped(false);
+        assert_eq!(ecu_page(&session, 0).await, table_image());
     }
 }
