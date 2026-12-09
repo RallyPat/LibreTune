@@ -2,7 +2,6 @@
 //!
 //! Stores per-INI port assignments in `<project>/projectCfg/port_editor.json`.
 
-use crate::paths::get_port_editor_store_path;
 use libretune_core::project::Project;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -45,4 +44,9 @@ pub fn save_port_editor_store(project: &Project, store: &PortEditorStore) -> Res
         .map_err(|e| format!("Failed to serialize port editor store: {}", e))?;
     std::fs::write(&path, json).map_err(|e| format!("Failed to write port editor store: {}", e))?;
     Ok(())
+}
+
+/// Project-relative path to the port editor JSON store.
+pub fn get_port_editor_store_path(project: &Project) -> std::path::PathBuf {
+    project.path.join("projectCfg").join("port_editor.json")
 }

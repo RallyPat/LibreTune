@@ -9,7 +9,6 @@ mod commands;
 mod host;
 mod mcp;
 mod paths;
-mod port_editor; // used by commands/ini_dialogs.rs
 mod state;
 
 use state::AppState;
