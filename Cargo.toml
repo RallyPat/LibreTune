@@ -53,7 +53,9 @@ rand = "0.8"
 # Floor 49.0.5: RUSTSEC-2026-0353..0364/-0378/-0379 (wasmtime 49.0.2 panics + aarch64 br_table)
 # and RUSTSEC-2026-0422/-0423/-0424 (wasmtime 49.0.4 — fixed in 49.0.5)
 # Floor 49.0.6: RUSTSEC-2026-0566..0573 (wasmtime 49.0.5 — WASI memory growth, panics, GC aborts)
-wasmtime = "49.0.6"
+# 50.0.4: RUSTSEC-2026-0633/-0635/-0636/-0639..0643/-0646..0648 (wasmtime
+# 49.x — no patched 49 release; host panics, segfaults, missing Spectre guards)
+wasmtime = "50.0.4"
 
 # Testing
 pretty_assertions = "1.4"
