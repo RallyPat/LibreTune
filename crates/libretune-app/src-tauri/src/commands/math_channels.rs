@@ -170,14 +170,14 @@ pub async fn preview_math_expression(
     let mut vars = std::collections::HashSet::new();
     libretune_core::project::collect_expression_variables(&ast, &mut vars);
 
-    let snapshot = match crate::commands::realtime_get::realtime_snapshot_internal(&state).await {
+    let snapshot = match state.get_realtime_data().await {
         Ok(s) => s,
         // Not connected is a normal state for the editor, not a failure.
         Err(e) => {
             return Ok(MathExpressionPreview {
                 value: None,
                 inputs: vars.into_iter().map(|v| (v, None)).collect(),
-                note: Some(e),
+                note: Some(e.to_string()),
             })
         }
     };

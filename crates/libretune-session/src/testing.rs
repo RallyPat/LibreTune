@@ -11,6 +11,12 @@ use crate::Session;
 pub struct RecordingHost {
     dir: tempfile::TempDir,
     events: Mutex<Vec<Event>>,
+    demo_ini: Mutex<Option<PathBuf>>,
+}
+
+/// The demo INI the desktop app bundles.
+pub fn bundled_demo_ini() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../libretune-app/src-tauri/resources/demo.ini")
 }
 
 impl RecordingHost {
@@ -18,7 +24,14 @@ impl RecordingHost {
         Arc::new(Self {
             dir: tempfile::tempdir().expect("create a temporary app data folder"),
             events: Mutex::new(Vec::new()),
+            demo_ini: Mutex::new(Some(bundled_demo_ini())),
         })
+    }
+
+    /// Point demo mode at another INI, or at none (`None`) so finding it
+    /// fails. Defaults to [`bundled_demo_ini`].
+    pub fn set_demo_ini(&self, path: Option<PathBuf>) {
+        *self.demo_ini.lock().unwrap_or_else(|e| e.into_inner()) = path;
     }
 
     /// The events sent so far, oldest first.
@@ -48,6 +61,14 @@ impl Host for RecordingHost {
 
     fn ini_repository_dir(&self) -> PathBuf {
         self.dir.path().join("ini-repository")
+    }
+
+    fn demo_ini_path(&self) -> Result<PathBuf, String> {
+        self.demo_ini
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .ok_or_else(|| "This test host has no demo INI".to_string())
     }
 }
 

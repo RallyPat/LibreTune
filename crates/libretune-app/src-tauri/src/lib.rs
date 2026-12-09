@@ -12,12 +12,11 @@ mod paths;
 mod port_editor; // used by commands/ini_dialogs.rs
 mod state;
 
-use state::{AppState, AutoTuneLoadSource, RpmState, StreamStats};
+use state::AppState;
 
 // Re-exports for cross-module use within the crate.
 pub(crate) use commands::app_settings::{load_settings, with_settings, Settings};
-pub(crate) use commands::util_helpers::{read_raw_value, stream_log};
-pub(crate) use libretune_session::connection::{get_conn_lock_holder, set_conn_lock_holder};
+pub(crate) use commands::util_helpers::read_raw_value;
 pub(crate) use libretune_session::table_internals::{get_table_data_internal, TableData};
 pub(crate) use libretune_session::types::{ConnectResult, ConnectionStatus, SyncResult};
 

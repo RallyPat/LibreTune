@@ -1978,7 +1978,7 @@ mod restart_preservation_tests {
 
         // No `afr`, no `ve`; only the cylinder's own reading, 10% lean.
         for i in 0..40 {
-            crate::commands::realtime_stream::feed_autotune_data(
+            libretune_session::realtime_stream::feed_autotune_data(
                 &state,
                 &tick(None, None, Some(15.4)),
                 i * 100,
@@ -2008,7 +2008,7 @@ mod restart_preservation_tests {
         start(&state, "inj_trimcTbl", None).await.unwrap();
 
         for i in 0..40 {
-            crate::commands::realtime_stream::feed_autotune_data(
+            libretune_session::realtime_stream::feed_autotune_data(
                 &state,
                 &tick(Some(14.0), Some(80.0), Some(15.4)),
                 i * 100,
@@ -2035,7 +2035,7 @@ mod restart_preservation_tests {
 
         // Engine AFR present and very lean; cylinder 3's absent.
         for i in 0..40 {
-            crate::commands::realtime_stream::feed_autotune_data(
+            libretune_session::realtime_stream::feed_autotune_data(
                 &state,
                 &tick(Some(18.0), Some(80.0), None),
                 i * 100,

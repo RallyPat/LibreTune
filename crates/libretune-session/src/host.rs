@@ -34,6 +34,12 @@ pub trait Host: Send + Sync + 'static {
     fn ini_repository_dir(&self) -> PathBuf {
         IniRepository::default_path().unwrap_or_else(|_| self.app_data_dir().join("definitions"))
     }
+
+    /// The INI demo mode loads. The shell bundles it, so the shell finds it;
+    /// the error says where it looked.
+    fn demo_ini_path(&self) -> Result<PathBuf, String> {
+        Err("This app bundles no demo INI".to_string())
+    }
 }
 
 /// Where a session's files live, all derived from [`Host::app_data_dir`].
