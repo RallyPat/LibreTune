@@ -259,3 +259,218 @@ mod list_tests {
         assert_eq!(tunes, expected);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pin_conflicts::tests::session_with_pins;
+    use crate::test_fixtures::{connect_simulator, ecu_page, parse, INI_SYMBOLS, TEST_INI};
+    use libretune_core::tune::TuneCache;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    /// The test INI plus controller commands: plain bytes, a chain through a
+    /// reference, a loop, a dangling reference, a variable, and a memory
+    /// write the simulator acts on.
+    fn commands_ini() -> String {
+        format!(
+            "{TEST_INI}\n[ControllerCommands]\n{}",
+            r#"
+cmd_a = "\x01\x02"
+cmd_b = cmd_a, "\x03"
+loop_a = loop_b
+loop_b = loop_a
+dangling = "\x09", nowhere
+cmd_var = "\x10$myVar"
+set_byte = "M\x00\x00\x02\x00\x01\x00", poke
+poke = "\x2A"
+"#
+        )
+    }
+
+    /// A session with `ini` loaded and a cache built from it.
+    async fn session(ini: &str) -> Arc<Session> {
+        let session = Arc::new(Session::for_test());
+        let def = parse(ini);
+        *session.tune_cache.lock().await = Some(TuneCache::from_definition(&def));
+        *session.definition.lock().await = Some(def);
+        session
+    }
+
+    #[tokio::test]
+    async fn burning_needs_a_connection() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session(TEST_INI).await;
+        *session.tune_modified.lock().await = true;
+
+        let err = session.burn_to_ecu(None).await.unwrap_err();
+
+        assert_eq!(err.to_string(), "Not connected to ECU");
+        assert!(*session.tune_modified.lock().await, "nothing was burned");
+    }
+
+    #[tokio::test]
+    async fn a_burn_clears_the_modified_flag() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session(TEST_INI).await;
+        connect_simulator(&session).await;
+        *session.tune_modified.lock().await = true;
+
+        session.burn_to_ecu(None).await.unwrap();
+
+        assert!(!*session.tune_modified.lock().await);
+    }
+
+    #[tokio::test]
+    async fn pin_conflicts_stop_a_burn_unless_forced() {
+        // Fuel pump, fan and knock pins all on pin "3", knock switched on.
+        let session = session_with_pins(1.0).await;
+
+        let err = session.burn_to_ecu(None).await.unwrap_err().to_string();
+        assert!(err.contains("fuelPumpPin"), "the conflict is named: {err}");
+        let err = session
+            .burn_to_ecu(Some(false))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("fuelPumpPin"), "false is not forced: {err}");
+
+        // Forced, the scan is skipped and the burn goes on to the ECU.
+        let err = session.burn_to_ecu(Some(true)).await.unwrap_err();
+        assert_eq!(err.to_string(), "Not connected to ECU");
+    }
+
+    #[tokio::test]
+    async fn commands_resolve_through_their_references() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session(&commands_ini()).await;
+
+        assert_eq!(
+            resolve_controller_command(&session, "cmd_a").await.unwrap(),
+            [1, 2]
+        );
+        assert_eq!(
+            resolve_controller_command(&session, "cmd_b").await.unwrap(),
+            [1, 2, 3]
+        );
+    }
+
+    #[tokio::test]
+    async fn bad_command_references_are_refused() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session(&commands_ini()).await;
+
+        let err = resolve_controller_command(&session, "loop_a")
+            .await
+            .unwrap_err();
+        assert!(
+            err.starts_with("Circular command reference detected"),
+            "{err}"
+        );
+        let err = resolve_controller_command(&session, "dangling")
+            .await
+            .unwrap_err();
+        assert_eq!(err, "Command not found: nowhere");
+        let err = resolve_controller_command(&session, "missing")
+            .await
+            .unwrap_err();
+        assert_eq!(err, "Command not found: missing");
+
+        let empty = Session::for_test();
+        let err = resolve_controller_command(&empty, "cmd_a")
+            .await
+            .unwrap_err();
+        assert_eq!(err, "No INI definition loaded");
+    }
+
+    #[tokio::test]
+    async fn a_command_uses_the_edited_value_of_its_variable() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session(&commands_ini()).await;
+        session
+            .tune_cache
+            .lock()
+            .await
+            .as_mut()
+            .unwrap()
+            .local_values
+            .insert("myVar".into(), 7.0);
+
+        assert_eq!(
+            resolve_controller_command(&session, "cmd_var")
+                .await
+                .unwrap(),
+            [0x10, 7]
+        );
+    }
+
+    #[tokio::test]
+    async fn executing_a_command_sends_its_bytes() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session(&commands_ini()).await;
+
+        let err = session
+            .execute_controller_command("cmd_b".into())
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), "Not connected to ECU");
+
+        connect_simulator(&session).await;
+        assert_eq!(ecu_page(&session, 0).await[2], 0);
+        // `set_byte` is the simulator's memory write, `M` page 0 offset 2
+        // count 1, with its value in a referenced command: the ECU only
+        // stores 0x2A if every resolved byte arrived, in order.
+        session
+            .execute_controller_command("set_byte".into())
+            .await
+            .unwrap();
+        assert_eq!(ecu_page(&session, 0).await[2], 0x2A);
+
+        let err = session
+            .execute_controller_command("missing".into())
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), "Command not found: missing");
+    }
+
+    #[tokio::test]
+    async fn escapes_in_a_command_string_become_bytes() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let def = parse(TEST_INI);
+        let none = HashMap::new();
+
+        let bytes = parse_command_string(&def, r"a\x0A\x0f\n\r\t\\\qz", &none).unwrap();
+        assert_eq!(bytes, b"a\x0a\x0f\n\r\t\\qz");
+        // At most two hex digits; anything else after `\x` is kept as text.
+        let bytes = parse_command_string(&def, r"\x123\xZ", &none).unwrap();
+        assert_eq!(bytes, [0x12, b'3', b'Z']);
+    }
+
+    #[tokio::test]
+    async fn variables_take_the_edited_value_then_the_ini_ones() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let mut def = parse(TEST_INI);
+        // `reqFuel` is a constant with min 0; give it a default too.
+        def.default_values.insert("reqFuel".into(), 12.0);
+        def.default_values.insert("onlyDefault".into(), 5.0);
+        def.pc_variables.insert("onlyPc".into(), 9);
+        def.pc_variables.insert("reqFuel".into(), 99);
+        let mut ve_row = def.constants["veRow"].clone();
+        ve_row.min = 3.0;
+        def.constants.insert("veRow".into(), ve_row);
+        let edited = HashMap::from([("reqFuel".to_string(), 42u8)]);
+        let none = HashMap::new();
+
+        let at =
+            |s: &str, values: &HashMap<String, u8>| parse_command_string(&def, s, values).unwrap();
+        assert_eq!(at("$reqFuel", &edited), [42], "the edited value wins");
+        assert_eq!(at("$reqFuel", &none), [12], "then the INI default");
+        assert_eq!(at("$onlyDefault", &none), [5]);
+        assert_eq!(at("$veRow", &none), [3], "then the constant's minimum");
+        assert_eq!(at("$onlyPc", &none), [9], "then the PC variable");
+        assert_eq!(at("$unknown", &none), [0], "and 0 for a name nobody knows");
+        // TS writes variables as `\$name`; both forms substitute, and the
+        // name ends at the first character that can't be part of it.
+        assert_eq!(at(r"\x01\$reqFuel-$onlyPc", &edited), [1, 42, b'-', 9]);
+    }
+}

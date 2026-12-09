@@ -70,3 +70,66 @@ impl Session {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_fixtures::{connect_simulator, parse, INI_SYMBOLS, TEST_INI};
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn adaptive_timing_needs_a_connection() {
+        let session = Session::for_test();
+        for err in [
+            session
+                .enable_adaptive_timing(None, None, None)
+                .await
+                .err()
+                .map(|e| e.to_string()),
+            session
+                .disable_adaptive_timing()
+                .await
+                .err()
+                .map(|e| e.to_string()),
+            session
+                .get_adaptive_timing_stats()
+                .await
+                .err()
+                .map(|e| e.to_string()),
+        ] {
+            assert_eq!(err.as_deref(), Some("Not connected to ECU"));
+        }
+    }
+
+    #[tokio::test]
+    async fn adaptive_timing_is_switched_on_and_off_on_the_connection() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = Arc::new(Session::for_test());
+        *session.definition.lock().await = Some(parse(TEST_INI));
+        connect_simulator(&session).await;
+        assert!(!session.get_adaptive_timing_stats().await.unwrap().enabled);
+
+        let enabled = session
+            .enable_adaptive_timing(Some(3.0), Some(20), Some(400))
+            .await
+            .unwrap();
+        assert!(enabled.enabled);
+        assert_eq!((enabled.sample_count, enabled.avg_response_ms), (0, None));
+        assert!(
+            session
+                .connection
+                .lock()
+                .await
+                .as_ref()
+                .unwrap()
+                .is_adaptive_timing_enabled(),
+            "the connection itself is switched over"
+        );
+        assert!(session.get_adaptive_timing_stats().await.unwrap().enabled);
+
+        session.disable_adaptive_timing().await.unwrap();
+        let stats = session.get_adaptive_timing_stats().await.unwrap();
+        assert!(!stats.enabled);
+        assert_eq!(stats.sample_count, 0);
+    }
+}
