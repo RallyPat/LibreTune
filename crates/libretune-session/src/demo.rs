@@ -24,6 +24,18 @@ impl Session {
             return Ok(());
         }
 
+        // Load the demo INI before tearing anything down: a missing or broken
+        // INI must fail with the user's connection, project and tune intact.
+        let demo = if enabled {
+            let ini_path = self.host.demo_ini_path()?;
+            let def = EcuDefinition::from_file(ini_path.to_string_lossy().as_ref())
+                .map_err(|e| format!("Failed to load demo INI: {}", e))?;
+            let cache = TuneCache::from_definition(&def);
+            Some((def, cache))
+        } else {
+            None
+        };
+
         // Stop any existing streaming first
         {
             let mut task_guard = self.streaming_task.lock().await;
@@ -32,7 +44,7 @@ impl Session {
             }
         }
 
-        if enabled {
+        if let Some((def, cache)) = demo {
             // Disconnect any existing connection to avoid mismatched definitions
             {
                 let mut conn_guard = self.connection.lock().await;
@@ -54,15 +66,6 @@ impl Session {
                 let mut tune_mod_guard = self.tune_modified.lock().await;
                 *tune_mod_guard = false;
             }
-
-            let ini_path = self.host.demo_ini_path()?;
-
-            // Load the INI definition
-            let def = EcuDefinition::from_file(ini_path.to_string_lossy().as_ref())
-                .map_err(|e| format!("Failed to load demo INI: {}", e))?;
-
-            // Initialize TuneCache from definition
-            let cache = TuneCache::from_definition(&def);
 
             // Apply the demo state (aborts streaming, clears connection/project/tune and stores def/cache)
             self.apply_demo_enable(def, cache).await?;
@@ -620,6 +623,45 @@ mod tests {
         assert!(!session.get_demo_mode().await.unwrap());
         assert!(session.definition.lock().await.is_none());
         assert!(host.events().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_demo_ini_that_will_not_load_leaves_the_users_session_as_it_was() {
+        // Enabling used to drop the connection and clear the tune before it
+        // looked for the demo INI, so a missing or broken INI returned an
+        // error with the user's ECU disconnected and their tune gone.
+        let _ini = INI_SYMBOLS.lock().await;
+        let (host, session) = recorded_session();
+        *session.connection.lock().await = Some(Connection::new(ConnectionConfig::default()));
+        *session.current_tune.lock().await = Some(TuneFile::new("the user's tune"));
+        *session.tune_modified.lock().await = true;
+
+        for demo_ini in [None, Some(session.app_data_dir().join("missing-demo.ini"))] {
+            host.set_demo_ini(demo_ini);
+            session
+                .set_demo_mode(true)
+                .await
+                .expect_err("no usable INI");
+
+            assert!(
+                session.connection.lock().await.is_some(),
+                "the ECU connection must survive a failed enable"
+            );
+            assert_eq!(
+                session
+                    .current_tune
+                    .lock()
+                    .await
+                    .as_ref()
+                    .map(|t| t.signature.clone()),
+                Some("the user's tune".to_string()),
+                "the tune must survive a failed enable"
+            );
+            assert!(
+                *session.tune_modified.lock().await,
+                "unsaved edits must still be flagged"
+            );
+        }
     }
 
     #[tokio::test]
