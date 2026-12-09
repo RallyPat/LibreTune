@@ -23,6 +23,7 @@ pub mod csv_io;
 pub mod curve_ops;
 pub mod debug_realtime;
 pub mod definition_change;
+pub mod demo;
 pub mod error;
 pub mod events;
 pub mod file_io;

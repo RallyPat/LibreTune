@@ -26,6 +26,33 @@ impl Host for TauriHost {
         })
     }
 
+    /// The bundled `resources/demo.ini`, or in a development build the copy
+    /// in this crate's source folder.
+    fn demo_ini_path(&self) -> Result<PathBuf, String> {
+        let resource_path = self
+            .app
+            .path()
+            .resource_dir()
+            .map_err(|e| format!("Failed to get resource dir: {}", e))?
+            .join("resources")
+            .join("demo.ini");
+        if resource_path.exists() {
+            return Ok(resource_path);
+        }
+        // Development fallback: look in src-tauri/resources
+        let dev_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("resources")
+            .join("demo.ini");
+        if dev_path.exists() {
+            Ok(dev_path)
+        } else {
+            Err(format!(
+                "Demo INI not found at {:?} or {:?}",
+                resource_path, dev_path
+            ))
+        }
+    }
+
     fn emit(&self, event: Event) {
         if let Err(e) = self.app.emit(event.name(), event.payload()) {
             tracing::warn!("could not send {} to the UI: {e}", event.name());

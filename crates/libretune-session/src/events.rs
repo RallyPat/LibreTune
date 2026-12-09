@@ -55,6 +55,11 @@ pub enum Event {
     /// The engine was keyed on or off (RPM crossed the key-on threshold, or
     /// stayed below it for the key-off timeout).
     KeyStateChanged(RpmState),
+    /// Demo mode was switched on (`true`) or off (`false`).
+    DemoChanged(bool),
+    /// The loaded definition was replaced wholesale (demo mode swapped in
+    /// its own INI), so views built from it must be rebuilt.
+    DefinitionChanged,
 }
 
 /// Which pages differ between the ECU and the project (the `tune:mismatch`
@@ -137,6 +142,8 @@ impl Event {
             Event::RealtimeUpdate(_) => "realtime:update",
             Event::RealtimeError(_) => "realtime:error",
             Event::KeyStateChanged(_) => "realtime:key_state_changed",
+            Event::DemoChanged(_) => "demo:changed",
+            Event::DefinitionChanged => "definition:changed",
         }
     }
 
@@ -169,6 +176,8 @@ impl Event {
             Event::RealtimeError(error) => Value::from(error.as_str()),
             Event::KeyStateChanged(RpmState::On) => Value::from("on"),
             Event::KeyStateChanged(RpmState::Off) => Value::from("off"),
+            Event::DemoChanged(enabled) => Value::from(*enabled),
+            Event::DefinitionChanged => Value::Null,
         }
     }
 }
@@ -403,6 +412,9 @@ mod tests {
                 "realtime:key_state_changed",
                 json!("off"),
             ),
+            (Event::DemoChanged(true), "demo:changed", json!(true)),
+            (Event::DemoChanged(false), "demo:changed", json!(false)),
+            (Event::DefinitionChanged, "definition:changed", json!(null)),
         ];
         for (event, name, payload) in cases {
             assert_eq!(event.name(), name);
