@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { FolderOpen, FileArchive, Check, AlertTriangle, ArrowRight, Loader } from 'lucide-react';
 import { Dialog, Button } from '../common';
+import type { CurrentProject } from '../../types/app';
 import './ImportProjectWizard.css';
 
 interface ImportProjectWizardProps {
@@ -88,12 +89,12 @@ export default function ImportProjectWizard({
     setError(null);
 
     try {
-      const projectPath = await invoke<string>('import_tunerstudio_project', {
+      // The import returns the new project; the parent opens it by folder.
+      const project = await invoke<CurrentProject>('import_tunerstudio_project', {
         sourcePath: selectedPath,
       });
 
-      // Import successful - call the callback which will open the project
-      onImportComplete(projectPath);
+      onImportComplete(project.path);
       handleClose();
     } catch (e) {
       setError(`Import failed: ${e}`);
