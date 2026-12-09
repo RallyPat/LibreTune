@@ -8,6 +8,7 @@
 
 use serde::Serialize;
 
+use crate::afr_delay_test::DelayTestProgress;
 use crate::metrics::ConnectionMetrics;
 use crate::slcan::CanFrame;
 use crate::state::RpmState;
@@ -60,6 +61,8 @@ pub enum Event {
     /// The loaded definition was replaced wholesale (demo mode swapped in
     /// its own INI), so views built from it must be rebuilt.
     DefinitionChanged,
+    /// A step of the AFR delay test started, finished or was measured.
+    AfrDelayTestProgress(DelayTestProgress),
 }
 
 /// Which pages differ between the ECU and the project (the `tune:mismatch`
@@ -148,6 +151,7 @@ impl Event {
             Event::KeyStateChanged(_) => "realtime:key_state_changed",
             Event::DemoChanged(_) => "demo:changed",
             Event::DefinitionChanged => "definition:changed",
+            Event::AfrDelayTestProgress(_) => "afr_delay_test:progress",
         }
     }
 
@@ -182,6 +186,7 @@ impl Event {
             Event::KeyStateChanged(RpmState::Off) => Value::from("off"),
             Event::DemoChanged(enabled) => Value::from(*enabled),
             Event::DefinitionChanged => Value::Null,
+            Event::AfrDelayTestProgress(progress) => to_value(progress),
         }
     }
 }
@@ -423,6 +428,52 @@ mod tests {
                 Event::TuneLoaded(TuneSource::Ecu),
                 "tune:loaded",
                 json!("ecu"),
+            ),
+            (
+                Event::AfrDelayTestProgress(DelayTestProgress {
+                    phase: "settling".into(),
+                    step: 2,
+                    total_steps: 5,
+                    applied_value: 100.0,
+                    baseline_value: 100.0,
+                    message: "step 2/5: delay 180 ms (AFR moved 0.60), settling".into(),
+                    measured_delay_ms: Some(180.0),
+                    measured_rpm: Some(2000.0),
+                    measured_load: None,
+                    rejection: None,
+                    trace: vec![crate::afr_delay_test::TracePoint {
+                        t_ms: -20,
+                        afr: 14.6,
+                        pw: Some(3.2),
+                    }],
+                    unusable: false,
+                }),
+                "afr_delay_test:progress",
+                json!({ "phase": "settling", "step": 2, "totalSteps": 5,
+                        "appliedValue": 100.0, "baselineValue": 100.0,
+                        "message": "step 2/5: delay 180 ms (AFR moved 0.60), settling",
+                        "measuredDelayMs": 180.0, "measuredRpm": 2000.0,
+                        "trace": [{ "tMs": -20, "afr": 14.6, "pw": 3.2 }] }),
+            ),
+            (
+                Event::AfrDelayTestProgress(DelayTestProgress {
+                    phase: "starting".into(),
+                    step: 0,
+                    total_steps: 0,
+                    applied_value: 108.0,
+                    baseline_value: 100.0,
+                    message: "go".into(),
+                    measured_delay_ms: None,
+                    measured_rpm: None,
+                    measured_load: None,
+                    rejection: Some("no response".into()),
+                    trace: Vec::new(),
+                    unusable: true,
+                }),
+                "afr_delay_test:progress",
+                json!({ "phase": "starting", "step": 0, "totalSteps": 0,
+                        "appliedValue": 108.0, "baselineValue": 100.0, "message": "go",
+                        "rejection": "no response", "unusable": true }),
             ),
         ];
         for (event, name, payload) in cases {
