@@ -20,6 +20,9 @@ use std::collections::HashMap;
 pub enum Event {
     /// The hotkey bindings in the settings changed.
     HotkeysChanged,
+    /// A setting changed: its key, or `__batch__` when several changed at
+    /// once.
+    SettingsChanged(String),
     /// A project finished loading; how many problems its audit found.
     LoadAudit(LoadAuditSummary),
     /// A new ECU definition is fully loaded.
@@ -131,6 +134,7 @@ impl Event {
     pub fn name(&self) -> &'static str {
         match self {
             Event::HotkeysChanged => "settings:hotkeys_changed",
+            Event::SettingsChanged(_) => "settings:changed",
             Event::LoadAudit(_) => "project:load_audit",
             Event::DefinitionLoaded(_) => "definition:loaded",
             Event::TuneLoaded(_) => "tune:loaded",
@@ -155,6 +159,7 @@ impl Event {
     pub fn payload(&self) -> Value {
         match self {
             Event::HotkeysChanged => Value::Null,
+            Event::SettingsChanged(key) => Value::from(key.as_str()),
             Event::LoadAudit(summary) => to_value(summary),
             Event::DefinitionLoaded(summary) => to_value(summary),
             Event::TuneLoaded(source) => Value::from(source.as_str()),
@@ -400,6 +405,16 @@ mod tests {
                 ])),
                 "realtime:update",
                 json!({ "rpm": 850.0, "map": 34.5 }),
+            ),
+            (
+                Event::SettingsChanged("units_system".into()),
+                "settings:changed",
+                json!("units_system"),
+            ),
+            (
+                Event::SettingsChanged("__batch__".into()),
+                "settings:changed",
+                json!("__batch__"),
             ),
             (
                 Event::RealtimeError("Connection timeout".into()),

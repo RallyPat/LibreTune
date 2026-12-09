@@ -37,3 +37,6 @@ tempfile = { version = "3", optional = true }
 
 [dev-dependencies]
 libretune-session = { path = ".", features = ["test-support"] }
+# WAT text-format assembler for the hand-written plugin modules in the WASM
+# plugin tests; libretune-core's tests use the same one.
+wat = "1.255.0"

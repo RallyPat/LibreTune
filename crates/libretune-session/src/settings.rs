@@ -592,6 +592,305 @@ fn parse_settings_or_backup(path: &Path, content: &str) -> Option<Settings> {
     }
 }
 
+/// Apply a single key/value to a `Settings` struct in place (no disk I/O).
+/// Shared by `update_setting` (single) and `update_settings` (batch) so the
+/// match logic stays in one place.
+fn apply_setting(settings: &mut Settings, key: &str, value: &str) -> Result<(), String> {
+    match key {
+        "units_system" => settings.units_system = value.to_string(),
+        // One folder per line.
+        "ini_include_dirs" => {
+            settings.ini_include_dirs = value
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect()
+        }
+        "auto_burn_on_close" => {
+            settings.auto_burn_on_close = value.parse().map_err(|_| "Invalid boolean value")?
+        }
+        "gauge_snap_to_grid" => {
+            settings.gauge_snap_to_grid = value.parse().map_err(|_| "Invalid boolean value")?
+        }
+        "gauge_free_move" => {
+            settings.gauge_free_move = value.parse().map_err(|_| "Invalid boolean value")?
+        }
+        "gauge_lock" => settings.gauge_lock = value.parse().map_err(|_| "Invalid boolean value")?,
+        "auto_sync_gauge_ranges" => {
+            settings.auto_sync_gauge_ranges = value.parse().map_err(|_| "Invalid boolean value")?
+        }
+        "dashboard_refresh_hz" => {
+            let hz: u32 = value.parse().map_err(|_| "Invalid number value")?;
+            // Whitelist: keeps the renderer's frame budget predictable.
+            match hz {
+                10 | 15 | 20 | 25 | 30 => settings.dashboard_refresh_hz = hz,
+                _ => return Err("dashboard_refresh_hz must be one of 10, 15, 20, 25, 30".into()),
+            }
+        }
+        "gauge_right_align_values" => {
+            settings.gauge_right_align_values =
+                value.parse().map_err(|_| "Invalid boolean value")?
+        }
+        "indicator_column_count" => settings.indicator_column_count = value.to_string(),
+        "indicator_fill_empty" => {
+            settings.indicator_fill_empty = value.parse().map_err(|_| "Invalid boolean value")?
+        }
+        "indicator_text_fit" => settings.indicator_text_fit = value.to_string(),
+        // Status bar channels (JSON array)
+        "status_bar_channels" => {
+            settings.status_bar_channels = serde_json::from_str(value)
+                .map_err(|e| format!("Invalid JSON for status_bar_channels: {}", e))?
+        }
+        // Heatmap scheme settings
+        "heatmap_value_scheme" => settings.heatmap_value_scheme = value.to_string(),
+        "heatmap_change_scheme" => settings.heatmap_change_scheme = value.to_string(),
+        "heatmap_coverage_scheme" => settings.heatmap_coverage_scheme = value.to_string(),
+        // Help icon visibility
+        "show_all_help_icons" => {
+            settings.show_all_help_icons = value.parse().map_err(|_| "Invalid boolean value")?
+        }
+        // Alert rules settings
+        "alert_large_change_enabled" => {
+            settings.alert_large_change_enabled =
+                value.parse().map_err(|_| "Invalid boolean value")?
+        }
+        "alert_large_change_abs" => {
+            settings.alert_large_change_abs = value.parse().map_err(|_| "Invalid number value")?
+        }
+        "alert_large_change_percent" => {
+            settings.alert_large_change_percent =
+                value.parse().map_err(|_| "Invalid number value")?
+        }
+        "runtime_packet_mode" => {
+            settings.runtime_packet_mode = value.to_string();
+        }
+        "last_serial_port" => {
+            settings.last_serial_port = if value.is_empty() {
+                None
+            } else {
+                Some(value.to_string())
+            }
+        }
+        "auto_reconnect_after_controller_command" => {
+            settings.auto_reconnect_after_controller_command =
+                value.parse().map_err(|_| "Invalid boolean value")?
+        }
+        "auto_reconnect_after_firmware" => {
+            settings.auto_reconnect_after_firmware =
+                value.parse().map_err(|_| "Invalid boolean value")?
+        }
+        "onboarding_completed" => {
+            settings.onboarding_completed = value.parse().map_err(|_| "Invalid boolean value")?
+        }
+        "table_y_axis_bottom" => {
+            settings.table_y_axis_bottom = value.parse().map_err(|_| "Invalid boolean value")?
+        }
+        "show_ecu_menus_in_menubar" => {
+            settings.show_ecu_menus_in_menubar =
+                value.parse().map_err(|_| "Invalid boolean value")?
+        }
+        "table_cursor_color" => settings.table_cursor_color = value.to_string(),
+        "table_trail_color" => settings.table_trail_color = value.to_string(),
+        "table_trail_fade_sec" => {
+            settings.table_trail_fade_sec = value.parse().map_err(|_| "Invalid number")?
+        }
+        // Session persistence
+        "last_project_path" => {
+            settings.last_project_path = if value.is_empty() {
+                None
+            } else {
+                Some(value.to_string())
+            }
+        }
+        "last_active_tab" => {
+            settings.last_active_tab = if value.is_empty() {
+                None
+            } else {
+                Some(value.to_string())
+            }
+        }
+        // UI layout state.
+        "sidebar_visible" => {
+            settings.sidebar_visible = value.parse().map_err(|_| "Invalid boolean value")?
+        }
+        "agent_panel_visible" => {
+            settings.agent_panel_visible = value.parse().map_err(|_| "Invalid boolean value")?
+        }
+        "sidebar_expanded_ids" => {
+            settings.sidebar_expanded_ids = if value.is_empty() {
+                None
+            } else {
+                Some(value.to_string())
+            }
+        }
+        "selected_dashboard" => {
+            settings.selected_dashboard = if value.is_empty() {
+                None
+            } else {
+                Some(value.to_string())
+            }
+        }
+        "open_tabs" => {
+            // Store the JSON blob as-is; the frontend parses it.
+            settings.open_tabs = if value.is_empty() {
+                None
+            } else {
+                Some(value.to_string())
+            }
+        }
+        "language" => {
+            settings.language = if value.is_empty() {
+                None
+            } else {
+                Some(value.to_string())
+            }
+        }
+
+        // --- AI Assistant settings (all keys must have arms; see repo memory
+        // about the latent auto_commit_on_save bug). ---
+        "ai_assistant_enabled" => {
+            // Refuse to enable without a risk acknowledgement.
+            let want: bool = value.parse().map_err(|_| "Invalid boolean value")?;
+            if want && !settings.ai_risk_acknowledged {
+                return Err(
+                    "Cannot enable AI assistant without acknowledging the risk warning".to_string(),
+                );
+            }
+            settings.ai_assistant_enabled = want;
+        }
+        "ai_risk_acknowledged" => {
+            settings.ai_risk_acknowledged = value.parse().map_err(|_| "Invalid boolean value")?
+        }
+        "ai_provider" => {
+            // Changing the provider invalidates the prior risk ack boundary,
+            // so force the user to re-acknowledge.
+            if value != settings.ai_provider {
+                settings.ai_risk_acknowledged = false;
+                settings.ai_assistant_enabled = false;
+            }
+            settings.ai_provider = value.to_string();
+        }
+        "ai_base_url" => settings.ai_base_url = value.to_string(),
+        "ai_api_key" => {
+            // Changing the key invalidates the prior risk ack boundary.
+            if value != settings.ai_api_key {
+                settings.ai_risk_acknowledged = false;
+                settings.ai_assistant_enabled = false;
+            }
+            // Prefer the OS keychain for the secret; when no backend is
+            // available, fall back to the settings file (previous behavior).
+            if value.is_empty() {
+                crate::keychain::delete();
+            } else if crate::keychain::store(value).is_err() {
+                eprintln!(
+                    "[WARN] no OS keychain available; storing the AI API key in settings.json"
+                );
+            }
+            settings.ai_api_key = value.to_string();
+        }
+        "ai_chatgpt_model" => settings.ai_chatgpt_model = value.to_string(),
+        "ai_model" => settings.ai_model = value.to_string(),
+        "ai_capability_tier" => settings.ai_capability_tier = value.to_string(),
+        // Version control settings
+        "auto_commit_on_save" => settings.auto_commit_on_save = value.to_string(),
+        "commit_message_format" => settings.commit_message_format = value.to_string(),
+        // FOME fast comms toggle
+        "fome_fast_comms_enabled" => {
+            settings.fome_fast_comms_enabled = value.parse().map_err(|_| "Invalid boolean value")?
+        }
+        // Auto-record (data logging) settings
+        "auto_record_enabled" => {
+            settings.auto_record_enabled = value.parse().map_err(|_| "Invalid boolean value")?
+        }
+        "key_on_threshold_rpm" => {
+            settings.key_on_threshold_rpm = value.parse().map_err(|_| "Invalid number value")?
+        }
+        "key_off_timeout_sec" => {
+            settings.key_off_timeout_sec = value.parse().map_err(|_| "Invalid number value")?
+        }
+        _ => return Err(format!("Unknown setting: {}", key)),
+    }
+    Ok(())
+}
+
+/// The commands that change settings from the frontend. Each one saves the
+/// file and tells listeners which key changed.
+impl crate::Session {
+    pub async fn get_settings(&self) -> crate::SessionResult<Settings> {
+        Ok(self.load_settings())
+    }
+
+    /// Update a single setting.
+    pub async fn update_setting(&self, key: String, value: String) -> crate::SessionResult<()> {
+        self.with_settings(|settings| apply_setting(settings, &key, &value))?;
+        self.host
+            .emit(crate::events::Event::SettingsChanged(key.clone()));
+        Ok(())
+    }
+
+    /// Update multiple settings in a SINGLE load + save cycle. Much faster
+    /// than calling `update_setting` repeatedly (which re-reads and re-writes
+    /// the settings file on every call). Used by the Settings dialog's
+    /// Apply/OK to avoid the multi-second delay from ~30 sequential disk
+    /// writes. Every valid update is saved even when others fail; the
+    /// failures come back together, one per line.
+    pub async fn update_settings(
+        &self,
+        updates: Vec<(String, String)>,
+    ) -> crate::SessionResult<()> {
+        let errors = self.with_settings(|settings| {
+            let mut errors: Vec<String> = Vec::new();
+            for (key, value) in &updates {
+                if let Err(e) = apply_setting(settings, key, value) {
+                    errors.push(format!("{}: {}", key, e));
+                }
+            }
+            errors
+        });
+        // Notify listeners that settings changed (one event rather than N).
+        self.host
+            .emit(crate::events::Event::SettingsChanged("__batch__".into()));
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("\n").into())
+        }
+    }
+
+    /// Update custom heatmap color stops for a context.
+    pub async fn update_heatmap_custom_stops(
+        &self,
+        context: String,
+        stops: Vec<String>,
+    ) -> crate::SessionResult<()> {
+        Ok(self.with_settings(|settings| match context.as_str() {
+            "value" => {
+                settings.heatmap_value_custom = stops;
+                Ok(())
+            }
+            "change" => {
+                settings.heatmap_change_custom = stops;
+                Ok(())
+            }
+            "coverage" => {
+                settings.heatmap_coverage_custom = stops;
+                Ok(())
+            }
+            _ => Err(format!("Unknown heatmap context: {}", context)),
+        })?)
+    }
+
+    /// `inc` folders of TS installs found in their usual places, for the
+    /// user to add to the INI include folders.
+    pub async fn detect_ts_include_dirs(&self) -> crate::SessionResult<Vec<String>> {
+        Ok(libretune_core::ini::detect_ts_include_dirs()
+            .into_iter()
+            .map(|d| d.to_string_lossy().into_owned())
+            .collect())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -736,5 +1035,245 @@ mod tests {
 
         assert!(session.app_data_dir().join("settings.json").is_file());
         assert!(session.load_settings().onboarding_completed);
+    }
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::{apply_setting, Settings};
+    use crate::events::Event;
+    use crate::testing::RecordingHost;
+    use crate::Session;
+    use serde_json::{json, Value};
+
+    /// Every key the Settings dialog sends, with a value and what it is
+    /// saved as. `ai_api_key` is left out: it writes to the OS keychain of
+    /// the machine running the tests.
+    fn every_key() -> Vec<(&'static str, &'static str, Value)> {
+        vec![
+            ("units_system", "imperial", json!("imperial")),
+            ("ini_include_dirs", "/a\n\n /b \n", json!(["/a", "/b"])),
+            ("auto_burn_on_close", "true", json!(true)),
+            ("gauge_snap_to_grid", "true", json!(true)),
+            ("gauge_free_move", "true", json!(true)),
+            ("gauge_lock", "true", json!(true)),
+            ("auto_sync_gauge_ranges", "true", json!(true)),
+            ("dashboard_refresh_hz", "25", json!(25)),
+            ("gauge_right_align_values", "true", json!(true)),
+            ("indicator_column_count", "4", json!("4")),
+            ("indicator_fill_empty", "true", json!(true)),
+            ("indicator_text_fit", "shrink", json!("shrink")),
+            (
+                "status_bar_channels",
+                r#"["rpm","afr"]"#,
+                json!(["rpm", "afr"]),
+            ),
+            ("heatmap_value_scheme", "a", json!("a")),
+            ("heatmap_change_scheme", "b", json!("b")),
+            ("heatmap_coverage_scheme", "c", json!("c")),
+            ("show_all_help_icons", "true", json!(true)),
+            ("alert_large_change_enabled", "true", json!(true)),
+            ("alert_large_change_abs", "7.5", json!(7.5)),
+            ("alert_large_change_percent", "12", json!(12.0)),
+            ("runtime_packet_mode", "OCH", json!("OCH")),
+            ("last_serial_port", "/dev/ttyACM0", json!("/dev/ttyACM0")),
+            (
+                "auto_reconnect_after_controller_command",
+                "true",
+                json!(true),
+            ),
+            ("auto_reconnect_after_firmware", "true", json!(true)),
+            ("onboarding_completed", "true", json!(true)),
+            ("table_y_axis_bottom", "true", json!(true)),
+            ("show_ecu_menus_in_menubar", "false", json!(false)),
+            ("table_cursor_color", "#fff", json!("#fff")),
+            ("table_trail_color", "#000", json!("#000")),
+            ("table_trail_fade_sec", "3.5", json!(3.5)),
+            ("last_project_path", "/p", json!("/p")),
+            ("last_active_tab", "ve", json!("ve")),
+            ("sidebar_visible", "false", json!(false)),
+            ("agent_panel_visible", "true", json!(true)),
+            ("sidebar_expanded_ids", "a,b", json!("a,b")),
+            ("selected_dashboard", "Basic", json!("Basic")),
+            ("open_tabs", "[]", json!("[]")),
+            ("language", "pl", json!("pl")),
+            ("ai_risk_acknowledged", "true", json!(true)),
+            ("ai_assistant_enabled", "true", json!(true)),
+            (
+                "ai_base_url",
+                "http://localhost:11434",
+                json!("http://localhost:11434"),
+            ),
+            ("ai_chatgpt_model", "m1", json!("m1")),
+            ("ai_model", "m2", json!("m2")),
+            ("ai_capability_tier", "tune", json!("tune")),
+            ("auto_commit_on_save", "always", json!("always")),
+            ("commit_message_format", "{date}", json!("{date}")),
+            ("fome_fast_comms_enabled", "false", json!(false)),
+            ("auto_record_enabled", "true", json!(true)),
+            ("key_on_threshold_rpm", "250", json!(250.0)),
+            ("key_off_timeout_sec", "5", json!(5)),
+        ]
+    }
+
+    #[tokio::test]
+    async fn the_settings_dialog_s_keys_are_saved_in_one_batch() {
+        let host = RecordingHost::new();
+        let session = Session::new(host.clone());
+        let keys = every_key();
+        session
+            .update_settings(
+                keys.iter()
+                    .map(|(k, v, _)| (k.to_string(), v.to_string()))
+                    .collect(),
+            )
+            .await
+            .unwrap();
+
+        let saved = serde_json::to_value(session.get_settings().await.unwrap()).unwrap();
+        for (key, _, expected) in &keys {
+            assert_eq!(&saved[key], expected, "{key}");
+        }
+        assert!(matches!(
+            host.events().as_slice(),
+            [Event::SettingsChanged(key)] if key == "__batch__"
+        ));
+
+        // An empty value clears the optional ones.
+        for key in [
+            "last_serial_port",
+            "last_project_path",
+            "last_active_tab",
+            "sidebar_expanded_ids",
+            "selected_dashboard",
+            "open_tabs",
+            "language",
+        ] {
+            session
+                .update_setting(key.into(), String::new())
+                .await
+                .unwrap();
+            let saved = serde_json::to_value(session.load_settings()).unwrap();
+            assert_eq!(saved[key], Value::Null, "{key}");
+        }
+    }
+
+    #[tokio::test]
+    async fn one_setting_is_saved_and_named_in_the_event() {
+        let host = RecordingHost::new();
+        let session = Session::new(host.clone());
+        session
+            .update_setting("units_system".into(), "imperial".into())
+            .await
+            .unwrap();
+        assert_eq!(session.load_settings().units_system, "imperial");
+        assert!(matches!(
+            host.events().as_slice(),
+            [Event::SettingsChanged(key)] if key == "units_system"
+        ));
+
+        let err = session
+            .update_setting("no_such_key".into(), "1".into())
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), "Unknown setting: no_such_key");
+        assert_eq!(host.events().len(), 1, "a refused change is not announced");
+    }
+
+    #[tokio::test]
+    async fn a_batch_keeps_the_good_values_and_lists_every_bad_one() {
+        let session = Session::for_test();
+        let err = session
+            .update_settings(vec![
+                ("gauge_lock".into(), "yes".into()),
+                ("units_system".into(), "imperial".into()),
+                ("dashboard_refresh_hz".into(), "60".into()),
+                ("alert_large_change_abs".into(), "lots".into()),
+                ("table_trail_fade_sec".into(), "x".into()),
+                ("status_bar_channels".into(), "rpm".into()),
+            ])
+            .await
+            .unwrap_err()
+            .to_string();
+        let lines: Vec<_> = err.lines().collect();
+        assert_eq!(lines.len(), 5, "{err}");
+        assert_eq!(lines[0], "gauge_lock: Invalid boolean value");
+        assert_eq!(
+            lines[1],
+            "dashboard_refresh_hz: dashboard_refresh_hz must be one of 10, 15, 20, 25, 30"
+        );
+        assert_eq!(lines[2], "alert_large_change_abs: Invalid number value");
+        assert_eq!(lines[3], "table_trail_fade_sec: Invalid number");
+        assert!(
+            lines[4].starts_with("status_bar_channels: Invalid JSON"),
+            "{err}"
+        );
+        assert_eq!(session.load_settings().units_system, "imperial");
+    }
+
+    #[test]
+    fn the_assistant_cannot_be_enabled_without_the_risk_acknowledgement() {
+        let mut settings = Settings::default();
+        assert_eq!(
+            apply_setting(&mut settings, "ai_assistant_enabled", "true").unwrap_err(),
+            "Cannot enable AI assistant without acknowledging the risk warning"
+        );
+        apply_setting(&mut settings, "ai_assistant_enabled", "false").unwrap();
+
+        // Switching provider withdraws both the acknowledgement and the
+        // assistant; naming the same provider again does not.
+        apply_setting(&mut settings, "ai_risk_acknowledged", "true").unwrap();
+        apply_setting(&mut settings, "ai_assistant_enabled", "true").unwrap();
+        let provider = settings.ai_provider.clone();
+        apply_setting(&mut settings, "ai_provider", &provider).unwrap();
+        assert!(settings.ai_assistant_enabled);
+        apply_setting(&mut settings, "ai_provider", "someone-else").unwrap();
+        assert_eq!(settings.ai_provider, "someone-else");
+        assert!(!settings.ai_assistant_enabled && !settings.ai_risk_acknowledged);
+    }
+
+    #[test]
+    fn include_folders_are_one_per_line() {
+        let mut settings = Settings::default();
+        apply_setting(
+            &mut settings,
+            "ini_include_dirs",
+            "/Applications/TunerStudio_MS.app/Contents/Java/inc\n\n  /opt/inc  \n",
+        )
+        .unwrap();
+        assert_eq!(
+            settings.ini_include_dirs,
+            [
+                "/Applications/TunerStudio_MS.app/Contents/Java/inc",
+                "/opt/inc"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn heatmap_stops_are_saved_per_context() {
+        let session = Session::for_test();
+        for context in ["value", "change", "coverage"] {
+            session
+                .update_heatmap_custom_stops(context.into(), vec![format!("#{context}")])
+                .await
+                .unwrap();
+        }
+        let settings = session.load_settings();
+        assert_eq!(settings.heatmap_value_custom, ["#value"]);
+        assert_eq!(settings.heatmap_change_custom, ["#change"]);
+        assert_eq!(settings.heatmap_coverage_custom, ["#coverage"]);
+        assert_eq!(
+            session
+                .update_heatmap_custom_stops("speed".into(), Vec::new())
+                .await
+                .unwrap_err()
+                .to_string(),
+            "Unknown heatmap context: speed"
+        );
+        // Whatever is installed on this machine, the answer is a list of
+        // folders.
+        let found = session.detect_ts_include_dirs().await.unwrap();
+        assert!(found.iter().all(|d| !d.is_empty()));
     }
 }
