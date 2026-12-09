@@ -141,8 +141,8 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use crate::table_internals::get_table_data_internal;
-    use crate::table_internals::table_tests::{table_image, table_session};
-    use crate::test_fixtures::INI_SYMBOLS;
+    use crate::table_internals::table_tests::{connect_with_ecu_page, table_image, table_session};
+    use crate::test_fixtures::{ecu_page, INI_SYMBOLS};
 
     #[tokio::test]
     async fn a_table_edit_reaches_the_cache_the_tune_and_the_modified_flag() {
@@ -188,5 +188,39 @@ mod tests {
         let table = get_table_data_internal(&session, "veTbl").await.unwrap();
         assert_eq!(table.z_values[0], vec![50.0, 50.5, 51.0, 51.5]);
         assert!(!*session.tune_modified.lock().await);
+    }
+
+    fn edited_z() -> Vec<Vec<f64>> {
+        vec![
+            vec![60.0, 60.5, 61.0, 61.5],
+            vec![62.0, 62.5, 63.0, 63.5],
+            vec![64.0, 64.5, 65.0, 65.5],
+        ]
+    }
+
+    /// [`table_image`] with [`edited_z`] in it: VE scale 0.5, so 60.0 is raw
+    /// 120 at offset 8.
+    fn edited_image() -> Vec<u8> {
+        let mut image = table_image();
+        for (i, cell) in image[8..20].iter_mut().enumerate() {
+            *cell = 120 + i as u8;
+        }
+        image
+    }
+
+    #[tokio::test]
+    async fn a_connected_table_edit_is_written_and_verified_on_the_ecu() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _ecu) =
+            connect_with_ecu_page(table_session(table_image()).await, &table_image()).await;
+
+        session
+            .update_table_data("veTbl".into(), edited_z())
+            .await
+            .unwrap();
+
+        assert_eq!(ecu_page(&session, 0).await, edited_image());
+        let cache = session.tune_cache.lock().await;
+        assert_eq!(cache.as_ref().unwrap().get_page(0).unwrap(), edited_image());
     }
 }

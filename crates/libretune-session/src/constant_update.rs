@@ -291,7 +291,8 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_fixtures::{parse, INI_SYMBOLS, TEST_INI};
+    use crate::table_internals::table_tests::connect_with_ecu_page;
+    use crate::test_fixtures::{ecu_page, parse, INI_SYMBOLS, TEST_INI};
     use crate::testing::RecordingHost;
     use libretune_core::ini::{Constant, DataType, EcuDefinition, OutputChannel, Shape};
     use libretune_core::tune::{TuneCache, TuneFile, TuneValue};
@@ -560,5 +561,141 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("No values"), "{err}");
+    }
+
+    /// The ECU's page: reqFuel raw 80 (8.0 ms), nCylinders bits 0011 under
+    /// 0xA0, veRow 10..13.
+    fn ecu_image() -> Vec<u8> {
+        let mut page = vec![0u8; 16];
+        page[0] = 80;
+        page[1] = 0xA3;
+        page[2..6].copy_from_slice(&[10, 11, 12, 13]);
+        page
+    }
+
+    #[tokio::test]
+    async fn a_connected_scalar_edit_reaches_the_ecu_and_the_cache() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _ecu) =
+            connect_with_ecu_page(session(Some(ecu_image())).await, &ecu_image()).await;
+
+        session
+            .update_constant("reqFuel".into(), 12.3)
+            .await
+            .unwrap();
+
+        let mut expected = ecu_image();
+        expected[0] = 123;
+        assert_eq!(ecu_page(&session, 0).await, expected);
+        assert_eq!(page(&session).await, (expected.clone(), expected));
+        assert!(*session.tune_modified.lock().await);
+    }
+
+    #[tokio::test]
+    async fn a_connected_bits_edit_keeps_the_ecus_other_bits() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _ecu) =
+            connect_with_ecu_page(session(Some(ecu_image())).await, &ecu_image()).await;
+
+        session
+            .update_constant("nCylinders".into(), 5.0)
+            .await
+            .unwrap();
+
+        let mut expected = ecu_image();
+        expected[1] = 0xA5;
+        assert_eq!(ecu_page(&session, 0).await, expected);
+        assert_eq!(page(&session).await, (expected.clone(), expected));
+    }
+
+    /// With no page in the cache, a bits edit takes the byte it lands in
+    /// from the ECU, so the neighbouring bits survive there too.
+    #[tokio::test]
+    async fn a_bits_edit_with_no_cached_page_reads_its_byte_from_the_ecu() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _ecu) = connect_with_ecu_page(session(None).await, &ecu_image()).await;
+
+        session
+            .update_constant("nCylinders".into(), 7.0)
+            .await
+            .unwrap();
+
+        assert_eq!(ecu_page(&session, 0).await[1], 0xA7);
+        assert!(matches!(
+            tune_value(&session, "nCylinders").await,
+            Some(TuneValue::Scalar(v)) if v == 7.0
+        ));
+    }
+
+    /// With no page to store it in, a scalar edit still counts while
+    /// connected: the ECU takes it.
+    #[tokio::test]
+    async fn a_scalar_edit_with_no_cached_page_goes_to_the_ecu() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _ecu) = connect_with_ecu_page(session(None).await, &ecu_image()).await;
+
+        session
+            .update_constant("reqFuel".into(), 4.2)
+            .await
+            .unwrap();
+
+        assert_eq!(ecu_page(&session, 0).await[0], 42);
+    }
+
+    #[tokio::test]
+    async fn a_connected_edit_that_cannot_reach_the_ecu_is_an_error() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, ecu) =
+            connect_with_ecu_page(session(Some(ecu_image())).await, &ecu_image()).await;
+        ecu.set_link_dropped(true);
+
+        let err = session
+            .update_constant("reqFuel".into(), 12.3)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.starts_with("Failed to write constant 'reqFuel' to ECU"),
+            "{err}"
+        );
+        let err = session
+            .update_constant("nCylinders".into(), 5.0)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.starts_with("Failed to write bits constant 'nCylinders' to ECU"),
+            "{err}"
+        );
+
+        // The local copy took both edits; the errors are what say the ECU
+        // did not.
+        let mut local = ecu_image();
+        local[0] = 123;
+        local[1] = 0xA5;
+        assert_eq!(page(&session).await.0, local);
+        ecu.set_link_dropped(false);
+        assert_eq!(
+            ecu_page(&session, 0).await,
+            ecu_image(),
+            "the ECU is untouched"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_connected_array_edit_reaches_the_ecu() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _ecu) =
+            connect_with_ecu_page(session(Some(ecu_image())).await, &ecu_image()).await;
+
+        session
+            .update_constant_array("veRow".into(), vec![50.0, 60.0, 70.0, 80.0])
+            .await
+            .unwrap();
+
+        let mut expected = ecu_image();
+        expected[2..6].copy_from_slice(&[50, 60, 70, 80]);
+        assert_eq!(ecu_page(&session, 0).await, expected);
+        assert_eq!(page(&session).await.0, expected);
     }
 }
