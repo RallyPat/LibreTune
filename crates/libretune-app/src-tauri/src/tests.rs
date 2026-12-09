@@ -1,20 +1,10 @@
 use crate::commands::app_settings::{default_runtime_packet_mode, Settings};
-use crate::commands::util_helpers::parse_runtime_packet_mode;
 use crate::state::AppState;
 use libretune_core::ini::EcuDefinition;
 
 #[cfg(test)]
 mod runtime_mode_tests {
     use super::*;
-    use libretune_core::protocol::RuntimePacketMode as Rpm;
-
-    #[test]
-    fn test_parse_runtime_packet_mode() {
-        assert_eq!(parse_runtime_packet_mode("ForceBurst"), Rpm::ForceBurst);
-        assert_eq!(parse_runtime_packet_mode("ForceOCH"), Rpm::ForceOCH);
-        assert_eq!(parse_runtime_packet_mode("Disabled"), Rpm::Disabled);
-        assert_eq!(parse_runtime_packet_mode("unknown"), Rpm::Auto);
-    }
 
     #[test]
     fn test_default_runtime_packet_mode() {
@@ -97,7 +87,7 @@ mod concurrency_tests {
             EcuDefinition::from_file(dev_path.to_string_lossy().as_ref()).expect("Load demo INI");
 
         let state = Arc::new({
-            let mut state = AppState::for_test();
+            let mut state = crate::state::Session::for_test();
             *state.connection.get_mut() = Some(Connection::new(ConnectionConfig::default()));
             *state.definition.get_mut() = Some(def);
             state
@@ -143,7 +133,7 @@ mod concurrency_tests {
     /// update_curve_data, update_table_data, and update_constant_string
     /// (2026-08-01): snapshot from `definition`, drop it, then do slow
     /// "ECU write" work.
-    fn build_state_for_lock_tests() -> Arc<AppState> {
+    fn build_state_for_lock_tests() -> AppState {
         let dev_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("resources")
             .join("demo.ini");
@@ -152,7 +142,7 @@ mod concurrency_tests {
             EcuDefinition::from_file(dev_path.to_string_lossy().as_ref()).expect("Load demo INI");
 
         Arc::new({
-            let mut state = AppState::for_test();
+            let mut state = crate::state::Session::for_test();
             *state.connection.get_mut() = Some(Connection::new(ConnectionConfig::default()));
             *state.definition.get_mut() = Some(def);
             state

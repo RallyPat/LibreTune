@@ -16,18 +16,10 @@ use state::{AppState, AutoTuneLoadSource, RpmState, StreamStats};
 
 // Re-exports for cross-module use within the crate.
 pub(crate) use commands::app_settings::{load_settings, with_settings, Settings};
-pub(crate) use commands::util_helpers::{
-    get_conn_lock_holder, parse_runtime_packet_mode, read_raw_value, set_conn_lock_holder,
-    stream_log,
-};
-pub(crate) use libretune_session::signature::{
-    call_connection_factory_and_build_result, find_matching_inis_internal,
-};
+pub(crate) use commands::util_helpers::{read_raw_value, stream_log};
+pub(crate) use libretune_session::connection::{get_conn_lock_holder, set_conn_lock_holder};
 pub(crate) use libretune_session::table_internals::{get_table_data_internal, TableData};
-pub(crate) use libretune_session::types::{
-    ConnectResult, ConnectionStatus, SignatureMatchType, SignatureMismatchInfo, SyncProgress,
-    SyncResult,
-};
+pub(crate) use libretune_session::types::{ConnectResult, ConnectionStatus, SyncResult};
 
 // Tauri command imports — sorted alphabetically by module name.
 use commands::adaptive_timing::{
@@ -118,7 +110,6 @@ use commands::math_channels::{
     set_math_channel, validate_math_expression,
 };
 use commands::menu::{get_menu_tree, get_searchable_index};
-use commands::metrics::stop_metrics_task;
 use commands::online_ini::{
     check_internet_connectivity, download_ini, refresh_online_inis, refresh_online_inis_if_stale,
     search_online_inis,
@@ -499,8 +490,8 @@ pub fn run() {
             // setup has returned, so none can miss it.
             tauri::Manager::manage(
                 app,
-                AppState::new(std::sync::Arc::new(host::TauriHost::new(
-                    app.handle().clone(),
+                std::sync::Arc::new(crate::state::Session::new(std::sync::Arc::new(
+                    host::TauriHost::new(app.handle().clone()),
                 ))),
             );
             // Restart the MCP server if the user left it enabled last run.

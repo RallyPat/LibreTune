@@ -430,6 +430,7 @@ mod tests {
     use super::*;
     use crate::ini_meta::tests::{session_with, META_INI};
     use crate::state::TuneMismatchSnapshot;
+    use crate::table_internals::table_tests::connect_with_ecu_page;
     use crate::test_fixtures::{INI_SYMBOLS, TEST_INI};
     use libretune_core::tune::{TuneCache, TuneFile, TuneValue};
 
@@ -682,5 +683,75 @@ mod tests {
             .err()
             .unwrap();
         assert!(err.to_string().contains("not a string"), "{err}");
+    }
+
+    /// What the connected ECU holds, unlike [`page`]: reqFuel raw 50 (5.0
+    /// ms), nCylinders index 6, tune name "NB8".
+    fn ecu_image() -> Vec<u8> {
+        let mut page = vec![0u8; 64];
+        page[0] = 50;
+        page[1] = 0xA6;
+        page[40..43].copy_from_slice(b"NB8");
+        page
+    }
+
+    /// [`META_INI`] with [`page`] in the cache and stale named values in the
+    /// tune, connected to an ECU holding [`ecu_image`].
+    async fn connected() -> (
+        std::sync::Arc<Session>,
+        libretune_core::simulator::EcuSimulator,
+    ) {
+        let session = session_with(META_INI).await;
+        with_cache(&session, page()).await;
+        with_tune(
+            &session,
+            &[
+                ("reqFuel", TuneValue::Scalar(9.9)),
+                ("nCylinders", TuneValue::Scalar(1.0)),
+                ("tuneName", TuneValue::String("old".into())),
+            ],
+        )
+        .await;
+        connect_with_ecu_page(session, &ecu_image()).await
+    }
+
+    #[tokio::test]
+    async fn connected_reads_come_from_the_ecu() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _ecu) = connected().await;
+
+        assert_eq!(value(&session, "reqFuel").await, 5.0);
+        assert_eq!(value(&session, "nCylinders").await, 6.0);
+        assert_eq!(read(&session).await, "NB8");
+    }
+
+    /// While the tune-mismatch dialog is open the ECU and the project
+    /// disagree; reads show the project's pages (the cache), not the ECU's.
+    #[tokio::test]
+    async fn during_a_tune_mismatch_reads_skip_the_ecu() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _ecu) = connected().await;
+        *session.tune_mismatch_snapshot.lock().await = Some(TuneMismatchSnapshot {
+            project_pages: Default::default(),
+            ecu_pages: Default::default(),
+        });
+
+        assert_eq!(value(&session, "reqFuel").await, 12.0);
+        assert_eq!(value(&session, "nCylinders").await, 3.0);
+        assert_eq!(read(&session).await, "MX5");
+    }
+
+    #[tokio::test]
+    async fn a_failed_ecu_read_is_an_error_except_for_bits_which_fall_back_to_the_cache() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, ecu) = connected().await;
+        ecu.set_link_dropped(true);
+
+        assert!(session.get_constant_value("reqFuel".into()).await.is_err());
+        assert!(session
+            .get_constant_string_value("tuneName".into())
+            .await
+            .is_err());
+        assert_eq!(value(&session, "nCylinders").await, 3.0, "the cache's bits");
     }
 }

@@ -141,11 +141,14 @@ async fn run_capture(
         }
         let vals = std::collections::HashMap::new();
         let start =
-            crate::commands::tune_io::parse_command_string(def, &logger.start_command, &vals)?;
-        let read =
-            crate::commands::tune_io::parse_command_string(def, &logger.data_read_command, &vals)?;
+            libretune_session::tune_io::parse_command_string(def, &logger.start_command, &vals)?;
+        let read = libretune_session::tune_io::parse_command_string(
+            def,
+            &logger.data_read_command,
+            &vals,
+        )?;
         let stop =
-            crate::commands::tune_io::parse_command_string(def, &logger.stop_command, &vals)?;
+            libretune_session::tune_io::parse_command_string(def, &logger.stop_command, &vals)?;
         (logger, start, read, stop)
     };
 

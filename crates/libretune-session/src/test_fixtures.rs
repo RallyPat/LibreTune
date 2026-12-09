@@ -4,6 +4,8 @@ use crate::testing::RecordingHost;
 use crate::Session;
 use libretune_core::ini::EcuDefinition;
 use libretune_core::project::Project;
+use libretune_core::protocol::ConnectionConfig;
+use libretune_core::simulator::EcuSimulator;
 use libretune_core::tune::{TuneFile, TuneValue};
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -51,6 +53,10 @@ crankingTemp = scalar, U08, 0, "F", 1.8, -40, -40, 419, 0
 /// The parser's default symbols (`CELSIUS` and the like) are process-wide, and
 /// loading an INI or a project seeds them. Every test that does either holds
 /// this lock, so parallel tests cannot see each other's symbols.
+///
+/// The ECU connection's cancel handle is process-wide too (see
+/// `state::set_ecu_cancel_handle`): connecting sets it and disconnecting
+/// clears it. Tests that connect or disconnect hold this lock as well.
 pub static INI_SYMBOLS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// A project on disk, made from `ini`, under a temporary folder.
@@ -113,4 +119,38 @@ pub fn parse(ini: &str) -> EcuDefinition {
     let path = dir.path().join("parse.ini");
     std::fs::write(&path, ini).unwrap();
     EcuDefinition::from_file(&path).unwrap()
+}
+
+/// Connect `session` to an in-process simulated ECU built from its loaded
+/// definition, through the same handshake as real hardware. Keep the
+/// simulator to drop the link or reboot the ECU mid-test; its memory is
+/// what the ECU holds. The caller must hold [`INI_SYMBOLS`].
+pub async fn connect_simulator(session: &Arc<Session>) -> EcuSimulator {
+    let def = session
+        .definition
+        .lock()
+        .await
+        .clone()
+        .expect("connect_simulator needs a loaded definition");
+    let simulator = EcuSimulator::from_definition(&def);
+    let channel = simulator.channel();
+    session
+        .connect_with(ConnectionConfig::default(), move |conn| {
+            conn.connect_with_channel(Box::new(channel))
+        })
+        .await
+        .expect("connect to the simulator");
+    simulator
+}
+
+/// Page `page` as the connected ECU holds it.
+pub async fn ecu_page(session: &Session, page: u8) -> Vec<u8> {
+    session
+        .connection
+        .lock()
+        .await
+        .as_mut()
+        .expect("connected")
+        .read_page(page)
+        .expect("read the page from the ECU")
 }

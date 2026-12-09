@@ -519,7 +519,8 @@ mod read_const_from_source_tests {
 mod tests {
     use super::*;
     use crate::ini_meta::tests::{session_with, META_INI};
-    use crate::test_fixtures::INI_SYMBOLS;
+    use crate::table_internals::table_tests::connect_with_ecu_page;
+    use crate::test_fixtures::{ecu_page, INI_SYMBOLS};
     use libretune_core::tune::{TuneCache, TuneValue};
 
     /// `crankCurve` in [`META_INI`]: coolant bins at 32 (raw − 40 °C) and
@@ -691,6 +692,89 @@ mod tests {
         assert!(
             err.to_string().contains("Tune cache not initialized"),
             "{err}"
+        );
+    }
+
+    /// The ECU's page: coolant bins 30, 50, 70, 100 (raw - 40 °C) and
+    /// enrichment 160, 140, 120, 105, unlike [`curve_image`].
+    fn ecu_curve_image() -> Vec<u8> {
+        let mut page = vec![0u8; 64];
+        page[32..36].copy_from_slice(&[70, 90, 110, 140]);
+        page[36..40].copy_from_slice(&[160, 140, 120, 105]);
+        page
+    }
+
+    #[tokio::test]
+    async fn a_connected_curve_reads_from_the_ecu() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _ecu) =
+            connect_with_ecu_page(curve_session().await, &ecu_curve_image()).await;
+
+        let curve = session.get_curve_data("crankCurve".into()).await.unwrap();
+
+        assert_eq!(curve.x_bins, [30.0, 50.0, 70.0, 100.0]);
+        assert_eq!(curve.y_bins, [160.0, 140.0, 120.0, 105.0]);
+    }
+
+    /// A read that fails must not become a flat zero curve: the editor would
+    /// show it and then save it.
+    #[tokio::test]
+    async fn a_failed_ecu_read_is_an_error_not_a_flat_curve() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, ecu) = connect_with_ecu_page(curve_session().await, &ecu_curve_image()).await;
+        ecu.set_link_dropped(true);
+
+        assert!(session.get_curve_data("crankCurve".into()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_connected_curve_edit_reaches_the_ecu() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _ecu) = connect_with_ecu_page(curve_session().await, &curve_image()).await;
+
+        session
+            .update_curve_data(
+                "crankCurve".into(),
+                Some(vec![170.0, 150.0, 125.0, 101.0]),
+                Some(vec![-10.0, 10.0, 30.0, 60.0]),
+            )
+            .await
+            .unwrap();
+
+        let mut expected = curve_image();
+        expected[32..36].copy_from_slice(&[30, 50, 70, 100]);
+        expected[36..40].copy_from_slice(&[170, 150, 125, 101]);
+        assert_eq!(ecu_page(&session, 0).await, expected);
+        assert_eq!(cache_bytes(&session, 32).await, &expected[32..36]);
+        assert_eq!(cache_bytes(&session, 36).await, &expected[36..40]);
+    }
+
+    #[tokio::test]
+    async fn a_connected_curve_edit_that_cannot_reach_the_ecu_is_an_error() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, ecu) = connect_with_ecu_page(curve_session().await, &curve_image()).await;
+        ecu.set_link_dropped(true);
+
+        let err = session
+            .update_curve_data(
+                "crankCurve".into(),
+                Some(vec![170.0, 150.0, 125.0, 101.0]),
+                None,
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            err.starts_with("Failed to write constant 'crankVals' to ECU"),
+            "{err}"
+        );
+        assert_eq!(cache_bytes(&session, 36).await, [170, 150, 125, 101]);
+        ecu.set_link_dropped(false);
+        assert_eq!(
+            ecu_page(&session, 0).await,
+            curve_image(),
+            "the ECU is untouched"
         );
     }
 }

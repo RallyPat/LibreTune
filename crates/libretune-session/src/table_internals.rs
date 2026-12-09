@@ -778,7 +778,9 @@ mod read_const_values_tests {
 #[cfg(test)]
 pub(crate) mod table_tests {
     use super::*;
-    use crate::test_fixtures::{parse, INI_SYMBOLS};
+    use crate::test_fixtures::{connect_simulator, ecu_page, parse, INI_SYMBOLS};
+    use libretune_core::protocol::commands::WriteMemoryParams;
+    use libretune_core::simulator::EcuSimulator;
     use libretune_core::tune::TuneCache;
 
     /// One page: a 4-column RPM axis (x100), a 3-row MAP axis (x2) and a
@@ -815,6 +817,32 @@ table = veTbl, veMap, "VE Table", 1
         }
         page[20] = 105;
         page
+    }
+
+    /// Connect `session` to a simulated ECU whose page 0 holds `ecu_image`,
+    /// which may differ from the session's own copy. The caller must hold
+    /// [`INI_SYMBOLS`]. Keep the simulator to drop the link mid-test.
+    pub(crate) async fn connect_with_ecu_page(
+        session: Session,
+        ecu_image: &[u8],
+    ) -> (std::sync::Arc<Session>, EcuSimulator) {
+        let session = std::sync::Arc::new(session);
+        let simulator = connect_simulator(&session).await;
+        session
+            .connection
+            .lock()
+            .await
+            .as_mut()
+            .unwrap()
+            .write_memory(WriteMemoryParams {
+                can_id: 0,
+                page: 0,
+                offset: 0,
+                data: ecu_image.to_vec(),
+            })
+            .unwrap();
+        assert_eq!(ecu_page(&session, 0).await, ecu_image, "the ECU is seeded");
+        (session, simulator)
     }
 
     /// A session with [`TABLE_INI`] loaded and `image` as both the cache's and
@@ -1005,5 +1033,91 @@ table = veTbl, veMap, "VE Table", 1
         );
         drop(cache);
         assert!(*session.tune_modified.lock().await);
+    }
+
+    /// The cache's copy of page 0.
+    async fn cache_page(session: &Session) -> Vec<u8> {
+        let cache = session.tune_cache.lock().await;
+        cache.as_ref().unwrap().get_page(0).unwrap().to_vec()
+    }
+
+    #[tokio::test]
+    async fn a_connected_table_edit_reaches_the_ecu_byte_for_byte() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _ecu) =
+            connect_with_ecu_page(table_session(table_image()).await, &table_image()).await;
+        let z = vec![
+            vec![60.0, 60.5, 61.0, 61.5],
+            vec![62.0, 62.5, 63.0, 63.5],
+            vec![64.0, 64.5, 65.0, 65.5],
+        ];
+
+        update_table_z_values_internal(&session, "veTbl", z)
+            .await
+            .unwrap();
+
+        let mut expected = table_image();
+        for (i, cell) in expected[8..20].iter_mut().enumerate() {
+            *cell = 120 + i as u8; // VE scale 0.5: 60.0 is raw 120
+        }
+        assert_eq!(ecu_page(&session, 0).await, expected);
+        assert_eq!(cache_page(&session).await, expected, "cache and ECU agree");
+        let tune = session.current_tune.lock().await;
+        assert_eq!(tune.as_ref().unwrap().pages[&0], expected);
+    }
+
+    #[tokio::test]
+    async fn a_connected_table_edit_that_cannot_reach_the_ecu_is_an_error() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, ecu) =
+            connect_with_ecu_page(table_session(table_image()).await, &table_image()).await;
+        ecu.set_link_dropped(true);
+
+        let err = update_table_z_values_internal(&session, "veTbl", vec![vec![60.0; 4]; 3])
+            .await
+            .unwrap_err();
+
+        assert!(err.starts_with("Failed to write to ECU"), "{err}");
+        // The cache and the tune already took the edit; the error is what
+        // tells the user the ECU did not.
+        assert_eq!(cache_page(&session).await[8..20], [120; 12]);
+        assert!(*session.tune_modified.lock().await);
+        ecu.set_link_dropped(false);
+        assert_eq!(
+            ecu_page(&session, 0).await,
+            table_image(),
+            "the ECU is untouched"
+        );
+    }
+
+    #[tokio::test]
+    async fn connected_axis_bins_reach_the_ecu_and_a_failed_write_is_an_error() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, ecu) =
+            connect_with_ecu_page(table_session(table_image()).await, &table_image()).await;
+
+        update_constant_array_internal(&session, "rpmBins", vec![800.0, 2500.0, 4000.0, 6500.0])
+            .await
+            .unwrap();
+
+        let mut expected = table_image();
+        expected[0..4].copy_from_slice(&[8, 25, 40, 65]);
+        assert_eq!(ecu_page(&session, 0).await, expected);
+        assert_eq!(cache_page(&session).await, expected);
+
+        ecu.set_link_dropped(true);
+        let err = update_constant_array_internal(&session, "mapBins", vec![20.0, 40.0, 60.0])
+            .await
+            .unwrap_err();
+        assert!(
+            err.starts_with("Failed to write axis bins 'mapBins' to ECU"),
+            "{err}"
+        );
+        ecu.set_link_dropped(false);
+        assert_eq!(
+            ecu_page(&session, 0).await,
+            expected,
+            "the ECU kept the old bins"
+        );
     }
 }

@@ -1,9 +1,8 @@
 //! ECU firmware update via DFU or OpenBLT bootloaders.
 
-use crate::commands::metrics::stop_metrics_task;
-use crate::commands::tune_io::{resolve_controller_command, send_controller_command_bytes};
 use crate::commands::update_project_ini::update_project_ini;
 use crate::state::AppState;
+use libretune_session::tune_io::{resolve_controller_command, send_controller_command_bytes};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -760,7 +759,7 @@ pub async fn release_serial_port_blockers(state: tauri::State<'_, AppState>) -> 
     // Replacing `state.connection` is a transition like any other.
     let _transition = state.connection_transition.lock().await;
     kill_stale_bootcommander_processes();
-    stop_metrics_task(state.clone()).await;
+    state.stop_metrics_task().await;
     {
         let mut task_guard = state.streaming_task.lock().await;
         if let Some(handle) = task_guard.take() {
@@ -1019,7 +1018,7 @@ pub async fn update_ecu_firmware(
     push_log(&app, &mut log, format!("Sending {} to ECU…", command_name));
     send_controller_command_bytes(&state, &bytes).await?;
 
-    stop_metrics_task(state.clone()).await;
+    state.stop_metrics_task().await;
     // Abort the realtime stream before dropping the connection, the same way
     // `release_serial_port_blockers` and `disconnect_ecu` do. Left running, the
     // stream sees `None` every tick and emits a `realtime:error` to the webview

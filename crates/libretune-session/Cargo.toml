@@ -25,6 +25,7 @@ thiserror = { workspace = true }
 chrono = { workspace = true }
 tracing = { workspace = true }
 dirs = "5"
+serialport = { workspace = true }
 # OS keychain storage for the AI assistant API key (graceful fallback to the
 # settings file when no keychain backend is available, e.g. headless Linux).
 keyring = { version = "3", features = [
