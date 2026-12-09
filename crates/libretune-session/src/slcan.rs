@@ -66,6 +66,11 @@ fn bitrate_command(bitrate: &str) -> Option<&'static str> {
 /// Parse one SLCAN line (without its `\r`): `tIIILDD..`, `TIIIIIIIILDD..`,
 /// or the remote-frame forms `r`/`R`.
 pub fn parse_frame(raw: &[u8], timestamp_ms: u64) -> Option<CanFrame> {
+    // SLCAN is plain ASCII. Anything else is line noise, and the byte-offset
+    // slicing below would panic on a multi-byte character.
+    if !raw.is_ascii() {
+        return None;
+    }
     let s = std::str::from_utf8(raw).ok()?;
     let (extended, remote, offset) = match s.as_bytes().first()? {
         b't' => (false, false, 1),
@@ -291,6 +296,17 @@ mod tests {
             b"\xff\xfe",
         ] {
             assert_eq!(parse_frame(line, 0), None, "{line:?}");
+        }
+    }
+
+    /// Line noise can form valid UTF-8 with multi-byte characters. Slicing
+    /// such a line by byte offsets panicked, which killed the reader thread
+    /// before it could clear its running flag: the capture then reported
+    /// "already running" forever and could not be restarted.
+    #[test]
+    fn a_line_with_non_ascii_characters_is_skipped_not_a_panic() {
+        for line in ["t1é2", "té000", "t12é", "T1234567é", "t1231é"] {
+            assert_eq!(parse_frame(line.as_bytes(), 0), None, "{line:?}");
         }
     }
 
