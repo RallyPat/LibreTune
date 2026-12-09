@@ -25,11 +25,18 @@ async fn snapshot_baseline_pages(state: &Session) -> HashMap<u8, Vec<u8>> {
 }
 
 /// Compare only non-empty pages that were successfully read from the ECU.
+///
+/// A page missing from the baseline counts as a difference only when
+/// `missing_differs`. With a project open it does: a project without a tune
+/// file yet gets the mismatch dialog, whose "use ECU settings" writes one.
+/// Without a project the baseline is the cache, a page it never loaded has
+/// no value to differ from, and the dialog's choices would both fail.
 fn pages_with_differences(
     baseline: &HashMap<u8, Vec<u8>>,
     ecu: &HashMap<u8, Vec<u8>>,
     n_pages: u8,
     page_sizes: &[u32],
+    missing_differs: bool,
 ) -> Vec<u8> {
     let mut diff_pages = Vec::new();
     for page_num in 0..n_pages {
@@ -39,7 +46,7 @@ fn pages_with_differences(
         }
         match (baseline.get(&page_num), ecu.get(&page_num)) {
             (Some(b), Some(e)) if b != e => diff_pages.push(page_num),
-            (None, Some(_)) => diff_pages.push(page_num),
+            (None, Some(_)) if missing_differs => diff_pages.push(page_num),
             // Missing ECU page (read failure) is not treated as a diff.
             _ => {}
         }
@@ -221,16 +228,19 @@ impl Session {
         // Project side for compare/write must be ECU base + MSQ constants — never the
         // zero-padded cache from Load Tune (that would look like hundreds of fake diffs
         // and corrupt the ECU if written).
-        let project_msq = {
+        let (has_project, project_msq) = {
             let project_guard = self.current_project.lock().await;
-            project_guard.as_ref().and_then(|project| {
-                let path = project.current_tune_path();
-                if path.exists() {
-                    TuneFile::load(&path).ok()
-                } else {
-                    None
-                }
-            })
+            (
+                project_guard.is_some(),
+                project_guard.as_ref().and_then(|project| {
+                    let path = project.current_tune_path();
+                    if path.exists() {
+                        TuneFile::load(&path).ok()
+                    } else {
+                        None
+                    }
+                }),
+            )
         };
 
         let project_pages = {
@@ -242,8 +252,13 @@ impl Session {
             }
         };
 
-        let diff_pages =
-            pages_with_differences(&project_pages, &ecu_tune.pages, n_pages, &page_sizes);
+        let diff_pages = pages_with_differences(
+            &project_pages,
+            &ecu_tune.pages,
+            n_pages,
+            &page_sizes,
+            has_project,
+        );
         let should_emit_mismatch = pages_failed == 0 && !diff_pages.is_empty();
 
         if should_emit_mismatch {
@@ -410,6 +425,81 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_clean_sync_without_a_project_takes_the_ecu_pages() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, host) = session_without_project().await;
+        connect_simulator(&session).await;
+        write_ecu(&session, 0, vec![42, 0x0A]).await;
+        *session.tune_modified.lock().await = true;
+        let ecu = ecu_page(&session, 0).await;
+
+        let result = session.sync_ecu_data().await.unwrap();
+
+        assert!(result.success, "{:?}", result.errors);
+        assert_eq!(
+            (result.pages_synced, result.pages_failed, result.total_pages),
+            (1, 0, 1)
+        );
+        let tune = session.current_tune.lock().await.clone().unwrap();
+        assert_eq!(tune.pages.get(&0), Some(&ecu));
+        assert_eq!(
+            session
+                .tune_cache
+                .lock()
+                .await
+                .as_ref()
+                .unwrap()
+                .get_page(0),
+            Some(ecu.as_slice())
+        );
+        assert!(
+            !*session.tune_modified.lock().await,
+            "the tune now is the ECU's"
+        );
+        let progress = sync_progress(&host);
+        assert_eq!(
+            progress.first().map(|p| (p.current_page, p.complete)),
+            Some((0, false))
+        );
+        let last = progress.last().unwrap();
+        assert!(last.complete);
+        assert_eq!(
+            (last.current_page, last.bytes_read, last.total_bytes),
+            (1, 16, 16)
+        );
+        assert!(tune_loaded_from_ecu(&host));
+        assert!(mismatch(&host).is_none());
+        assert!(session.tune_mismatch_snapshot.lock().await.is_none());
+    }
+
+    /// A new project has no tune file until something writes one. Its first
+    /// sync still offers the dialog, whose "use ECU settings" saves it.
+    #[tokio::test]
+    async fn a_project_without_a_tune_file_is_offered_the_ecus_tune() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, host, _dir) = session_with_project(TEST_INI).await;
+        let session = Arc::new(session);
+        let tune_path = session
+            .current_project
+            .lock()
+            .await
+            .as_ref()
+            .unwrap()
+            .current_tune_path();
+        assert!(!tune_path.exists());
+        connect_simulator(&session).await;
+        write_ecu(&session, 0, vec![7]).await;
+
+        session.sync_ecu_data().await.unwrap();
+
+        assert_eq!(
+            mismatch(&host).map(|m| m.diff_pages),
+            Some(vec![0]),
+            "the user picks where the project's first tune comes from"
+        );
+    }
+
+    #[tokio::test]
     async fn an_ecu_that_differs_from_the_project_raises_a_mismatch() {
         let _symbols = INI_SYMBOLS.lock().await;
         let (session, host, _dir) = session_with_project(TEST_INI).await;
@@ -548,7 +638,10 @@ mod tests {
         baseline.insert(0, vec![1, 2, 3]);
         let mut ecu = HashMap::new();
         ecu.insert(0, vec![1, 2, 4]);
-        assert_eq!(pages_with_differences(&baseline, &ecu, 2, &[3, 0]), vec![0]);
+        assert_eq!(
+            pages_with_differences(&baseline, &ecu, 2, &[3, 0], true),
+            vec![0]
+        );
     }
 
     #[test]
@@ -559,7 +652,7 @@ mod tests {
         let mut ecu = HashMap::new();
         ecu.insert(0, vec![1, 2, 3]);
         ecu.insert(1, vec![9, 9]);
-        assert!(pages_with_differences(&baseline, &ecu, 2, &[3, 2]).is_empty());
+        assert!(pages_with_differences(&baseline, &ecu, 2, &[3, 2], true).is_empty());
     }
 
     #[test]
@@ -569,7 +662,21 @@ mod tests {
         baseline.insert(1, vec![9, 9]);
         let mut ecu = HashMap::new();
         ecu.insert(0, vec![1, 2, 3]);
-        assert!(pages_with_differences(&baseline, &ecu, 2, &[3, 2]).is_empty());
+        assert!(pages_with_differences(&baseline, &ecu, 2, &[3, 2], true).is_empty());
+    }
+
+    #[test]
+    fn pages_with_differences_ignores_pages_the_baseline_never_loaded() {
+        // Without a project the baseline is the cache, and a cache with no
+        // page loaded has nothing for the ECU to differ from.
+        let mut ecu = HashMap::new();
+        ecu.insert(0, vec![1, 2, 3]);
+        assert!(pages_with_differences(&HashMap::new(), &ecu, 1, &[3], false).is_empty());
+        assert_eq!(
+            pages_with_differences(&HashMap::new(), &ecu, 1, &[3], true),
+            vec![0],
+            "with a project, a page it lacks is one to offer from the ECU"
+        );
     }
 
     #[test]
@@ -579,6 +686,9 @@ mod tests {
         baseline.insert(1, vec![1]);
         let mut ecu = HashMap::new();
         ecu.insert(1, vec![2]);
-        assert_eq!(pages_with_differences(&baseline, &ecu, 2, &[0, 1]), vec![1]);
+        assert_eq!(
+            pages_with_differences(&baseline, &ecu, 2, &[0, 1], true),
+            vec![1]
+        );
     }
 }
