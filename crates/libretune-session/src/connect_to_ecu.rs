@@ -281,3 +281,185 @@ where
         )),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_fixtures::{connect_simulator, ecu_page, parse, INI_SYMBOLS, TEST_INI};
+    use crate::testing::RecordingHost;
+    use libretune_core::protocol::ConnectionState;
+    use libretune_core::simulator::EcuSimulator;
+
+    /// A session with the test INI loaded and no project.
+    async fn session() -> (Arc<Session>, Arc<RecordingHost>) {
+        let host = RecordingHost::new();
+        let session = Arc::new(Session::new(host.clone()));
+        *session.definition.lock().await = Some(parse(TEST_INI));
+        (session, host)
+    }
+
+    /// Connect over a simulator of `def` (which may differ from the
+    /// session's), and return what the connect returned.
+    async fn connect_to(
+        session: &Arc<Session>,
+        def: &libretune_core::ini::EcuDefinition,
+    ) -> SessionResult<ConnectResult> {
+        let channel = EcuSimulator::from_definition(def).channel();
+        session
+            .connect_with(ConnectionConfig::default(), move |conn| {
+                conn.connect_with_channel(Box::new(channel))
+            })
+            .await
+    }
+
+    #[tokio::test]
+    async fn a_matching_ecu_is_connected_and_the_metrics_start() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, host) = session().await;
+
+        connect_simulator(&session).await;
+
+        let status = session.get_connection_status().await.unwrap();
+        assert_eq!(status.state, ConnectionState::Connected);
+        assert_eq!(status.signature.as_deref(), Some("loader test 1"));
+        assert!(session.metrics_task.lock().await.is_some());
+        assert_eq!(
+            ecu_page(&session, 0).await.len(),
+            16,
+            "the link carries pages"
+        );
+        assert!(
+            !host
+                .events()
+                .iter()
+                .any(|e| matches!(e, Event::SignatureMismatch(_))),
+            "an exact match is not a mismatch"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_ecu_with_another_signature_is_connected_and_reported() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, host) = session().await;
+        let other = parse(&TEST_INI.replace("loader test 1", "other firmware 9"));
+
+        let result = connect_to(&session, &other).await.unwrap();
+
+        assert_eq!(result.signature, "other firmware 9");
+        let info = result.mismatch_info.expect("the mismatch is reported");
+        assert_eq!(info.ecu_signature, "other firmware 9");
+        assert_eq!(info.ini_signature, "loader test 1");
+        assert_eq!(info.match_type, SignatureMatchType::Mismatch);
+        assert!(host.events().contains(&Event::SignatureMismatch(info)));
+        assert!(
+            session.connection.lock().await.is_some(),
+            "a mismatch still connects; the user decides what to do"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_handshake_installs_nothing() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host) = session().await;
+        let simulator = EcuSimulator::from_definition(&parse(TEST_INI));
+        simulator.set_link_dropped(true);
+        let channel = simulator.channel();
+
+        let err = session
+            .connect_with(
+                ConnectionConfig {
+                    timeout_ms: 200,
+                    ..Default::default()
+                },
+                move |conn| conn.connect_with_channel(Box::new(channel)),
+            )
+            .await
+            .unwrap_err();
+
+        assert!(!err.to_string().is_empty());
+        assert!(session.connection.lock().await.is_none());
+        assert!(session.metrics_task.lock().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_panicking_handshake_comes_back_as_an_error() {
+        let session = Arc::new(Session::for_test());
+
+        let err = session
+            .connect_with(ConnectionConfig::default(), |_| panic!("boom"))
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.to_string(), "Connection thread panicked: boom");
+        assert!(session.connection.lock().await.is_none());
+    }
+
+    /// Issue #71: a disconnect that gives up waiting for the transition lock
+    /// bumps the generation instead. A connect still handshaking must then
+    /// drop its connection, or the ECU stays connected after the user's
+    /// disconnect reported success.
+    #[tokio::test]
+    async fn a_disconnect_during_the_handshake_wins() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host) = session().await;
+        let channel = EcuSimulator::from_definition(&parse(TEST_INI)).channel();
+        let racing = Arc::clone(&session);
+
+        let err = session
+            .connect_with(ConnectionConfig::default(), move |conn| {
+                racing.connection_generation.fetch_add(1, Ordering::SeqCst);
+                conn.connect_with_channel(Box::new(channel))
+            })
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.to_string(), "Connection was cancelled by a disconnect");
+        assert!(session.connection.lock().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_connection_factory_answers_without_a_port() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host) = session().await;
+        let factory: Arc<crate::state::ConnectionFactory> =
+            Arc::new(|_, _, _| Ok("loader test 1".to_string()));
+        *session.connection_factory.lock().await = Some(factory);
+
+        let result = session
+            .connect_to_ecu("COM9".into(), 115_200, None, None, None, None, None)
+            .await
+            .unwrap();
+
+        assert_eq!(result.signature, "loader test 1");
+        assert!(result.mismatch_info.is_none());
+        assert!(session.metrics_task.lock().await.is_some());
+    }
+
+    #[test]
+    fn the_ui_settings_become_a_connection_config() {
+        let config = connection_config("COM3".into(), 0, None, None, None, None, None);
+        assert_eq!(config.connection_type, ConnectionType::Serial);
+        assert_eq!(config.port_name, "COM3");
+        assert_eq!(config.baud_rate, DEFAULT_BAUD_RATE, "0 means the default");
+        assert_eq!(config.timeout_ms, ConnectionConfig::default().timeout_ms);
+
+        let config = connection_config(
+            String::new(),
+            57_600,
+            Some(750),
+            Some("ForceOCH".into()),
+            Some("TCP".into()),
+            Some("10.0.0.2".into()),
+            Some(29001),
+        );
+        assert_eq!(config.connection_type, ConnectionType::Tcp);
+        assert_eq!(config.baud_rate, 57_600);
+        assert_eq!(config.timeout_ms, 750);
+        assert_eq!(
+            config.runtime_packet_mode,
+            libretune_core::protocol::RuntimePacketMode::ForceOCH
+        );
+        assert_eq!(config.tcp_host.as_deref(), Some("10.0.0.2"));
+        assert_eq!(config.tcp_port, Some(29001));
+    }
+}

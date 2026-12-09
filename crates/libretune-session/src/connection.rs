@@ -189,6 +189,7 @@ impl Session {
 mod tests {
     use super::*;
     use crate::state::{clear_ecu_cancel_handle, request_ecu_cancel, set_ecu_cancel_handle};
+    use crate::test_fixtures::{connect_simulator, parse, INI_SYMBOLS, TEST_INI};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     use tokio::sync::Mutex;
@@ -235,8 +236,9 @@ mod tests {
     /// Issue #71: `disconnect_ecu` raises the flag before it goes near the
     /// connection mutex. That is only possible while the handle lives outside
     /// that mutex, which is what this pins down.
-    #[test]
-    fn the_cancel_flag_is_reachable_without_the_connection_lock() {
+    #[tokio::test]
+    async fn the_cancel_flag_is_reachable_without_the_connection_lock() {
+        let _handle = INI_SYMBOLS.lock().await;
         let flag = Arc::new(AtomicBool::new(false));
         set_ecu_cancel_handle(Arc::clone(&flag));
 
@@ -254,6 +256,88 @@ mod tests {
             !flag.load(Ordering::Relaxed),
             "a later disconnect must not raise a dropped connection's flag"
         );
+    }
+
+    #[tokio::test]
+    async fn disconnecting_drops_the_connection_and_stops_its_tasks() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = Arc::new(Session::for_test());
+        *session.definition.lock().await = Some(parse(TEST_INI));
+        connect_simulator(&session).await;
+        *session.streaming_task.lock().await = Some(tokio::spawn(std::future::pending()));
+        let generation = session.connection_generation.load(Ordering::SeqCst);
+
+        session.disconnect_ecu().await.unwrap();
+
+        assert!(session.connection.lock().await.is_none());
+        assert!(session.metrics_task.lock().await.is_none());
+        assert!(session.streaming_task.lock().await.is_none());
+        assert_eq!(
+            session.connection_generation.load(Ordering::SeqCst),
+            generation + 1,
+            "a connect still handshaking must see the disconnect"
+        );
+        let status = session.get_connection_status().await.unwrap();
+        assert_eq!(status.state, ConnectionState::Disconnected);
+        assert_eq!(status.signature, None);
+    }
+
+    /// Issue #71: a connect can hold the transition lock for up to 15 s.
+    /// Disconnect gives up on it after a second and goes ahead anyway.
+    #[tokio::test]
+    async fn disconnecting_does_not_wait_out_a_running_transition() {
+        let _handle = INI_SYMBOLS.lock().await;
+        let session = Session::for_test();
+        let _held = session.connection_transition.lock().await;
+        let started = Instant::now();
+
+        session.disconnect_ecu().await.unwrap();
+
+        assert!(started.elapsed() < TRANSITION_LOCK_BUDGET * 3);
+        assert_eq!(session.connection_generation.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn the_status_names_the_loaded_ini_and_demo_mode() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = Session::for_test();
+
+        let status = session.get_connection_status().await.unwrap();
+        assert!(!status.has_definition && status.ini_name.is_none() && !status.demo_mode);
+
+        *session.definition.lock().await = Some(parse(TEST_INI));
+        *session.demo_mode.lock().await = true;
+        *session.streaming_task.lock().await = Some(tokio::spawn(std::future::pending()));
+        let status = session.get_connection_status().await.unwrap();
+        assert!(status.has_definition && status.demo_mode);
+        assert_eq!(status.ini_name.as_deref(), Some("loader test 1"));
+        assert_eq!(
+            status.state,
+            ConnectionState::Connected,
+            "a streaming demo is connected"
+        );
+        assert_eq!(
+            status.signature.as_deref(),
+            Some("DEMO - Simulated epicEFI")
+        );
+    }
+
+    #[tokio::test]
+    async fn the_last_ini_is_offered_only_while_it_exists() {
+        let session = Session::for_test();
+        assert_eq!(session.auto_load_last_ini().await.unwrap(), None);
+
+        let ini = session.app_data_dir().join("last.ini");
+        std::fs::write(&ini, "").unwrap();
+        let ini = ini.to_string_lossy().into_owned();
+        session.with_settings(|s| s.last_ini_path = Some(ini.clone()));
+        assert_eq!(
+            session.auto_load_last_ini().await.unwrap(),
+            Some(ini.clone())
+        );
+
+        std::fs::remove_file(&ini).unwrap();
+        assert_eq!(session.auto_load_last_ini().await.unwrap(), None);
     }
 
     #[test]

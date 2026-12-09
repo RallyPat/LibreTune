@@ -562,8 +562,7 @@ signature = "Speeduino 2023-04"
 
         let err = call_connection_factory_and_build_result(&state, ConnectionConfig::default())
             .await
-            .err()
-            .expect("err expected");
+            .expect_err("err expected");
         assert!(err.contains("Factory-based connect failed"));
     }
 }

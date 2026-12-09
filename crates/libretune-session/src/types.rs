@@ -3,7 +3,7 @@
 use libretune_core::protocol::ConnectionState;
 use serde::Serialize;
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 pub struct ConnectionStatus {
     pub state: ConnectionState,
     pub signature: Option<String>,
@@ -55,7 +55,7 @@ pub struct MatchingIniInfo {
 }
 
 /// Result of ECU connection attempt
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 pub struct ConnectResult {
     /// The signature reported by the ECU
     pub signature: String,
