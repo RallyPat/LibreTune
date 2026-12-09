@@ -371,6 +371,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn enabling_demo_mode_closes_the_project_and_replaces_the_connection() {
+        let _ini = INI_SYMBOLS.lock().await;
+        let (state, _host, _dir) =
+            crate::test_fixtures::session_with_project(crate::test_fixtures::TEST_INI).await;
+        *state.connection.lock().await = Some(Connection::new(ConnectionConfig::default()));
+        let def = demo_def();
+
+        state
+            .apply_demo_enable(def.clone(), TuneCache::from_definition(&def))
+            .await
+            .expect("enable");
+
+        assert!(state.current_project.lock().await.is_none());
+        assert_eq!(
+            state
+                .connection
+                .lock()
+                .await
+                .as_ref()
+                .and_then(|c| c.signature().map(str::to_string)),
+            Some(def.signature.clone()),
+            "the simulator, not the old connection, is installed"
+        );
+    }
+
+    #[tokio::test]
     async fn setting_demo_mode_to_the_value_it_already_has_is_not_a_transition() {
         // `enabled || demo_mode` treated (true, true) as a transition, so a
         // duplicate enable aborted the realtime stream and rebuilt the
