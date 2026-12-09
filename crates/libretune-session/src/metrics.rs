@@ -131,3 +131,129 @@ impl Session {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_fixtures::{connect_simulator, ecu_page, parse, INI_SYMBOLS, TEST_INI};
+    use crate::testing::RecordingHost;
+
+    fn counters(tx_bytes: u64, rx_bytes: u64, tx_packets: u64, rx_packets: u64) -> Counters {
+        Counters {
+            tx_bytes,
+            rx_bytes,
+            tx_packets,
+            rx_packets,
+        }
+    }
+
+    #[test]
+    fn rates_are_the_growth_per_second() {
+        let prev = counters(100, 1_000, 10, 20);
+        let now = counters(300, 5_000, 14, 28);
+        assert_eq!(rates(prev, now, 2.0), (100.0, 2_000.0, 2.0, 4.0));
+    }
+
+    #[test]
+    fn a_counter_that_went_backwards_is_no_traffic() {
+        // A new connection starts its counters again from zero.
+        let prev = counters(500, 500, 50, 50);
+        let now = counters(100, 700, 10, 60);
+        assert_eq!(rates(prev, now, 1.0), (0.0, 200.0, 0.0, 10.0));
+    }
+
+    #[test]
+    fn no_elapsed_time_gives_zero_rates_not_infinity() {
+        let prev = counters(0, 0, 0, 0);
+        let now = counters(10, 10, 1, 1);
+        assert_eq!(rates(prev, now, 0.0), (0.0, 0.0, 0.0, 0.0));
+        assert_eq!(rates(prev, now, -1.0), (0.0, 0.0, 0.0, 0.0));
+    }
+
+    #[tokio::test]
+    async fn a_disconnected_sample_is_all_zeros() {
+        let session = Session::for_test();
+        let mut prev = counters(10, 10, 1, 1);
+        let mut prev_ts = Instant::now();
+
+        let m = session.sample_metrics(&mut prev, &mut prev_ts).await;
+
+        assert_eq!(
+            (m.tx_bps, m.rx_bps, m.tx_pkts_s, m.rx_pkts_s),
+            (0.0, 0.0, 0.0, 0.0)
+        );
+        assert_eq!((m.tx_total, m.rx_total), (0, 0));
+        assert_eq!(m.stream, None);
+        assert!(m.timestamp_ms > 0);
+    }
+
+    #[tokio::test]
+    async fn a_connected_sample_counts_the_traffic_since_the_last() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = Arc::new(Session::for_test());
+        *session.definition.lock().await = Some(parse(TEST_INI));
+        connect_simulator(&session).await;
+        session.stop_metrics_task().await;
+        session.stream_stats.lock().await.ticks_total = 3;
+        let mut prev = Counters::default();
+        let mut prev_ts = Instant::now() - Duration::from_secs(1);
+
+        let first = session.sample_metrics(&mut prev, &mut prev_ts).await;
+
+        // The handshake's reply is the traffic so far.
+        assert!(first.rx_total > 0, "{first:?}");
+        assert!(first.rx_bps > 0.0 && first.rx_pkts_s > 0.0, "{first:?}");
+        assert_eq!(
+            prev,
+            Counters {
+                tx_bytes: first.tx_total,
+                rx_bytes: first.rx_total,
+                ..prev
+            },
+            "the sample becomes the next baseline"
+        );
+        assert_eq!(first.stream.map(|s| s.ticks_total), Some(3));
+
+        ecu_page(&session, 0).await;
+        let stats = session.stream_stats.lock().await;
+        let second = session.sample_metrics(&mut prev, &mut prev_ts).await;
+        drop(stats);
+
+        assert!(second.rx_total > first.rx_total, "the page read is counted");
+        assert_eq!(
+            second.stream, None,
+            "a busy stream counter is skipped, not waited for"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_task_starts_once_sends_metrics_and_stops() {
+        let host = RecordingHost::new();
+        let session = Arc::new(Session::new(host.clone()));
+
+        session.start_metrics_task().await;
+        let id = session.metrics_task.lock().await.as_ref().unwrap().id();
+        session.start_metrics_task().await;
+        assert_eq!(
+            session.metrics_task.lock().await.as_ref().unwrap().id(),
+            id,
+            "a second start keeps the running task"
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !host
+            .events()
+            .iter()
+            .any(|e| matches!(e, Event::ConnectionMetrics(_)))
+        {
+            assert!(Instant::now() < deadline, "no metrics within 5 s");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        session.stop_metrics_task().await;
+        assert!(session.metrics_task.lock().await.is_none());
+        let sent = host.events().len();
+        tokio::time::sleep(Duration::from_millis(1_200)).await;
+        assert_eq!(host.events().len(), sent, "a stopped task sends nothing");
+    }
+}

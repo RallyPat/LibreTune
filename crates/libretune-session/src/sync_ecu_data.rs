@@ -336,6 +336,211 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_fixtures::{
+        connect_simulator, ecu_page, parse, session_with_project, INI_SYMBOLS, TEST_INI,
+    };
+    use crate::testing::RecordingHost;
+    use libretune_core::protocol::commands::WriteMemoryParams;
+    use libretune_core::tune::{TuneCache, TuneValue};
+    use std::sync::Arc;
+
+    /// A session with the test INI and an empty cache, but no project.
+    async fn session_without_project() -> (Arc<Session>, Arc<RecordingHost>) {
+        let host = RecordingHost::new();
+        let session = Arc::new(Session::new(host.clone()));
+        let def = parse(TEST_INI);
+        *session.tune_cache.lock().await = Some(TuneCache::from_definition(&def));
+        *session.definition.lock().await = Some(def);
+        (session, host)
+    }
+
+    /// Put `data` into the connected ECU's page 0 at `offset`.
+    async fn write_ecu(session: &Session, offset: u16, data: Vec<u8>) {
+        session
+            .connection
+            .lock()
+            .await
+            .as_mut()
+            .expect("connected")
+            .write_memory(WriteMemoryParams {
+                can_id: 0,
+                page: 0,
+                offset,
+                data,
+            })
+            .expect("write to the ECU");
+    }
+
+    /// Replace the project's CurrentTune.msq with one holding only
+    /// `reqFuel = 12.0` (raw 120 at offset 0, no page image).
+    async fn save_project_tune(session: &Session) {
+        let path = session
+            .current_project
+            .lock()
+            .await
+            .as_ref()
+            .unwrap()
+            .current_tune_path();
+        let mut tune = TuneFile::new("loader test 1");
+        tune.constants
+            .insert("reqFuel".into(), TuneValue::Scalar(12.0));
+        tune.save(&path).unwrap();
+    }
+
+    fn sync_progress(host: &RecordingHost) -> Vec<SyncProgress> {
+        host.events()
+            .into_iter()
+            .filter_map(|e| match e {
+                Event::SyncProgress(p) => Some(p),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn tune_loaded_from_ecu(host: &RecordingHost) -> bool {
+        host.events()
+            .contains(&Event::TuneLoaded(TuneSource::EcuSync))
+    }
+
+    fn mismatch(host: &RecordingHost) -> Option<TuneMismatchPages> {
+        host.events().into_iter().find_map(|e| match e {
+            Event::TuneMismatch(m) => Some(m),
+            _ => None,
+        })
+    }
+
+    #[tokio::test]
+    async fn an_ecu_that_differs_from_the_project_raises_a_mismatch() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, host, _dir) = session_with_project(TEST_INI).await;
+        let session = Arc::new(session);
+        save_project_tune(&session).await;
+        connect_simulator(&session).await;
+        write_ecu(&session, 0, vec![7]).await;
+        let ecu = ecu_page(&session, 0).await;
+
+        let result = session.sync_ecu_data().await.unwrap();
+
+        assert!(result.success);
+        assert_eq!(
+            mismatch(&host),
+            Some(TuneMismatchPages {
+                ecu_pages: vec![0],
+                project_pages: vec![0],
+                diff_pages: vec![0],
+            })
+        );
+        let snapshot = session.tune_mismatch_snapshot.lock().await.clone().unwrap();
+        assert_eq!(snapshot.ecu_pages.get(&0), Some(&ecu));
+        let project = snapshot.project_pages.get(&0).unwrap().clone();
+        assert_eq!(project[0], 120, "the project's reqFuel over the ECU base");
+        assert_eq!(
+            &project[1..],
+            &ecu[1..],
+            "the rest of the page is the ECU's"
+        );
+        assert_eq!(
+            session
+                .tune_cache
+                .lock()
+                .await
+                .as_ref()
+                .unwrap()
+                .get_page(0),
+            Some(project.as_slice()),
+            "the UI stays on the project tune until the user picks one"
+        );
+        let tune = session.current_tune.lock().await.clone().unwrap();
+        assert_eq!(tune.pages.get(&0), Some(&project));
+        assert!(
+            matches!(tune.constants.get("reqFuel"), Some(TuneValue::Scalar(v)) if *v == 12.0),
+            "the project's named values stay with the tune"
+        );
+        assert!(
+            tune_loaded_from_ecu(&host),
+            "the cache changed under the open views, which must re-read it"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_ecu_that_matches_the_project_clears_an_old_mismatch() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, host, _dir) = session_with_project(TEST_INI).await;
+        let session = Arc::new(session);
+        save_project_tune(&session).await;
+        connect_simulator(&session).await;
+        write_ecu(&session, 0, vec![120]).await;
+        *session.tune_mismatch_snapshot.lock().await = Some(TuneMismatchSnapshot {
+            project_pages: HashMap::new(),
+            ecu_pages: HashMap::new(),
+        });
+        let ecu = ecu_page(&session, 0).await;
+
+        let result = session.sync_ecu_data().await.unwrap();
+
+        assert!(result.success);
+        assert!(mismatch(&host).is_none());
+        assert!(session.tune_mismatch_snapshot.lock().await.is_none());
+        assert_eq!(
+            session
+                .tune_cache
+                .lock()
+                .await
+                .as_ref()
+                .unwrap()
+                .get_page(0),
+            Some(ecu.as_slice())
+        );
+        assert!(tune_loaded_from_ecu(&host));
+    }
+
+    #[tokio::test]
+    async fn without_a_connection_every_page_fails_and_the_tune_is_kept() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, host) = session_without_project().await;
+        let baseline = vec![5u8; 16];
+        session
+            .tune_cache
+            .lock()
+            .await
+            .as_mut()
+            .unwrap()
+            .load_page(0, baseline.clone());
+
+        let result = session.sync_ecu_data().await.unwrap();
+
+        assert!(!result.success);
+        assert_eq!((result.pages_synced, result.pages_failed), (0, 1));
+        assert_eq!(result.errors, ["Page 0: Not connected"]);
+        assert_eq!(
+            session
+                .tune_cache
+                .lock()
+                .await
+                .as_ref()
+                .unwrap()
+                .get_page(0),
+            Some(baseline.as_slice())
+        );
+        let tune = session.current_tune.lock().await.clone().unwrap();
+        assert_eq!(
+            tune.pages.get(&0),
+            Some(&baseline),
+            "the partial read is replaced by the pre-sync pages"
+        );
+        assert!(!tune_loaded_from_ecu(&host));
+        assert!(mismatch(&host).is_none());
+        assert!(sync_progress(&host).last().unwrap().complete);
+    }
+
+    #[tokio::test]
+    async fn without_a_definition_nothing_is_read() {
+        let session = Session::for_test();
+        let Err(err) = session.sync_ecu_data().await else {
+            panic!("a sync without a definition must fail");
+        };
+        assert!(err.to_string().contains("Definition not loaded"), "{err}");
+    }
 
     #[test]
     fn pages_with_differences_detects_mismatch() {

@@ -91,3 +91,150 @@ impl Session {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_fixtures::{connect_simulator, ecu_page, parse, INI_SYMBOLS, TEST_INI};
+    use crate::testing::RecordingHost;
+    use libretune_core::protocol::commands::WriteMemoryParams;
+    use libretune_core::tune::{PageState, TuneCache};
+    use std::sync::Arc;
+
+    /// A session with the test INI and a cache with no page loaded.
+    async fn session() -> (Arc<Session>, Arc<RecordingHost>) {
+        let host = RecordingHost::new();
+        let session = Arc::new(Session::new(host.clone()));
+        let def = parse(TEST_INI);
+        *session.tune_cache.lock().await = Some(TuneCache::from_definition(&def));
+        *session.definition.lock().await = Some(def);
+        (session, host)
+    }
+
+    fn page_events(host: &RecordingHost) -> Vec<Event> {
+        host.events()
+            .into_iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    Event::PageLoadingStarted { .. }
+                        | Event::PageLoaded { .. }
+                        | Event::PageLoadingComplete
+                )
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn missing_pages_are_read_from_the_ecu_into_the_cache() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, host) = session().await;
+        connect_simulator(&session).await;
+        session
+            .connection
+            .lock()
+            .await
+            .as_mut()
+            .unwrap()
+            .write_memory(WriteMemoryParams {
+                can_id: 0,
+                page: 0,
+                offset: 3,
+                data: vec![0x5A, 0xA5],
+            })
+            .unwrap();
+        let ecu = ecu_page(&session, 0).await;
+        assert_eq!(
+            session
+                .tune_cache
+                .lock()
+                .await
+                .as_ref()
+                .unwrap()
+                .pages_to_load(),
+            [0],
+            "a fresh cache has every page still to load"
+        );
+
+        session.load_all_pages().await.unwrap();
+
+        let cache = session.tune_cache.lock().await;
+        let cache = cache.as_ref().unwrap();
+        assert_eq!(cache.get_page(0), Some(ecu.as_slice()));
+        assert_eq!(cache.page_state(0), PageState::Clean);
+        assert_eq!(
+            page_events(&host),
+            [
+                Event::PageLoadingStarted { pages: 1 },
+                Event::PageLoaded {
+                    page: 0,
+                    error: None
+                },
+                Event::PageLoadingComplete,
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn without_a_connection_each_page_is_marked_failed() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, host) = session().await;
+
+        session.load_all_pages().await.unwrap();
+
+        let cache = session.tune_cache.lock().await;
+        let cache = cache.as_ref().unwrap();
+        assert_eq!(cache.page_state(0), PageState::Error);
+        assert_eq!(cache.get_page(0), None);
+        assert_eq!(
+            page_events(&host),
+            [
+                Event::PageLoadingStarted { pages: 1 },
+                Event::PageLoaded {
+                    page: 0,
+                    error: Some("Not connected".into())
+                },
+                Event::PageLoadingComplete,
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_fully_loaded_cache_reads_nothing_and_says_nothing() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, host) = session().await;
+        let page = vec![9u8; 16];
+        session
+            .tune_cache
+            .lock()
+            .await
+            .as_mut()
+            .unwrap()
+            .load_page(0, page.clone());
+
+        session.load_all_pages().await.unwrap();
+
+        assert!(page_events(&host).is_empty());
+        assert_eq!(
+            session
+                .tune_cache
+                .lock()
+                .await
+                .as_ref()
+                .unwrap()
+                .get_page(0),
+            Some(page.as_slice()),
+            "a loaded page is not read again"
+        );
+    }
+
+    #[tokio::test]
+    async fn without_a_cache_or_definition_it_refuses() {
+        let session = Session::for_test();
+        let err = session.load_all_pages().await.unwrap_err();
+        assert!(
+            err.to_string().contains("TuneCache not initialized"),
+            "{err}"
+        );
+    }
+}
