@@ -97,7 +97,7 @@ pub struct ConstantInfo {
     pub requires_power_cycle: bool,
 }
 /// Sync response with progress information
-#[derive(Serialize)]
+#[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct SyncProgress {
     pub current_page: u8,
     pub total_pages: u8,

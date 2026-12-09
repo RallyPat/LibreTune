@@ -1,11 +1,8 @@
-//! ECU console (text-command) Tauri commands.
+//! ECU console (text-command) commands.
 //!
-//! Used by rusEFI/FOME/epicEFI ECUs that support a text-based console
-//! interface alongside the binary tuning protocol.
+//! The work is in `libretune_session::console`.
 
 use crate::state::AppState;
-
-const MAX_HISTORY: usize = 1000;
 
 /// Get the current ECU type (for console and other ECU-specific features).
 ///
@@ -13,10 +10,7 @@ const MAX_HISTORY: usize = 1000;
 /// "epicEFI", "MegaSquirt 2", "MegaSquirt 3", or "Unknown".
 #[tauri::command]
 pub async fn get_ecu_type(state: tauri::State<'_, AppState>) -> Result<String, String> {
-    let def_guard = state.definition.lock().await;
-    let def = def_guard.as_ref().ok_or("No INI definition loaded")?;
-
-    Ok(def.ecu_type.display_name().to_string())
+    Ok(state.get_ecu_type().await?)
 }
 
 /// Send a console command to the ECU (rusEFI/FOME/epicEFI only).
@@ -30,52 +24,19 @@ pub async fn get_ecu_type(state: tauri::State<'_, AppState>) -> Result<String, S
 #[tauri::command]
 pub async fn send_console_command(
     state: tauri::State<'_, AppState>,
-    _app: tauri::AppHandle,
     command: String,
 ) -> Result<String, String> {
-    // Snapshot the ECU type and drop the definition lock before the blocking
-    // conn.send_console_command() call below — holding it across ECU I/O
-    // starves every other command that needs the definition (e.g. load_tune).
-    let ecu_type = {
-        let def_guard = state.definition.lock().await;
-        let def = def_guard.as_ref().ok_or("No INI definition loaded")?;
-        def.ecu_type
-    };
-
-    if !ecu_type.supports_console() {
-        return Err(format!(
-            "ECU type {:?} does not support text-based console",
-            ecu_type
-        ));
-    }
-
-    let mut conn_guard = state.connection.lock().await;
-    let conn = conn_guard.as_mut().ok_or("Not connected to ECU")?;
-
-    let response = conn
-        .send_console_command(&libretune_core::protocol::ConsoleCommand::new(&command))
-        .map_err(|e| format!("Console command failed: {}", e))?;
-
-    let mut history = state.console_history.lock().await;
-    history.push(format!("{}: {}", command, response));
-    if history.len() > MAX_HISTORY {
-        history.remove(0);
-    }
-
-    Ok(response)
+    Ok(state.send_console_command(command).await?)
 }
 
 /// Get full console command history.
 #[tauri::command]
 pub async fn get_console_history(state: tauri::State<'_, AppState>) -> Result<Vec<String>, String> {
-    let history = state.console_history.lock().await;
-    Ok(history.clone())
+    Ok(state.get_console_history().await?)
 }
 
 /// Clear console command history.
 #[tauri::command]
 pub async fn clear_console_history(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    let mut history = state.console_history.lock().await;
-    history.clear();
-    Ok(())
+    Ok(state.clear_console_history().await?)
 }

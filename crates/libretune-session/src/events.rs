@@ -8,7 +8,9 @@
 
 use serde::Serialize;
 
-use crate::types::SignatureMismatchInfo;
+use crate::metrics::ConnectionMetrics;
+use crate::slcan::CanFrame;
+use crate::types::{SignatureMismatchInfo, SyncProgress};
 use libretune_core::tune::MigrationReport;
 use serde_json::Value;
 
@@ -30,6 +32,29 @@ pub enum Event {
     SignatureMismatch(SignatureMismatchInfo),
     /// A loaded tune was saved with a different INI layout; what changed.
     MigrationNeeded(MigrationReport),
+    /// Once a second while connected: how fast the link moves data.
+    ConnectionMetrics(ConnectionMetrics),
+    /// How far reading the ECU's pages has got.
+    SyncProgress(SyncProgress),
+    /// The ECU's pages differ from the project's tune: the user must pick one.
+    TuneMismatch(TuneMismatchPages),
+    /// Reading the pages the cache is missing started (`cache:loading`).
+    PageLoadingStarted { pages: usize },
+    /// Reading the pages the cache was missing finished (`cache:loading`).
+    PageLoadingComplete,
+    /// One page was read from the ECU into the cache, or failed to be.
+    PageLoaded { page: u8, error: Option<String> },
+    /// A frame arrived from the SLCAN adapter.
+    SlcanFrame(CanFrame),
+}
+
+/// Which pages differ between the ECU and the project (the `tune:mismatch`
+/// payload).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TuneMismatchPages {
+    pub ecu_pages: Vec<u8>,
+    pub project_pages: Vec<u8>,
+    pub diff_pages: Vec<u8>,
 }
 
 /// Where a newly loaded tune came from (the `tune:loaded` payload).
@@ -48,6 +73,8 @@ pub enum TuneSource {
     ScalesResolved,
     /// A generated base map was written over the tune.
     BaseMap,
+    /// Read from the connected ECU.
+    EcuSync,
 }
 
 impl TuneSource {
@@ -59,6 +86,7 @@ impl TuneSource {
             TuneSource::File => "file",
             TuneSource::ScalesResolved => "scales-resolved",
             TuneSource::BaseMap => "base-map",
+            TuneSource::EcuSync => "ecu-sync",
         }
     }
 }
@@ -91,6 +119,12 @@ impl Event {
             Event::IniResyncRequired => "ini:changed",
             Event::SignatureMismatch(_) => "signature:mismatch",
             Event::MigrationNeeded(_) => "tune:migration_needed",
+            Event::ConnectionMetrics(_) => "connection:metrics",
+            Event::SyncProgress(_) => "sync:progress",
+            Event::TuneMismatch(_) => "tune:mismatch",
+            Event::PageLoadingStarted { .. } | Event::PageLoadingComplete => "cache:loading",
+            Event::PageLoaded { .. } => "cache:page_loaded",
+            Event::SlcanFrame(_) => "slcan:frame",
         }
     }
 
@@ -104,6 +138,21 @@ impl Event {
             Event::IniResyncRequired => Value::from("resync_required"),
             Event::SignatureMismatch(info) => to_value(info),
             Event::MigrationNeeded(report) => to_value(report),
+            Event::ConnectionMetrics(metrics) => to_value(metrics),
+            Event::SyncProgress(progress) => to_value(progress),
+            Event::TuneMismatch(pages) => to_value(pages),
+            Event::PageLoadingStarted { pages } => {
+                serde_json::json!({ "pages": pages, "status": "started" })
+            }
+            Event::PageLoadingComplete => serde_json::json!({ "status": "complete" }),
+            Event::PageLoaded { page, error: None } => {
+                serde_json::json!({ "page": page, "success": true })
+            }
+            Event::PageLoaded {
+                page,
+                error: Some(error),
+            } => serde_json::json!({ "page": page, "success": false, "error": error }),
+            Event::SlcanFrame(frame) => to_value(frame),
         }
     }
 }
@@ -211,6 +260,109 @@ mod tests {
                     ..Default::default()
                 })
                 .unwrap(),
+            ),
+            (
+                Event::TuneLoaded(TuneSource::EcuSync),
+                "tune:loaded",
+                json!("ecu-sync"),
+            ),
+            (
+                Event::ConnectionMetrics(ConnectionMetrics {
+                    tx_bps: 10.0,
+                    rx_bps: 200.5,
+                    tx_pkts_s: 1.0,
+                    rx_pkts_s: 2.0,
+                    tx_total: 30,
+                    rx_total: 600,
+                    timestamp_ms: 1_700_000_000_000,
+                    stream: None,
+                }),
+                "connection:metrics",
+                json!({ "tx_bps": 10.0, "rx_bps": 200.5, "tx_pkts_s": 1.0, "rx_pkts_s": 2.0,
+                        "tx_total": 30, "rx_total": 600, "timestamp_ms": 1_700_000_000_000_i64 }),
+            ),
+            (
+                Event::ConnectionMetrics(ConnectionMetrics {
+                    tx_bps: 0.0,
+                    rx_bps: 0.0,
+                    tx_pkts_s: 0.0,
+                    rx_pkts_s: 0.0,
+                    tx_total: 0,
+                    rx_total: 0,
+                    timestamp_ms: 5,
+                    stream: Some(crate::state::StreamStats {
+                        ticks_total: 7,
+                        transfer_mode: "burst".into(),
+                        ..Default::default()
+                    }),
+                }),
+                "connection:metrics",
+                json!({ "tx_bps": 0.0, "rx_bps": 0.0, "tx_pkts_s": 0.0, "rx_pkts_s": 0.0,
+                        "tx_total": 0, "rx_total": 0, "timestamp_ms": 5,
+                        "stream": { "ticksTotal": 7, "ticksSuccess": 0, "ticksSkipped": 0,
+                                    "ticksError": 0, "transferMode": "burst",
+                                    "transferReason": "", "intervalMs": 0, "startedAtMs": 0,
+                                    "samplesDropped": 0 } }),
+            ),
+            (
+                Event::SyncProgress(SyncProgress {
+                    current_page: 2,
+                    total_pages: 4,
+                    bytes_read: 512,
+                    total_bytes: 1024,
+                    complete: false,
+                    failed_page: Some(2),
+                }),
+                "sync:progress",
+                json!({ "current_page": 2, "total_pages": 4, "bytes_read": 512,
+                        "total_bytes": 1024, "complete": false, "failed_page": 2 }),
+            ),
+            (
+                Event::TuneMismatch(TuneMismatchPages {
+                    ecu_pages: vec![0, 1],
+                    project_pages: vec![0, 1],
+                    diff_pages: vec![1],
+                }),
+                "tune:mismatch",
+                json!({ "ecu_pages": [0, 1], "project_pages": [0, 1], "diff_pages": [1] }),
+            ),
+            (
+                Event::PageLoadingStarted { pages: 3 },
+                "cache:loading",
+                json!({ "pages": 3, "status": "started" }),
+            ),
+            (
+                Event::PageLoadingComplete,
+                "cache:loading",
+                json!({ "status": "complete" }),
+            ),
+            (
+                Event::PageLoaded {
+                    page: 1,
+                    error: None,
+                },
+                "cache:page_loaded",
+                json!({ "page": 1, "success": true }),
+            ),
+            (
+                Event::PageLoaded {
+                    page: 2,
+                    error: Some("Not connected".into()),
+                },
+                "cache:page_loaded",
+                json!({ "page": 2, "success": false, "error": "Not connected" }),
+            ),
+            (
+                Event::SlcanFrame(CanFrame {
+                    timestamp_ms: 12,
+                    id: "1A0".into(),
+                    extended: false,
+                    remote: false,
+                    data: "0102".into(),
+                }),
+                "slcan:frame",
+                json!({ "timestampMs": 12, "id": "1A0", "extended": false, "remote": false,
+                        "data": "0102" }),
             ),
         ];
         for (event, name, payload) in cases {

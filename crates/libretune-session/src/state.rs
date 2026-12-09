@@ -99,7 +99,7 @@ impl RpmStateTracker {
 /// Live statistics about the realtime output-channel stream.
 /// Updated by the streaming task on every tick and read by the
 /// `get_output_channel_status` command.
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct StreamStats {
     pub ticks_total: u64,

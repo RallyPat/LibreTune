@@ -1,20 +1,10 @@
 use crate::commands::app_settings::{default_runtime_packet_mode, Settings};
-use crate::commands::util_helpers::parse_runtime_packet_mode;
 use crate::state::AppState;
 use libretune_core::ini::EcuDefinition;
 
 #[cfg(test)]
 mod runtime_mode_tests {
     use super::*;
-    use libretune_core::protocol::RuntimePacketMode as Rpm;
-
-    #[test]
-    fn test_parse_runtime_packet_mode() {
-        assert_eq!(parse_runtime_packet_mode("ForceBurst"), Rpm::ForceBurst);
-        assert_eq!(parse_runtime_packet_mode("ForceOCH"), Rpm::ForceOCH);
-        assert_eq!(parse_runtime_packet_mode("Disabled"), Rpm::Disabled);
-        assert_eq!(parse_runtime_packet_mode("unknown"), Rpm::Auto);
-    }
 
     #[test]
     fn test_default_runtime_packet_mode() {
