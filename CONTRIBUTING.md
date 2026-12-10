@@ -107,9 +107,10 @@ WebKit ships with macOS, so no extra system packages are required.
 libretune/
 ├── crates/
 │   ├── libretune-core/      # Rust library (ECU communication, INI parsing)
+│   ├── libretune-backend/   # App state and operations, no UI toolkit
 │   └── libretune-app/       # Tauri desktop app
 │       ├── src/             # React frontend (TypeScript)
-│       └── src-tauri/       # Tauri backend (Rust)
+│       └── src-tauri/       # Tauri shell (Rust): commands forward to the backend
 ├── docs/                    # Documentation and screenshots
 └── scripts/                 # Development helper scripts
 ```

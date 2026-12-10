@@ -2,7 +2,7 @@
 
 This document describes module boundaries and the high-level shape of the
 LibreTune codebase. It was originally written at the Phase 1–8 cleanup pass
-(April 2026) and is updated as the codebase evolves (last reviewed August
+(April 2026) and is updated as the codebase evolves (last reviewed December
 2026).
 
 ## Workspace layout
@@ -13,9 +13,10 @@ front-end Tauri app:
 ```
 crates/
   libretune-core/       # Pure-Rust domain library (no Tauri, no Tokio runtime)
+  libretune-backend/    # App state and operations (no UI toolkit); depends on core
   libretune-app/        # React/Vite frontend
     src/                # TypeScript/TSX
-    src-tauri/          # Tauri host (Rust); depends on libretune-core
+    src-tauri/          # Tauri shell (Rust); forwards every command to the backend
 docs/                   # mdBook documentation
 reference/              # External reference material (TunerStudio INIs, ECU
                         # software for format study) — not shipped
@@ -74,42 +75,59 @@ Public modules (post-Phase 7):
 The `prelude` module re-exports the most commonly used types so callers
 can `use libretune_core::prelude::*;`.
 
+### `libretune-backend`
+
+Everything an app adds on top of `libretune-core`: the open project, the
+loaded INI and tune, the ECU connection and realtime stream, AutoTune,
+logging, dashboards, settings and background tasks. It does not depend on
+Tauri or any other UI toolkit, so the planned native (GPUI) UI can sit on the
+same crate; CI enforces that with `scripts/check-backend-deps.sh`.
+
+- **`Backend`** (`state.rs`) holds the state of one running app. Every
+  operation is a `Backend` method returning `BackendResult<T>`; `BackendError`
+  converts to the `String` error the frontend expects.
+- **`Host`** (`host.rs`) is the only way the backend reaches the shell it
+  runs in: the app data, projects and INI folders, the demo INI, opening a
+  URL, and `Host::emit(Event)`.
+- **`Event`** (`events.rs`) is every event the backend sends to the UI. Its
+  wire names and payloads are pinned by a contract test, so the frontend sees
+  exactly what it did when the logic lived in Tauri.
+- One module per topic, named like the Tauri command module that forwards
+  to it: `connection.rs`, `sync_ecu_data.rs`, `realtime_stream.rs`,
+  `table_ops.rs`, `table_file_io.rs`, `start_autotune.rs`,
+  `afr_delay_test.rs`, `data_logging.rs`, `dash_files.rs`, `settings.rs`,
+  `git.rs`, `firmware_update.rs`, …
+- Tests live next to the code and run without a UI: `Backend::for_test()`,
+  or `Backend::new(RecordingHost::new())` to check the events sent, and the
+  fixtures in `test_fixtures.rs` (temporary projects, a connection to
+  core's ECU simulator). `cargo test -p libretune-backend`.
+
 ### `libretune-app/src-tauri`
 
-Tauri host. The crate root (`src-tauri/src/lib.rs`, ~419 lines) is pure
-glue:
+The Tauri shell, with no logic of its own:
 
-- `AppState` construction (Mutex-wrapped EcuDefinition, project, tune
-  cache, connection, etc.).
-- A few shared helpers retained at crate root.
-- `tauri::generate_handler![…]` listing every command.
+- `lib.rs` builds the `Backend` (with `TauriHost`) at startup and keeps it
+  as Tauri state (`AppState = Arc<Backend>`), and lists every command in
+  `tauri::generate_handler![…]`.
+- `host.rs` is `TauriHost`: the paths Tauri resolves and `emit` to the
+  webview.
+- `src-tauri/src/commands/` (~80 files) holds one-line forwarders:
 
-All command bodies live under `src-tauri/src/commands/` (~80 files). Each
-file owns a coherent slice of functionality, e.g.:
+  ```rust
+  #[tauri::command]
+  pub async fn command_name(
+      state: tauri::State<'_, AppState>,
+      param: Type,
+  ) -> Result<ReturnType, String> {
+      Ok(state.command_name(param).await?)
+  }
+  ```
 
-- `connection.rs`, `metrics.rs`, `realtime_get.rs` — connection lifecycle
-  and metrics tasks.
-- `dash_files.rs`, `dash_layout.rs` — dashboard file IO, discovery,
-  templates, and import.
-- `tune_io.rs`, `tune_info.rs`, `tune_misc.rs`, `tune_health.rs`,
-  `tune_migration.rs` — tune persistence, diffing, migration.
-- `table_ops.rs`, `table_compare.rs`, `csv_io.rs`, `table_file_io.rs` —
-  table editing Tauri wrappers (including per-table `.table` file
-  import/export).
-- `pin_conflicts.rs` — pre-burn pin conflict scan with feature-enable
-  gating.
-- `autotune_*.rs`, `base_map.rs`, `adaptive_timing.rs` — tuning
-  primitives.
-- `settings.rs`, `hotkeys.rs`, `restore_points.rs` — user-facing settings
-  state.
-- `ini_meta.rs`, `ini_dialogs.rs`, `ini_metadata.rs`, `load_ini.rs`,
-  `channels.rs`, `constants_read.rs` — INI surface area exposed to the
-  frontend.
-- `menu.rs`, `project_*.rs`, `ts_import.rs` — project / menu plumbing.
-
-Adding a new command typically means: pick or create a `commands/<topic>.rs`
-file, write the `pub async fn` and mark it `#[tauri::command]`, then
-register it in the `invoke_handler!` manifest in `lib.rs`.
+Adding a command means: write the `Backend` method (and its tests) in
+`crates/libretune-backend/src/<topic>.rs`, add the forwarder to
+`commands/<topic>.rs`, and register it in `lib.rs`. Commands that still
+hold logic (the AI assistant and the MCP server, being moved) should be
+moved into the backend, not extended.
 
 ### `libretune-app/src` (frontend)
 
@@ -181,7 +199,7 @@ src/
 
 - The frontend never talks to hardware directly. Every effect that touches
   the ECU, the filesystem, or settings goes through a Tauri command in
-  `src-tauri/src/commands/`.
+  `src-tauri/src/commands/`, which forwards to a `Backend` method.
 - Realtime data flows via Tauri events: the backend emits `realtime:update`
   packets, and `useRealtimeStream` hydrates the Zustand store; components
   subscribe per-channel using `useChannelValue` / `useChannels` to avoid
@@ -195,8 +213,9 @@ src/
 
 ## State management
 
-- **Server / domain state** lives in Rust (`AppState` mutexes around
-  `EcuDefinition`, `TuneCache`, `Connection`, project, settings).
+- **Server / domain state** lives in Rust, in `libretune_backend::Backend`
+  (mutexes around `EcuDefinition`, `TuneCache`, `Connection`, project,
+  settings).
 - **Realtime channel data** lives in the Zustand store
   (`stores/realtimeStore.ts`) and is subscribed to per-channel.
 - **UI state** lives in React (`useState` / `useReducer`).
@@ -209,6 +228,7 @@ src/
 # Workspace builds + tests
 cargo build --workspace
 cargo test  --workspace
+scripts/check-backend-deps.sh   # the backend must not depend on a UI toolkit
 
 # Frontend
 cd crates/libretune-app
@@ -244,7 +264,7 @@ subsystems:
   [DEPRECATION_NOTICE.md](../DEPRECATION_NOTICE.md). Java SPI is not a
   goal and will not be re-introduced.
 - **Proprietary VE Analyze / WUE Analyze algorithms**. LibreTune ships
-  its own AutoTune implementation (see `crates/libretune-core/src/autotune.rs`).
+  its own AutoTune implementation (see `crates/libretune-core/src/autotune/`).
   We accept feature requests but will not lift TS's algorithm verbatim.
 - **License / activation gating**. LibreTune is GPL — there is nothing
   to gate.

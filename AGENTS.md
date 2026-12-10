@@ -21,7 +21,7 @@ LibreTune supports multiple ECU platforms, each treated as a distinct project:
 ```
 crates/
 ├── libretune-core/      # Rust library (ECU communication, INI parsing, AutoTune)
-├── libretune-backend/   # App state and operations, no UI toolkit (Session, Host, Event)
+├── libretune-backend/   # App state and operations, no UI toolkit (Backend, Host, Event)
 └── libretune-app/       # Tauri desktop app
     ├── src/              # React frontend
     ├── src-tauri/        # Tauri shell: thin commands over libretune-backend
@@ -36,20 +36,20 @@ and the crates above it, and the app crate is the slowest of them.
   protocols, tune files, AutoTune maths.
 - **`libretune-backend`**: everything an app adds on top: the open project,
   connection and tune, settings, background tasks, and events for the UI. An
-  operation is a `Session` method returning `SessionResult<T>`. It reaches the
+  operation is a `Backend` method returning `BackendResult<T>`. It reaches the
   UI only through the `Host` trait (app data folder, `Host::emit(Event)`), so
   it never depends on Tauri or GPUI; CI checks that
   (`scripts/check-backend-deps.sh`).
-- **`src-tauri`**: one-line `#[tauri::command]` wrappers that call the session
+- **`src-tauri`**: one-line `#[tauri::command]` wrappers that call the backend
   (`Ok(state.some_operation(..).await?)`), plus `TauriHost`. Add no logic here.
-  Commands not yet moved still hold logic; move it into the session rather
+  Commands not yet moved still hold logic; move it into the backend rather
   than extend it.
 - **React**: rendering and input only. New calculations belong in Rust.
 - Test logic in its own crate (`cargo test -p libretune-backend`); use
-  `Session::for_test()`, or `Session::new(RecordingHost::new())` to check the
+  `Backend::for_test()`, or `Backend::new(RecordingHost::new())` to check the
   events sent.
-- Split a crate only when its build is measurably slow (e.g. the session crate
-  past about 5 s). The GPUI app will be its own crate on top of the session.
+- Split a crate only when its build is measurably slow (e.g. the backend crate
+  past about 5 s). The GPUI app will be its own crate on top of the backend.
 
 ## Tuning Goals
 The project aims to provide professional ECU tuning workflow and functionality while:
@@ -65,12 +65,12 @@ The project aims to provide professional ECU tuning workflow and functionality w
   - `TableEditor2D.tsx` - Main 2D table editor with toolbar
   - `TableEditor3D.tsx` - 3D visualization (canvas-based)
 - Backend: `crates/libretune-core/src/table_ops.rs`
-- Features: Set Equal, Increase/Decrease, Scale, Interpolate, Smooth, Re-bin, Copy/Paste, History Trail, Follow Mode, per-table `.table` file import/export (TunerStudio-compatible; core reader/writer in `crates/libretune-core/src/table_file.rs`, commands in `commands/table_file_io.rs`)
+- Features: Set Equal, Increase/Decrease, Scale, Interpolate, Smooth, Re-bin, Copy/Paste, History Trail, Follow Mode, per-table `.table` file import/export (TunerStudio-compatible; core reader/writer in `crates/libretune-core/src/table_file.rs`, operations in `crates/libretune-backend/src/table_file_io.rs`)
 
 ### 2. AutoTune
 - Location: `crates/libretune-app/src/components/tuner-ui/AutoTune.tsx`
 - Backend: `crates/libretune-core/src/autotune/` (mod.rs, anomaly.rs, predictor.rs, health.rs, delay_measure.rs)
-- Features: Auto-tuning with recommendations, heat maps, cell locking, filters, authority limits, lambda-delay compensation (fixed / flow-scaled / per-cell), fuel-cut and railed-sensor exclusion, AFR Delay Test (Tools menu; `delay_measure.rs` + `commands/afr_delay_test.rs`)
+- Features: Auto-tuning with recommendations, heat maps, cell locking, filters, authority limits, lambda-delay compensation (fixed / flow-scaled / per-cell), fuel-cut and railed-sensor exclusion, AFR Delay Test (Tools menu; `delay_measure.rs` + `crates/libretune-backend/src/afr_delay_test.rs`)
 - **Documentation** (Feb 3, 2026):
   - Created comprehensive usage guide: `docs/src/features/autotune/usage-guide.md`
   - Added step-by-step workflow (Setup → Driving → Review → Apply)
@@ -108,7 +108,7 @@ The project aims to provide professional ECU tuning workflow and functionality w
   - Tachometer - RPM-specific gauge with redline zone
 
 ### 5. Professional Default Dashboards
-- Location: `crates/libretune-app/src-tauri/src/lib.rs` (create_*_dashboard functions)
+- Location: `crates/libretune-core/src/dash/templates.rs` (create_*_dashboard functions); written to disk by `crates/libretune-backend/src/dash_layout.rs`
 - Three professionally designed dashboards:
   - **Basic**: Large analog RPM + digital AFR + vertical CLT/IAT bars + horizontal MAP bar + battery/advance/VE/PW readouts
   - **Racing**: Giant center RPM analog + oil pressure/water temp vertical bars + speed/AFR/boost/fuel digital readouts
@@ -219,6 +219,8 @@ The project aims to provide professional ECU tuning workflow and functionality w
 cargo build -p libretune-core
 cargo test -p libretune-core
 cargo clippy -p libretune-core
+cargo test -p libretune-backend         # app logic, against the ECU simulator
+scripts/check-backend-deps.sh           # the backend must not depend on a UI toolkit
 scripts/coverage.sh                    # line coverage, test code excluded (needs cargo-llvm-cov)
 ```
 
@@ -256,8 +258,8 @@ LibreTune uses standard ECU INI definition files. Structure:
 - Dialog sections - Define settings dialogs
 
 ## Backend Command Pattern
-The work is a `Session` method; the Tauri command only forwards to it
-(`SessionError` converts to the `String` error the frontend expects):
+The work is a `Backend` method; the Tauri command only forwards to it
+(`BackendError` converts to the `String` error the frontend expects):
 ```rust
 #[tauri::command]
 pub async fn command_name(
@@ -458,7 +460,8 @@ language. See `CHANGELOG.md` for full per-phase details.
   window theme parity.
 - **Phase 5**: `lib.rs` reduced from 14,475 → 419 lines; 72 command modules
   under `crates/libretune-app/src-tauri/src/commands/` (the count has since
-  grown to ~80).
+  grown to ~80; since Dec 2026 their logic lives in `crates/libretune-backend/`
+  and the commands only forward to it).
 - **Phase 6**: Folder reorg (`src/contexts/` for cross-cutting providers);
   `DialogRenderer.tsx` split into `dialogs/types.ts` and `dialogs/fields/`.
 - **Phase 7**: `dashboard.rs` centralized under `dash/layout.rs`; default

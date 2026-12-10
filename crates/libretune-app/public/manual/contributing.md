@@ -49,9 +49,10 @@ LibreTune/
 │   │   │   ├── project/    # Project management
 │   │   │   └── ...
 │   │   └── tests/
+│   ├── libretune-backend/  # App state and operations, no UI toolkit
 │   └── libretune-app/      # Tauri desktop app
 │       ├── src/            # React frontend
-│       └── src-tauri/      # Tauri backend
+│       └── src-tauri/      # Tauri shell: commands forward to the backend
 ├── docs/                   # Documentation
 └── scripts/                # Build scripts
 ```
