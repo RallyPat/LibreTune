@@ -73,6 +73,7 @@ impl Session {
                 cache,
                 &constant,
                 &raw_data,
+                endianness,
                 default_page_bytes,
                 &flat_values,
             )

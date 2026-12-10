@@ -99,6 +99,7 @@ impl Session {
                 tune,
                 constant,
                 &raw_data,
+                endianness,
                 def.page_sizes
                     .get(constant.page as usize)
                     .copied()
@@ -142,6 +143,7 @@ impl Session {
                 tune,
                 constant,
                 &raw_data,
+                endianness,
                 def.page_sizes
                     .get(constant.page as usize)
                     .copied()
@@ -318,6 +320,7 @@ impl Session {
                         tune,
                         constant,
                         &raw_data,
+                        endianness,
                         def.page_sizes
                             .get(constant.page as usize)
                             .copied()
@@ -379,6 +382,7 @@ impl Session {
                             tune,
                             constant,
                             &raw_data,
+                            endianness,
                             def.page_sizes
                                 .get(constant.page as usize)
                                 .copied()
