@@ -66,6 +66,22 @@ fn chats_dir(project_path: &std::path::Path) -> std::path::PathBuf {
     project_path.join("projectCfg").join("ai_chats")
 }
 
+/// The file a chat is kept in. The id comes from the frontend and becomes a
+/// file name, so only letters, digits, `-` and `_` are accepted: anything
+/// else (`../`, a path separator, a drive letter) could reach a file outside
+/// the chats folder. The app's own ids (`chat-<millis>-<random>`) all pass.
+fn chat_file(project_path: &std::path::Path, chat_id: &str) -> SessionResult<std::path::PathBuf> {
+    let valid = !chat_id.is_empty()
+        && chat_id.len() <= 128
+        && chat_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !valid {
+        return Err(format!("Invalid chat id: {chat_id:?}").into());
+    }
+    Ok(chats_dir(project_path).join(format!("{chat_id}.json")))
+}
+
 /// A serialized [`Message`] that round-trips through JSON.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SerializedMessage {
@@ -1020,7 +1036,7 @@ impl Session {
         let Some(project) = proj.as_ref() else {
             return Err("No project loaded".to_string().into());
         };
-        let path = chats_dir(&project.path).join(format!("{chat_id}.json"));
+        let path = chat_file(&project.path, &chat_id)?;
         let content = std::fs::read_to_string(&path)
             .map_err(|e| format!("Failed to read chat {chat_id}: {e}"))?;
         Ok(serde_json::from_str::<ChatHistory>(&content).map_err(|e| e.to_string())?)
@@ -1032,8 +1048,8 @@ impl Session {
         let Some(project) = proj.as_ref() else {
             return Err("No project loaded".to_string().into());
         };
-        let dir = chats_dir(&project.path);
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = chat_file(&project.path, &chat.id)?;
+        std::fs::create_dir_all(chats_dir(&project.path)).map_err(|e| e.to_string())?;
 
         let now = chrono::Utc::now().to_rfc3339();
         if chat.created_at.is_empty() {
@@ -1041,7 +1057,6 @@ impl Session {
         }
         chat.updated_at = now;
 
-        let path = dir.join(format!("{}.json", chat.id));
         let json = serde_json::to_string_pretty(&chat).map_err(|e| e.to_string())?;
         std::fs::write(&path, json).map_err(|e| e.to_string())?;
         Ok(chat)
@@ -1053,7 +1068,7 @@ impl Session {
         let Some(project) = proj.as_ref() else {
             return Err("No project loaded".to_string().into());
         };
-        let path = chats_dir(&project.path).join(format!("{chat_id}.json"));
+        let path = chat_file(&project.path, &chat_id)?;
         if path.exists() {
             std::fs::remove_file(&path).map_err(|e| e.to_string())?;
         }
@@ -1637,6 +1652,50 @@ zBins = veTable
             .to_string()
             .starts_with("Failed to read chat one:"));
         assert_eq!(session.agent_list_chats().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_chat_id_cannot_reach_a_file_outside_the_chats_folder() {
+        let _lock = INI_SYMBOLS.lock().await;
+        let (session, _host, _dir) = session_with_project(AGENT_INI).await;
+        let project = session
+            .current_project
+            .lock()
+            .await
+            .as_ref()
+            .unwrap()
+            .path
+            .clone();
+        // A file the user keeps one folder above the chats.
+        let outside = project.join("projectCfg").join("secret.json");
+        let chat_json = serde_json::to_string(&chat("secret", "", 1)).unwrap();
+        std::fs::write(&outside, &chat_json).unwrap();
+
+        let too_long = "a".repeat(129);
+        for id in [
+            "../secret",
+            "..\\secret",
+            "sub/secret",
+            "C:secret",
+            "/tmp/secret",
+            "",
+            "chat one",
+            too_long.as_str(),
+        ] {
+            let refused = |err: crate::SessionError| {
+                assert_eq!(err.to_string(), format!("Invalid chat id: {id:?}"));
+            };
+            refused(session.agent_load_chat(id.into()).await.unwrap_err());
+            refused(session.agent_save_chat(chat(id, "", 1)).await.unwrap_err());
+            refused(session.agent_delete_chat(id.into()).await.unwrap_err());
+        }
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), chat_json);
+
+        // The ids the app makes are accepted.
+        let id = "chat-1733812345678-k3j9x2";
+        session.agent_save_chat(chat(id, "", 1)).await.unwrap();
+        assert_eq!(session.agent_load_chat(id.into()).await.unwrap().id, id);
+        session.agent_delete_chat(id.into()).await.unwrap();
     }
 
     #[tokio::test]
