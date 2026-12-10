@@ -363,7 +363,10 @@ mod tests {
             .create_new_dashboard("Track".into(), "tuning".into())
             .await
             .unwrap();
-        assert!(first.ends_with("dashboards/Track.ltdash.xml"), "{first}");
+        assert!(
+            Path::new(&first).ends_with("dashboards/Track.ltdash.xml"),
+            "{first}"
+        );
         let second = session
             .create_new_dashboard("Track.ltdash.xml".into(), "telemetry_live".into())
             .await
@@ -412,7 +415,10 @@ mod tests {
             .unwrap();
         assert!(renamed.ends_with("Street_2.ltdash.xml"), "{renamed}");
         let renamed = session.rename_dashboard(renamed, " ".into()).await.unwrap();
-        assert!(renamed.ends_with("/Dashboard.ltdash.xml"), "{renamed}");
+        assert!(
+            Path::new(&renamed).ends_with("Dashboard.ltdash.xml"),
+            "{renamed}"
+        );
 
         // Other extensions are kept too, and a file without one gets none.
         let dir = Path::new(&original).parent().unwrap();
