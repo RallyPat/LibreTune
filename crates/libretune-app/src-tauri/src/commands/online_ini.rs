@@ -1,9 +1,9 @@
 //! Online INI repository Tauri commands.
 //!
-//! The work is in `libretune_session::online_ini`.
+//! The work is in `libretune_backend::online_ini`.
 
 use crate::state::AppState;
-use libretune_session::online_ini::OnlineIniListResponse;
+use libretune_backend::online_ini::OnlineIniListResponse;
 
 /// Check if we have internet connectivity
 #[tauri::command]

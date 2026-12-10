@@ -1,6 +1,6 @@
 //! ECU console (text-command) commands.
 //!
-//! The work is in `libretune_session::console`.
+//! The work is in `libretune_backend::console`.
 
 use crate::state::AppState;
 

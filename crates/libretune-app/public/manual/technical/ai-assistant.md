@@ -39,9 +39,10 @@ crates/libretune-core/src/
         └── google.rs    # Google Gemini generateContent (native protocol)
 ```
 
-The Tauri layer wraps these in `crates/libretune-app/src-tauri/src/commands/agent.rs`
-(commands: `agent_status`, `agent_send_message`, `agent_apply_proposals`),
-plus `commands/ai_keychain.rs` (OS-keychain storage for the API key).
+The app side lives in `crates/libretune-backend/src/agent.rs` (`Backend` methods
+behind `agent_status`, `agent_send_message`, `agent_apply_proposals` and the chat
+commands), plus `keychain.rs` (OS-keychain storage for the API key). The Tauri
+commands in `crates/libretune-app/src-tauri/src/commands/agent.rs` only forward.
 
 ## The Agent Loop
 
@@ -115,8 +116,8 @@ pub trait ReadToolExecutor: Send + Sync {
 }
 ```
 
-The core library defines this contract; the Tauri layer implements it as
-`LiveReadExecutor`, which reaches `AppState` via `tauri::Manager::state()` and
+The core library defines this contract; the backend implements it as
+`LiveReadExecutor`, which holds an `Arc<Backend>` and
 reads tables/constants against the loaded definition and tune. This split keeps
 the loop unit-testable without a live provider or ECU.
 
@@ -215,7 +216,7 @@ existence checks. It now validates:
 
 ## API Key Storage
 
-`commands/ai_keychain.rs` stores the API key in the OS keychain (`keyring`
+`libretune-backend/src/keychain.rs` stores the API key in the OS keychain (`keyring`
 crate: Windows Credential Manager, macOS Keychain, Linux Secret Service).
 Plaintext keys found in the settings file migrate to the keychain on first
 load; saves blank the file copy whenever the keychain holds the key. Every

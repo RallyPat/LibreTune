@@ -1,6 +1,6 @@
 //! Reset to defaults & CSV import/export Tauri commands.
 //!
-//! The work is in `libretune_session::csv_io`.
+//! The work is in `libretune_backend::csv_io`.
 
 use crate::state::AppState;
 

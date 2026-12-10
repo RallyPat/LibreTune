@@ -1,10 +1,10 @@
 //! Offline log analysis: run a recorded drive through AutoTune.
 //!
-//! The work is in `libretune_session::analyse_log`.
+//! The work is in `libretune_backend::analyse_log`.
 
 use crate::state::AppState;
+use libretune_backend::analyse_log::LogColumnMap;
 use libretune_core::autotune::replay::{LogChannels, ReplayConfig, ReplayReport};
-use libretune_session::analyse_log::LogColumnMap;
 
 #[tauri::command]
 pub async fn analyse_log(

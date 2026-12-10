@@ -1,9 +1,9 @@
 //! TPS calibration commands.
 //!
-//! The work is in `libretune_session::tps_calibration`.
+//! The work is in `libretune_backend::tps_calibration`.
 
 use crate::state::AppState;
-use libretune_session::tps_calibration::TpsCalibrationInfo;
+use libretune_backend::tps_calibration::TpsCalibrationInfo;
 
 /// Resolve the INI-declared names and current values for the TPS calibration
 /// dialog. Read-only; reads current values from the loaded tune (already

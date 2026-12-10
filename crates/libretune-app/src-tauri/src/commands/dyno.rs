@@ -1,6 +1,6 @@
 //! Dyno (chassis dynamometer) Tauri commands.
 //!
-//! The work is in `libretune_session::dyno`.
+//! The work is in `libretune_backend::dyno`.
 
 use crate::state::AppState;
 use libretune_core::datalog::dyno::{DynoComparison, DynoRun};

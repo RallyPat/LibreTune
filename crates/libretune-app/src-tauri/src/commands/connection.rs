@@ -1,6 +1,6 @@
 //! ECU connection lifecycle commands.
 //!
-//! The work is in `libretune_session::connection`.
+//! The work is in `libretune_backend::connection`.
 
 use crate::state::AppState;
 use crate::ConnectionStatus;

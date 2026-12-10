@@ -1,9 +1,9 @@
 //! Tune info & new tune commands.
 //!
-//! The work is in `libretune_session::tune_info`.
+//! The work is in `libretune_backend::tune_info`.
 
 use crate::state::AppState;
-use libretune_session::tune_info::TuneInfo;
+use libretune_backend::tune_info::TuneInfo;
 
 /// Gets information about the currently loaded tune.
 ///

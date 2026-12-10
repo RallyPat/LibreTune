@@ -13,6 +13,32 @@ relevant.
 
 ## [Unreleased]
 
+### 2026-12-10 — App logic moved into `libretune-backend`
+
+#### Changed
+
+- **App logic now lives in its own crate, `crates/libretune-backend`**,
+  which does not depend on Tauri. The open project, INI, tune, connection,
+  realtime stream, AutoTune, logging, dashboards and settings are a
+  `Backend` (one per running app) with one method per operation; it reaches
+  the shell only through the `Host` trait and sends typed `Event`s. The
+  Tauri commands in `src-tauri/src/commands/` are one-line forwarders. The
+  frontend contract (command names, arguments, events, payloads) is
+  unchanged. Moved over #393–#408; the AI assistant and MCP server follow.
+- The crate was introduced as `libretune-session` and renamed
+  `libretune-backend` (types `Session` → `Backend`, `SessionResult` →
+  `BackendResult`, `SessionError` → `BackendError`), because "session" reads
+  as an ECU connection. `scripts/check-session-deps.sh` is now
+  `scripts/check-backend-deps.sh`.
+- Docs updated for the new layout: `docs/architecture.md`, `README.md`,
+  `CONTRIBUTING.md`, `AGENTS.md`, and the technical pages' source references.
+
+#### Added
+
+- Tests for the moved code, run without a UI against core's ECU simulator
+  (`cargo test -p libretune-backend`), and a per-file line-coverage summary
+  (`scripts/coverage-summary.py`, informational CI job).
+
 ### 2026-11-30 — TunerStudio gap-closure features
 
 #### Added

@@ -1,9 +1,9 @@
 //! Table editing operations (rebin, interpolate, scale, smooth, set-equal, fill, offset).
 //!
-//! The work is in `libretune_session::table_ops`.
+//! The work is in `libretune_backend::table_ops`.
 
 use crate::state::AppState;
-use libretune_session::table_internals::TableData;
+use libretune_backend::table_internals::TableData;
 
 /// Re-bins a table with new X and Y axis values.
 ///

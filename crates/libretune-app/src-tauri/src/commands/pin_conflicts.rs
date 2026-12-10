@@ -1,6 +1,6 @@
 //! Pin assignment conflict checks (pre-burn / before pin constant writes).
 //!
-//! The work is in `libretune_session::pin_conflicts`.
+//! The work is in `libretune_backend::pin_conflicts`.
 
 use crate::state::AppState;
 use libretune_core::pin_conflict::PinConflictReport;

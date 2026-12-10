@@ -1,10 +1,10 @@
 //! INI dialog/indicator/port-editor/help/expression query commands.
 //!
-//! The work is in `libretune_session::ini_dialogs`.
+//! The work is in `libretune_backend::ini_dialogs`.
 
 use crate::state::AppState;
+use libretune_backend::port_editor::PortEditorAssignment;
 use libretune_core::ini::{DialogDefinition, HelpTopic};
-use libretune_session::port_editor::PortEditorAssignment;
 use std::collections::HashMap;
 
 /// Evaluates an INI expression (visibility condition) with given context values.

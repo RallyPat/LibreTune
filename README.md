@@ -126,10 +126,14 @@ libretune/
 │   │       ├── datalog/        # Data logging
 │   │       ├── autotune/       # AutoTune algorithms
 │   │       ├── tune/           # Tune file management
-│   │       ├── dash/           # Dashboard format (incl. layout.rs defaults)
+│   │       ├── dash/           # Dashboard format (incl. templates.rs defaults)
 │   │       ├── agent/          # AI assistant orchestrator, tools, safety tiers
 │   │       ├── llm/            # LLM provider trait + OpenAI/Anthropic/Google impls
 │   │       └── project/        # Project, restore points, Git versioning
+│   ├── libretune-backend/      # App state and operations, no UI toolkit
+│   │   └── src/                # One module per topic: connection, tables,
+│   │                           # AutoTune, logging, dashboards, … (Backend,
+│   │                           # Host trait, Event), tested against the ECU simulator
 │   └── libretune-app/          # Tauri desktop application
 │       ├── src/                # React frontend (TypeScript)
 │       │   ├── components/     # UI (dialogs, dashboards, gauges, tuner-ui, …)
@@ -137,10 +141,11 @@ libretune/
 │       │   ├── hooks/          # Reusable hooks (realtime, ECU events, …)
 │       │   ├── i18n/           # Localization (en, hu-HU, pt-BR)
 │       │   └── stores/         # State stores
-│       └── src-tauri/          # Tauri backend (Rust)
+│       └── src-tauri/          # Tauri shell (Rust), no logic
 │           └── src/
-│               ├── commands/   # Tauri commands (~80 topic modules)
-│               └── state.rs    # Shared AppState
+│               ├── commands/   # One-line Tauri commands forwarding to the backend
+│               ├── host.rs     # TauriHost: paths and events for the backend
+│               └── state.rs    # Shared AppState (Arc<Backend>)
 ├── docs/                       # User manual (mdBook) + architecture.md
 ├── scripts/                    # Build and development scripts
 ├── CHANGELOG.md                # Keep-a-Changelog history

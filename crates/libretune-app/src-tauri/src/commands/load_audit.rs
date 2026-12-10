@@ -1,4 +1,4 @@
-//! The project-load audit; the work is in `libretune_session::load_audit`.
+//! The project-load audit; the work is in `libretune_backend::load_audit`.
 
 use crate::state::AppState;
 use libretune_core::load_audit::LoadIssue;

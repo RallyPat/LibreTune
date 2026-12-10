@@ -1,9 +1,9 @@
 //! Curve get/update commands.
 //!
-//! The work is in `libretune_session::curve_ops`.
+//! The work is in `libretune_backend::curve_ops`.
 
 use crate::state::AppState;
-use libretune_session::curve_ops::CurveData;
+use libretune_backend::curve_ops::CurveData;
 
 #[tauri::command]
 pub async fn get_curve_data(

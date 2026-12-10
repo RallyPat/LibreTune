@@ -1,6 +1,6 @@
 //! Base map generator command (engine-spec → starter VE/ignition/AFR maps).
 //!
-//! The work is in `libretune_session::base_map`.
+//! The work is in `libretune_backend::base_map`.
 
 use crate::state::AppState;
 

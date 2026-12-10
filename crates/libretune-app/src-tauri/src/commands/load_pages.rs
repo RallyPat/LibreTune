@@ -1,6 +1,6 @@
 //! Background page loader command.
 //!
-//! The work is in `libretune_session::load_pages`.
+//! The work is in `libretune_backend::load_pages`.
 
 use crate::state::AppState;
 

@@ -1,6 +1,6 @@
 //! Reading and writing a user-chosen text file.
 //!
-//! The work is in `libretune_session::file_io`.
+//! The work is in `libretune_backend::file_io`.
 
 use crate::state::AppState;
 

@@ -1,13 +1,13 @@
 //! Tauri commands for the AI assistant agent loop.
 //!
-//! The work is in `libretune_session::agent`.
+//! The work is in `libretune_backend::agent`.
 
 use crate::state::AppState;
-use libretune_core::agent::orchestrator::Proposal;
-use libretune_session::agent::{
+use libretune_backend::agent::{
     AgentStatus, AgentTurnRequest, ApplyProposalsRequest, ApplyProposalsResponse, ChatHistory,
     ChatSummary,
 };
+use libretune_core::agent::orchestrator::Proposal;
 
 /// List all saved chats for the current project.
 #[tauri::command]
