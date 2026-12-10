@@ -1,10 +1,10 @@
 //! TunerStudio project import preview & import commands.
 //!
-//! The work is in `libretune_session::ts_import`.
+//! The work is in `libretune_backend::ts_import`.
 
 use crate::state::AppState;
-use libretune_session::ts_import::TsImportPreview;
-use libretune_session::types::CurrentProjectInfo;
+use libretune_backend::ts_import::TsImportPreview;
+use libretune_backend::types::CurrentProjectInfo;
 
 /// Preview a TS project before importing
 #[tauri::command]

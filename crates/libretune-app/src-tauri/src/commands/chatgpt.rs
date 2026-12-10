@@ -1,9 +1,9 @@
 //! Sign in with ChatGPT for open-source desktop clients.
 //!
-//! The work is in `libretune_session::chatgpt`.
+//! The work is in `libretune_backend::chatgpt`.
 
 use crate::state::AppState;
-use libretune_session::chatgpt::{ChatGptStatus, PlanModel};
+use libretune_backend::chatgpt::{ChatGptStatus, PlanModel};
 
 #[tauri::command]
 pub async fn chatgpt_status(state: tauri::State<'_, AppState>) -> Result<ChatGptStatus, String> {

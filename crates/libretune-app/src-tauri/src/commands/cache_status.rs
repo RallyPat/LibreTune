@@ -1,10 +1,10 @@
 //! Lightweight read-only commands: get_table_info, get_tune_cache_status.
 //!
-//! The work is in `libretune_session::cache_status`.
+//! The work is in `libretune_backend::cache_status`.
 
 use crate::state::AppState;
-use libretune_session::cache_status::TuneCacheStatus;
-use libretune_session::ini_meta::TableInfo;
+use libretune_backend::cache_status::TuneCacheStatus;
+use libretune_backend::ini_meta::TableInfo;
 
 /// Lightweight command to check if a table exists in the definition
 /// This is used by the frontend to determine if a panel should render as a table button

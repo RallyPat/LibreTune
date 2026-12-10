@@ -1,6 +1,6 @@
 //! Menu tree and searchable index commands.
 //!
-//! The work is in `libretune_session::menu`.
+//! The work is in `libretune_backend::menu`.
 
 use crate::state::AppState;
 use libretune_core::ini::Menu;

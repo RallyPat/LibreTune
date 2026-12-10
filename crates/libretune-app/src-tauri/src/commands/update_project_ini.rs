@@ -1,6 +1,6 @@
 //! Update project INI command (extracted from lib.rs).
 //!
-//! The work is in `libretune_session::update_project_ini`.
+//! The work is in `libretune_backend::update_project_ini`.
 
 use crate::state::AppState;
 

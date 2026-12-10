@@ -1,9 +1,9 @@
 //! Asking which temperature units an INI should use, once, and remembering it.
 //!
-//! The work is in `libretune_session::temperature_units`.
+//! The work is in `libretune_backend::temperature_units`.
 
 use crate::state::AppState;
-use libretune_session::temperature_units::{ReloadHint, UnitsStatus};
+use libretune_backend::temperature_units::{ReloadHint, UnitsStatus};
 
 /// Report whether this project has decided its temperature units.
 #[tauri::command]

@@ -1,9 +1,9 @@
 //! INI-dialog view of a tune mismatch (TunerStudio Difference Report).
 //!
-//! The work is in `libretune_session::tune_mismatch_view`.
+//! The work is in `libretune_backend::tune_mismatch_view`.
 
 use crate::state::AppState;
-use libretune_session::tune_mismatch_view::{TuneMismatchDialogIndexEntry, TuneMismatchDialogView};
+use libretune_backend::tune_mismatch_view::{TuneMismatchDialogIndexEntry, TuneMismatchDialogView};
 
 #[tauri::command]
 pub async fn get_tune_mismatch_dialog_index(

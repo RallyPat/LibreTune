@@ -1,6 +1,6 @@
 //! Per-table generator command.
 //!
-//! The work is in `libretune_session::generate_table`.
+//! The work is in `libretune_backend::generate_table`.
 
 use crate::state::AppState;
 

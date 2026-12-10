@@ -1,6 +1,6 @@
 //! Per-table import/export to TunerStudio's `.table` file format.
 //!
-//! The work is in `libretune_session::table_file_io`.
+//! The work is in `libretune_backend::table_file_io`.
 
 use crate::state::AppState;
 

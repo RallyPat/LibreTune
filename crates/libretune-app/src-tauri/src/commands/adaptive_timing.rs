@@ -1,9 +1,9 @@
 //! Adaptive timing Tauri commands.
 //!
-//! The work is in `libretune_session::adaptive_timing`.
+//! The work is in `libretune_backend::adaptive_timing`.
 
 use crate::state::AppState;
-use libretune_session::adaptive_timing::AdaptiveTimingStats;
+use libretune_backend::adaptive_timing::AdaptiveTimingStats;
 
 /// Enable adaptive timing (experimental feature that dynamically adjusts communication speed)
 #[tauri::command]

@@ -1,9 +1,9 @@
 //! SLCAN capture for USB serial CAN adapters.
 //!
-//! The work is in `libretune_session::slcan`.
+//! The work is in `libretune_backend::slcan`.
 
 use crate::state::AppState;
-use libretune_session::slcan::SlcanStatus;
+use libretune_backend::slcan::SlcanStatus;
 
 /// Open a Lawicel compatible SLCAN adapter, set bitrate, enter CAN mode and stream frames.
 #[tauri::command]

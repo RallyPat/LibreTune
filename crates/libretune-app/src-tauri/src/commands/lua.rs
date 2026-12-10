@@ -1,4 +1,4 @@
-//! Lua scripting Tauri commands. The work is in `libretune_session::system`.
+//! Lua scripting Tauri commands. The work is in `libretune_backend::system`.
 
 use crate::state::AppState;
 use libretune_core::lua::LuaExecutionResult;

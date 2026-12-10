@@ -1,6 +1,6 @@
 //! Demo mode Tauri commands.
 //!
-//! The work is in `libretune_session::demo`; the bundled demo INI is found by
+//! The work is in `libretune_backend::demo`; the bundled demo INI is found by
 //! `TauriHost::demo_ini_path`.
 
 use crate::state::AppState;

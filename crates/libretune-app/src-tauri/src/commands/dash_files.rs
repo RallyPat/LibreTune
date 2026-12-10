@@ -1,6 +1,6 @@
 //! Dashboard file IO commands: load/save/rename/duplicate/delete + validate + create.
 //!
-//! The work is in `libretune_session::dash_files`.
+//! The work is in `libretune_backend::dash_files`.
 
 use crate::state::AppState;
 use libretune_core::dash::{self, DashFile};

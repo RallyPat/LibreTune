@@ -1,10 +1,10 @@
 //! User-defined math channel Tauri commands.
 //!
-//! The work is in `libretune_session::math_channels`.
+//! The work is in `libretune_backend::math_channels`.
 
 use crate::state::AppState;
+use libretune_backend::math_channels::{MathExpressionCheck, MathExpressionPreview};
 use libretune_core::project::UserMathChannel;
-use libretune_session::math_channels::{MathExpressionCheck, MathExpressionPreview};
 
 #[tauri::command]
 pub async fn get_math_channels(

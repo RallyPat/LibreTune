@@ -1,10 +1,10 @@
 //! Tauri commands for the local MCP server (read-only tune tools for
 //! external agents).
 //!
-//! The work is in `libretune_session::mcp`.
+//! The work is in `libretune_backend::mcp`.
 
 use crate::state::AppState;
-use libretune_session::mcp::control::McpStatus;
+use libretune_backend::mcp::control::McpStatus;
 
 #[tauri::command]
 pub async fn mcp_status(state: tauri::State<'_, AppState>) -> Result<McpStatus, String> {

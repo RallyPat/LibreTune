@@ -1,6 +1,6 @@
 //! Tune migration & metadata Tauri commands.
 //!
-//! The work is in `libretune_session::tune_migration`.
+//! The work is in `libretune_backend::tune_migration`.
 
 use crate::state::AppState;
 use libretune_core::tune::ConstantManifestEntry;

@@ -1,9 +1,9 @@
 //! Find matching INIs command (trivial wrapper around lib helper).
 //!
-//! The work is in `libretune_session::find_inis`.
+//! The work is in `libretune_backend::find_inis`.
 
 use crate::state::AppState;
-use libretune_session::types::MatchingIniInfo;
+use libretune_backend::types::MatchingIniInfo;
 
 #[tauri::command]
 pub async fn find_matching_inis(

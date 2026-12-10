@@ -1,9 +1,9 @@
 //! load_tune command (extracted from lib.rs).
 //!
-//! The work is in `libretune_session::load_tune`.
+//! The work is in `libretune_backend::load_tune`.
 
 use crate::state::AppState;
-use libretune_session::tune_info::TuneInfo;
+use libretune_backend::tune_info::TuneInfo;
 
 #[tauri::command]
 pub async fn load_tune(

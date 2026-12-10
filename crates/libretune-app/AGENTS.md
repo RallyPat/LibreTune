@@ -14,10 +14,13 @@ This file tracks app-crate specifics.
   - `contexts/` — cross-cutting providers (loading, toast, unit prefs)
   - `hooks/`, `stores/` (Zustand realtime store), `services/`, `menus/`,
     `i18n/` (en + pt-BR), `utils/`, `types/`, `themes/`
-- `src-tauri/` — Tauri host
-  - `src/lib.rs` — glue only: AppState + `invoke_handler!` manifest
-  - `src/commands/` — one module per topic (~80 files); add new commands
-    there and register them in `lib.rs`
+- `src-tauri/` — Tauri shell, no logic
+  - `src/lib.rs` — glue only: AppState (`Arc<libretune_backend::Backend>`),
+    `TauriHost`, `invoke_handler!` manifest
+  - `src/commands/` — one module per topic (~80 files) of one-line
+    `#[tauri::command]` forwarders. The work goes in a `Backend` method in
+    `crates/libretune-backend/` (with its tests); add the forwarder here and
+    register it in `lib.rs`
 
 ## Commands (npm)
 
@@ -48,7 +51,8 @@ Never edit `public/manual/` by hand — edit `docs/src/` and re-run the sync.
 ## Recent app-side work (Aug 2026)
 
 - Per-table `.table` import/export toolbar buttons (`TableEditor2D.tsx`,
-  `tuner-ui/TableEditor.tsx` → `commands/table_file_io.rs`)
+  `tuner-ui/TableEditor.tsx` → `commands/table_file_io.rs`, now a forwarder
+  to `crates/libretune-backend/src/table_file_io.rs`)
 - Signature-mismatch dialog auto-searches online INI sources
   (`dialogs/SignatureMismatchDialog.tsx`)
 - Dialog fidelity pass: enable-condition fields disabled not hidden,

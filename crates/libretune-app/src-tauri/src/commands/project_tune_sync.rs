@@ -1,6 +1,6 @@
 //! Project<->ECU tune sync commands.
 //!
-//! The work is in `libretune_session::project_tune_sync`.
+//! The work is in `libretune_backend::project_tune_sync`.
 
 use crate::state::AppState;
 

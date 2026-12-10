@@ -1,6 +1,6 @@
 //! Realtime stream start command.
 //!
-//! The work is in `libretune_session::realtime_stream`.
+//! The work is in `libretune_backend::realtime_stream`.
 
 use crate::AppState;
 

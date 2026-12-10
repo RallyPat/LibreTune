@@ -1,9 +1,9 @@
 //! Saving a tuning session's result so it outlives the session.
 //!
-//! The work is in `libretune_session::autotune_export`.
+//! The work is in `libretune_backend::autotune_export`.
 
 use crate::state::AppState;
-use libretune_session::autotune_export::SavedProposal;
+use libretune_backend::autotune_export::SavedProposal;
 
 /// Build the proposal for `table_name` from the session's recommendations.
 #[tauri::command]
