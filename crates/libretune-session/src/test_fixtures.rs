@@ -250,6 +250,11 @@ tps = scalar, U08, 8, "%", 1, 0
 afr = scalar, U08, 9, "AFR", 0.1, 0
 coolant = scalar, U08, 10, "C", 1, 0
 
+[Datalog]
+entry = rpm, "RPM", int, "%d"
+entry = map, "MAP", int, "%d"
+entry = afr, "AFR", float, "%.1f"
+
 [TableEditor]
 table = veTable1Tbl, veTable1Map, "VE Table", 1
    xBins = rpmBins, rpm
@@ -364,4 +369,56 @@ pub async fn seed_recommendation(session: &Session, secondary: bool, rec: AutoTu
         session.autotune_state.lock().await
     };
     state.recommendations.insert((rec.cell_x, rec.cell_y), rec);
+}
+
+/// An INI on the CRC-framed protocol that declares Speeduino's tooth logger:
+/// 4-byte records of tooth time, read with `T` until stopped.
+pub const TOOTH_INI: &str = r#"
+[MegaTune]
+signature = "tooth test 1"
+
+[TunerStudio]
+signature = "tooth test 1"
+messageEnvelopeFormat = msEnvelope_1.0
+
+[Constants]
+endianness = little
+nPages = 1
+pageSize = 16
+
+page = 1
+reqFuel = scalar, U08, 0, "ms", 0.1, 0, 0, 25.5, 1
+
+[OutputChannels]
+ochBlockSize = 16
+secl = scalar, U08, 0, "s", 1, 0
+rpm = scalar, U16, 4, "rpm", 1, 0
+
+[LoggerDefinition]
+loggerDef = tooth, "Tooth Logger", tooth
+   startCommand = "H"
+   stopCommand = "h"
+   dataReadCommand = "T\$tsCanId\x01\xFC\x00\x01\xFC"
+   dataReadTimeout = 100
+   continuousRead = true
+   recordDef = 0, 0, 4
+   recordField = toothTime, "ToothTime", 0, 32, 1.0, "uS"
+"#;
+
+/// A session that loaded `ini` and connected to a simulated ECU built from
+/// it, with no project. The caller must hold [`INI_SYMBOLS`].
+pub async fn connected_session(
+    ini: &str,
+) -> (Arc<Session>, Arc<RecordingHost>, EcuSimulator, TempDir) {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("session.ini");
+    std::fs::write(&path, ini).unwrap();
+    let host = RecordingHost::new();
+    let session = Arc::new(Session::new(host.clone()));
+    session
+        .load_ini(path.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    let simulator = connect_simulator(&session).await;
+    (session, host, simulator, dir)
 }

@@ -12,6 +12,7 @@ use crate::afr_delay_test::DelayTestProgress;
 use crate::metrics::ConnectionMetrics;
 use crate::slcan::CanFrame;
 use crate::state::RpmState;
+use crate::tooth_logger::LoggerRecord;
 use crate::types::{SignatureMismatchInfo, SyncProgress};
 use libretune_core::tune::MigrationReport;
 use serde_json::Value;
@@ -63,6 +64,8 @@ pub enum Event {
     DefinitionChanged,
     /// A step of the AFR delay test started, finished or was measured.
     AfrDelayTestProgress(DelayTestProgress),
+    /// A batch of decoded tooth-logger records.
+    ToothLogRecords(Vec<LoggerRecord>),
 }
 
 /// Which pages differ between the ECU and the project (the `tune:mismatch`
@@ -152,6 +155,7 @@ impl Event {
             Event::DemoChanged(_) => "demo:changed",
             Event::DefinitionChanged => "definition:changed",
             Event::AfrDelayTestProgress(_) => "afr_delay_test:progress",
+            Event::ToothLogRecords(_) => "tooth-log-records",
         }
     }
 
@@ -187,6 +191,7 @@ impl Event {
             Event::DemoChanged(enabled) => Value::from(*enabled),
             Event::DefinitionChanged => Value::Null,
             Event::AfrDelayTestProgress(progress) => to_value(progress),
+            Event::ToothLogRecords(records) => to_value(records),
         }
     }
 }
@@ -474,6 +479,14 @@ mod tests {
                 json!({ "phase": "starting", "step": 0, "totalSteps": 0,
                         "appliedValue": 108.0, "baselineValue": 100.0, "message": "go",
                         "rejection": "no response", "unusable": true }),
+            ),
+            (
+                Event::ToothLogRecords(vec![crate::tooth_logger::LoggerRecord {
+                    index: 7,
+                    fields: HashMap::from([("toothTime".to_string(), 1250.0)]),
+                }]),
+                "tooth-log-records",
+                json!([{ "index": 7, "fields": { "toothTime": 1250.0 } }]),
             ),
         ];
         for (event, name, payload) in cases {

@@ -661,20 +661,18 @@ impl LiveReadExecutor {
         let channel_filter = json_str_array(arguments, "channels");
 
         let data = match log_name {
-            Some(name) => {
-                match crate::commands::data_logging::load_datalog_file(&state, &name).await {
-                    Ok(d) => d,
-                    Err(e) => {
-                        let logs = crate::commands::data_logging::list_datalog_files(&state).await;
-                        return serde_json::to_string(&serde_json::json!({
-                            "error": e,
-                            "available_logs": logs.iter().map(|l| &l.name).collect::<Vec<_>>(),
-                        }))
-                        .unwrap_or_else(|_| json_err("serialize failed"));
-                    }
+            Some(name) => match state.load_datalog_file(&name).await {
+                Ok(d) => d,
+                Err(e) => {
+                    let logs = state.list_datalog_files().await;
+                    return serde_json::to_string(&serde_json::json!({
+                        "error": e,
+                        "available_logs": logs.iter().map(|l| &l.name).collect::<Vec<_>>(),
+                    }))
+                    .unwrap_or_else(|_| json_err("serialize failed"));
                 }
-            }
-            None => crate::commands::data_logging::current_session_datalog(&state).await,
+            },
+            None => state.current_session_datalog().await,
         };
 
         let indexes: Vec<usize> = data

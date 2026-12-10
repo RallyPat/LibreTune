@@ -9,6 +9,7 @@
 
 pub mod adaptive_timing;
 pub mod afr_delay_test;
+pub mod analyse_log;
 pub mod analyze_filters;
 pub mod apply_base_map;
 pub mod autotune_export;
@@ -26,6 +27,7 @@ pub mod constant_values;
 pub mod constants_read;
 pub mod csv_io;
 pub mod curve_ops;
+pub mod data_logging;
 pub mod debug_realtime;
 pub mod definition_change;
 pub mod demo;
@@ -45,6 +47,7 @@ pub mod load_audit;
 pub mod load_ini;
 pub mod load_pages;
 pub mod load_tune;
+pub mod log_analysis;
 pub mod menu;
 pub mod metrics;
 pub mod pin_conflicts;
@@ -74,6 +77,7 @@ pub mod temperature_units;
 mod test_fixtures;
 #[cfg(feature = "test-support")]
 pub mod testing;
+pub mod tooth_logger;
 pub mod ts_import;
 pub mod tune_apply;
 pub mod tune_compare;
