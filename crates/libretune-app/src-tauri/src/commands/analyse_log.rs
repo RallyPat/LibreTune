@@ -12,7 +12,7 @@ use crate::state::AppState;
 use libretune_core::autotune::replay::{replay, LogChannels, ReplayConfig, ReplayReport};
 use serde::Deserialize;
 
-use super::start_autotune::resolve_reference_tables;
+use libretune_session::start_autotune::resolve_reference_tables;
 
 /// Channel names in the file that map onto AutoTune's required columns.
 #[derive(Debug, Deserialize)]
@@ -139,7 +139,7 @@ async fn analyse_channels(
         .get_table_by_name_or_map(&table_name)
         .ok_or_else(|| format!("Table {table_name} not found in the definition"))?;
 
-    let (x_bins, y_bins) = super::start_autotune::read_table_axes(def, cache, table)
+    let (x_bins, y_bins) = libretune_session::start_autotune::read_table_axes(def, cache, table)
         .ok_or_else(|| format!("Could not read the axes of {table_name}"))?;
 
     let (tables, source) = resolve_reference_tables(

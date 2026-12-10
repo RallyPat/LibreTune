@@ -8,7 +8,12 @@
 //! GPUI app will be another. The shell implements [`Host`].
 
 pub mod adaptive_timing;
+pub mod afr_delay_test;
+pub mod analyze_filters;
 pub mod apply_base_map;
+pub mod autotune_export;
+pub mod autotune_misc;
+pub mod autotune_preflight;
 pub mod available_inis;
 pub mod base_map;
 pub mod cache_read;
@@ -55,6 +60,7 @@ pub mod save_tune;
 pub mod settings;
 pub mod signature;
 pub mod slcan;
+pub mod start_autotune;
 pub mod state;
 pub mod string_context;
 pub mod sync_ecu_data;

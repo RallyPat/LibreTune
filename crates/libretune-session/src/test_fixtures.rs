@@ -3,6 +3,7 @@
 use crate::events::Event;
 use crate::testing::RecordingHost;
 use crate::Session;
+use libretune_core::autotune::AutoTuneRecommendation;
 use libretune_core::ini::EcuDefinition;
 use libretune_core::project::Project;
 use libretune_core::protocol::ConnectionConfig;
@@ -213,4 +214,154 @@ pub async fn wait_for_event<T>(host: &RecordingHost, pick: impl Fn(Event) -> Opt
         "the event never arrived; got {:?}",
         host.events().iter().map(Event::name).collect::<Vec<_>>()
     );
+}
+
+/// An INI with what AutoTune and the AFR delay test need: two VE tables and
+/// an AFR target table on shared axes, the `[VeAnalyze]` section naming them,
+/// the warm-up curve the delay test steps, and the output channels the
+/// simulated ECU fills in.
+pub const AUTOTUNE_INI: &str = r#"
+[MegaTune]
+signature = "autotune test 1"
+
+[TunerStudio]
+signature = "autotune test 1"
+
+[Constants]
+endianness = little
+nPages = 1
+pageSize = 80
+
+page = 1
+veTable = array, U08, 0, [4x4], "%", 1, 0, 0, 255, 0
+rpmBins = array, U08, 16, [4], "RPM", 100, 0, 100, 25500, 0
+fuelLoadBins = array, U08, 20, [4], "kPa", 1, 0, 0, 255, 0
+afrTable = array, U08, 24, [4x4], "AFR", 0.1, 0, 7, 25.5, 1
+wueRates = array, U08, 40, [10], "%", 1, 0, 0, 255, 0
+veTable2 = array, U08, 50, [4x4], "%", 1, 0, 0, 255, 0
+algorithm = bits, U08, 79, [0:1], "Speed Density", "Alpha-N", "IMAP/EMAP", "INVALID"
+
+[OutputChannels]
+ochBlockSize = 16
+secl = scalar, U08, 0, "s", 1, 0
+rpm = scalar, U16, 4, "rpm", 1, 0
+map = scalar, U16, 6, "kPa", 1, 0
+tps = scalar, U08, 8, "%", 1, 0
+afr = scalar, U08, 9, "AFR", 0.1, 0
+coolant = scalar, U08, 10, "C", 1, 0
+
+[TableEditor]
+table = veTable1Tbl, veTable1Map, "VE Table", 1
+   xBins = rpmBins, rpm
+   yBins = fuelLoadBins, map
+   zBins = veTable
+table = veTable2Tbl, veTable2Map, "VE Table 2", 1
+   xBins = rpmBins, rpm
+   yBins = fuelLoadBins, map
+   zBins = veTable2
+table = afrTable1Tbl, afrTable1Map, "AFR Table", 1
+   xBins = rpmBins, rpm
+   yBins = fuelLoadBins, map
+   zBins = afrTable
+
+[VeAnalyze]
+veAnalyzeMap = veTable1Tbl, afrTable1Tbl, afr, egoCorrection
+filter = minCltFilter, "Minimum CLT", coolant, <, 71, , true
+filter = accelFilter, "Accel Flag", engine, &, 16, , false
+filter = overrunFilter, "", pulseWidth, =, 0, , false
+"#;
+
+/// The page [`autotune_session`] puts on the simulated ECU: VE 50 and 60,
+/// rpm bins 1000-7000, load bins 30-120 kPa, AFR target 14.7, and a warm-up
+/// curve that ends on 100%.
+pub fn autotune_page() -> Vec<u8> {
+    let mut page = vec![0u8; 80];
+    page[0..16].fill(50);
+    page[16..20].copy_from_slice(&[10, 30, 50, 70]);
+    page[20..24].copy_from_slice(&[30, 60, 90, 120]);
+    page[24..40].fill(147);
+    page[40..50].copy_from_slice(&[180, 170, 160, 150, 140, 130, 120, 110, 105, 100]);
+    page[50..66].fill(60);
+    page
+}
+
+/// Write `bytes` at `offset` of page 0 on the connected ECU.
+pub async fn write_ecu(session: &Session, offset: u16, bytes: &[u8]) {
+    session
+        .connection
+        .lock()
+        .await
+        .as_mut()
+        .expect("connected")
+        .write_memory(libretune_core::protocol::commands::WriteMemoryParams {
+            can_id: 0,
+            page: 0,
+            offset,
+            data: bytes.to_vec(),
+        })
+        .expect("write the ECU");
+}
+
+/// A session that loaded [`AUTOTUNE_INI`], connected to a simulated ECU
+/// holding [`autotune_page`], and synced it into the tune cache. The caller
+/// must hold [`INI_SYMBOLS`].
+pub async fn autotune_session() -> (Arc<Session>, Arc<RecordingHost>, EcuSimulator, TempDir) {
+    let dir = TempDir::new().unwrap();
+    let ini = dir.path().join("autotune.ini");
+    std::fs::write(&ini, AUTOTUNE_INI).unwrap();
+    let host = RecordingHost::new();
+    let session = Arc::new(Session::new(host.clone()));
+    session
+        .load_ini(ini.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    let simulator = connect_simulator(&session).await;
+    write_ecu(&session, 0, &autotune_page()).await;
+    session.sync_ecu_data().await.unwrap();
+    (session, host, simulator, dir)
+}
+
+/// Start AutoTune on `primary` (and `secondary`) with default settings.
+pub async fn start_autotune_on(session: &Session, primary: &str, secondary: Option<&str>) {
+    session
+        .start_autotune(
+            primary.into(),
+            secondary.map(Into::into),
+            None,
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            None,
+            None,
+            None,
+        )
+        .await
+        .expect("start AutoTune");
+}
+
+/// A recommendation to move cell (`x`, `y`) from `from` to `to`, seen three
+/// times.
+pub fn recommendation(x: usize, y: usize, from: f64, to: f64) -> AutoTuneRecommendation {
+    AutoTuneRecommendation {
+        cell_x: x,
+        cell_y: y,
+        beginning_value: from,
+        recommended_value: to,
+        hit_count: 3,
+        hit_weighting: 2.5,
+        target_afr: 14.7,
+        hit_percentage: 100.0,
+        raw_required_cma: to,
+    }
+}
+
+/// Put `rec` into the primary (or secondary) table's recommendations, as if
+/// the session had collected it.
+pub async fn seed_recommendation(session: &Session, secondary: bool, rec: AutoTuneRecommendation) {
+    let mut state = if secondary {
+        session.autotune_secondary_state.lock().await
+    } else {
+        session.autotune_state.lock().await
+    };
+    state.recommendations.insert((rec.cell_x, rec.cell_y), rec);
 }

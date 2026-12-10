@@ -301,52 +301,6 @@ mod concurrency_tests {
         let _ = writer.await;
     }
 
-    /// Regression test for the AB-BA deadlock between `get_autotune_status`
-    /// (config -> state) and `stop_autotune`, which used to take
-    /// state -> secondary_state -> config.
-    ///
-    /// Running both sequences concurrently in a loop would only deadlock
-    /// probabilistically — and a deadlock hangs a test rather than failing
-    /// it. This asserts the ordering directly instead: with `autotune_state`
-    /// held, a correctly ordered `stop_autotune` must already be holding
-    /// `autotune_config` (the first lock in the canonical order). The buggy
-    /// order blocks on `autotune_state` before touching the config, leaving
-    /// it lockable.
-    #[tokio::test]
-    async fn stop_autotune_locks_config_before_state() {
-        let state = build_state_for_lock_tests();
-
-        // Block the second lock in the canonical order.
-        let held_state = state.autotune_state.lock().await;
-
-        let s = state.clone();
-        let stopper =
-            tokio::spawn(
-                async move { crate::commands::autotune_misc::stop_autotune_inner(&s).await },
-            );
-
-        // Let the spawned task run until it blocks.
-        tokio::time::sleep(Duration::from_millis(100)).await;
-
-        assert!(
-            state.autotune_config.try_lock().is_err(),
-            "stop_autotune must take autotune_config before autotune_state \
-             (canonical order: config -> state -> secondary_state)"
-        );
-
-        drop(held_state);
-        tokio::time::timeout(Duration::from_secs(2), stopper)
-            .await
-            .expect("stop_autotune did not finish once autotune_state was released")
-            .expect("stop task panicked")
-            .expect("stop_autotune_inner failed");
-
-        assert!(
-            state.autotune_config.lock().await.is_none(),
-            "stop_autotune must clear the config"
-        );
-    }
-
     /// Regression test for the AB-BA deadlock between `save_tune`
     /// (`current_tune_path` -> `current_project`) and `load_tune`
     /// (`current_project` -> `current_tune_path`, across a blocking disk
