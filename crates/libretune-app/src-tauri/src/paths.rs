@@ -20,10 +20,6 @@ pub fn get_projects_dir(app: &tauri::AppHandle) -> PathBuf {
     session(app).projects_dir()
 }
 
-pub fn get_definitions_dir(app: &tauri::AppHandle) -> PathBuf {
-    session(app).definitions_dir()
-}
-
 pub fn get_dashboards_dir(app: &tauri::AppHandle) -> PathBuf {
     session(app).dashboards_dir()
 }
