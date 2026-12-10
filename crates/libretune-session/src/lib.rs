@@ -35,6 +35,7 @@ pub mod error;
 pub mod events;
 pub mod file_io;
 pub mod find_inis;
+pub mod firmware_update;
 pub mod generate_table;
 pub mod get_table_data;
 pub mod git;

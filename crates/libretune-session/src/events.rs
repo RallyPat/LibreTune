@@ -25,6 +25,8 @@ pub enum Event {
     /// A setting changed: its key, or `__batch__` when several changed at
     /// once.
     SettingsChanged(String),
+    /// A line of a firmware update's progress log, as it happens.
+    FirmwareUpdateLog(String),
     /// A project finished loading; how many problems its audit found.
     LoadAudit(LoadAuditSummary),
     /// A new ECU definition is fully loaded.
@@ -141,6 +143,7 @@ impl Event {
         match self {
             Event::HotkeysChanged => "settings:hotkeys_changed",
             Event::SettingsChanged(_) => "settings:changed",
+            Event::FirmwareUpdateLog(_) => "firmware-update:log",
             Event::LoadAudit(_) => "project:load_audit",
             Event::DefinitionLoaded(_) => "definition:loaded",
             Event::TuneLoaded(_) => "tune:loaded",
@@ -168,6 +171,7 @@ impl Event {
         match self {
             Event::HotkeysChanged => Value::Null,
             Event::SettingsChanged(key) => Value::from(key.as_str()),
+            Event::FirmwareUpdateLog(line) => serde_json::json!({ "line": line }),
             Event::LoadAudit(summary) => to_value(summary),
             Event::DefinitionLoaded(summary) => to_value(summary),
             Event::TuneLoaded(source) => Value::from(source.as_str()),
@@ -425,6 +429,11 @@ mod tests {
                 Event::SettingsChanged("__batch__".into()),
                 "settings:changed",
                 json!("__batch__"),
+            ),
+            (
+                Event::FirmwareUpdateLog("Flashing with dfu-util…".into()),
+                "firmware-update:log",
+                json!({ "line": "Flashing with dfu-util…" }),
             ),
             (
                 Event::RealtimeError("Connection timeout".into()),
