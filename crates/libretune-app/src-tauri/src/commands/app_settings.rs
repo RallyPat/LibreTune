@@ -1,16 +1,4 @@
-//! The settings live in `libretune_session::settings`. These helpers serve
-//! commands that only hold an `AppHandle`, until they move into the session.
-
-use tauri::Manager;
-
-use crate::state::AppState;
+//! The settings live in `libretune_session::settings`; re-exported for the
+//! app's tests.
 
 pub(crate) use libretune_session::settings::*;
-
-pub(crate) fn load_settings(app: &tauri::AppHandle) -> Settings {
-    app.state::<AppState>().load_settings()
-}
-
-pub(crate) fn with_settings<R>(app: &tauri::AppHandle, f: impl FnOnce(&mut Settings) -> R) -> R {
-    app.state::<AppState>().with_settings(f)
-}

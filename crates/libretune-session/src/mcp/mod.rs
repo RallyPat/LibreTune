@@ -11,13 +11,13 @@
 //! - [`token`] — the per-install bearer token on disk.
 //! - [`handler`] — protocol translation (tool list, tool dispatch).
 //! - [`server`] — loopback socket, auth middleware, start/stop/reconcile.
-//! - [`commands`] — the Tauri command surface the Settings dialog drives.
+//! - [`control`] — the [`Session`](crate::Session) methods the Settings dialog drives.
 //!
 //! The server is **advisory and read-only**: it exposes no tool that can
 //! change a tune or touch the ECU. Off by default; the user turns it on in
 //! Settings → AI Assistant → MCP server.
 
-pub mod commands;
+pub mod control;
 pub mod handler;
 pub mod server;
 pub mod token;

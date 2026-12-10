@@ -188,26 +188,26 @@ The project aims to provide professional ECU tuning workflow and functionality w
 ### 12. AI Assistant (Bring-Your-Own-LLM)
 - Core: `crates/libretune-core/src/agent/` (orchestrator, tools, context, summarize, safety, tiers, apply)
 - LLM providers: `crates/libretune-core/src/llm/` (Provider trait + native OpenAI/Anthropic/Google impls over reqwest)
-- Backend commands: `crates/libretune-app/src-tauri/src/commands/agent.rs` (agent_status, agent_send_message, agent_apply_proposals)
+- Backend: `crates/libretune-session/src/agent.rs` (Session methods: agent_status, agent_send_message, agent_apply_proposals, chats) and `chatgpt.rs` (Sign in with ChatGPT); the Tauri commands in `src-tauri/src/commands/{agent,chatgpt}.rs` only forward
 - Frontend: `crates/libretune-app/src/components/agent/` (AgentSidePanel, ChatPanel, ProposalQueue)
 - Features: docked side panel (resizable, pop-out-able), multi-turn read loop (ReadToolExecutor), per-item review queue with safety-tier badges, authority clamping, INI validation
 - Read tools (8): list_tables, read_table, read_constant, list_features, summarize_tune_context, tune_health_check, get_realtime_snapshot, query_datalog — all live-wired in `LiveReadExecutor` (agent.rs)
 - Apply path (Aug 2026): `agent_apply_proposals` VALIDATES then APPLIES — table edits coalesced per table through `update_table_z_values_internal`, constants through `update_constant_internal`; pure grid math in core `agent::apply` (`apply_table_actions_to_grid`). Never burns; ECU RAM write only (same as manual edits).
 - Capability tiers: `ai_capability_tier` read ⊂ tune ⊂ config — filters the tool catalogue AND hard-rejects out-of-tier calls in `map_tool_call` (`CapabilityTier` in core tools.rs)
-- Trust & traceability: pre-apply restore point; git commit per `auto_commit_on_save` ("always" saves+commits, "ask" returns a prepared message); API key in the OS keychain (`ai_keychain.rs`, graceful plaintext fallback)
+- Trust & traceability: pre-apply restore point; git commit per `auto_commit_on_save` ("always" saves+commits, "ask" returns a prepared message); API key in the OS keychain (session `keychain.rs`, graceful plaintext fallback; built for tests the crate uses an in-memory keychain so tests never touch the real one)
 - Proposals: pin-conflict warnings (post-processed in the command layer), batch drift warnings (>10% mean shift per table), unit-aware read results (per-request `unit_prefs`)
 - UX: `agent:progress` events (TurnObserver in core) drive live "reading X…" activity; "Ask AI" toolbar button on table editors (`agent:ask` event opens the panel with context + prefilled input); per-chat token counter; provider presets incl. local Ollama/LM Studio
 - Safety: the model only ever PROPOSES; nothing burns automatically. Gated by an "at your own risk" enablement (RiskAcknowledgement shared primitive). Settings reset risk-ack on provider/key change. `SendCommand`/`ExecuteLuaScript` remain unreachable by the model.
 - Gap closures motivated by this feature: extended validate_action_set (min/max, cell bounds, DataType range, bits enum); TableRole enum + infer_table_roles(); summarize_tune_context(); constant safety tiering.
 
 ### 13. MCP Server (local, read-only)
-- Backend: `crates/libretune-app/src-tauri/src/mcp/` — `handler.rs` (rmcp `ServerHandler`), `server.rs` (axum loopback + bearer auth + start/stop/reconcile), `token.rs` (per-install token file), `commands.rs` (Tauri surface), `tests.rs`
+- Backend: `crates/libretune-session/src/mcp/` — `handler.rs` (rmcp `ServerHandler`), `server.rs` (axum loopback + bearer auth + start/stop/reconcile), `token.rs` (per-install token file), `control.rs` (Session methods the Settings dialog drives; the server's state is `Session::mcp_server`), `tests.rs`. The Tauri commands in `src-tauri/src/mcp.rs` only forward
 - Frontend: `crates/libretune-app/src/components/tuner-ui/dialogs/McpServerSection.tsx` (Settings → AI Assistant → MCP server)
 - Ported from OpenTune's `ai_mcp.rs` / `ai_mcp_server.rs`, retargeted onto LibreTune's `agent::tools` catalogue
 - Exposes ONLY the 8 read tools, dispatched through the same `LiveReadExecutor` the in-app assistant uses (so the two surfaces cannot drift). `propose_*` are withheld from `tools/list` AND refused by name — a proposal is meaningless without the in-app review queue
-- Handler takes an `ExecutorFactory` (`Arc<dyn Fn() -> Arc<dyn ReadToolExecutor>>`), not an `AppHandle`, so the whole module is testable with a stub executor and no `tauri::App`
+- Handler takes an `ExecutorFactory` (`Arc<dyn Fn() -> Arc<dyn ReadToolExecutor>>`), so the server is testable with a stub executor; `control.rs` builds the real one from the session
 - Security: binds 127.0.0.1 only; constant-time bearer compare (`tokens_match`); rmcp Host AND Origin allow-lists pinned to loopback (rmcp's Origin default is an empty list = validation OFF); token file is 0600 on unix and never in `settings.json`
-- Settings: `mcp_enabled` / `mcp_port` (default 8765), off by default. NOT routed through `update_setting` — the toggle reconciles a real socket, which the batch settings path cannot await; `mcp::commands` are called directly
+- Settings: `mcp_enabled` / `mcp_port` (default 8765), off by default. NOT routed through `update_setting` — the toggle reconciles a real socket, which the batch settings path cannot await; the `mcp_*` commands are called directly
 - Docs: `docs/src/features/mcp-server.md` (synced to `public/manual`)
 - Deferred: propose-over-MCP needs a backend proposal store + Tauri event, since `ProposalQueue` state is per-chat frontend state today
 

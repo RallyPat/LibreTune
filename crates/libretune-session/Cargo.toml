@@ -41,6 +41,12 @@ tempfile = "3"
 # exchange, and RS256 verification of the identity token).
 async-trait = { workspace = true }
 axum = "0.8"
+# Local MCP (Model Context Protocol) server: lets external agents (Claude
+# Code, Claude Desktop, ...) call LibreTune's read-only tune tools over a
+# loopback HTTP transport. `rmcp` owns the protocol; `axum` mounts its
+# `StreamableHttpService` behind our bearer-token middleware. axum 0.8 is
+# what rmcp 3.x itself is tested against.
+rmcp = { version = "3.10", features = ["server", "transport-streamable-http-server"] }
 base64 = "0.22"
 rand = { workspace = true }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

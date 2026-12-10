@@ -293,6 +293,8 @@ pub struct Session {
     /// JoinHandle for the currently-running AI assistant turn (if any).
     /// Aborted by `agent_stop` to cancel an in-flight LLM request.
     pub agent_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// The local MCP server, while it runs.
+    pub mcp_server: crate::mcp::server::McpServerState,
     /// Process-start epoch seconds for INI `timeNow()`.
     pub app_start_epoch: f64,
     /// Cached `.inc` table files for INI `table()` expressions.
@@ -424,6 +426,7 @@ impl Session {
             math_channels: Mutex::new(Vec::new()),
             stream_stats: Mutex::new(StreamStats::default()),
             agent_task: Mutex::new(None),
+            mcp_server: Default::default(),
             app_start_epoch: Self::process_start_epoch(),
             inc_table_cache: Self::new_inc_table_cache(),
         }
