@@ -9,7 +9,7 @@ use crate::events::Event;
 /// The UI shell around a session: today the Tauri app, later the GPUI one.
 ///
 /// Everything else a session needs is plain Rust. Keep this trait small: a
-/// method belongs here only if the session cannot do it without the UI.
+/// method belongs here only if the backend cannot do it without the UI.
 pub trait Host: Send + Sync + 'static {
     /// The folder where LibreTune keeps its own files (settings, INI
     /// definitions, dashboards). The shell decides it because each toolkit
@@ -48,7 +48,7 @@ impl crate::Backend {
         self.host.app_data_dir()
     }
 
-    /// See [`Host::projects_dir`]. Every project path the session resolves
+    /// See [`Host::projects_dir`]. Every project path the backend resolves
     /// (create, list, import, delete) goes through this.
     pub fn projects_dir(&self) -> PathBuf {
         self.host.projects_dir()

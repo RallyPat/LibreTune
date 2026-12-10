@@ -293,7 +293,7 @@ mod tests {
     use libretune_core::tune::{TuneCache, TuneFile, TuneValue};
 
     /// With no path given and none known, the tune goes to the host's
-    /// projects folder, as every other project path the session makes does.
+    /// projects folder, as every other project path the backend makes does.
     #[tokio::test]
     async fn an_unnamed_tune_is_saved_in_the_hosts_projects_folder() {
         let _symbols = INI_SYMBOLS.lock().await;

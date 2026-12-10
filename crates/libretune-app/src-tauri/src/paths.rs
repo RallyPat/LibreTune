@@ -1,4 +1,4 @@
-//! Where the app's files live. The answers come from the session (see
+//! Where the app's files live. The answers come from the backend (see
 //! `libretune_backend::host`); these helpers serve commands that only hold an
 //! `AppHandle`.
 

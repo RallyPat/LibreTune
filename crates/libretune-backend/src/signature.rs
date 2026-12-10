@@ -272,7 +272,7 @@ pub async fn call_connection_factory_and_build_result(
     }
 }
 
-/// Test-friendly variant that operates on an Backend reference directly
+/// Test-friendly variant that operates on a Backend reference directly
 pub async fn find_matching_inis_from_state(
     state: &Backend,
     ecu_signature: &str,

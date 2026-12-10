@@ -254,7 +254,7 @@ mod tests {
             "Channel 'a' not found"
         );
 
-        // With no project they live in the session only.
+        // With no project they live in the backend only.
         let bare = Backend::for_test();
         bare.set_math_channel(channel("a", "1")).await.unwrap();
         bare.delete_math_channel("a".into()).await.unwrap();
