@@ -182,7 +182,13 @@ mod tests {
 
         let err = session
             .analyse_datalog(
-                "/usr/libretune-no-such-folder/drive.csv".into(),
+                // Absolute on every platform, and outside the user's folders.
+                if cfg!(windows) {
+                    r"C:\libretune-no-such-folder\drive.csv"
+                } else {
+                    "/usr/libretune-no-such-folder/drive.csv"
+                }
+                .into(),
                 LogAnalysisRequest::default(),
             )
             .await

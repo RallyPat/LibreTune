@@ -9,6 +9,7 @@
 
 pub mod adaptive_timing;
 pub mod afr_delay_test;
+pub mod agent;
 pub mod analyse_log;
 pub mod analyze_filters;
 pub mod annotations;
@@ -21,6 +22,7 @@ pub mod base_map;
 pub mod cache_read;
 pub mod cache_status;
 pub mod channels;
+pub mod chatgpt;
 pub mod connect_to_ecu;
 pub mod connection;
 pub mod console;
@@ -57,6 +59,7 @@ pub mod load_pages;
 pub mod load_tune;
 pub mod log_analysis;
 pub mod math_channels;
+pub mod mcp;
 pub mod menu;
 pub mod metrics;
 pub mod online_ini;

@@ -315,7 +315,6 @@ mod tests {
             .is_err());
 
         let _simulator = connect_simulator(&session).await;
-        let rpm = session.get_realtime_data().await.unwrap()["rpm"];
         let preview = session
             .preview_math_expression("map + rpm * 0 + noSuchChannel".into())
             .await
@@ -323,7 +322,10 @@ mod tests {
         let map = preview.inputs[0].1.unwrap();
         assert_eq!(preview.inputs[0].0, "map");
         assert_eq!(preview.inputs[1], ("noSuchChannel".to_string(), None));
-        assert_eq!(preview.inputs[2], ("rpm".to_string(), Some(rpm)));
+        // The simulated engine is running, so rpm is fed in, though its
+        // value moves from one read to the next.
+        assert_eq!(preview.inputs[2].0, "rpm");
+        assert!(preview.inputs[2].1.is_some());
         assert_eq!(preview.value, Some(map), "a missing name counts as 0");
         assert_eq!(preview.note, None);
         session.disconnect_ecu().await.unwrap();

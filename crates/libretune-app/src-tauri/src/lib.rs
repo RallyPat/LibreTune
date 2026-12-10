@@ -8,14 +8,13 @@
 mod commands;
 mod host;
 mod mcp;
-mod paths;
 mod state;
 
 use state::AppState;
 
 // Re-exports for cross-module use within the crate.
-pub(crate) use commands::app_settings::{load_settings, with_settings, Settings};
-pub(crate) use libretune_backend::table_internals::{get_table_data_internal, TableData};
+pub(crate) use commands::app_settings::Settings;
+pub(crate) use libretune_backend::table_internals::TableData;
 pub(crate) use libretune_backend::types::{ConnectResult, ConnectionStatus, SyncResult};
 
 // Tauri command imports — sorted alphabetically by module name.
@@ -474,30 +473,26 @@ pub fn run() {
             get_wasm_plugin_info,
             log_webview_message,
             // Local MCP server (read-only tune tools for external agents)
-            mcp::commands::mcp_status,
-            mcp::commands::mcp_set_enabled,
-            mcp::commands::mcp_set_port,
-            mcp::commands::mcp_get_token,
-            mcp::commands::mcp_regenerate_token
+            mcp::mcp_status,
+            mcp::mcp_set_enabled,
+            mcp::mcp_set_port,
+            mcp::mcp_get_token,
+            mcp::mcp_regenerate_token
         ])
-        .manage(mcp::server::McpServerState::default())
         .setup(|app| {
             // Managed here rather than with `.manage()` above because the
-            // session's host needs the app handle. Commands only run once
+            // backend's host needs the app handle. Commands only run once
             // setup has returned, so none can miss it.
-            tauri::Manager::manage(
-                app,
-                std::sync::Arc::new(crate::state::Backend::new(std::sync::Arc::new(
-                    host::TauriHost::new(app.handle().clone()),
-                ))),
-            );
+            let session = std::sync::Arc::new(crate::state::Backend::new(std::sync::Arc::new(
+                host::TauriHost::new(app.handle().clone()),
+            )));
+            tauri::Manager::manage(app, std::sync::Arc::clone(&session));
             // Restart the MCP server if the user left it enabled last run.
             // Spawned rather than awaited: a busy port must not block the
             // window from opening, and the failure surfaces in the Settings
             // dialog's status line either way.
-            let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                if let Err(e) = mcp::commands::start_on_boot(&handle).await {
+                if let Err(e) = session.mcp_start_on_boot().await {
                     tracing::warn!("MCP server did not start on boot: {e}");
                 }
             });

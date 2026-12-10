@@ -40,6 +40,13 @@ pub trait Host: Send + Sync + 'static {
     fn demo_ini_path(&self) -> Result<PathBuf, String> {
         Err("This app bundles no demo INI".to_string())
     }
+
+    /// Open `url` in the user's web browser, as for signing in to an
+    /// account. The error says why it could not.
+    fn open_url(&self, url: &str) -> Result<(), String> {
+        let _ = url;
+        Err("This app cannot open a web browser".to_string())
+    }
 }
 
 /// Where a session's files live, all derived from [`Host::app_data_dir`].
@@ -64,5 +71,33 @@ impl crate::Backend {
 
     pub fn dashboards_dir(&self) -> PathBuf {
         self.app_data_dir().join("dashboards")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A shell that keeps every default.
+    struct Bare;
+
+    impl Host for Bare {
+        fn app_data_dir(&self) -> PathBuf {
+            PathBuf::from("/nonexistent/libretune")
+        }
+
+        fn emit(&self, _event: Event) {}
+    }
+
+    #[test]
+    fn by_default_a_shell_has_no_demo_ini_and_no_browser() {
+        assert_eq!(
+            Bare.demo_ini_path(),
+            Err("This app bundles no demo INI".to_string())
+        );
+        assert_eq!(
+            Bare.open_url("https://example.com"),
+            Err("This app cannot open a web browser".to_string())
+        );
     }
 }

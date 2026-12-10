@@ -215,6 +215,7 @@ mod tests {
     use crate::test_fixtures::{INI_SYMBOLS, TEST_INI};
     use crate::Backend;
     use libretune_core::project::{IniSource, OnlineIniEntry};
+    use std::path::Path;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     fn entry(source: IniSource, name: &str) -> OnlineIniEntry {
@@ -317,7 +318,10 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(path.ends_with("definitions/fome_loader.ini"), "{path}");
+        assert!(
+            Path::new(&path).ends_with("definitions/fome_loader.ini"),
+            "{path}"
+        );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), TEST_INI);
         assert_eq!(session.list_repository_inis().await.unwrap().len(), 1);
 
@@ -351,7 +355,10 @@ mod tests {
                 .download_ini(format!("{url}/good.ini"), "a.ini".into(), source.into())
                 .await
                 .unwrap();
-            assert!(path.ends_with(&format!("/{prefix}_a.ini")), "{path}");
+            assert!(
+                Path::new(&path).ends_with(format!("{prefix}_a.ini")),
+                "{path}"
+            );
         }
     }
 }
