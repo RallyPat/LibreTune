@@ -422,3 +422,112 @@ pub async fn connected_session(
     let simulator = connect_simulator(&session).await;
     (session, host, simulator, dir)
 }
+
+/// An INI with the things a dialog and the dashboards ask about: output
+/// channels (one past the `ochBlockSize`, one computed), a dialog, an
+/// indicator and a readout panel, a help topic, a port editor, gauges on the
+/// front page and an AutoTune map.
+pub const DIALOG_INI: &str = r#"
+[MegaTune]
+signature = "dialogs test 1"
+
+[TunerStudio]
+signature = "dialogs test 1"
+
+[Constants]
+endianness = little
+nPages = 1
+pageSize = 16
+pageActivationDelay = 25
+blockReadTimeout = 300
+interWriteDelay = 3
+
+page = 1
+reqFuel = scalar, U08, 0, "ms", 0.1, 0, 0, 25.5, 1
+nCylinders = bits, U08, 1, [0:3], "1", "2", "3", "4", "5", "6", "7", "8"
+
+[OutputChannels]
+ochGetCommand = "A"
+ochBlockSize = 8
+rpm = scalar, U16, 0, "rpm", 1, 0
+map = scalar, U16, 2, "kPa", 1, 0
+coolant = scalar, U08, 4, "C", 1, -40
+afr = scalar, U08, 5, "AFR", 0.1, 0
+beyond = scalar, U16, 8, "x", 1, 0
+rpmDoubled = { rpm * 2 }
+
+[GaugeConfigurations]
+tachometer = rpm, "Engine Speed", "RPM", 0, 8000, 300, 600, 3000, 5000, 0, 0
+cltGauge = coolant, "Coolant", "C", -40, 120, -40, 0, 100, 110, 0, 0
+noSuchChannelGauge = boost, "Boost", "kPa", 0, 300, 0, 0, 250, 280, 0, 0
+
+[FrontPage]
+gauge1 = tachometer
+gauge2 = noSuchGauge
+gauge3 = cltGauge
+
+[UserDefined]
+dialog = engineDialog, "Engine Constants"
+field = "Required fuel", reqFuel
+field = "Cylinders", nCylinders
+
+indicatorPanel = statusPanel, 3
+indicator = { rpm > 0 }, "Stopped", "Running"
+
+readoutPanel = livePanel, 2
+readout = rpm
+
+help = reqFuelHelp, "Required Fuel"
+text = "The injector open time for a full cycle."
+webHelp = "https://example.org/reqfuel"
+
+[PortEditor]
+boostOut = "Boost Output", { nCylinders > 2 }
+"#;
+
+/// A CRC-framed ECU with the sensor calibration tables Speeduino declares
+/// (thermistors 0 and 1, AFR 2) and a throttle position sensor's ADC
+/// channel and min/max constants.
+pub const CALIBRATION_INI: &str = r#"
+[MegaTune]
+signature = "calibration test 1"
+
+[TunerStudio]
+signature = "calibration test 1"
+messageEnvelopeFormat = msEnvelope_1.0
+
+[Constants]
+endianness = little
+nPages = 1
+pageSize = 16
+
+page = 1
+tpsMin = scalar, U08, 0, "ADC", 1, 0, 0, 250, 0
+tpsMax = scalar, U08, 1, "ADC", 1, 0, 0, 250, 0
+
+[OutputChannels]
+ochBlockSize = 4
+rpm = scalar, U16, 0, "rpm", 1, 0
+tpsADC = scalar, U08, 2, "ADC", 1, 0
+
+[ReferenceTables]
+    referenceTable = std_ms2gentherm, "Calibrate Thermistor Tables."
+      tableIdentifier = 000, "Coolant Temperature Sensor", 001, "Air Temperature Sensor"
+      adcCount = 32
+      bytesPerAdc = 2
+      scale = 10
+      tableGenerator = thermGenerator, "Thermistor Measurements"
+      thermOption = "GM", 2490, -40, 100700, 30, 2238, 99, 177
+      solution = "3 Point Therm Generator", thermGenerator
+    referenceTable = std_ms2geno2, "Calibrate AFR Table..."
+      tableIdentifier = 002, "AFR Table"
+      adcCount = 1024
+      bytesPerAdc = 1
+      scale = 10
+      tableGenerator = linearGenerator, "Custom Linear WB", "Volts", "AFR", 1, 4, 9.7, 18.7
+      tableGenerator = fileBrowseGenerator, "Browse for Inc File"
+      solutionsLabel = "EGO Sensor"
+      solution = "Narrowband", { table(adcValue*5/1023 , "nb.inc") }
+      solution = "14Point7", { 10.0001 + ( adcValue * 0.0097752 )}
+      solution = "Custom inc File", fileBrowseGenerator
+"#;
