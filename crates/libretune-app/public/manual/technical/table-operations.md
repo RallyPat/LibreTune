@@ -450,7 +450,7 @@ Common error cases:
 
 - Implementation: `crates/libretune-core/src/table_ops.rs`
 - Tests: `crates/libretune-core/tests/table_ops.rs`
-- Tauri commands: `crates/libretune-app/src-tauri/src/lib.rs` (smooth_table, rebin_table, etc.)
+- Backend: `crates/libretune-backend/src/table_ops.rs` (smooth_table, rebin_table, etc.)
 - UI integration: `crates/libretune-app/src/components/tables/TableEditor2D.tsx`
 
 ## See Also

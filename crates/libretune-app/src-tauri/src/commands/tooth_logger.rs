@@ -1,10 +1,10 @@
 //! Tooth logging driven by the INI, and for as long as the user wants.
 //!
-//! The work is in `libretune_session::tooth_logger`.
+//! The work is in `libretune_backend::tooth_logger`.
 
 use crate::state::AppState;
+use libretune_backend::tooth_logger::CaptureStatus;
 use libretune_core::ini::diagnostic_logger::DiagnosticLogger;
-use libretune_session::tooth_logger::CaptureStatus;
 
 /// Start a capture and keep reading until `stop_tooth_capture` is called.
 ///

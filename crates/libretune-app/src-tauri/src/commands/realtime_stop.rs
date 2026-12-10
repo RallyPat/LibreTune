@@ -1,6 +1,6 @@
 //! Stop realtime streaming command.
 //!
-//! The work is in `libretune_session::realtime_stop`.
+//! The work is in `libretune_backend::realtime_stop`.
 
 use crate::state::AppState;
 

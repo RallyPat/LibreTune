@@ -1,9 +1,9 @@
 //! Project listing commands: get path, list available projects.
 //!
-//! The work is in `libretune_session::project_listing`.
+//! The work is in `libretune_backend::project_listing`.
 
 use crate::state::AppState;
-use libretune_session::project_listing::ProjectInfoResponse;
+use libretune_backend::project_listing::ProjectInfoResponse;
 
 /// Get the path to the projects directory
 #[tauri::command]

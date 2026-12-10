@@ -1,6 +1,6 @@
 //! sync_ecu_data command.
 //!
-//! The work is in `libretune_session::sync_ecu_data`.
+//! The work is in `libretune_backend::sync_ecu_data`.
 
 use crate::state::AppState;
 use crate::SyncResult;

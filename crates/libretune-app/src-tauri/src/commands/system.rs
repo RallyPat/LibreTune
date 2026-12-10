@@ -1,10 +1,10 @@
 //! System / environment Tauri commands.
 //!
 //! The build info is the app's own; serial port listing is in
-//! `libretune_session::system`.
+//! `libretune_backend::system`.
 
 use crate::state::AppState;
-use libretune_session::system::SerialPortEntry;
+use libretune_backend::system::SerialPortEntry;
 use serde::Serialize;
 
 #[derive(Serialize)]

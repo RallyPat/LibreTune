@@ -1,6 +1,6 @@
 //! load_ini command (extracted from lib.rs).
 //!
-//! The work is in `libretune_session::load_ini`.
+//! The work is in `libretune_backend::load_ini`.
 
 use crate::state::AppState;
 

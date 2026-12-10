@@ -1,6 +1,6 @@
 //! Table z-values update command.
 //!
-//! The work is in `libretune_session::table_update`.
+//! The work is in `libretune_backend::table_update`.
 
 use crate::state::AppState;
 

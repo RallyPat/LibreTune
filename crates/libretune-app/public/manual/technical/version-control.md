@@ -392,7 +392,7 @@ pub fn prune_restore_points(&self, keep: usize) -> Result<(), String> {
 - Frontend UI: 
   - `crates/libretune-app/src/components/dialogs/MigrationReportDialog.tsx`
   - `crates/libretune-app/src/components/tuner-ui/TuneHistoryPanel.tsx`
-- Tauri commands: `crates/libretune-app/src-tauri/src/lib.rs`
+- Backend: `crates/libretune-backend/src/git.rs` (history, diff, checkout, branches), `crates/libretune-backend/src/tune_migration.rs`
 
 ## See Also
 

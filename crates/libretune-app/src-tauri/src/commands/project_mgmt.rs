@@ -1,9 +1,9 @@
 //! Project management commands (close, get, update settings).
 //!
-//! The work is in `libretune_session::project_mgmt`.
+//! The work is in `libretune_backend::project_mgmt`.
 
 use crate::state::AppState;
-use libretune_session::types::CurrentProjectInfo;
+use libretune_backend::types::CurrentProjectInfo;
 
 /// Close the current project and clear state.
 ///

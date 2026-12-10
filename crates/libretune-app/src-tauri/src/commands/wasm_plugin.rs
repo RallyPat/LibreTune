@@ -1,9 +1,9 @@
 //! WASM plugin Tauri commands.
 //!
-//! The work is in `libretune_session::wasm_plugin`.
+//! The work is in `libretune_backend::wasm_plugin`.
 
 use crate::state::AppState;
-use libretune_session::wasm_plugin::{WasmPluginExecutionResult, WasmPluginInfo};
+use libretune_backend::wasm_plugin::{WasmPluginExecutionResult, WasmPluginInfo};
 
 /// Load a WASM plugin from a .wasm file.
 ///
@@ -50,7 +50,7 @@ pub async fn list_wasm_plugins(
 /// Execute a WASM plugin by name against a fresh snapshot of current
 /// tune/table/channel data. Any `set_constant` proposal the plugin made
 /// (only reachable if `WriteConstants` was granted at load time) is applied
-/// afterward via the same [`libretune_session::Session::update_constant`]
+/// afterward via the same [`libretune_backend::Backend::update_constant`]
 /// path a user-driven edit takes; `execute_action` proposals are returned
 /// unapplied.
 #[tauri::command]

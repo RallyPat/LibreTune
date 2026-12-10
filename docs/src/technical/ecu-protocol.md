@@ -441,7 +441,7 @@ fn validate_command(cmd: u8) -> Result<(), ProtocolError> {
   - `connection.rs` - Connection management
   - `commands.rs` - Command/response structures
   - `serial.rs` - Serial port abstraction
-- Tauri integration: `crates/libretune-app/src-tauri/src/lib.rs` (connect, sync, console commands)
+- Backend: `crates/libretune-backend/src/connect_to_ecu.rs`, `crates/libretune-backend/src/connection.rs`, `crates/libretune-backend/src/sync_ecu_data.rs`, `crates/libretune-backend/src/console.rs`
 - Console UI: `crates/libretune-app/src/components/console/EcuConsole.tsx`
 
 ## See Also

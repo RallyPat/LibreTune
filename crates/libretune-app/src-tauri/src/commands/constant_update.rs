@@ -1,6 +1,6 @@
 //! Update constant value command.
 //!
-//! The work is in `libretune_session::constant_update`.
+//! The work is in `libretune_backend::constant_update`.
 
 use crate::state::AppState;
 

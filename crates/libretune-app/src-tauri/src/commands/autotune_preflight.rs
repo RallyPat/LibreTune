@@ -1,10 +1,10 @@
 //! Pre-start checks, surfaced to the user before a session is wasted.
 //!
-//! The work is in `libretune_session::autotune_preflight`.
+//! The work is in `libretune_backend::autotune_preflight`.
 
 use crate::state::AppState;
+use libretune_backend::autotune_preflight::PreflightReport;
 use libretune_core::autotune::{AutoTuneAuthorityLimits, AutoTuneFilters, AutoTuneSettings};
-use libretune_session::autotune_preflight::PreflightReport;
 
 /// Check a session before starting it.
 ///

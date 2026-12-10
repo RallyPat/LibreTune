@@ -48,9 +48,12 @@ crates/
 │   │   ├── project/          # Project and version control
 │   │   └── lua/              # Lua scripting runtime
 │   └── tests/                # Unit and integration tests
+├── libretune-backend/       # App state and operations, no UI toolkit
+│   └── src/                 # One module per topic (connection, tables,
+│                            # AutoTune, logging, …), tested without a UI
 └── libretune-app/           # Tauri desktop application
-    ├── src-tauri/           # Rust backend (Tauri commands, one module per
-    │   │                    # topic under src/commands/)
+    ├── src-tauri/           # Tauri shell: one-line commands under
+    │   │                    # src/commands/ that forward to the backend
     └── src/                 # React frontend (TypeScript)
 ```
 
@@ -70,7 +73,7 @@ LibreTune uses Rust's ownership system and tokio async runtime for safe concurre
 
 - **ECU Communication** - Single connection per project, guarded by `Arc<Mutex<Connection>>`
 - **Realtime Streaming** - Background tokio task emits events to frontend
-- **AutoTune State** - Mutex-protected state in AppState struct
+- **AutoTune State** - Mutex-protected state in `libretune_backend::Backend`
 - **Settings** - Atomic file writes with temporary files and rename
 
 ## See Also

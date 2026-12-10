@@ -1,6 +1,6 @@
 //! Tune annotation Tauri commands.
 //!
-//! The work is in `libretune_session::annotations`.
+//! The work is in `libretune_backend::annotations`.
 
 use crate::state::AppState;
 use libretune_core::tune::TuneAnnotation;

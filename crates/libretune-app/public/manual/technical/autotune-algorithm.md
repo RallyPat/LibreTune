@@ -330,8 +330,8 @@ AutoTune typically converges to within 5% of optimal VE values after:
 
 ## Source Code Reference
 
-- Implementation: `crates/libretune-core/src/autotune.rs`
-- Tauri integration: `crates/libretune-app/src-tauri/src/lib.rs` (feed_autotune_data)
+- Implementation: `crates/libretune-core/src/autotune/`
+- Backend: `crates/libretune-backend/src/start_autotune.rs`, `crates/libretune-backend/src/autotune_misc.rs`, and `feed_autotune_data` in `crates/libretune-backend/src/realtime_stream.rs`
 - UI component: `crates/libretune-app/src/components/tuner-ui/AutoTune.tsx`
 - Tests: `crates/libretune-core/tests/autotune_heatmap.rs`
 

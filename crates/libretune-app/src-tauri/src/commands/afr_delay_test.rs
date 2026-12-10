@@ -1,6 +1,6 @@
 //! Automated AFR transport-delay measurement.
 //!
-//! The work is in `libretune_session::afr_delay_test`.
+//! The work is in `libretune_backend::afr_delay_test`.
 
 use crate::state::AppState;
 use libretune_core::autotune::delay_measure::DelayTable;

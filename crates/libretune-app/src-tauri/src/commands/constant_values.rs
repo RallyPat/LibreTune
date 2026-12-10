@@ -1,6 +1,6 @@
 //! Constant value reading commands and helpers.
 //!
-//! The work is in `libretune_session::constant_values`.
+//! The work is in `libretune_backend::constant_values`.
 
 use crate::state::AppState;
 use std::collections::HashMap;
