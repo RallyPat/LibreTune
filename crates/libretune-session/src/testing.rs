@@ -12,7 +12,11 @@ pub struct RecordingHost {
     dir: tempfile::TempDir,
     events: Mutex<Vec<Event>>,
     demo_ini: Mutex<Option<PathBuf>>,
+    browser: Mutex<Option<Browser>>,
 }
+
+/// What a test does when the session opens a web page.
+pub type Browser = Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 
 /// The demo INI the desktop app bundles.
 pub fn bundled_demo_ini() -> PathBuf {
@@ -25,6 +29,7 @@ impl RecordingHost {
             dir: tempfile::tempdir().expect("create a temporary app data folder"),
             events: Mutex::new(Vec::new()),
             demo_ini: Mutex::new(Some(bundled_demo_ini())),
+            browser: Mutex::new(None),
         })
     }
 
@@ -32,6 +37,12 @@ impl RecordingHost {
     /// fails. Defaults to [`bundled_demo_ini`].
     pub fn set_demo_ini(&self, path: Option<PathBuf>) {
         *self.demo_ini.lock().unwrap_or_else(|e| e.into_inner()) = path;
+    }
+
+    /// Handle the pages the session opens with `browser`. Without one,
+    /// opening a page fails.
+    pub fn set_browser(&self, browser: Browser) {
+        *self.browser.lock().unwrap_or_else(|e| e.into_inner()) = Some(browser);
     }
 
     /// The events sent so far, oldest first.
@@ -69,6 +80,18 @@ impl Host for RecordingHost {
             .unwrap_or_else(|e| e.into_inner())
             .clone()
             .ok_or_else(|| "This test host has no demo INI".to_string())
+    }
+
+    fn open_url(&self, url: &str) -> Result<(), String> {
+        match self
+            .browser
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            Some(browser) => browser(url),
+            None => Err("This test host has no browser".to_string()),
+        }
     }
 }
 

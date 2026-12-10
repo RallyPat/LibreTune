@@ -1047,8 +1047,7 @@ mod command_tests {
     use serde_json::{json, Value};
 
     /// Every key the Settings dialog sends, with a value and what it is
-    /// saved as. `ai_api_key` is left out: it writes to the OS keychain of
-    /// the machine running the tests.
+    /// saved as. `ai_api_key` has its own test: it is not saved in the file.
     fn every_key() -> Vec<(&'static str, &'static str, Value)> {
         vec![
             ("units_system", "imperial", json!("imperial")),
@@ -1275,5 +1274,58 @@ mod command_tests {
         // folders.
         let found = session.detect_ts_include_dirs().await.unwrap();
         assert!(found.iter().all(|d| !d.is_empty()));
+    }
+
+    #[tokio::test]
+    async fn the_api_key_goes_to_the_keychain_not_the_settings_file() {
+        let session = Session::for_test();
+        session
+            .update_settings(
+                [
+                    ("ai_risk_acknowledged", "true"),
+                    ("ai_assistant_enabled", "true"),
+                ]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            )
+            .await
+            .unwrap();
+        session
+            .update_setting("ai_api_key".into(), "sk-test".into())
+            .await
+            .unwrap();
+
+        let file: Value =
+            serde_json::from_str(&std::fs::read_to_string(session.settings_path()).unwrap())
+                .unwrap();
+        assert_eq!(file["ai_api_key"], json!(""));
+        assert_eq!(crate::keychain::load().as_deref(), Some("sk-test"));
+        let settings = session.load_settings();
+        assert_eq!(settings.ai_api_key, "sk-test");
+        // A new key withdraws the go-ahead given for the old one.
+        assert!(!settings.ai_assistant_enabled && !settings.ai_risk_acknowledged);
+
+        // Clearing the key removes it from the keychain too.
+        session
+            .update_setting("ai_api_key".into(), String::new())
+            .await
+            .unwrap();
+        assert_eq!(crate::keychain::load(), None);
+        assert_eq!(session.load_settings().ai_api_key, "");
+    }
+
+    #[tokio::test]
+    async fn a_key_left_in_the_settings_file_moves_to_the_keychain() {
+        let session = Session::for_test();
+        let path = session.settings_path();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"ai_api_key": "sk-plain"}"#).unwrap();
+        assert_eq!(session.load_settings().ai_api_key, "sk-plain");
+        assert_eq!(crate::keychain::load().as_deref(), Some("sk-plain"));
+        // The next save takes it out of the file.
+        session.with_settings(|_| ());
+        let file: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(file["ai_api_key"], json!(""));
     }
 }

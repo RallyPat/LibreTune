@@ -27,6 +27,8 @@ pub enum Event {
     SettingsChanged(String),
     /// A line of a firmware update's progress log, as it happens.
     FirmwareUpdateLog(String),
+    /// How far the AI assistant's turn has got.
+    AgentProgress(crate::agent::AgentProgress),
     /// A project finished loading; how many problems its audit found.
     LoadAudit(LoadAuditSummary),
     /// A new ECU definition is fully loaded.
@@ -144,6 +146,7 @@ impl Event {
             Event::HotkeysChanged => "settings:hotkeys_changed",
             Event::SettingsChanged(_) => "settings:changed",
             Event::FirmwareUpdateLog(_) => "firmware-update:log",
+            Event::AgentProgress(_) => "agent:progress",
             Event::LoadAudit(_) => "project:load_audit",
             Event::DefinitionLoaded(_) => "definition:loaded",
             Event::TuneLoaded(_) => "tune:loaded",
@@ -172,6 +175,7 @@ impl Event {
             Event::HotkeysChanged => Value::Null,
             Event::SettingsChanged(key) => Value::from(key.as_str()),
             Event::FirmwareUpdateLog(line) => serde_json::json!({ "line": line }),
+            Event::AgentProgress(progress) => serde_json::to_value(progress).unwrap_or_default(),
             Event::LoadAudit(summary) => to_value(summary),
             Event::DefinitionLoaded(summary) => to_value(summary),
             Event::TuneLoaded(source) => Value::from(source.as_str()),
@@ -214,6 +218,7 @@ fn to_value(payload: &impl Serialize) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::AgentProgress;
     use crate::types::SignatureMatchType;
     use serde_json::json;
 
@@ -429,6 +434,24 @@ mod tests {
                 Event::SettingsChanged("__batch__".into()),
                 "settings:changed",
                 json!("__batch__"),
+            ),
+            (
+                Event::AgentProgress(AgentProgress::Thinking { round: 1 }),
+                "agent:progress",
+                json!({ "phase": "thinking", "round": 1 }),
+            ),
+            (
+                Event::AgentProgress(AgentProgress::ReadingTool {
+                    round: 2,
+                    tool: "read_table".into(),
+                }),
+                "agent:progress",
+                json!({ "phase": "reading_tool", "round": 2, "tool": "read_table" }),
+            ),
+            (
+                Event::AgentProgress(AgentProgress::Done { proposal_count: 3 }),
+                "agent:progress",
+                json!({ "phase": "done", "proposal_count": 3 }),
             ),
             (
                 Event::FirmwareUpdateLog("Flashing with dfu-util…".into()),

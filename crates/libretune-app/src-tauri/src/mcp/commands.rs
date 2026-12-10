@@ -16,13 +16,13 @@ use serde::Serialize;
 
 use libretune_core::agent::orchestrator::ReadToolExecutor;
 
-use crate::commands::agent::LiveReadExecutor;
 use crate::mcp::handler::ExecutorFactory;
 use crate::mcp::server::{
     reconcile_mcp_server, regenerate_and_restart, McpServerState, MIN_MCP_PORT,
 };
 use crate::mcp::token::load_or_create_token;
 use crate::paths::get_app_data_dir;
+use libretune_session::agent::LiveReadExecutor;
 
 /// Where the bearer token lives. Same directory as `settings.json`.
 fn config_dir(app: &tauri::AppHandle) -> PathBuf {
@@ -36,9 +36,10 @@ fn config_dir(app: &tauri::AppHandle) -> PathBuf {
 /// human-facing concern, and a silently °F-converted coolant reading would
 /// be worse than useless to a model doing arithmetic on it.
 fn executor_factory(app: &tauri::AppHandle) -> ExecutorFactory {
-    let app = app.clone();
+    use tauri::Manager;
+    let session = Arc::clone(app.state::<crate::state::AppState>().inner());
     Arc::new(move || {
-        Arc::new(LiveReadExecutor::new(app.clone(), None)) as Arc<dyn ReadToolExecutor>
+        Arc::new(LiveReadExecutor::new(Arc::clone(&session), None)) as Arc<dyn ReadToolExecutor>
     })
 }
 

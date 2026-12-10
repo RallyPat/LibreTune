@@ -10,39 +10,72 @@
 //! sessions, or any backend failure, callers fall back to the previous
 //! plaintext behavior rather than breaking the assistant.
 
-/// Keychain service/account identifiers.
-const SERVICE: &str = "LibreTune";
-const ACCOUNT: &str = "ai_api_key";
+pub use backend::{delete, load, store};
 
-fn entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new(SERVICE, ACCOUNT).map_err(|e| format!("keychain unavailable: {e}"))
-}
+/// The OS keychain.
+#[cfg(not(any(test, feature = "test-support")))]
+mod backend {
+    /// Keychain service/account identifiers.
+    const SERVICE: &str = "LibreTune";
+    const ACCOUNT: &str = "ai_api_key";
 
-/// Store `key` in the OS keychain, replacing any previous value.
-pub fn store(key: &str) -> Result<(), String> {
-    let entry = entry()?;
-    // set_password overwrites on every mainstream backend, but a few map it
-    // onto create-only semantics; delete-then-set is portable and cheap.
-    let _ = entry.delete_credential();
-    entry
-        .set_password(key)
-        .map_err(|e| format!("keychain write failed: {e}"))
-}
+    fn entry() -> Result<keyring::Entry, String> {
+        keyring::Entry::new(SERVICE, ACCOUNT).map_err(|e| format!("keychain unavailable: {e}"))
+    }
 
-/// Read the key from the OS keychain. `None` when absent or unavailable.
-pub fn load() -> Option<String> {
-    let entry = entry().ok()?;
-    match entry.get_password() {
-        Ok(k) => Some(k),
-        Err(keyring::Error::NoEntry) => None,
-        Err(_) => None,
+    /// Store `key` in the OS keychain, replacing any previous value.
+    pub fn store(key: &str) -> Result<(), String> {
+        let entry = entry()?;
+        // set_password overwrites on every mainstream backend, but a few map it
+        // onto create-only semantics; delete-then-set is portable and cheap.
+        let _ = entry.delete_credential();
+        entry
+            .set_password(key)
+            .map_err(|e| format!("keychain write failed: {e}"))
+    }
+
+    /// Read the key from the OS keychain. `None` when absent or unavailable.
+    pub fn load() -> Option<String> {
+        let entry = entry().ok()?;
+        match entry.get_password() {
+            Ok(k) => Some(k),
+            Err(keyring::Error::NoEntry) => None,
+            Err(_) => None,
+        }
+    }
+
+    /// Remove the key from the OS keychain (best-effort).
+    pub fn delete() {
+        if let Ok(entry) = entry() {
+            let _ = entry.delete_credential();
+        }
     }
 }
 
-/// Remove the key from the OS keychain (best-effort).
-pub fn delete() {
-    if let Ok(entry) = entry() {
-        let _ = entry.delete_credential();
+/// Tests get a keychain of their own, one per thread, so no test reads,
+/// overwrites or deletes the key saved on the machine running it. (A
+/// `#[tokio::test]` runs on one thread, so each test sees only its own.)
+#[cfg(any(test, feature = "test-support"))]
+mod backend {
+    use std::cell::RefCell;
+    // Built for tests, this crate leaves the OS keychain alone.
+    use keyring as _;
+
+    thread_local! {
+        static KEY: RefCell<Option<String>> = const { RefCell::new(None) };
+    }
+
+    pub fn store(key: &str) -> Result<(), String> {
+        KEY.with(|k| *k.borrow_mut() = Some(key.to_string()));
+        Ok(())
+    }
+
+    pub fn load() -> Option<String> {
+        KEY.with(|k| k.borrow().clone())
+    }
+
+    pub fn delete() {
+        KEY.with(|k| *k.borrow_mut() = None);
     }
 }
 
@@ -50,18 +83,21 @@ pub fn delete() {
 mod tests {
     use super::*;
 
-    // These tests probe the real OS keychain of the machine running them.
-    // Store may legitimately fail on headless CI — only assert round-trip
-    // behavior when the backend is actually usable.
+    #[test]
+    fn a_stored_key_is_read_back_until_deleted() {
+        assert_eq!(load(), None);
+        store("first").unwrap();
+        store("second").unwrap();
+        assert_eq!(load().as_deref(), Some("second"));
+        delete();
+        assert_eq!(load(), None);
+    }
 
     #[test]
-    fn store_and_load_round_trip_when_available() {
-        let probe = format!("libretune-test-{}", std::process::id());
-        if store(&probe).is_err() {
-            return; // no keychain backend here; fallback path is exercised
-        }
-        assert_eq!(load().as_deref(), Some(probe.as_str()));
-        delete();
-        assert!(load().is_none());
+    fn each_test_thread_has_its_own_keychain() {
+        store("this thread").unwrap();
+        let other = std::thread::spawn(load).join().unwrap();
+        assert_eq!(other, None);
+        assert_eq!(load().as_deref(), Some("this thread"));
     }
 }
