@@ -46,13 +46,67 @@ fn write_token(dir: &Path, token: &str) -> Result<(), String> {
     })?;
 
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| format!("failed to restrict MCP token permissions: {e}"))?;
-    }
+    owner_only(&target).map_err(|e| format!("failed to restrict MCP token permissions: {e}"))?;
 
     Ok(())
+}
+
+/// Make `path` readable and writable by its owner only.
+#[cfg(unix)]
+fn owner_only(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+}
+
+#[cfg(unix)]
+fn existing_token(dir: &Path, token: &str) -> Result<String, String> {
+    keep_existing_token(dir, token, owner_only)
+}
+
+/// Windows has no mode bits to check; its ACLs are out of scope here.
+#[cfg(not(unix))]
+fn existing_token(_dir: &Path, token: &str) -> Result<String, String> {
+    Ok(token.to_owned())
+}
+
+/// Return an existing `token`, first making its file owner-only if other
+/// local accounts can reach it.
+///
+/// LibreTune writes the file owner-only, but one restored from a backup or a
+/// synced folder, copied by hand, or written by an older build may not be.
+/// If the file cannot be tightened, the token may already have been read, so
+/// it is replaced with a fresh one in a file this process writes.
+#[cfg(unix)]
+pub(super) fn keep_existing_token(
+    dir: &Path,
+    token: &str,
+    restrict: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<String, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = token_path(dir);
+    let mode = std::fs::metadata(&path)
+        .map_err(|e| format!("failed to read MCP token: {e}"))?
+        .permissions()
+        .mode();
+    if mode & 0o077 == 0 {
+        return Ok(token.to_owned());
+    }
+    match restrict(&path) {
+        Ok(()) => {
+            tracing::warn!(
+                mode = format!("{:o}", mode & 0o777),
+                "MCP token file was readable by other accounts; made it owner-only"
+            );
+            Ok(token.to_owned())
+        }
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                "MCP token file is readable by other accounts and could not be made owner-only; replacing the token"
+            );
+            regenerate_token(dir)
+        }
+    }
 }
 
 /// Read the token from `<dir>/mcp-token`, generating and persisting a fresh
@@ -66,7 +120,7 @@ pub fn load_or_create_token(dir: &Path) -> Result<String, String> {
                 write_token(dir, &fresh)?;
                 Ok(fresh)
             } else {
-                Ok(token.to_owned())
+                existing_token(dir, token)
             }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
