@@ -1,9 +1,9 @@
 //! Restore point management commands.
 //!
-//! The work is in `libretune_session::restore_points`.
+//! The work is in `libretune_backend::restore_points`.
 
 use crate::state::AppState;
-use libretune_session::restore_points::RestorePointResponse;
+use libretune_backend::restore_points::RestorePointResponse;
 
 /// Create a restore point from the current tune
 #[tauri::command]

@@ -1,9 +1,9 @@
 //! Sensor calibration commands (Speeduino calibration space).
 //!
-//! The work is in `libretune_session::sensor_calibration`.
+//! The work is in `libretune_backend::sensor_calibration`.
 
 use crate::state::AppState;
-use libretune_session::sensor_calibration::{
+use libretune_backend::sensor_calibration::{
     AfrCurve, CalibrationBinsInfo, CalibrationPresets, CalibrationWriteResult,
 };
 

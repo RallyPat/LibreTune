@@ -1,9 +1,9 @@
 //! get_table_data command (extracted from lib.rs).
 //!
-//! The work is in `libretune_session::get_table_data`.
+//! The work is in `libretune_backend::get_table_data`.
 
 use crate::state::AppState;
-use libretune_session::table_internals::TableData;
+use libretune_backend::table_internals::TableData;
 
 #[tauri::command]
 pub async fn get_table_data(

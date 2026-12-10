@@ -539,7 +539,7 @@ impl LiveReadExecutor {
 
         // 1. Current grid + bins via the same reader the table editors use.
         let t =
-            match libretune_session::table_internals::get_table_data_internal(&state, name).await {
+            match libretune_backend::table_internals::get_table_data_internal(&state, name).await {
                 Ok(t) => t,
                 Err(e) => return json_err(&format!("could not read table '{name}': {e}")),
             };
@@ -1079,7 +1079,7 @@ async fn append_pin_conflict_warnings(app: &tauri::AppHandle, proposal: &mut Pro
         else {
             continue;
         };
-        if let Some(warning) = libretune_session::pin_conflicts::pin_conflict_warning(
+        if let Some(warning) = libretune_backend::pin_conflicts::pin_conflict_warning(
             &state,
             constant_name,
             *new_value,
@@ -1245,7 +1245,7 @@ pub async fn agent_apply_proposals(
     // are still validated and user-approved).
     let mut restore_point: Option<String> = None;
     if results.iter().any(|r| r.applied) {
-        match libretune_session::restore_points::create_restore_point_internal(&state).await {
+        match libretune_backend::restore_points::create_restore_point_internal(&state).await {
             Ok(rp) => restore_point = Some(rp.filename),
             Err(e) => {
                 batch_warnings.push(format!("could not create a pre-apply restore point: {e}"))
@@ -1256,7 +1256,7 @@ pub async fn agent_apply_proposals(
     for (table_name, indexes) in &table_groups {
         let outcome: Result<(), String> = async {
             let mut t =
-                libretune_session::table_internals::get_table_data_internal(&state, table_name)
+                libretune_backend::table_internals::get_table_data_internal(&state, table_name)
                     .await?;
 
             // Batch drift check (before mutating): individually-bounded edits
@@ -1275,7 +1275,7 @@ pub async fn agent_apply_proposals(
                 .map(|&i| request.actions[i].clone())
                 .collect();
             libretune_core::agent::apply_table_actions_to_grid(&mut t.z_values, &actions)?;
-            libretune_session::table_internals::update_table_z_values_internal(
+            libretune_backend::table_internals::update_table_z_values_internal(
                 &state, table_name, t.z_values,
             )
             .await
@@ -1305,7 +1305,7 @@ pub async fn agent_apply_proposals(
             ..
         } = action
         {
-            if let Err(e) = libretune_session::constant_update::update_constant_internal(
+            if let Err(e) = libretune_backend::constant_update::update_constant_internal(
                 &state,
                 constant_name.clone(),
                 *new_value,
@@ -1351,7 +1351,7 @@ pub async fn agent_apply_proposals(
                         match state.commit_project_state(&message).await {
                             Ok(sha) => auto_committed = Some(sha),
                             // No repository is a skip, not a failure.
-                            Err(libretune_session::SessionError::NoGitRepository) => {}
+                            Err(libretune_backend::BackendError::NoGitRepository) => {}
                             Err(e) => {
                                 batch_warnings
                                     .push(format!("tune saved, but the auto-commit failed: {e}"));

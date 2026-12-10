@@ -1,6 +1,6 @@
 //! Tune anomaly detection, health scoring, predicted-fill, and dyno overlay commands.
 //!
-//! The work is in `libretune_session::tune_health`.
+//! The work is in `libretune_backend::tune_health`.
 
 use crate::state::AppState;
 

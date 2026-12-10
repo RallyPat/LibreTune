@@ -1,6 +1,6 @@
 //! Miscellaneous project commands: MSQ info preview, project deletion.
 //!
-//! The work is in `libretune_session::project_misc`.
+//! The work is in `libretune_backend::project_misc`.
 
 use crate::state::AppState;
 

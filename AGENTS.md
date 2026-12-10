@@ -21,10 +21,10 @@ LibreTune supports multiple ECU platforms, each treated as a distinct project:
 ```
 crates/
 ├── libretune-core/      # Rust library (ECU communication, INI parsing, AutoTune)
-├── libretune-session/   # App state and operations, no UI toolkit (Session, Host, Event)
+├── libretune-backend/   # App state and operations, no UI toolkit (Session, Host, Event)
 └── libretune-app/       # Tauri desktop app
     ├── src/              # React frontend
-    ├── src-tauri/        # Tauri shell: thin commands over libretune-session
+    ├── src-tauri/        # Tauri shell: thin commands over libretune-backend
 ```
 
 ### Where code goes
@@ -34,18 +34,18 @@ and the crates above it, and the app crate is the slowest of them.
 
 - **`libretune-core`**: ECU work with no notion of an app: INI parsing,
   protocols, tune files, AutoTune maths.
-- **`libretune-session`**: everything an app adds on top: the open project,
+- **`libretune-backend`**: everything an app adds on top: the open project,
   connection and tune, settings, background tasks, and events for the UI. An
   operation is a `Session` method returning `SessionResult<T>`. It reaches the
   UI only through the `Host` trait (app data folder, `Host::emit(Event)`), so
   it never depends on Tauri or GPUI; CI checks that
-  (`scripts/check-session-deps.sh`).
+  (`scripts/check-backend-deps.sh`).
 - **`src-tauri`**: one-line `#[tauri::command]` wrappers that call the session
   (`Ok(state.some_operation(..).await?)`), plus `TauriHost`. Add no logic here.
   Commands not yet moved still hold logic; move it into the session rather
   than extend it.
 - **React**: rendering and input only. New calculations belong in Rust.
-- Test logic in its own crate (`cargo test -p libretune-session`); use
+- Test logic in its own crate (`cargo test -p libretune-backend`); use
   `Session::for_test()`, or `Session::new(RecordingHost::new())` to check the
   events sent.
 - Split a crate only when its build is measurably slow (e.g. the session crate

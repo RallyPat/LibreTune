@@ -1,6 +1,6 @@
 //! Single realtime read diagnostic command.
 //!
-//! The work is in `libretune_session::debug_realtime`.
+//! The work is in `libretune_backend::debug_realtime`.
 
 use crate::state::AppState;
 

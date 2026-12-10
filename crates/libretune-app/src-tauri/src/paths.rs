@@ -1,5 +1,5 @@
 //! Where the app's files live. The answers come from the session (see
-//! `libretune_session::host`); these helpers serve commands that only hold an
+//! `libretune_backend::host`); these helpers serve commands that only hold an
 //! `AppHandle`.
 
 use std::path::PathBuf;

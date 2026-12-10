@@ -1,9 +1,9 @@
 //! Dashboard discovery, templates, conflict-checking, and import commands.
 //!
-//! The work is in `libretune_session::dash_layout`.
+//! The work is in `libretune_backend::dash_layout`.
 
 use crate::state::AppState;
-use libretune_session::dash_layout::{
+use libretune_backend::dash_layout::{
     DashConflictInfo, DashFileInfo, DashImportResult, DashboardTemplateInfo,
 };
 

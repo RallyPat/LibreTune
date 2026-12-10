@@ -1,6 +1,6 @@
 //! Single-shot realtime data fetch command.
 //!
-//! The work is in `libretune_session::realtime_get`.
+//! The work is in `libretune_backend::realtime_get`.
 
 use crate::state::AppState;
 use std::collections::HashMap;

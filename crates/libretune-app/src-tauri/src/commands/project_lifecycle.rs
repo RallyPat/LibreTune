@@ -1,9 +1,9 @@
 //! create_project and open_project commands (extracted from lib.rs).
 //!
-//! The work is in `libretune_session::project_lifecycle`.
+//! The work is in `libretune_backend::project_lifecycle`.
 
 use crate::state::AppState;
-use libretune_session::types::CurrentProjectInfo;
+use libretune_backend::types::CurrentProjectInfo;
 
 #[tauri::command]
 pub async fn create_project(

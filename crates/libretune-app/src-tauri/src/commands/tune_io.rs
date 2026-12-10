@@ -1,6 +1,6 @@
 //! Tune file I/O commands: list tune files, burn to ECU, execute controller commands.
 //!
-//! The work is in `libretune_session::tune_io`.
+//! The work is in `libretune_backend::tune_io`.
 
 use crate::state::AppState;
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};

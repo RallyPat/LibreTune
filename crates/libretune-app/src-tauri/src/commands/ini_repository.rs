@@ -1,9 +1,9 @@
 //! Local INI repository Tauri commands.
 //!
-//! The work is in `libretune_session::ini_repository`.
+//! The work is in `libretune_backend::ini_repository`.
 
 use crate::state::AppState;
-use libretune_session::ini_repository::IniEntryResponse;
+use libretune_backend::ini_repository::IniEntryResponse;
 
 /// Initialize the INI repository for managing ECU definition files.
 #[tauri::command]

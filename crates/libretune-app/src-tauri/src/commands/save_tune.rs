@@ -1,6 +1,6 @@
 //! save_tune and save_tune_as commands (extracted from lib.rs).
 //!
-//! The work is in `libretune_session::save_tune`.
+//! The work is in `libretune_backend::save_tune`.
 
 use crate::state::AppState;
 

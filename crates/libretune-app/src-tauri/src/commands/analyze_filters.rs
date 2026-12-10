@@ -1,9 +1,9 @@
 //! The filters an INI declares for VE Analyze, and how the session compares.
 //!
-//! The work is in `libretune_session::analyze_filters`.
+//! The work is in `libretune_backend::analyze_filters`.
 
 use crate::state::AppState;
-use libretune_session::analyze_filters::DeclaredFilter;
+use libretune_backend::analyze_filters::DeclaredFilter;
 
 /// List the INI's declared VE Analyze filters against the session's settings.
 #[tauri::command]

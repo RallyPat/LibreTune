@@ -1,6 +1,6 @@
 //! Cross-file tune comparison and merge Tauri commands.
 //!
-//! The work is in `libretune_session::tune_compare`.
+//! The work is in `libretune_backend::tune_compare`.
 
 use crate::state::AppState;
 use libretune_core::tune::TuneDiff;

@@ -1,8 +1,8 @@
-//! The Tauri side of [`libretune_session::Host`].
+//! The Tauri side of [`libretune_backend::Host`].
 
 use std::path::PathBuf;
 
-use libretune_session::{Event, Host};
+use libretune_backend::{Event, Host};
 use tauri::{AppHandle, Emitter, Manager};
 
 pub struct TauriHost {

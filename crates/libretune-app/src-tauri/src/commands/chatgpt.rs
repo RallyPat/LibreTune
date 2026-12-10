@@ -27,11 +27,11 @@ struct Profile {
     client_id: String,
     subject: String,
     email: Option<String>,
-    tokens: Option<Session>,
+    tokens: Option<Backend>,
 }
 
 #[derive(Serialize, Deserialize)]
-struct Session {
+struct Backend {
     access_token: String,
     refresh_token: String,
     expires_at: i64,
@@ -50,7 +50,7 @@ struct TokenResponse {
 }
 
 impl TokenResponse {
-    fn into_session(self) -> Result<Session, String> {
+    fn into_session(self) -> Result<Backend, String> {
         let now = chrono::Utc::now().timestamp();
         if !self.scope.split_whitespace().any(|s| s == PLAN_SCOPE) {
             return Err("Permission to use your ChatGPT plan was not granted.".into());
@@ -62,7 +62,7 @@ impl TokenResponse {
         {
             return Err("OpenAI returned an invalid ChatGPT session.".into());
         }
-        Ok(Session {
+        Ok(Backend {
             access_token: self.access_token,
             refresh_token: self.refresh_token,
             expires_at: now.saturating_add(self.expires_in),

@@ -1,9 +1,9 @@
 //! Output channel info and status-bar defaults.
 //!
-//! The work is in `libretune_session::channels`.
+//! The work is in `libretune_backend::channels`.
 
 use crate::state::AppState;
-use libretune_session::channels::{ChannelInfo, OutputChannelStatusInfo};
+use libretune_backend::channels::{ChannelInfo, OutputChannelStatusInfo};
 
 /// Get all available output channels from the INI definition
 #[tauri::command]

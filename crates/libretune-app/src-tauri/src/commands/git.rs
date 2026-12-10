@@ -1,7 +1,7 @@
-//! Git version control commands; the work is in `libretune_session::git`.
+//! Git version control commands; the work is in `libretune_backend::git`.
 
+use libretune_backend::git::{BranchInfoResponse, CommitInfoResponse};
 use libretune_core::project::CommitDiff;
-use libretune_session::git::{BranchInfoResponse, CommitInfoResponse};
 
 use crate::state::AppState;
 

@@ -1,10 +1,10 @@
 //! INI / protocol metadata Tauri commands.
 //!
-//! The work is in `libretune_session::ini_metadata`.
+//! The work is in `libretune_backend::ini_metadata`.
 
 use crate::state::AppState;
+use libretune_backend::ini_metadata::{ProtocolCapabilities, ProtocolDefaults};
 use libretune_core::ini::{IniCapabilities, VeAnalyzeConfig};
-use libretune_session::ini_metadata::{ProtocolCapabilities, ProtocolDefaults};
 
 /// Get protocol timing defaults from the loaded INI definition.
 #[tauri::command]

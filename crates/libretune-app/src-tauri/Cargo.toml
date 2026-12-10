@@ -30,7 +30,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 serialport = { workspace = true }
 libretune-core = { path = "../../libretune-core" }
-libretune-session = { path = "../../libretune-session" }
+libretune-backend = { path = "../../libretune-backend" }
 async-trait = { workspace = true }
 dirs = "5"
 tokio = { workspace = true }
@@ -59,4 +59,4 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 
 
 [dev-dependencies]
-libretune-session = { path = "../../libretune-session", features = ["test-support"] }
+libretune-backend = { path = "../../libretune-backend", features = ["test-support"] }

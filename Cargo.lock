@@ -2584,8 +2584,8 @@ dependencies = [
  "byteorder",
  "chrono",
  "dirs 5.0.1",
+ "libretune-backend",
  "libretune-core",
- "libretune-session",
  "rand 0.8.5",
  "reqwest 0.12.28",
  "ring",
@@ -2605,6 +2605,25 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "libretune-backend"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "dirs 5.0.1",
+ "keyring",
+ "libretune-backend",
+ "libretune-core",
+ "serde",
+ "serde_json",
+ "serialport",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tracing",
+ "wat",
 ]
 
 [[package]]
@@ -2642,25 +2661,6 @@ dependencies = [
  "wasmtime",
  "wat",
  "zstd",
-]
-
-[[package]]
-name = "libretune-session"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "dirs 5.0.1",
- "keyring",
- "libretune-core",
- "libretune-session",
- "serde",
- "serde_json",
- "serialport",
- "tempfile",
- "thiserror 2.0.18",
- "tokio",
- "tracing",
- "wat",
 ]
 
 [[package]]

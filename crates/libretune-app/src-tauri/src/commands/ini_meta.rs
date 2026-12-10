@@ -1,12 +1,12 @@
 //! INI metadata commands (tables, curves, frontpage, gauges).
 //!
-//! The work is in `libretune_session::ini_meta`.
+//! The work is in `libretune_backend::ini_meta`.
 
 use crate::state::AppState;
-use libretune_session::ini_meta::CurveInfo;
-use libretune_session::ini_meta::FrontPageInfo;
-use libretune_session::ini_meta::GaugeInfo;
-use libretune_session::ini_meta::TableInfo;
+use libretune_backend::ini_meta::CurveInfo;
+use libretune_backend::ini_meta::FrontPageInfo;
+use libretune_backend::ini_meta::GaugeInfo;
+use libretune_backend::ini_meta::TableInfo;
 
 /// Lists all available tables from the loaded INI definition.
 ///

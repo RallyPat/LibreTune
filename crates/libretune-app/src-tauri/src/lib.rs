@@ -15,8 +15,8 @@ use state::AppState;
 
 // Re-exports for cross-module use within the crate.
 pub(crate) use commands::app_settings::{load_settings, with_settings, Settings};
-pub(crate) use libretune_session::table_internals::{get_table_data_internal, TableData};
-pub(crate) use libretune_session::types::{ConnectResult, ConnectionStatus, SyncResult};
+pub(crate) use libretune_backend::table_internals::{get_table_data_internal, TableData};
+pub(crate) use libretune_backend::types::{ConnectResult, ConnectionStatus, SyncResult};
 
 // Tauri command imports — sorted alphabetically by module name.
 use commands::adaptive_timing::{
@@ -487,7 +487,7 @@ pub fn run() {
             // setup has returned, so none can miss it.
             tauri::Manager::manage(
                 app,
-                std::sync::Arc::new(crate::state::Session::new(std::sync::Arc::new(
+                std::sync::Arc::new(crate::state::Backend::new(std::sync::Arc::new(
                     host::TauriHost::new(app.handle().clone()),
                 ))),
             );

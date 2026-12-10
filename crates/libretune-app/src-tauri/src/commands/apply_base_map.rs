@@ -1,6 +1,6 @@
 //! Apply base map command (extracted from lib.rs).
 //!
-//! The work is in `libretune_session::apply_base_map`.
+//! The work is in `libretune_backend::apply_base_map`.
 
 use crate::state::AppState;
 

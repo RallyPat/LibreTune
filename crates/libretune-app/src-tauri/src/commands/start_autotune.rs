@@ -1,6 +1,6 @@
 //! The start_autotune command.
 //!
-//! The work is in `libretune_session::start_autotune`.
+//! The work is in `libretune_backend::start_autotune`.
 
 use crate::state::{AppState, AutoTuneLoadSource};
 use libretune_core::autotune::{AutoTuneAuthorityLimits, AutoTuneFilters, AutoTuneSettings};

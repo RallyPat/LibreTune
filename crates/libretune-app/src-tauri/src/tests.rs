@@ -87,7 +87,7 @@ mod concurrency_tests {
             EcuDefinition::from_file(dev_path.to_string_lossy().as_ref()).expect("Load demo INI");
 
         let state = Arc::new({
-            let mut state = crate::state::Session::for_test();
+            let mut state = crate::state::Backend::for_test();
             *state.connection.get_mut() = Some(Connection::new(ConnectionConfig::default()));
             *state.definition.get_mut() = Some(def);
             state
@@ -142,7 +142,7 @@ mod concurrency_tests {
             EcuDefinition::from_file(dev_path.to_string_lossy().as_ref()).expect("Load demo INI");
 
         Arc::new({
-            let mut state = crate::state::Session::for_test();
+            let mut state = crate::state::Backend::for_test();
             *state.connection.get_mut() = Some(Connection::new(ConnectionConfig::default()));
             *state.definition.get_mut() = Some(def);
             state
@@ -291,7 +291,7 @@ mod concurrency_tests {
 
         let built = tokio::time::timeout(
             Duration::from_secs(2),
-            libretune_session::string_context::build_string_context_filtered(&state, None),
+            libretune_backend::string_context::build_string_context_filtered(&state, None),
         )
         .await;
         assert!(
@@ -329,7 +329,7 @@ mod concurrency_tests {
 
         let s = state.clone();
         let saver = tokio::spawn(async move {
-            libretune_session::save_tune::save_tune_inner(&s, Some(target)).await
+            libretune_backend::save_tune::save_tune_inner(&s, Some(target)).await
         });
 
         tokio::time::sleep(Duration::from_millis(100)).await;

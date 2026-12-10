@@ -1,5 +1,5 @@
 //! Hotkey bindings and onboarding state; the work is in
-//! `libretune_session::hotkeys`.
+//! `libretune_backend::hotkeys`.
 
 use std::collections::HashMap;
 
