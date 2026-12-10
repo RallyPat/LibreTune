@@ -1,6 +1,6 @@
 //! Application settings commands.
 //!
-//! The work is in `libretune_session::settings`.
+//! The work is in `libretune_backend::settings`.
 
 use crate::state::AppState;
 use crate::Settings;

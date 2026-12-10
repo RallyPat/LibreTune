@@ -1,10 +1,10 @@
 //! Offline log analysis: distributions, X-Y scatters and expression filters
 //! over a recorded log.
 //!
-//! The work is in `libretune_session::log_analysis`.
+//! The work is in `libretune_backend::log_analysis`.
 
 use crate::state::AppState;
-use libretune_session::log_analysis::{LogAnalysis, LogAnalysisRequest};
+use libretune_backend::log_analysis::{LogAnalysis, LogAnalysisRequest};
 
 /// Analyse a saved log file.
 ///

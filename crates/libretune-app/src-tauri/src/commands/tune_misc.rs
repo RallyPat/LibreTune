@@ -1,6 +1,6 @@
 //! Miscellaneous tune commands: string constant updates, tune source switching.
 //!
-//! The work is in `libretune_session::tune_misc`.
+//! The work is in `libretune_backend::tune_misc`.
 
 use crate::state::AppState;
 

@@ -1,9 +1,9 @@
 //! Constant read commands (metadata + values).
 //!
-//! The work is in `libretune_session::constants_read`.
+//! The work is in `libretune_backend::constants_read`.
 
 use crate::state::AppState;
-use libretune_session::types::ConstantInfo;
+use libretune_backend::types::ConstantInfo;
 
 /// Retrieves constant metadata from the INI definition.
 ///

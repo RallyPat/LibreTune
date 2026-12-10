@@ -1,9 +1,9 @@
 //! Data logging Tauri commands.
 //!
-//! The work is in `libretune_session::data_logging`.
+//! The work is in `libretune_backend::data_logging`.
 
 use crate::state::AppState;
-use libretune_session::data_logging::{LoadedLogFile, LogEntryData, LoggingStatus};
+use libretune_backend::data_logging::{LoadedLogFile, LogEntryData, LoggingStatus};
 
 #[tauri::command]
 pub async fn start_logging(

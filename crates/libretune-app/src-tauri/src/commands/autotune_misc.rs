@@ -1,9 +1,9 @@
 //! Misc AutoTune commands (stop, recommendations, heatmap, send/burn, lock/unlock).
 //!
-//! The work is in `libretune_session::autotune_misc`.
+//! The work is in `libretune_backend::autotune_misc`.
 
 use crate::state::AppState;
-use libretune_session::autotune_misc::{AutoTuneHeatEntry, AutotuneStatus};
+use libretune_backend::autotune_misc::{AutoTuneHeatEntry, AutotuneStatus};
 
 #[tauri::command]
 pub async fn get_autotune_status(

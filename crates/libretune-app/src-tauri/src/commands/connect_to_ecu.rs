@@ -1,6 +1,6 @@
 //! connect_to_ecu command.
 //!
-//! The work is in `libretune_session::connect_to_ecu`.
+//! The work is in `libretune_backend::connect_to_ecu`.
 
 use crate::{AppState, ConnectResult};
 

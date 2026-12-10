@@ -1,9 +1,9 @@
 //! ECU firmware update via DFU or OpenBLT bootloaders.
 //!
-//! The work is in `libretune_session::firmware_update`.
+//! The work is in `libretune_backend::firmware_update`.
 
 use crate::state::AppState;
-use libretune_session::firmware_update::{
+use libretune_backend::firmware_update::{
     FirmwareCompanionSuggestion, FirmwareFlasherInfo, FirmwareUpdateGuidance, FirmwareUpdateResult,
 };
 

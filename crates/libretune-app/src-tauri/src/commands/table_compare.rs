@@ -1,9 +1,9 @@
 //! Table comparison Tauri command.
 //!
-//! The work is in `libretune_session::table_compare`.
+//! The work is in `libretune_backend::table_compare`.
 
 use crate::state::AppState;
-use libretune_session::table_compare::TableComparisonResult;
+use libretune_backend::table_compare::TableComparisonResult;
 
 /// Compares two tables cell-by-cell to show differences.
 #[tauri::command]

@@ -1,6 +1,6 @@
 //! get_available_inis command (extracted from lib.rs).
 //!
-//! The work is in `libretune_session::available_inis`.
+//! The work is in `libretune_backend::available_inis`.
 
 use crate::state::AppState;
 

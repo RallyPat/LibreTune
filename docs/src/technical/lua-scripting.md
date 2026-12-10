@@ -451,7 +451,7 @@ print("Smooth transition created")
 ## Source Code Reference
 
 - Lua runtime: `crates/libretune-core/src/lua/mod.rs`
-- Tauri command: `crates/libretune-app/src-tauri/src/lib.rs` (run_lua_script)
+- Backend: `crates/libretune-backend/src/system.rs` (`run_lua_script`)
 - Console UI: `crates/libretune-app/src/components/console/LuaConsole.tsx`
 - Dependencies: `mlua = { version = "0.10", features = ["lua54", "vendored"] }`
 
