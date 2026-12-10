@@ -53,6 +53,14 @@ impl Host for TauriHost {
         }
     }
 
+    fn open_url(&self, url: &str) -> Result<(), String> {
+        use tauri_plugin_opener::OpenerExt;
+        self.app
+            .opener()
+            .open_url(url, None::<&str>)
+            .map_err(|e| e.to_string())
+    }
+
     fn emit(&self, event: Event) {
         if let Err(e) = self.app.emit(event.name(), event.payload()) {
             tracing::warn!("could not send {} to the UI: {e}", event.name());

@@ -100,10 +100,11 @@ pub fn summarize_table(
 }
 
 /// Group a flat list of [`Action`]s by the table or constant they touch, for
-/// compact prompt rendering. Returns (target_name, count) tuples.
+/// compact prompt rendering. Returns (target_name, count) tuples, in the
+/// order each target first appears, so the same actions always render the
+/// same way.
 pub fn group_actions_by_target(actions: &[Action]) -> Vec<(String, usize)> {
-    use std::collections::HashMap;
-    let mut counts: HashMap<String, usize> = HashMap::new();
+    let mut counts: Vec<(String, usize)> = Vec::new();
     for a in actions {
         let key = match a {
             Action::TableEdit { table_name, .. } | Action::BulkOperation { table_name, .. } => {
@@ -114,7 +115,47 @@ pub fn group_actions_by_target(actions: &[Action]) -> Vec<(String, usize)> {
             }
             _ => continue,
         };
-        *counts.entry(key).or_insert(0) += 1;
+        match counts.iter_mut().find(|(name, _)| *name == key) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((key, 1)),
+        }
     }
-    counts.into_iter().collect()
+    counts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn targets_are_counted_in_the_order_they_first_appear() {
+        let edit = |table: &str| Action::TableEdit {
+            table_name: table.into(),
+            x_index: 0,
+            y_index: 0,
+            new_value: 1.0,
+            old_value: None,
+        };
+        let constant = |name: &str| Action::ConstantChange {
+            constant_name: name.into(),
+            new_value: 1.0,
+            old_value: None,
+        };
+        let actions = [
+            constant("reqFuel"),
+            edit("veTable1"),
+            edit("ignTable"),
+            edit("veTable1"),
+            Action::Pause { duration_ms: 10 },
+            constant("reqFuel"),
+        ];
+        assert_eq!(
+            group_actions_by_target(&actions),
+            [
+                ("const:reqFuel".to_string(), 2),
+                ("table:veTable1".to_string(), 2),
+                ("table:ignTable".to_string(), 1),
+            ]
+        );
+    }
 }

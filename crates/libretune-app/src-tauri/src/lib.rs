@@ -15,7 +15,7 @@ use state::AppState;
 
 // Re-exports for cross-module use within the crate.
 pub(crate) use commands::app_settings::{load_settings, with_settings, Settings};
-pub(crate) use libretune_session::table_internals::{get_table_data_internal, TableData};
+pub(crate) use libretune_session::table_internals::TableData;
 pub(crate) use libretune_session::types::{ConnectResult, ConnectionStatus, SyncResult};
 
 // Tauri command imports — sorted alphabetically by module name.
