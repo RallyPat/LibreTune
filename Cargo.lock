@@ -2578,21 +2578,12 @@ dependencies = [
 name = "libretune-app"
 version = "0.1.0"
 dependencies = [
- "async-trait",
- "axum",
- "base64 0.22.1",
- "byteorder",
  "chrono",
  "dirs 5.0.1",
  "libretune-core",
  "libretune-session",
- "rand 0.8.5",
- "reqwest 0.12.28",
- "ring",
- "rmcp",
  "serde",
  "serde_json",
- "serialport",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -2604,7 +2595,6 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
- "uuid",
 ]
 
 [[package]]
@@ -2659,6 +2649,7 @@ dependencies = [
  "rand 0.8.5",
  "reqwest 0.12.28",
  "ring",
+ "rmcp",
  "serde",
  "serde_json",
  "serialport",

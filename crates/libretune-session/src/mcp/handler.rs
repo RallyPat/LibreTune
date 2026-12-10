@@ -104,7 +104,7 @@ fn tool_error(message: String) -> CallToolResult {
 /// Turn the executor's JSON-string answer into an MCP result.
 ///
 /// The executor signals failure in-band as `{"error": "..."}` (see
-/// `commands::agent::json_err`) because that is what an LLM tool-result
+/// `crate::agent::json_err`) because that is what an LLM tool-result
 /// message wants. MCP has a real error channel, so unwrap it here — an
 /// agent that only reads `isError` must not mistake a failure for data.
 fn to_call_result(raw: String) -> CallToolResult {

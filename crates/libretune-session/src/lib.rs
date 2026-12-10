@@ -59,6 +59,7 @@ pub mod load_pages;
 pub mod load_tune;
 pub mod log_analysis;
 pub mod math_channels;
+pub mod mcp;
 pub mod menu;
 pub mod metrics;
 pub mod online_ini;
