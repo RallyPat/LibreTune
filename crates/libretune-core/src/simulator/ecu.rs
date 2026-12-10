@@ -13,7 +13,7 @@ use super::ve_model::{self, VeContext};
 use crate::ecu::EcuMemory;
 use crate::ini::{EcuDefinition, Endianness};
 use crate::protocol::{CommunicationChannel, EnvelopeOrder, Packet, ResponseCode};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -178,6 +178,9 @@ struct Pipe {
     /// A scripted diagnostic logger, when a test has set one up. See
     /// [`EcuSimulator::script_tooth_logger`].
     logger: Option<ScriptedLogger>,
+    /// Sensor calibration tables uploaded with `t`, by table id (0 coolant,
+    /// 1 intake air, 2 O2), as the wire bytes the firmware stores.
+    calibration: HashMap<u8, Vec<u8>>,
 }
 
 /// The tooth logger as Speeduino declares it: `H` starts it, `h` stops it,
@@ -237,6 +240,7 @@ impl Pipe {
             order_latched: false,
             partial_since: None,
             logger: None,
+            calibration: HashMap::new(),
         }
     }
 
@@ -554,6 +558,25 @@ fn respond(cmd: &[u8], pipe: &mut Pipe, enveloped: bool) -> Vec<u8> {
                 Vec::new()
             }
         }
+        // Speeduino's calibration upload on the CRC protocol: `t`, a canId
+        // byte, the table id, a big-endian offset and length, then the
+        // bytes, which land in that table at that offset. (The legacy upload
+        // streams raw bytes with no framing, which this simulator does not
+        // take apart.)
+        b't' if enveloped => {
+            let stored = store_calibration_chunk(cmd, &mut pipe.calibration).is_some();
+            vec![if stored { RC_OK } else { RC_RANGE_ERR }]
+        }
+        // `k` with only a table id asks for that calibration table's CRC32,
+        // which the client compares with what it sent.
+        b'k' if cmd.len() == 3 => match pipe.calibration.get(&cmd[2]) {
+            Some(table) => {
+                let mut hasher = crc32fast::Hasher::new();
+                hasher.update(table);
+                ok(hasher.finalize().to_be_bytes().to_vec())
+            }
+            None => status(RC_RANGE_ERR),
+        },
         b'k' => match parse_page_offset_count(cmd, pipe.cmd_le)
             .and_then(|(id, offset, count)| Some((pipe.resolve_page(id)?, offset, count)))
         {
@@ -582,6 +605,20 @@ fn respond(cmd: &[u8], pipe: &mut Pipe, enveloped: bool) -> Vec<u8> {
         },
         _ => status(RC_UNKNOWN_ERR),
     }
+}
+
+/// Store one `t` chunk (see [`respond`]); `None` if the command is short.
+fn store_calibration_chunk(cmd: &[u8], tables: &mut HashMap<u8, Vec<u8>>) -> Option<()> {
+    let table = *cmd.get(2)?;
+    let offset = u16::from_be_bytes([*cmd.get(3)?, *cmd.get(4)?]) as usize;
+    let len = u16::from_be_bytes([*cmd.get(5)?, *cmd.get(6)?]) as usize;
+    let data = cmd.get(7..7 + len)?;
+    let stored = tables.entry(table).or_default();
+    if stored.len() < offset + len {
+        stored.resize(offset + len, 0);
+    }
+    stored[offset..offset + len].copy_from_slice(data);
+    Some(())
 }
 
 /// What the front of the input buffer turned out to be.
@@ -923,6 +960,16 @@ impl EcuSimulator {
             .unwrap_or_default()
     }
 
+    /// The calibration table `id` as uploaded with `t`, if one was.
+    pub fn calibration_table(&self, id: u8) -> Option<Vec<u8>> {
+        self.pipe
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .calibration
+            .get(&id)
+            .cloned()
+    }
+
     /// Simulate the cable being unplugged (and plugged back in).
     pub fn set_link_dropped(&self, dropped: bool) {
         self.pipe.lock().unwrap_or_else(|e| e.into_inner()).dropped = dropped;
@@ -1065,6 +1112,46 @@ mod tests {
             &packet.payload[1..],
             EcuSimulator::DEFAULT_SIGNATURE.as_bytes()
         );
+    }
+
+    #[test]
+    fn uploaded_calibration_chunks_are_stored_and_their_crc_read_back() {
+        let sim = EcuSimulator::from_definition(&enveloped_definition());
+        let mut channel = sim.channel();
+        let mut send = |payload: Vec<u8>| -> Vec<u8> {
+            channel
+                .write_all(&Packet::new(payload).to_bytes())
+                .expect("frame accepted");
+            Packet::from_bytes(&read_n(&mut channel, 64))
+                .expect("the answer is framed")
+                .payload
+        };
+        let chunk = |table: u8, offset: u16, bytes: &[u8]| {
+            let mut cmd = vec![b't', 0, table];
+            cmd.extend(offset.to_be_bytes());
+            cmd.extend((bytes.len() as u16).to_be_bytes());
+            cmd.extend(bytes);
+            cmd
+        };
+
+        // Chunks fill the table at their offsets, in whatever order.
+        assert_eq!(send(chunk(2, 2, &[3, 4])), [RC_OK]);
+        assert_eq!(send(chunk(2, 0, &[1, 2])), [RC_OK]);
+        assert_eq!(sim.calibration_table(2), Some(vec![1, 2, 3, 4]));
+
+        let crc = send(vec![b'k', 0, 2]);
+        assert_eq!(crc[0], RC_OK);
+        let mut hasher = crc32fast::Hasher::new();
+        hasher.update(&[1, 2, 3, 4]);
+        assert_eq!(crc[1..], hasher.finalize().to_be_bytes());
+
+        // A chunk shorter than its length, or a table never uploaded, is
+        // refused.
+        let mut short = chunk(0, 0, &[9, 9]);
+        short.pop();
+        assert_eq!(send(short), [RC_RANGE_ERR]);
+        assert_eq!(send(vec![b'k', 0, 0]), [RC_RANGE_ERR]);
+        assert_eq!(sim.calibration_table(0), None);
     }
 
     #[test]
