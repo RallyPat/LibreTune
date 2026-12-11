@@ -41,7 +41,7 @@ impl Backend {
         );
 
         // Save the new Z values
-        update_table_z_values_internal(self, &table_name, result.z_values.clone()).await?;
+        update_table_z_values_internal(self, &table_name, result.z_values).await?;
 
         // Save the new X/Y axis bins
         {
@@ -55,18 +55,14 @@ impl Backend {
             let y_bins_name = table.y_bins.clone();
             drop(def_guard);
 
-            update_constant_array_internal(self, &x_bins_name, result.x_bins.clone()).await?;
+            update_constant_array_internal(self, &x_bins_name, result.x_bins).await?;
             if let Some(y_name) = y_bins_name {
-                update_constant_array_internal(self, &y_name, result.y_bins.clone()).await?;
+                update_constant_array_internal(self, &y_name, result.y_bins).await?;
             }
         }
 
-        Ok(TableData {
-            x_bins: result.x_bins,
-            y_bins: result.y_bins,
-            z_values: result.z_values,
-            ..table_data
-        })
+        // What was stored, which encoding may have rounded, not what was asked for.
+        Ok(get_table_data_internal(self, &table_name).await?)
     }
 
     /// Resize a TunerStudio dynamically sized table (and all tables sharing its
@@ -170,12 +166,10 @@ impl Backend {
         let new_z_values =
             table_ops::interpolate_linear(&table_data.z_values, selected_cells, axis_enum);
 
-        update_table_z_values_internal(self, &table_name, new_z_values.clone()).await?;
+        update_table_z_values_internal(self, &table_name, new_z_values).await?;
 
-        Ok(TableData {
-            z_values: new_z_values,
-            ..table_data
-        })
+        // What was stored, which encoding may have rounded, not what was asked for.
+        Ok(get_table_data_internal(self, &table_name).await?)
     }
 
     pub async fn add_offset(
@@ -187,12 +181,10 @@ impl Backend {
         let table_data = get_table_data_internal(self, &table_name).await?;
         let new_z_values = table_ops::add_offset(&table_data.z_values, selected_cells, offset);
 
-        update_table_z_values_internal(self, &table_name, new_z_values.clone()).await?;
+        update_table_z_values_internal(self, &table_name, new_z_values).await?;
 
-        Ok(TableData {
-            z_values: new_z_values,
-            ..table_data
-        })
+        // What was stored, which encoding may have rounded, not what was asked for.
+        Ok(get_table_data_internal(self, &table_name).await?)
     }
 
     pub async fn fill_region(
@@ -210,12 +202,10 @@ impl Backend {
         let table_data = get_table_data_internal(self, &table_name).await?;
         let new_z_values = table_ops::fill_region(&table_data.z_values, selected_cells, dir_enum);
 
-        update_table_z_values_internal(self, &table_name, new_z_values.clone()).await?;
+        update_table_z_values_internal(self, &table_name, new_z_values).await?;
 
-        Ok(TableData {
-            z_values: new_z_values,
-            ..table_data
-        })
+        // What was stored, which encoding may have rounded, not what was asked for.
+        Ok(get_table_data_internal(self, &table_name).await?)
     }
 
     /// Applies Gaussian smoothing to selected table cells.
@@ -241,12 +231,10 @@ impl Backend {
         let new_z_values = table_ops::smooth_table(&table_data.z_values, selected_cells, factor);
 
         // Save the modified values
-        update_table_z_values_internal(self, &table_name, new_z_values.clone()).await?;
+        update_table_z_values_internal(self, &table_name, new_z_values).await?;
 
-        Ok(TableData {
-            z_values: new_z_values,
-            ..table_data
-        })
+        // What was stored, which encoding may have rounded, not what was asked for.
+        Ok(get_table_data_internal(self, &table_name).await?)
     }
 
     /// Interpolates values between corner cells of selected region.
@@ -271,12 +259,10 @@ impl Backend {
         let new_z_values = table_ops::interpolate_cells(&table_data.z_values, selected_cells);
 
         // Save the modified values
-        update_table_z_values_internal(self, &table_name, new_z_values.clone()).await?;
+        update_table_z_values_internal(self, &table_name, new_z_values).await?;
 
-        Ok(TableData {
-            z_values: new_z_values,
-            ..table_data
-        })
+        // What was stored, which encoding may have rounded, not what was asked for.
+        Ok(get_table_data_internal(self, &table_name).await?)
     }
 
     /// Scales selected cells by a multiplication factor.
@@ -301,12 +287,10 @@ impl Backend {
             table_ops::scale_cells(&table_data.z_values, selected_cells, scale_factor);
 
         // Save the modified values
-        update_table_z_values_internal(self, &table_name, new_z_values.clone()).await?;
+        update_table_z_values_internal(self, &table_name, new_z_values).await?;
 
-        Ok(TableData {
-            z_values: new_z_values,
-            ..table_data
-        })
+        // What was stored, which encoding may have rounded, not what was asked for.
+        Ok(get_table_data_internal(self, &table_name).await?)
     }
 
     /// Sets all selected cells to the same value.
@@ -331,12 +315,10 @@ impl Backend {
         table_ops::set_cells_equal(&mut new_z_values, selected_cells, value);
 
         // Save the modified values
-        update_table_z_values_internal(self, &table_name, new_z_values.clone()).await?;
+        update_table_z_values_internal(self, &table_name, new_z_values).await?;
 
-        Ok(TableData {
-            z_values: new_z_values,
-            ..table_data
-        })
+        // What was stored, which encoding may have rounded, not what was asked for.
+        Ok(get_table_data_internal(self, &table_name).await?)
     }
 }
 
@@ -535,17 +517,17 @@ mod tests {
         let back = get_table_data_internal(&session, "veTbl").await.unwrap();
         assert_eq!(back.x_bins, x);
         assert_eq!(back.y_bins, y);
-        // 51.04 and so on: the ECU's copy holds them at the table's 0.5
-        // resolution (raw 102 = 51.0).
+        // Resampled to 51.04 and so on, which the table's 0.5 resolution
+        // stores as 51.0 (raw 102). The tune and the returned table hold what
+        // the ECU holds, not the unrounded values (#413).
         let cache = session.tune_cache.lock().await;
         assert_eq!(
             cache.as_ref().unwrap().read_bytes(0, 12, 4).unwrap(),
             &[102, 103, 104, 105]
         );
         drop(cache);
-        for (got, want) in back.z_values[1].iter().zip([51.04, 51.54, 52.04, 52.54]) {
-            assert!((got - want).abs() < 1e-9, "{:?}", back.z_values[1]);
-        }
+        assert_eq!(back.z_values[1], vec![51.0, 51.5, 52.0, 52.5]);
+        assert_eq!(t.z_values, back.z_values);
         assert_eq!(back.z_values[0], original()[0]);
         assert_eq!(back.z_values[2], original()[2]);
     }

@@ -211,9 +211,15 @@ fn write_constant_array_values(
 
     if cache.write_bytes(constant.page, constant.offset, &raw_data) {
         if let Some(tune) = tune.as_mut() {
+            // What the bytes hold, which encoding may have rounded (#413).
             tune.constants.insert(
                 constant.name.clone(),
-                libretune_core::tune::TuneValue::Array(values.to_vec()),
+                crate::table_internals::stored_value(
+                    constant,
+                    &raw_data,
+                    ctx.endianness,
+                    libretune_core::tune::TuneValue::Array(values.to_vec()),
+                ),
             );
 
             tune.patch_page_bytes(constant.page, constant.offset, &raw_data);
@@ -615,6 +621,32 @@ mod tests {
         assert!(*session.tune_modified.lock().await);
         let curve = session.get_curve_data("crankCurve".into()).await.unwrap();
         assert_eq!(curve.x_bins, [-10.0, 10.0, 30.0, 70.0]);
+    }
+
+    /// #413: the tune kept the values as entered, not as the ECU stores them.
+    #[tokio::test]
+    async fn an_edit_that_rounds_is_kept_as_the_ecu_stores_it() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = curve_session().await;
+
+        session
+            .update_curve_data(
+                "crankCurve".into(),
+                Some(vec![160.4, 139.6, 120.0, 100.0]),
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(cache_bytes(&session, 36).await, [160, 140, 120, 100]);
+        let tune = session.current_tune.lock().await;
+        assert!(matches!(
+            tune.as_ref().unwrap().constants.get("crankVals"),
+            Some(TuneValue::Array(v)) if v == &[160.0, 140.0, 120.0, 100.0]
+        ));
+        drop(tune);
+        let curve = session.get_curve_data("crankCurve".into()).await.unwrap();
+        assert_eq!(curve.y_bins, [160.0, 140.0, 120.0, 100.0]);
     }
 
     #[tokio::test]

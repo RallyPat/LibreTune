@@ -4,7 +4,7 @@ use crate::string_context::{build_string_context_filtered, numeric_context_from_
 use crate::Backend;
 use libretune_core::dynamic_table::{self, TableSizeInfo};
 use libretune_core::ini::expression::evaluate_display_string;
-use libretune_core::ini::Constant;
+use libretune_core::ini::{Constant, DataType, Endianness};
 use libretune_core::tune::{TuneFile, TuneValue};
 use serde::Serialize;
 
@@ -18,6 +18,12 @@ use serde::Serialize;
 /// constants leg out means the value is absent from the file that was just
 /// saved, while the cache and pages both hold it.
 ///
+/// `tune.constants` gets what `raw_data` decodes to, not `value` as given:
+/// encoding rounds to the constant's data type and scale, so a VE cell
+/// scaled to 85.4 is stored as 85, and the saved tune has to say 85 too.
+/// `value` still decides the shape: scalar or array, and how many elements.
+/// Bits and string constants keep `value` as given.
+///
 /// `set_constant_with_page` rather than a bare `constants.insert`: `save_msq`
 /// groups by `constant_pages`, so a constant the tune did not already carry
 /// would otherwise be written out under page 0.
@@ -26,12 +32,49 @@ pub fn sync_constant_into_tune(
     tune: &mut TuneFile,
     constant: &Constant,
     raw_data: &[u8],
+    endianness: Endianness,
     _default_page_bytes: usize,
     value: TuneValue,
 ) {
     cache.write_bytes(constant.page, constant.offset, raw_data);
     tune.patch_page_bytes(constant.page, constant.offset, raw_data);
-    tune.set_constant_with_page(constant.name.clone(), value, constant.page);
+    let stored = stored_value(constant, raw_data, endianness, value);
+    tune.set_constant_with_page(constant.name.clone(), stored, constant.page);
+}
+
+/// `value` as the ECU will read it back from `raw_data`. Falls back to `value`
+/// when the bytes cannot be decoded: a bits or string constant, or `raw_data`
+/// shorter than `value`.
+pub(crate) fn stored_value(
+    constant: &Constant,
+    raw_data: &[u8],
+    endianness: Endianness,
+    value: TuneValue,
+) -> TuneValue {
+    let data_type = constant.data_type;
+    if matches!(data_type, DataType::Bits | DataType::String) {
+        return value;
+    }
+    let decode = |count: usize| -> Option<Vec<f64>> {
+        (0..count)
+            .map(|i| {
+                data_type
+                    .read_from_bytes(raw_data, i * data_type.size_bytes(), endianness)
+                    .map(|raw| constant.raw_to_display(raw))
+            })
+            .collect()
+    };
+    match value {
+        TuneValue::Array(given) => match decode(given.len()) {
+            Some(stored) => TuneValue::Array(stored),
+            None => TuneValue::Array(given),
+        },
+        TuneValue::Scalar(given) => match decode(1) {
+            Some(stored) => TuneValue::Scalar(stored[0]),
+            None => TuneValue::Scalar(given),
+        },
+        other => other,
+    }
 }
 
 /// [`sync_constant_into_tune`] for callers that hold `crate::Backend` rather than the
@@ -41,6 +84,7 @@ pub async fn mirror_write_into_tune(
     cache: &mut libretune_core::tune::TuneCache,
     constant: &Constant,
     raw_data: &[u8],
+    endianness: Endianness,
     default_page_bytes: usize,
     values: &[f64],
 ) {
@@ -51,6 +95,7 @@ pub async fn mirror_write_into_tune(
             tune,
             constant,
             raw_data,
+            endianness,
             default_page_bytes,
             TuneValue::Array(values.to_vec()),
         );
@@ -457,6 +502,7 @@ pub async fn update_table_z_values_internal(
             cache,
             &constant,
             &raw_data,
+            endianness,
             default_page_bytes,
             &flat_values,
         )
@@ -566,6 +612,7 @@ pub async fn update_constant_array_internal(
             cache,
             &constant,
             &raw_data,
+            endianness,
             default_page_bytes,
             &values,
         )
@@ -589,7 +636,7 @@ pub async fn update_constant_array_internal(
 #[cfg(test)]
 mod sync_constant_into_tune_tests {
     use super::*;
-    use libretune_core::ini::{DataType, EcuDefinition, Shape};
+    use libretune_core::ini::{EcuDefinition, Shape};
     use libretune_core::tune::{TuneCache, TuneFile};
 
     fn def_and_constant() -> (EcuDefinition, Constant) {
@@ -613,6 +660,167 @@ mod sync_constant_into_tune_tests {
         (def, c)
     }
 
+    /// Encode `values` the way the write paths do.
+    fn encode(c: &Constant, values: &[f64], endianness: Endianness) -> Vec<u8> {
+        let size = c.data_type.size_bytes();
+        let mut raw = vec![0u8; c.size_bytes()];
+        for (i, v) in values.iter().enumerate() {
+            c.data_type
+                .write_to_bytes(&mut raw, i * size, c.display_to_raw(*v), endianness);
+        }
+        raw
+    }
+
+    /// What the ECU reads back: the page bytes alone, decoded.
+    fn ecu_reads(c: &Constant, tune: &TuneFile, endianness: Endianness) -> Vec<f64> {
+        let pages_only = TuneFile {
+            pages: tune.pages.clone(),
+            ..Default::default()
+        };
+        read_const_values(c, Some(&pages_only), endianness).unwrap()
+    }
+
+    /// #413: a 1.5% scale turned an 84.1 cell into 85.4. The ECU and the page
+    /// bytes got 85, but the tune kept 85.4, so the saved file had a value the
+    /// ECU never held.
+    #[test]
+    fn a_value_that_has_to_round_is_saved_as_the_ecu_holds_it() {
+        let (def, c) = def_and_constant();
+        let mut cache = TuneCache::from_definition(&def);
+        cache.load_page(3, vec![0; 64]);
+        let mut tune = TuneFile {
+            signature: "test".to_string(),
+            ..Default::default()
+        };
+        tune.pages.insert(3, vec![0; 64]);
+        let entered = vec![85.4, 20.0, 30.6, 40.5];
+        let raw = encode(&c, &entered, Endianness::Big);
+
+        sync_constant_into_tune(
+            &mut cache,
+            &mut tune,
+            &c,
+            &raw,
+            Endianness::Big,
+            64,
+            TuneValue::Array(entered.clone()),
+        );
+
+        let ecu = ecu_reads(&c, &tune, Endianness::Big);
+        assert_eq!(ecu[0], 85.0);
+        assert_ne!(ecu, entered, "the test needs values that round");
+
+        let dir = std::env::temp_dir().join(format!("libretune-round-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("CurrentTune.msq");
+        tune.save(&path).expect("save");
+        let reloaded = TuneFile::load(&path).expect("reload");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        match reloaded.constants.get("veTable") {
+            Some(TuneValue::Array(saved)) => assert_eq!(saved, &ecu),
+            other => panic!("veTable did not survive the save: {other:?}"),
+        }
+        assert_eq!(
+            read_const_values(&c, Some(&reloaded), Endianness::Big).unwrap(),
+            ecu,
+            "reopening the project shows what the ECU holds"
+        );
+    }
+
+    /// Decoded with the constant's byte order, scale and translate: raw 2995
+    /// is `B3 0B` little-endian, and `(2995 + 5) * 0.1` is 300. Read
+    /// big-endian, the same bytes would give 4584.
+    #[test]
+    fn the_stored_value_uses_the_byte_order_scale_and_translate() {
+        let c = Constant {
+            name: "boostTarget".to_string(),
+            page: 3,
+            offset: 0,
+            data_type: DataType::U16,
+            scale: 0.1,
+            translate: 5.0,
+            min: 0.0,
+            max: 1000.0,
+            shape: Shape::Array1D(2),
+            ..Default::default()
+        };
+        let mut cache = TuneCache::default();
+        let mut tune = TuneFile::default();
+        let raw = encode(&c, &[300.04, 0.53], Endianness::Little);
+        assert_eq!(&raw[..2], &[0xB3, 0x0B]);
+
+        sync_constant_into_tune(
+            &mut cache,
+            &mut tune,
+            &c,
+            &raw,
+            Endianness::Little,
+            64,
+            TuneValue::Array(vec![300.04, 0.53]),
+        );
+
+        match tune.constants.get("boostTarget") {
+            Some(TuneValue::Array(stored)) => {
+                assert!((stored[0] - 300.0).abs() < 1e-9, "{stored:?}");
+                assert!((stored[1] - 0.5).abs() < 1e-9, "{stored:?}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn scalars_are_decoded_but_bits_strings_and_short_writes_keep_the_value_given() {
+        let half = Constant {
+            name: "reqFuel".to_string(),
+            data_type: DataType::U08,
+            scale: 0.5,
+            shape: Shape::Scalar,
+            ..Default::default()
+        };
+        let stored = |c: &Constant, raw: &[u8], value| stored_value(c, raw, Endianness::Big, value);
+        assert!(matches!(
+            stored(&half, &[7], TuneValue::Scalar(3.6)),
+            TuneValue::Scalar(v) if v == 3.5
+        ));
+        assert!(
+            matches!(stored(&half, &[], TuneValue::Scalar(3.6)), TuneValue::Scalar(v) if v == 3.6),
+            "nothing to decode"
+        );
+        assert!(matches!(
+            stored(&half, &[7], TuneValue::Bool(true)),
+            TuneValue::Bool(true)
+        ));
+
+        // A bits field shares its byte with others; the byte is not its value.
+        let bits = Constant {
+            name: "nCylinders".to_string(),
+            data_type: DataType::Bits,
+            bit_position: Some(4),
+            ..Default::default()
+        };
+        assert!(matches!(
+            stored(&bits, &[0x40], TuneValue::Scalar(4.0)),
+            TuneValue::Scalar(v) if v == 4.0
+        ));
+        let text = Constant {
+            name: "tuneName".to_string(),
+            data_type: DataType::String,
+            ..Default::default()
+        };
+        assert!(matches!(
+            stored(&text, b"abc", TuneValue::String("abc".into())),
+            TuneValue::String(t) if t == "abc"
+        ));
+
+        // Fewer bytes than values: keep what was given rather than guess.
+        let (_, c) = def_and_constant();
+        assert!(matches!(
+            stored(&c, &[1, 2], TuneValue::Array(vec![1.4, 2.0, 3.0, 4.0])),
+            TuneValue::Array(a) if a == vec![1.4, 2.0, 3.0, 4.0]
+        ));
+    }
+
     /// The bug this closes: apply_base_map wrote the cache and tune.pages, then
     /// saved the msq - and save_msq serialises only `constants`, which nothing
     /// had written. The generated map was absent from the file it just wrote.
@@ -630,6 +838,7 @@ mod sync_constant_into_tune_tests {
             &mut tune,
             &c,
             &[10, 20, 30, 40],
+            Endianness::Big,
             64,
             TuneValue::Array(vec![10.0, 20.0, 30.0, 40.0]),
         );
@@ -665,6 +874,7 @@ mod sync_constant_into_tune_tests {
             &mut tune,
             &c,
             &[1, 2, 3, 4],
+            Endianness::Big,
             64,
             TuneValue::Array(vec![1.0, 2.0, 3.0, 4.0]),
         );
@@ -688,6 +898,7 @@ mod sync_constant_into_tune_tests {
             &mut tune,
             &c,
             &[1, 2, 3, 4],
+            Endianness::Big,
             64,
             TuneValue::Array(vec![1.0, 2.0, 3.0, 4.0]),
         );

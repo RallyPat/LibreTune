@@ -375,6 +375,45 @@ mod tests {
         assert_eq!(*session.current_tune_path.lock().await, Some(path));
     }
 
+    /// #413: this save copies the cache pages but keeps `tune.constants` as
+    /// they are, so an edit that had to round used to reach the file
+    /// unrounded: 85.4 for a cell the ECU holds as 85.
+    #[tokio::test]
+    async fn an_edit_that_rounds_is_saved_as_the_ecu_holds_it() {
+        use libretune_core::tune::TuneValue;
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, _dir) = session_with_project(TEST_INI).await;
+        let mut tune = TuneFile::new("loader test 1");
+        tune.pages.insert(0, page_of(0x00));
+        *session.current_tune.lock().await = Some(tune);
+        session
+            .tune_cache
+            .lock()
+            .await
+            .as_mut()
+            .unwrap()
+            .load_page(0, page_of(0x00));
+
+        crate::table_internals::update_constant_array_internal(
+            &session,
+            "veRow",
+            vec![85.4, 20.0, 30.6, 40.2],
+        )
+        .await
+        .unwrap();
+        session.save_tune_to_project().await.unwrap();
+
+        let saved = TuneFile::load(tune_path(&session).await).unwrap();
+        // veRow is U08 at offset 2 with scale 1: what the ECU holds.
+        assert_eq!(&saved.pages[&0][2..6], &[85, 20, 31, 40]);
+        match saved.constants.get("veRow") {
+            Some(TuneValue::Array(values)) => {
+                assert_eq!(values, &vec![85.0, 20.0, 31.0, 40.0])
+            }
+            other => panic!("veRow was not saved: {other:?}"),
+        }
+    }
+
     #[tokio::test]
     async fn writing_to_the_ecu_needs_a_project_tune_file() {
         let session = Arc::new(Backend::for_test());

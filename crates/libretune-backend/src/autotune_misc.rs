@@ -394,6 +394,7 @@ impl Backend {
                 cache,
                 &constant,
                 &raw_out,
+                endianness,
                 default_page_bytes,
                 &values,
             )
