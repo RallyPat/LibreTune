@@ -15,6 +15,8 @@ use super::server::{
     build_router, reconcile_action, start_mcp_server, stop_mcp_server, tokens_match,
     McpServerState, ReconcileAction,
 };
+#[cfg(unix)]
+use super::token::keep_existing_token;
 use super::token::{load_or_create_token, regenerate_token, MCP_TOKEN_FILE};
 
 // ---------------------------------------------------------------- stubs
@@ -100,6 +102,67 @@ fn token_file_is_owner_only() {
         0o600,
         "no other local user may read the token"
     );
+}
+
+#[cfg(unix)]
+fn token_mode(dir: &std::path::Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(dir.join(MCP_TOKEN_FILE))
+        .expect("token file exists")
+        .permissions()
+        .mode()
+        & 0o777
+}
+
+#[cfg(unix)]
+#[test]
+fn an_existing_token_readable_by_others_is_made_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    // A token restored from a backup or written by an older build.
+    let dir = temp_dir("token-loose");
+    let path = dir.join(MCP_TOKEN_FILE);
+    let existing = "ab".repeat(32);
+    std::fs::write(&path, &existing).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+    assert_eq!(load_or_create_token(&dir).unwrap(), existing, "same token");
+    assert_eq!(token_mode(&dir), 0o600);
+
+    // An owner-only file is left as it is.
+    assert_eq!(load_or_create_token(&dir).unwrap(), existing);
+    assert_eq!(token_mode(&dir), 0o600);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_existing_token_that_cannot_be_made_owner_only_is_replaced() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp_dir("token-stuck");
+    let path = dir.join(MCP_TOKEN_FILE);
+    let existing = "cd".repeat(32);
+    std::fs::write(&path, &existing).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+
+    // As when the file belongs to another account.
+    let refuse =
+        |_: &std::path::Path| Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+    let token = keep_existing_token(&dir, &existing, refuse).unwrap();
+    assert_ne!(token, existing, "the token that may have leaked is retired");
+    assert_eq!(token.len(), 64);
+    assert_eq!(
+        load_or_create_token(&dir).unwrap(),
+        token,
+        "the new one is saved"
+    );
+    assert_eq!(token_mode(&dir), 0o600);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_token_whose_file_vanishes_is_an_error() {
+    let dir = temp_dir("token-gone");
+    let err = keep_existing_token(&dir, "ef", |_| Ok(())).unwrap_err();
+    assert!(err.starts_with("failed to read MCP token: "), "{err}");
 }
 
 // ------------------------------------------------------------ auth check
