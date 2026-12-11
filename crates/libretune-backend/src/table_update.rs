@@ -66,6 +66,15 @@ impl Backend {
         let mut conn_guard = self.connection.lock().await;
         let mut cache_guard = self.tune_cache.lock().await;
 
+        // What the ECU holds, as far as the cache knows: the table before
+        // this edit. Only what differs from it is sent.
+        let before = cache_guard
+            .as_ref()
+            .and_then(|cache| {
+                cache.read_bytes(constant.page, constant.offset, raw_data.len() as u16)
+            })
+            .map(<[u8]>::to_vec);
+
         // Always write to TuneCache if available (enables offline editing)
         if let Some(cache) = cache_guard.as_mut() {
             crate::table_internals::mirror_write_into_tune(
@@ -82,11 +91,25 @@ impl Backend {
 
         // Write to ECU if connected (optional - offline mode works without this)
         if let Some(conn) = conn_guard.as_mut() {
+            // Only the bytes that changed: a whole table (2 KB for a 32×32
+            // VE) and its read-back on every cell edit held the connection
+            // long enough to starve live data while a key was held. The
+            // whole table goes again after a failed write, since the ECU
+            // may then hold something else than the cache.
+            let key = (constant.page, constant.offset);
+            let unconfirmed = self.ecu_unconfirmed.lock().await.contains(&key);
+            let span = match before.as_deref().filter(|_| !unconfirmed) {
+                Some(before) => match changed_span(before, &raw_data, element_size) {
+                    Some(span) => span,
+                    None => return Ok(()),
+                },
+                None => 0..raw_data.len(),
+            };
             let params = libretune_core::protocol::commands::WriteMemoryParams {
                 can_id: 0,
                 page: constant.page,
-                offset: constant.offset,
-                data: raw_data.clone(),
+                offset: constant.offset + span.start as u16,
+                data: raw_data[span].to_vec(),
             };
 
             // Read the table straight back. A legacy-protocol write is
@@ -95,7 +118,16 @@ impl Backend {
             // reached a running engine on 18 Aug 2026 with both writes reported
             // successful. Chunking stops that particular overrun; the read-back is
             // what turns the next silent divergence into a visible error.
-            match conn.write_memory_verified(params) {
+            let result = conn.write_memory_verified(params);
+            {
+                let mut unconfirmed = self.ecu_unconfirmed.lock().await;
+                if result.is_ok() {
+                    unconfirmed.remove(&key);
+                } else {
+                    unconfirmed.insert(key);
+                }
+            }
+            match result {
                 Ok(()) => {}
                 // The ECU is holding something other than what was sent. This is
                 // not a connectivity problem and must not be swallowed: the tune
@@ -141,11 +173,41 @@ impl Backend {
     }
 }
 
+/// The bytes of `new` that differ from `old`, widened to whole elements
+/// of `element` bytes: from the first changed element to the last. `None`
+/// when nothing changed.
+fn changed_span(old: &[u8], new: &[u8], element: usize) -> Option<std::ops::Range<usize>> {
+    if old.len() != new.len() {
+        return Some(0..new.len());
+    }
+    let first = old.iter().zip(new).position(|(a, b)| a != b)?;
+    let last = old.iter().zip(new).rposition(|(a, b)| a != b)?;
+    let element = element.max(1);
+    let start = first / element * element;
+    let end = ((last / element + 1) * element).min(new.len());
+    Some(start..end)
+}
+
 #[cfg(test)]
 mod tests {
     use crate::table_internals::get_table_data_internal;
     use crate::table_internals::table_tests::{connect_with_ecu_page, table_image, table_session};
     use crate::test_fixtures::{ecu_page, INI_SYMBOLS};
+
+    use super::changed_span;
+
+    #[test]
+    fn only_the_changed_elements_are_sent() {
+        let old = [0u8, 1, 2, 3, 4, 5, 6, 7];
+        assert_eq!(changed_span(&old, &old, 2), None);
+        let mut new = old;
+        new[3] = 9;
+        assert_eq!(changed_span(&old, &new, 2), Some(2..4), "the whole u16");
+        new[6] = 9;
+        assert_eq!(changed_span(&old, &new, 2), Some(2..8), "first to last");
+        assert_eq!(changed_span(&old, &new, 1), Some(3..7));
+        assert_eq!(changed_span(&old, &new[..4], 1), Some(0..4), "sizes differ");
+    }
 
     #[tokio::test]
     async fn a_table_edit_reaches_the_cache_the_tune_and_the_modified_flag() {
@@ -250,5 +312,51 @@ mod tests {
         drop(cache);
         ecu.set_link_dropped(false);
         assert_eq!(ecu_page(&session, 0).await, table_image());
+    }
+
+    /// One cell edited: only that cell goes to the ECU. A byte the ECU holds
+    /// differently from the cache elsewhere in the table is left alone,
+    /// which a whole-table write would have overwritten.
+    #[tokio::test]
+    async fn a_connected_cell_edit_sends_only_that_cell() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let mut ecu_image = table_image();
+        ecu_image[19] = 7;
+        let (session, _ecu) =
+            connect_with_ecu_page(table_session(table_image()).await, &ecu_image).await;
+        let mut z = get_table_data_internal(&session, "veTbl")
+            .await
+            .unwrap()
+            .z_values;
+        z[0][0] = 60.0;
+
+        session.update_table_data("veTbl".into(), z).await.unwrap();
+
+        let ecu = ecu_page(&session, 0).await;
+        assert_eq!(ecu[8], 120, "the edited cell (VE scale 0.5)");
+        assert_eq!(ecu[19], 7, "an untouched cell was not re-sent");
+    }
+
+    /// After a write fails the ECU may hold anything, so the next edit sends
+    /// the whole table: the earlier edit reaches the ECU with it.
+    #[tokio::test]
+    async fn after_a_failed_write_the_next_edit_sends_the_whole_table() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, ecu) =
+            connect_with_ecu_page(table_session(table_image()).await, &table_image()).await;
+        ecu.set_link_dropped(true);
+        session
+            .update_table_data("veTbl".into(), edited_z())
+            .await
+            .expect_err("the ECU never got the table");
+        ecu.set_link_dropped(false);
+
+        let mut z = edited_z();
+        z[2][3] = 66.0;
+        session.update_table_data("veTbl".into(), z).await.unwrap();
+
+        let mut expected = edited_image();
+        expected[19] = 132;
+        assert_eq!(ecu_page(&session, 0).await, expected);
     }
 }
