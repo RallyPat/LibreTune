@@ -4,6 +4,7 @@
     "newProject": "&Új Projekt…\tCtrl+N",
     "importProject": "&TS Projekt betöltése…",
     "closeProject": "Projekt &bezárása",
+    "closeTab": "&Lap bezárása\tCtrl+W",
     "saveTune": "&Tune mentése\tCtrl+S",
     "saveTuneAs": "Tune mentése &másként…",
     "loadTune": "Tune &betöltése…",
@@ -12,7 +13,7 @@
     "tuneHistory": "Tune &történet…",
     "burnToEcu": "&Írás az ECU-ba\tCtrl+B",
     "exit": "&Kilépés",
-    "settings": "&Beállítások…"
+    "settings": "&Beállítások…\tCtrl+,"
   },
   "edit": {
     "title": "&Szerkeszt",

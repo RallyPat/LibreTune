@@ -13,6 +13,22 @@ relevant.
 
 ## [Unreleased]
 
+### 2026-12-11 — ⌘W closes the tab, ⌘, opens Settings
+
+#### Fixed
+
+- **⌘W no longer quits the app on macOS** (#425). The native menu used the
+  built-in Close Window item, which owns ⌘W and closed the only window. ⌘W
+  (Ctrl+W elsewhere) now closes the active tab, as the shortcut reference
+  already promised; in a pop-out window it closes that window. Close Window
+  moved to ⇧⌘W.
+
+#### Added
+
+- **⌘, / Ctrl+, opens Settings.** On macOS, Settings… moves to the
+  LibreTune app menu, where Mac apps keep it, instead of File and Tools.
+- **File › Close Tab**, with its shortcut, in every language.
+
 ### 2026-12-10 — App logic moved into `libretune-backend`
 
 #### Changed

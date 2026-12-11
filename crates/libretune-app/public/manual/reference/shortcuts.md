@@ -11,7 +11,11 @@ Complete reference for LibreTune keyboard shortcuts.
 | Ctrl+S | Save tune |
 | Ctrl+Shift+S | Save tune as |
 | Ctrl+B | Burn to ECU |
+| Ctrl+, | Settings |
 | Ctrl+Q | Quit application |
+
+On macOS use ⌘ in place of Ctrl. Settings… is in the **LibreTune** menu there,
+as on every Mac app.
 
 ## Menu Navigation
 
@@ -48,7 +52,8 @@ open the menu, then use `Arrow` keys to move and `Enter` to select.
 | Ctrl+1-9 | Switch to tab 1-9 |
 | Ctrl+Tab | Next tab |
 | Ctrl+Shift+Tab | Previous tab |
-| Ctrl+W | Close current tab |
+| Ctrl+W | Close current tab (in a pop-out window: close that window) |
+| Ctrl+Shift+W | Close window (macOS) |
 | F11 | Toggle full screen |
 
 ## Table Editor

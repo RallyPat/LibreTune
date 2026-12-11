@@ -65,6 +65,8 @@ export interface MenuItem {
   id: string;
   label: string;
   accelerator?: string; // e.g., "&File" means Alt+F
+  /** Key equivalent for the native macOS menu, as a Tauri accelerator (e.g. "CmdOrCtrl+W"). */
+  nativeShortcut?: string;
   items?: MenuItem[];
   separator?: boolean;
   disabled?: boolean;
