@@ -173,14 +173,14 @@ pub(crate) fn seed_ve_table(def: &EcuDefinition, memory: &mut EcuMemory) -> bool
 }
 
 /// Seeded axis range and the deliberate VE error baked into the seed.
-const SEED_RPM_MIN: f64 = 500.0;
-const SEED_RPM_MAX: f64 = 7000.0;
-const SEED_LOAD_MIN: f64 = 20.0;
-const SEED_LOAD_MAX: f64 = 100.0;
+pub(super) const SEED_RPM_MIN: f64 = 500.0;
+pub(super) const SEED_RPM_MAX: f64 = 7000.0;
+pub(super) const SEED_LOAD_MIN: f64 = 20.0;
+pub(super) const SEED_LOAD_MAX: f64 = 100.0;
 const SEED_VE_ERROR: f64 = 0.85;
 
 /// `n` values evenly spanning `[lo, hi]`.
-fn spread(n: usize, lo: f64, hi: f64) -> Vec<f64> {
+pub(super) fn spread(n: usize, lo: f64, hi: f64) -> Vec<f64> {
     if n < 2 {
         return Vec::new();
     }
@@ -188,7 +188,7 @@ fn spread(n: usize, lo: f64, hi: f64) -> Vec<f64> {
     (0..n).map(|i| lo + step * i as f64).collect()
 }
 
-fn count_of(def: &EcuDefinition, name: &str) -> usize {
+pub(super) fn count_of(def: &EcuDefinition, name: &str) -> usize {
     def.constants
         .get(name)
         .map(|c| element_count(&c.shape))
@@ -196,7 +196,7 @@ fn count_of(def: &EcuDefinition, name: &str) -> usize {
 }
 
 /// Inverse of [`decode_constant`]: write physical values back as raw bytes.
-fn encode_constant(
+pub(super) fn encode_constant(
     def: &EcuDefinition,
     memory: &mut EcuMemory,
     name: &str,
@@ -234,7 +234,11 @@ fn encode_constant(
 /// Uses `DataType::read_from_bytes` — the same decode the realtime path
 /// runs — so endianness handling cannot drift between the two. Applies the
 /// INI's `physical = (raw + translate) * scale` per element.
-fn decode_constant(def: &EcuDefinition, memory: &EcuMemory, name: &str) -> Option<Vec<f64>> {
+pub(super) fn decode_constant(
+    def: &EcuDefinition,
+    memory: &EcuMemory,
+    name: &str,
+) -> Option<Vec<f64>> {
     let constant = def.constants.get(name)?;
     let count = element_count(&constant.shape);
     if count == 0 {

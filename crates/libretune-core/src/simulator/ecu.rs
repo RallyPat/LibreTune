@@ -9,6 +9,7 @@
 //! a special case anywhere above this module.
 
 use super::engine::{EngineMode, SimEngine};
+use super::starting_tune;
 use super::ve_model::{self, VeContext};
 use crate::ecu::EcuMemory;
 use crate::ini::{EcuDefinition, Endianness};
@@ -66,12 +67,17 @@ impl PageMemory {
     ///
     /// Blank flash is not a tune: its veTable has degenerate axes and 0 %
     /// cells, which makes the AFR the model reports meaningless and gives
-    /// AutoTune nothing it will accept. Seeding both RAM and flash means a
+    /// AutoTune nothing it will accept. Fuel and spark are switched on and
+    /// the spark map filled too ([`starting_tune`]), so the menus they
+    /// gate open and there is a map to look at. Seeding both RAM and flash means a
     /// reboot lands back on the same starting tune, exactly as real
     /// hardware would.
     fn seeded(def: &EcuDefinition) -> Self {
         let mut memory = Self::new(def);
-        if ve_model::seed_ve_table(def, &mut memory.ram) {
+        let ve = ve_model::seed_ve_table(def, &mut memory.ram);
+        let outputs = starting_tune::enable_outputs(def, &mut memory.ram);
+        let spark = starting_tune::seed_ignition_table(def, &mut memory.ram);
+        if ve || outputs || spark {
             for page in 0..memory.ram.page_count() {
                 if let Some(data) = memory.ram.get_page(page) {
                     let copy = data.to_vec();
