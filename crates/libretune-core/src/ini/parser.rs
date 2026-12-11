@@ -844,6 +844,9 @@ fn is_known_passive_section(section_lower: &str) -> bool {
             | "accelerationwizard"
             | "encodeddata"
             | "tuningviews"
+            // Tuning-view layout (gauges beside the table, cursor/spot
+            // indicator depth). Present in every rusEFI-family INI.
+            | "tuning"
             | "eventtriggers"
             | "tools"
     )
@@ -4078,6 +4081,38 @@ fn parse_constants_extensions_entry(def: &mut EcuDefinition, key: &str, value: &
 mod tests {
     use super::*;
     use serial_test::serial;
+
+    #[test]
+    fn well_known_layout_sections_do_not_warn_as_unknown() {
+        // `[Tuning]` (84 of ~200 local rusEFI/FOME INIs) warned on every load.
+        for section in ["tuning", "tuningviews", "tools", "eventtriggers"] {
+            assert!(is_known_passive_section(section), "{section}");
+        }
+        assert!(!is_known_passive_section("platformio"));
+    }
+
+    /// A truly unknown section is skipped (with one warning per name) and
+    /// parsing carries on with the sections after it.
+    #[test]
+    #[serial(default_symbols)]
+    fn an_unknown_section_is_dropped_and_parsing_continues() {
+        set_default_symbols(Vec::<String>::new());
+        let ini = concat!(
+            "[NotARealSection]\n",
+            "dropped = scalar, U08, 0, \"x\", 1, 0, 0, 255, 0\n",
+            "alsoDropped = 1\n",
+            "[Tuning]\n",
+            "gauge1 = RPMGauge\n",
+            "[Constants]\n",
+            "page = 1\n",
+            "kept = scalar, U08, 0, \"y\", 1, 0, 0, 255, 0\n",
+            "[NotARealSection]\n",
+            "droppedAgain = 2\n",
+        );
+        let def = parse_ini(ini).expect("parses");
+        assert!(def.constants.contains_key("kept"));
+        assert!(!def.constants.contains_key("dropped"));
+    }
 
     /// An INI picks metric units with `#if CELSIUS`. TunerStudio defines that
     /// from the project's `ecuSettings`; nothing carried it into LibreTune, so
