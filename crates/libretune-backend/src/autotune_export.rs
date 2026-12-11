@@ -35,15 +35,13 @@ pub struct SavedProposal {
 }
 
 impl Backend {
-    /// Build the proposal for `table_name` from the session's recommendations.
+    /// Build the proposal for `table_name` from the recommendations AutoTune
+    /// collected for that table: the primary's or the secondary's.
     pub async fn build_autotune_proposal(
         &self,
         table_name: String,
     ) -> BackendResult<SavedProposal> {
-        let recommendations = {
-            let guard = self.autotune_state.lock().await;
-            guard.get_recommendations()
-        };
+        let recommendations = self.recommendations_for_table(&table_name).await?;
         if recommendations.is_empty() {
             return Err("No recommendations to save — the session has collected nothing".into());
         }
@@ -139,8 +137,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_secondary_tables_proposal_uses_the_secondary_tables_recommendations() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, _simulator, _dir) = autotune_session().await;
+        start_autotune_on(&session, "veTable1Tbl", Some("veTable2Tbl")).await;
+        seed_recommendation(&session, false, recommendation(1, 2, 50.0, 55.0)).await;
+        seed_recommendation(&session, true, recommendation(0, 3, 60.0, 66.0)).await;
+        // Stop keeps the recommendations but clears the config, and a proposal
+        // is usually saved after stopping.
+        session.stop_autotune().await.unwrap();
+
+        let proposal = session
+            .build_autotune_proposal("veTable2Tbl".into())
+            .await
+            .unwrap();
+        assert_eq!(proposal.table_name, "veTable2Tbl");
+        assert_eq!(proposal.current, vec![vec![60.0; 4]; 4]);
+        let mut expected = vec![vec![60.0; 4]; 4];
+        expected[3][0] = 66.0;
+        assert_eq!(proposal.proposed, expected);
+        assert_eq!(proposal.cells_changed, 1);
+        assert_eq!(proposal.largest_delta, 6.0);
+        assert_eq!(proposal.recommendations.len(), 1);
+        assert_eq!(proposal.recommendations[0].cell_x, 0);
+        assert_eq!(proposal.recommendations[0].cell_y, 3);
+
+        let primary = session
+            .build_autotune_proposal("veTable1Tbl".into())
+            .await
+            .unwrap();
+        assert_eq!(primary.proposed[2][1], 55.0);
+        assert_eq!(primary.recommendations.len(), 1);
+    }
+
+    #[tokio::test]
     async fn a_proposal_needs_recommendations_a_known_table_and_a_synced_tune() {
         let session = Backend::for_test();
+        let err = session
+            .build_autotune_proposal("veTable1Tbl".into())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Table veTable1Tbl is not part of the AutoTune session"
+        );
+
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, _simulator, _dir) = autotune_session().await;
+        start_autotune_on(&session, "veTable1Tbl", None).await;
         let err = session
             .build_autotune_proposal("veTable1Tbl".into())
             .await
@@ -150,15 +194,25 @@ mod tests {
             "No recommendations to save — the session has collected nothing"
         );
 
-        let _symbols = INI_SYMBOLS.lock().await;
-        let (session, _host, _simulator, _dir) = autotune_session().await;
-        start_autotune_on(&session, "veTable1Tbl", None).await;
         seed_recommendation(&session, false, recommendation(1, 2, 50.0, 55.0)).await;
+        // A table of the definition that AutoTune did not run on.
+        let err = session
+            .build_autotune_proposal("veTable2Tbl".into())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Table veTable2Tbl is not part of the AutoTune session"
+        );
+
+        // The definition no longer has the table the recommendations are for.
+        session.autotune_state.lock().await.table_name = Some("noSuchTable".into());
         let err = session
             .build_autotune_proposal("noSuchTable".into())
             .await
             .unwrap_err();
         assert_eq!(err.to_string(), "Table noSuchTable not in the definition");
+        session.autotune_state.lock().await.table_name = Some("veTable1Tbl".into());
 
         *session.tune_cache.lock().await = None;
         let err = session

@@ -214,6 +214,29 @@ impl Backend {
         Ok(entries)
     }
 
+    /// The recommendations AutoTune collected for `table_name`, from whichever
+    /// of the two tables it is.
+    ///
+    /// Recommendations are indexed by cell for the table they were accumulated
+    /// on; applying them to any other table would corrupt it. Stop clears the
+    /// config but not the recommendations, so this routes by the table name each
+    /// state keeps, and refuses a table AutoTune was not run on.
+    pub(crate) async fn recommendations_for_table(
+        &self,
+        table_name: &str,
+    ) -> BackendResult<Vec<libretune_core::autotune::AutoTuneRecommendation>> {
+        let primary = self.autotune_state.lock().await;
+        if primary.table_name.as_deref() == Some(table_name) {
+            return Ok(primary.get_recommendations());
+        }
+        drop(primary);
+        let secondary = self.autotune_secondary_state.lock().await;
+        if secondary.table_name.as_deref() == Some(table_name) {
+            return Ok(secondary.get_recommendations());
+        }
+        Err(format!("Table {table_name} is not part of the AutoTune session").into())
+    }
+
     /// Applies AutoTune recommendations to the VE table.
     ///
     /// Writes the recommended VE corrections to the target table,
@@ -231,27 +254,7 @@ impl Backend {
                 .map(|c| c.definition_signature.clone())
         };
 
-        // Recommendations are indexed by cell for the table they were accumulated
-        // on; writing them into any other table would corrupt it. Stop clears the
-        // config but not the recommendations, so route by the table name each
-        // state keeps.
-        let recs = {
-            let primary = self.autotune_state.lock().await;
-            if primary.table_name.as_deref() == Some(table_name.as_str()) {
-                primary.get_recommendations()
-            } else {
-                drop(primary);
-                let secondary = self.autotune_secondary_state.lock().await;
-                if secondary.table_name.as_deref() != Some(table_name.as_str()) {
-                    return Err(format!(
-                        "Table {} is not part of the AutoTune session",
-                        table_name
-                    )
-                    .into());
-                }
-                secondary.get_recommendations()
-            }
-        };
+        let recs = self.recommendations_for_table(&table_name).await?;
         if recs.is_empty() {
             tracing::info!(table = %table_name, "send_autotune_recommendations: nothing to send (no recommendations accumulated)");
             return Err("No recommendations to send".to_string().into());
