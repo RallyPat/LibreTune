@@ -828,15 +828,6 @@ function AppContent() {
   // Extracted to useEcuEventListeners hook below.
 
   // Global keyboard shortcuts (extracted to hook).
-  useGlobalShortcuts({
-    isConnected: status.state === "Connected",
-    tuneModified,
-    setConnectEcuWizardOpen,
-    setLoadDialogOpen,
-    setSaveDialogOpen,
-    setBurnDialogOpen,
-  });
-
   // User-configured cursor/trail colors → root CSS vars
   useTableAccentColorVars();
 
@@ -1582,6 +1573,10 @@ function AppContent() {
     [tabs, tabContents, activeTabId]
   );
 
+  const closeActiveTab = useCallback(() => {
+    if (activeTabId) handleTabClose(activeTabId);
+  }, [activeTabId, handleTabClose]);
+
   const handleTabReorder = useCallback((newTabs: Tab[]) => {
     setTabs(newTabs);
   }, []);
@@ -1618,7 +1613,7 @@ function AppContent() {
   const menuItems: TunerMenuItem[] = useMemo(() => buildMenuItems({
     t, currentProject, tuneModified, connectionState: status.state, ecuType, iniCapabilities, backendMenus, theme,
     sidebarVisible, showEcuMenus: showEcuMenusInMenubar, tabs, openTarget, handleStdTarget, openHelpTopic, showToast,
-    closeProject, handleCreateRestorePoint,
+    closeProject, closeActiveTab, handleCreateRestorePoint,
     setConnectEcuWizardOpen, setImportProjectOpen, setSaveDialogOpen, setLoadDialogOpen,
     setOnlineIniDialogOpen,
     setBurnDialogOpen, setFirmwareUpdateDialogOpen, setRestorePointsOpen, setTuneHistoryOpen, setSettingsDialogOpen,
@@ -1626,9 +1621,21 @@ function AppContent() {
     setTuneFileDiffOpen, setDynoOverlayOpen, setPluginPanelOpen, agentPanelVisible, setAgentPanelVisible, setConnectionDialogOpen,
     setUserManualOpen, setUserManualSection, setAboutDialogOpen, setSidebarVisible,
     setTheme, setTabs, setTabContents, setActiveTabId,
-  }), [backendMenus, theme, sidebarVisible, showEcuMenusInMenubar, agentPanelVisible, status.state, ecuType, iniCapabilities, openTarget, handleStdTarget, openHelpTopic, currentProject, tuneModified, showToast, t, tabs, closeProject, handleCreateRestorePoint, setTheme]);
+  }), [backendMenus, theme, sidebarVisible, showEcuMenusInMenubar, agentPanelVisible, status.state, ecuType, iniCapabilities, openTarget, handleStdTarget, openHelpTopic, currentProject, tuneModified, showToast, t, tabs, closeProject, closeActiveTab, handleCreateRestorePoint, setTheme]);
   const supportsNativeMacMenu = isTauri && /Mac/.test(navigator.platform);
   const nativeMacMenuActive = useNativeMacMenu(supportsNativeMacMenu, menuItems, showToast);
+
+  useGlobalShortcuts({
+    isConnected: status.state === "Connected",
+    tuneModified,
+    setConnectEcuWizardOpen,
+    setLoadDialogOpen,
+    setSaveDialogOpen,
+    setBurnDialogOpen,
+    setSettingsDialogOpen,
+    closeActiveTab,
+    nativeMenuOwnsKeys: nativeMacMenuActive,
+  });
 
   // Listen for the agent pop-out window's "dock back" signal: re-show the
   // docked side panel. (Mirrors the tab:dock handling in useTabPopout.)

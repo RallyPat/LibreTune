@@ -1,6 +1,7 @@
 import type { TFunction } from "i18next";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { closeTabInFocusedWindow } from "./closeShortcuts";
 import type { MenuItem as TunerMenuItem, Tab } from "../components/tuner-ui";
 import { THEME_INFO, ThemeName } from "../themes";
 import type {
@@ -32,6 +33,8 @@ export interface BuildMenuItemsDeps {
   openHelpTopic: (topic: string, label: string) => void;
   showToast: (msg: string, kind?: "info" | "success" | "error" | "warning") => void;
   closeProject: () => void;
+  /** Close the main window's active tab (no-op for tabs that can't close). */
+  closeActiveTab: () => void;
   handleCreateRestorePoint: () => void;
   // Setters
   setConnectEcuWizardOpen: (open: boolean) => void;
@@ -77,7 +80,7 @@ export function buildMenuItems(deps: BuildMenuItemsDeps): TunerMenuItem[] {
   const {
     t, currentProject, tuneModified, connectionState, ecuType, iniCapabilities, backendMenus, theme,
     sidebarVisible, showEcuMenus, tabs, openTarget, handleStdTarget, openHelpTopic, showToast,
-    closeProject, handleCreateRestorePoint,
+    closeProject, closeActiveTab, handleCreateRestorePoint,
     setConnectEcuWizardOpen, setImportProjectOpen, setSaveDialogOpen, setLoadDialogOpen,
     setOnlineIniDialogOpen,
     setBurnDialogOpen, setFirmwareUpdateDialogOpen, setRestorePointsOpen, setTuneHistoryOpen, setSettingsDialogOpen,
@@ -92,6 +95,7 @@ export function buildMenuItems(deps: BuildMenuItemsDeps): TunerMenuItem[] {
         { id: "connect-ecu-wizard", label: "Connect ECU / New Project…", onClick: () => setConnectEcuWizardOpen(true) },
         { id: "import-project", label: t('file.importProject'), onClick: () => setImportProjectOpen(true) },
         { id: "search-ini-online", label: "Search for INI Online…", onClick: () => setOnlineIniDialogOpen(true) },
+        { id: "close-tab", label: t('file.closeTab'), nativeShortcut: "CmdOrCtrl+W", onClick: () => void closeTabInFocusedWindow(closeActiveTab) },
         { id: "close-project", label: t('file.closeProject'), onClick: closeProject },
         { id: "sep1", label: "", separator: true },
         { id: "save", label: t('file.saveTune'), onClick: () => setSaveDialogOpen(true) },

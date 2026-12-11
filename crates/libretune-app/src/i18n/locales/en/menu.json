@@ -4,6 +4,7 @@
     "newProject": "&New Project…\tCtrl+N",
     "importProject": "&Import TS Project…",
     "closeProject": "&Close Project",
+    "closeTab": "Close &Tab\tCtrl+W",
     "saveTune": "&Save Tune\tCtrl+S",
     "saveTuneAs": "Save Tune &As…",
     "loadTune": "&Load Tune…",
@@ -12,7 +13,7 @@
     "tuneHistory": "Tune &History…",
     "burnToEcu": "&Burn to ECU\tCtrl+B",
     "exit": "E&xit",
-    "settings": "&Settings…"
+    "settings": "&Settings…\tCtrl+,"
   },
   "edit": {
     "title": "&Edit",

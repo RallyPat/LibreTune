@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Menu, type MenuOptions, type PredefinedMenuItemOptions } from "@tauri-apps/api/menu";
 import type { MenuItem } from "../components/tuner-ui";
+import { closeFocusedWindow } from "./closeShortcuts";
 
 type NativeItem = NonNullable<MenuOptions["items"]>[number];
 
@@ -26,14 +27,40 @@ function convertItem(item: MenuItem, useEditRoles = false): NativeItem {
   }
   // Let Tauri allocate a fresh ID. Dropping the old menu unregisters its
   // handlers by ID, which would also unregister replacements with reused IDs.
-  const action = { text, enabled, action: item.onClick };
+  const action = {
+    text, enabled, action: item.onClick,
+    ...(item.nativeShortcut ? { accelerator: item.nativeShortcut } : {}),
+  };
   return item.checked === undefined ? action : { ...action, checked: item.checked };
 }
 
-function createMacMenu(items: MenuItem[]): Promise<Menu> {
+function findItem(items: MenuItem[], id: string): MenuItem | undefined {
+  for (const item of items) {
+    if (item.id === id) return item;
+    const found = item.items && findItem(item.items, id);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** `items` with every entry of the given id removed, at any depth. */
+function withoutId(items: MenuItem[], id: string): MenuItem[] {
+  return items
+    .filter(item => item.id !== id)
+    .map(item => (item.items ? { ...item, items: withoutId(item.items, id) } : item));
+}
+
+function createMacMenu(allItems: MenuItem[]): Promise<Menu> {
+  // On macOS, Settings lives in the app menu with ⌘, and nowhere else.
+  const settings = findItem(allItems, "settings");
+  const items = withoutId(allItems, "settings");
+  const settingsItems: NativeItem[] = settings
+    ? [{ text: menuText(settings.label), accelerator: "CmdOrCtrl+,", action: settings.onClick }, { item: "Separator" }]
+    : [];
   const menus: NativeItem[] = [{
     text: "LibreTune",
     items: [
+      ...settingsItems,
       { item: "Services" }, { item: "Separator" }, { item: "Hide" },
       { item: "HideOthers" }, { item: "ShowAll" }, { item: "Separator" }, { item: "Quit" },
     ],
@@ -52,7 +79,10 @@ function createMacMenu(items: MenuItem[]): Promise<Menu> {
     if (item.id === "help") {
       menus.push({
         text: "Window",
-        items: [{ item: "Minimize" }, { item: "Maximize" }, { item: "CloseWindow" },
+        // Not the predefined CloseWindow: it takes ⌘W, which must close a tab
+        // (File › Close Tab) and never the main window, or the app quits.
+        items: [{ item: "Minimize" }, { item: "Maximize" },
+          { text: "Close Window", accelerator: "CmdOrCtrl+Shift+W", action: () => void closeFocusedWindow() },
           { item: "Separator" }, { item: "BringAllToFront" }],
       });
     }
