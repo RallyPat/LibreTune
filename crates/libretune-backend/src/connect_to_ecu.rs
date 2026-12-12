@@ -127,8 +127,13 @@ impl Backend {
         // `messageEnvelopeFormat` to move a Speeduino onto the CRC protocol)
         // is picked up on reconnect instead of only after a restart. A bad
         // edit just logs and leaves the cached definition in place.
-        if !has_factory && self.current_project.lock().await.is_some() {
-            if let Some(ini_path) = self.load_settings().last_ini_path {
+        //
+        // The open project's own INI, not `last_ini_path`: that setting is
+        // whichever INI was last loaded by hand, and opening a project
+        // doesn't change it, so after switching projects it named another
+        // project's definition and the connect loaded that one.
+        if !has_factory {
+            if let Some(ini_path) = self.project_ini_path().await {
                 if let Err(e) = self.load_ini(ini_path).await {
                     tracing::warn!(
                         "connect_to_ecu: INI re-read failed ({e}); using cached definition"
@@ -207,6 +212,15 @@ impl Backend {
         })
     }
 
+    /// The open project's INI file, if a project is open.
+    async fn project_ini_path(&self) -> Option<String> {
+        self.current_project
+            .lock()
+            .await
+            .as_ref()
+            .map(|p| p.ini_path().to_string_lossy().into_owned())
+    }
+
     /// When `signature` doesn't exactly match the INI's: what to tell the
     /// user, also sent as [`Event::SignatureMismatch`].
     async fn signature_mismatch(
@@ -232,7 +246,10 @@ impl Backend {
             ecu_signature: signature.to_string(),
             ini_signature: expected,
             match_type,
-            current_ini_path: self.load_settings().last_ini_path,
+            current_ini_path: match self.project_ini_path().await {
+                Some(path) => Some(path),
+                None => self.load_settings().last_ini_path,
+            },
             matching_inis: find_matching_inis_internal(self, signature).await,
         };
         self.host.emit(Event::SignatureMismatch(info.clone()));
@@ -310,6 +327,38 @@ mod tests {
                 conn.connect_with_channel(Box::new(channel))
             })
             .await
+    }
+
+    #[tokio::test]
+    async fn a_connect_rereads_the_open_projects_ini_not_the_last_one_loaded() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let host = RecordingHost::new();
+        let session = Arc::new(Backend::new(host.clone()));
+        let (_dir, project) = crate::test_fixtures::make_project(TEST_INI);
+        session
+            .open_project(project.path.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+        // Another project's INI was the last one loaded by hand.
+        let other = tempfile::tempdir().unwrap();
+        let other_ini = other.path().join("other.ini");
+        std::fs::write(&other_ini, TEST_INI.replace("loader test 1", "other ecu 9")).unwrap();
+        let other_ini = other_ini.to_string_lossy().into_owned();
+        session.with_settings(|s| s.last_ini_path = Some(other_ini.clone()));
+
+        let result = connect_to(&session, &parse(TEST_INI)).await.unwrap();
+
+        assert_eq!(result.signature, "loader test 1");
+        assert!(result.mismatch_info.is_none(), "{:?}", result.mismatch_info);
+        let loaded = session
+            .definition
+            .lock()
+            .await
+            .as_ref()
+            .unwrap()
+            .signature
+            .clone();
+        assert_eq!(loaded, "loader test 1");
     }
 
     #[tokio::test]
