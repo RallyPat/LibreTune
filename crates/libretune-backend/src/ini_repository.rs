@@ -41,7 +41,8 @@ impl Backend {
                 id: e.id.clone(),
                 name: e.name.clone(),
                 signature: e.signature.clone(),
-                path: e.path.clone(),
+                // The index keeps the library's file name; callers open it.
+                path: repo.path.join(&e.path).to_string_lossy().into_owned(),
             })
             .collect())
     }
@@ -65,7 +66,7 @@ impl Backend {
             id: entry.id.clone(),
             name: entry.name.clone(),
             signature: entry.signature.clone(),
-            path: entry.path.clone(),
+            path: repo.path.join(&entry.path).to_string_lossy().into_owned(),
         })
     }
 
@@ -146,9 +147,16 @@ mod tests {
             .unwrap();
 
         assert_eq!(entry.signature, "loader test 1");
+        // Paths that open, not the library's bare file names.
+        assert!(
+            std::path::Path::new(&entry.path).is_file(),
+            "{}",
+            entry.path
+        );
         let listed = session.list_repository_inis().await.unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, entry.id);
+        assert_eq!(listed[0].path, entry.path);
         let matches = session
             .find_matching_inis("loader test 1".into())
             .await
