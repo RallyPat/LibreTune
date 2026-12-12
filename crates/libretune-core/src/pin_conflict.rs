@@ -68,9 +68,19 @@ pub fn is_pin_assignment_constant(constant: &Constant) -> bool {
         .bit_options
         .iter()
         .any(|o| is_unassigned_pin_label(o));
-    let has_pinish_option = constant.bit_options.iter().any(|o| looks_like_pin_label(o));
+    // Without "pin" in the name, the options have to be mostly pins: a
+    // list of sensors ("Zero", "TPS", "MAP", … "GPPWM Output 1") has a
+    // pin-like label or two, and every selector on "Zero" would otherwise
+    // share a pin.
+    let assigned: Vec<&String> = constant
+        .bit_options
+        .iter()
+        .filter(|o| !is_unassigned_pin_label(o))
+        .collect();
+    let pinish = assigned.iter().filter(|o| looks_like_pin_label(o)).count();
+    let mostly_pins = !assigned.is_empty() && pinish * 2 >= assigned.len();
     (name_looks_like_pin && has_none)
-        || (has_none && has_pinish_option && constant.bit_options.len() >= 8)
+        || (has_none && mostly_pins && constant.bit_options.len() >= 8)
 }
 
 /// Labels that mean "no pin selected".
@@ -116,7 +126,8 @@ fn looks_like_pin_label(label: &str) -> bool {
     lower.contains("output")
         || lower.contains("injector")
         || lower.contains("ignition")
-        || lower.contains("digital input")
+        // "Digital Input 5", "Hall Input 1", "Variable Reluctor Input 2".
+        || lower.contains("input")
         || lower.contains("low side")
         || lower.contains("high side")
 }
@@ -335,5 +346,57 @@ mod tests {
             conflict_if_assigning(&def, "waterPumpPin", 0, |name, _| values.get(name).copied())
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_list_of_sensors_is_not_a_pin_selector() {
+        // rusEFI's blend parameters and axis overrides pick a sensor; a
+        // few of the sensors are named "... Output n", and the list ends in
+        // INVALID. Every one of them sits on "Zero" by default.
+        let sensors = [
+            "Zero",
+            "TPS",
+            "MAP",
+            "CLT",
+            "IAT",
+            "Fuel Load",
+            "Ignition Load",
+            "Accel Pedal",
+            "Battery Voltage",
+            "GPPWM Output 1",
+            "GPPWM Output 2",
+            "RPM",
+            "INVALID",
+        ];
+        assert!(!is_pin_assignment_constant(&pin_const(
+            "veBlends1_blendParameter",
+            &sensors
+        )));
+        let def = def_with(vec![
+            pin_const("veBlends1_blendParameter", &sensors),
+            pin_const("ignBlends1_yAxisOverride", &sensors),
+        ]);
+        assert!(detect_pin_conflicts(&def, |_, _| Some(0))
+            .conflicts
+            .is_empty());
+    }
+
+    #[test]
+    fn board_input_lists_are_pin_selectors() {
+        // A board's inputs: mostly unused slots, then its named inputs.
+        let inputs = [
+            "NONE",
+            "INVALID",
+            "INVALID",
+            "Digital Input 1",
+            "Hall Input 1",
+            "Hall Input 2",
+            "Variable Reluctor Input 1",
+            "INVALID",
+        ];
+        assert!(is_pin_assignment_constant(&pin_const(
+            "camInputs1",
+            &inputs
+        )));
     }
 }
