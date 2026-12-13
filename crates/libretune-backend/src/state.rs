@@ -277,6 +277,10 @@ pub struct Backend {
     pub ini_repository: Mutex<Option<IniRepository>>,
     pub online_ini_repository: Mutex<OnlineIniRepository>,
     pub tune_cache: Mutex<Option<TuneCache>>,
+    /// Tables (by page and offset) whose last write to the ECU failed: the
+    /// ECU may hold other bytes than the cache, so the next write to one
+    /// sends the whole table instead of only what changed.
+    pub ecu_unconfirmed: Mutex<std::collections::HashSet<(u8, u16)>>,
     /// Snapshot of project vs ECU pages while a tune-mismatch dialog is open.
     pub tune_mismatch_snapshot: Mutex<Option<TuneMismatchSnapshot>>,
     /// Issues found when the current project was loaded (see `commands::load_audit`).
@@ -413,6 +417,7 @@ impl Backend {
             ini_repository: Mutex::new(None),
             online_ini_repository: Mutex::new(OnlineIniRepository::new()),
             tune_cache: Mutex::new(None),
+            ecu_unconfirmed: Mutex::new(Default::default()),
             tune_mismatch_snapshot: Mutex::new(None),
             load_audit: Mutex::new(Vec::new()),
             demo_mode: Mutex::new(false),
