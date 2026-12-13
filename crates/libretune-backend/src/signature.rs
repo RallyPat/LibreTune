@@ -287,7 +287,9 @@ pub async fn find_matching_inis_from_state(
             if match_type != SignatureMatchType::Mismatch {
                 matches.push(MatchingIniInfo {
                     id: entry.id.clone(),
-                    path: entry.path.clone(),
+                    // The entry's path is the library's file name; callers
+                    // open the file.
+                    path: repo.path.join(&entry.path).to_string_lossy().into_owned(),
                     name: entry.name.clone(),
                     signature: entry.signature.clone(),
                     match_type,
@@ -402,6 +404,10 @@ signature = "Speeduino 2023-04"
         assert!(matches
             .iter()
             .any(|e| e.signature.to_lowercase().contains("speeduino")));
+        // A path that opens: not the library's bare file name.
+        for m in &matches {
+            assert!(std::path::Path::new(&m.path).is_file(), "{}", m.path);
+        }
 
         // Build mismatch info using our helper and attach matching INIs
         let mut info = build_shallow_mismatch_info(
