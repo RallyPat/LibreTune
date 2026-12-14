@@ -123,8 +123,14 @@ pub async fn update_constant_internal(
                 }
             }
         }
-        let mut existing_bytes = existing_bytes
-            .ok_or_else(|| format!("Cannot update bits constant '{name}': page not loaded"))?;
+        let Some(mut existing_bytes) = existing_bytes else {
+            if conn_guard.is_none() && keep_in_tune_only(state, &constant, value).await {
+                return Ok(());
+            }
+            return Err(format!(
+                "Cannot update bits constant '{name}': page not loaded"
+            ));
+        };
 
         // Apply the new bit value using masks
         // For single-byte case (most common for flags like [1:1])
@@ -238,6 +244,9 @@ pub async fn update_constant_internal(
     // Neither the cache (no page image, e.g. a constants-only MSQ) nor an ECU
     // took the value: reporting success would drop the edit silently.
     if !stored && conn_guard.is_none() {
+        if keep_in_tune_only(state, &constant, value).await {
+            return Ok(());
+        }
         return Err(format!("Cannot update constant '{name}': page not loaded"));
     }
 
@@ -259,6 +268,30 @@ pub async fn update_constant_internal(
     }
 
     Ok(())
+}
+
+/// Offline, with no page image to write into: a tune saved by registered TS
+/// holds named values, not page images, so its pages never load until an
+/// ECU is connected. The tune's named value takes the edit then; reads
+/// check it first and the saved tune is made from it. False when no tune
+/// is open, so the caller still refuses an edit nothing would keep.
+async fn keep_in_tune_only(
+    state: &Backend,
+    constant: &libretune_core::ini::Constant,
+    value: f64,
+) -> bool {
+    let mut tune_guard = state.current_tune.lock().await;
+    let Some(tune) = tune_guard.as_mut() else {
+        return false;
+    };
+    tune.set_constant_with_page(
+        constant.name.clone(),
+        libretune_core::tune::TuneValue::Scalar(value),
+        constant.page,
+    );
+    drop(tune_guard);
+    *state.tune_modified.lock().await = true;
+    true
 }
 
 impl Backend {
@@ -370,40 +403,75 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_bits_edit_with_no_page_and_no_ecu_is_refused() {
+    async fn a_bits_edit_with_no_page_and_no_ecu_is_kept_in_the_tune() {
         let _symbols = INI_SYMBOLS.lock().await;
         let session = session(None).await;
 
-        let err = session
+        session
             .update_constant("nCylinders".into(), 3.0)
             .await
-            .unwrap_err()
-            .to_string();
+            .unwrap();
 
-        assert!(err.contains("page not loaded"), "{err}");
-        assert!(tune_value(&session, "nCylinders").await.is_none());
+        assert!(matches!(
+            tune_value(&session, "nCylinders").await,
+            Some(TuneValue::Scalar(v)) if v == 3.0
+        ));
+        assert_eq!(
+            session
+                .get_constant_value("nCylinders".into())
+                .await
+                .unwrap(),
+            3.0
+        );
+        assert!(*session.tune_modified.lock().await);
+    }
+
+    /// With no tune open and no ECU, nothing would keep the edit.
+    #[tokio::test]
+    async fn an_edit_with_no_page_no_tune_and_no_ecu_is_refused() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session(None).await;
+        *session.current_tune.lock().await = None;
+
+        for name in ["nCylinders", "reqFuel"] {
+            let err = session
+                .update_constant(name.into(), 3.0)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("page not loaded"), "{name}: {err}");
+        }
         assert!(!*session.tune_modified.lock().await);
     }
 
     /// A tune opened from a constants-only MSQ has no page images. An offline
-    /// scalar edit there used to return Ok while storing nothing (the cache
-    /// refused the write, so neither the tune nor the modified flag changed),
-    /// and the UI showed the old value again with no error. It is refused now,
-    /// as the bits path already was.
+    /// scalar edit there once returned Ok while storing nothing, then was
+    /// refused; it is kept in the tune's named value now, which reads check
+    /// first and the saved tune is made from.
     #[tokio::test]
-    async fn a_scalar_edit_with_no_page_and_no_ecu_is_refused_not_dropped() {
+    async fn a_scalar_edit_with_no_page_and_no_ecu_is_kept_in_the_tune() {
         let _symbols = INI_SYMBOLS.lock().await;
         let session = session(None).await;
 
-        let err = session
+        session
             .update_constant("reqFuel".into(), 12.0)
             .await
-            .unwrap_err()
-            .to_string();
+            .unwrap();
 
-        assert!(err.contains("page not loaded"), "{err}");
-        assert!(tune_value(&session, "reqFuel").await.is_none());
-        assert!(!*session.tune_modified.lock().await);
+        assert!(matches!(
+            tune_value(&session, "reqFuel").await,
+            Some(TuneValue::Scalar(v)) if v == 12.0
+        ));
+        assert_eq!(
+            session.get_constant_value("reqFuel".into()).await.unwrap(),
+            12.0
+        );
+        assert!(*session.tune_modified.lock().await);
+        let tune = session.current_tune.lock().await;
+        assert_eq!(
+            tune.as_ref().unwrap().constant_pages.get("reqFuel"),
+            Some(&0)
+        );
     }
 
     #[tokio::test]
