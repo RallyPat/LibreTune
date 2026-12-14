@@ -524,10 +524,18 @@ impl Panes {
         self.panes.retain(|id, _| order.contains(id));
         for pane in &order {
             let tabs = self.panes.get_mut(pane).expect("checked");
-            tabs.retain_retitle(|t| seen.insert(t.content.clone()).then(|| t.title.clone()));
+            // A duplicated tab is the same content under another copy number:
+            // only the same content and copy twice is a stray repeat.
+            tabs.retain_retitle(|t| {
+                seen.insert((t.content.clone(), t.copy))
+                    .then(|| t.title.clone())
+            });
             tabs.repair();
         }
-        if !seen.contains(&Content::Dashboard) {
+        if !seen
+            .iter()
+            .any(|(content, _)| *content == Content::Dashboard)
+        {
             let first = self.panes.get_mut(&order[0]).expect("checked");
             first.insert(0, Tabs::default().take(0).expect("the dashboard"));
         }
@@ -813,9 +821,15 @@ mod tests {
         let mut panes = with_tabs(&["VE", "AFR"]);
         panes.split((0, 2), 0, Edge::Right);
         panes.set_ratio(&[], 0.6);
+        // A duplicated tab comes back too: it is not a stray repeat.
+        assert!(panes.duplicate(0, 1));
         panes.save(&dir, "demo/ecu").unwrap();
         assert!(Panes::path(&dir, "demo/ecu").ends_with("demo_ecu.json"));
         assert_eq!(Panes::load(&dir, "demo/ecu"), panes);
+        assert_eq!(
+            shape(&Panes::load(&dir, "demo/ecu")),
+            ["*Dashboard,VE,VE", "AFR"]
+        );
         assert_eq!(Panes::load(&dir, "other"), Panes::default());
 
         // Tabs open twice, a missing dashboard, an empty pane, a bad ratio,
