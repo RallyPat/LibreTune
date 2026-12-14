@@ -25,10 +25,10 @@ use libretune_core::protocol::ConnectionState;
 use crate::afr_cal_view::AfrCalView;
 use crate::app_menus::{
     AddCheckpoint, CloseProject, CloseTab, CloseWindow, Connect, Disconnect, ExportTune,
-    FocusNextPane, FocusPreviousPane, LoadTune, MergePanes, Minimize, MoveTabToNextPane,
-    MoveTabToPreviousPane, NewProject, NextTab, OpenProject, OpenSettings, OpenTool, PreviousTab,
-    Quit, SearchIniOnline, SearchSidebar, ShowHistory, SidebarOnLeft, SidebarOnRight, SplitDown,
-    SplitRight, ToggleFullScreen, ToggleSidebar, Zoom,
+    FocusNextPane, FocusPreviousPane, ImportTsProject, LoadTune, MergePanes, Minimize,
+    MoveTabToNextPane, MoveTabToPreviousPane, NewProject, NextTab, OpenProject, OpenSettings,
+    OpenTool, PreviousTab, Quit, SearchIniOnline, SearchSidebar, ShowHistory, SidebarOnLeft,
+    SidebarOnRight, SplitDown, SplitRight, ToggleFullScreen, ToggleSidebar, Zoom,
 };
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
@@ -684,6 +684,13 @@ impl Workspace {
             }
         })
         .detach();
+    }
+
+    /// File › Import TS Project…: pick a folder, see what it holds, import.
+    pub fn import_ts_project(&mut self, cx: &mut Context<Self>) {
+        let this = cx.entity().downgrade();
+        let backend = self.backend.clone();
+        cx.defer(move |cx| crate::ts_import::start(backend, this, cx));
     }
 
     /// File › New Project….
@@ -1377,6 +1384,7 @@ impl Workspace {
             WelcomeEvent::Open(path) => self.open(Opening::Project(path.clone()), cx),
             WelcomeEvent::NewProject => self.new_project(cx),
             WelcomeEvent::OpenFolder => self.open_project_folder(cx),
+            WelcomeEvent::ImportTs => self.import_ts_project(cx),
             WelcomeEvent::Demo => self.open(Opening::Demo, cx),
         }
     }
@@ -1414,6 +1422,10 @@ impl Workspace {
         }
         if std::env::var_os("LIBRETUNE_DEBUG_NEW_PROJECT").is_some() {
             self.new_project(cx);
+        }
+        if let Ok(folder) = std::env::var("LIBRETUNE_DEBUG_IMPORT_TS") {
+            let (this, backend) = (cx.entity().downgrade(), self.backend.clone());
+            cx.defer(move |cx| crate::ts_import::preview(backend, this, folder, cx));
         }
         let Some((name, ini)) = std::env::var("LIBRETUNE_DEBUG_CREATE").ok().and_then(|v| {
             v.split_once(',')
@@ -4850,6 +4862,7 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
     on::<OpenSettings>(&workspace, cx, |w, cx| w.open_settings(cx));
     on::<NewProject>(&workspace, cx, |w, cx| w.new_project(cx));
     on::<OpenProject>(&workspace, cx, |w, cx| w.open_project_folder(cx));
+    on::<ImportTsProject>(&workspace, cx, |w, cx| w.import_ts_project(cx));
     on::<CloseProject>(&workspace, cx, |w, cx| w.close_project(cx));
     on::<SearchIniOnline>(&workspace, cx, |w, cx| w.search_ini_online(cx));
     on::<LoadTune>(&workspace, cx, |w, cx| w.load_tune(cx));

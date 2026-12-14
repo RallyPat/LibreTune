@@ -69,6 +69,7 @@ actions!(
         // history"); ⌘S adds a named checkpoint to the history instead.
         NewProject,
         OpenProject,
+        ImportTsProject,
         CloseProject,
         SearchIniOnline,
         AddCheckpoint,
@@ -186,6 +187,7 @@ pub fn menus(os: OperatingSystem, tool_entries: &[Entry]) -> Vec<Menu> {
     let mut file = vec![
         MenuItem::action("New Project…", NewProject),
         MenuItem::action("Open Project…", OpenProject),
+        MenuItem::action("Import TS Project…", ImportTsProject),
         MenuItem::action("Close Project", CloseProject),
         MenuItem::separator(),
         MenuItem::action("Search for INI Online…", SearchIniOnline),

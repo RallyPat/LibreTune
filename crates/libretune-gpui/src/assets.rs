@@ -107,6 +107,10 @@ const EXTRA: &[(&str, &[u8])] = &[
         "icons/circle-play.svg",
         include_bytes!("../assets/icons/circle-play.svg"),
     ),
+    (
+        "icons/folder-input.svg",
+        include_bytes!("../assets/icons/folder-input.svg"),
+    ),
 ];
 
 /// Icon paths for the views (`Icon::empty().path(...)`).
@@ -152,6 +156,7 @@ pub mod icon {
     pub const OPEN: &str = "icons/folder-open.svg";
     pub const NEW_PROJECT: &str = "icons/file-plus.svg";
     pub const DEMO: &str = "icons/circle-play.svg";
+    pub const IMPORT: &str = "icons/folder-input.svg";
     pub const REFRESH: &str = "icons/refresh-cw.svg";
 }
 
@@ -242,6 +247,7 @@ mod tests {
             icon::OPEN,
             icon::NEW_PROJECT,
             icon::DEMO,
+            icon::IMPORT,
             icon::REFRESH,
         ] {
             let svg = AppAssets

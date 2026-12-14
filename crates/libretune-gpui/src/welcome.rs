@@ -28,6 +28,8 @@ pub enum WelcomeEvent {
     NewProject,
     /// Pick a project folder from anywhere.
     OpenFolder,
+    /// A project folder from the registered TS app.
+    ImportTs,
     Demo,
 }
 
@@ -244,6 +246,13 @@ impl Render for WelcomeView {
                 WelcomeEvent::OpenFolder,
             ),
             (
+                "welcome-import",
+                icon::IMPORT,
+                "Import TS Project…",
+                "Bring over a project from the TS app.",
+                WelcomeEvent::ImportTs,
+            ),
+            (
                 "welcome-demo",
                 icon::DEMO,
                 "Demo ECU",
@@ -298,18 +307,26 @@ impl Render for WelcomeView {
                         "Open a project, start a new one, or try the demo ECU.",
                         &lt,
                     ))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .flex_wrap()
-                            .items_stretch()
-                            .gap(px(12.))
-                            .children(tiles.into_iter().map(|(id, path, title, hint, event)| {
-                                tile(id, path, title, hint, !busy, &lt).on_click(
-                                    cx.listener(move |this, _, _, cx| this.pick(event.clone(), cx)),
-                                )
-                            })),
-                    )
+                    .child({
+                        // Two by two, so none is left alone on a row.
+                        let mut tiles = tiles.into_iter().map(|(id, path, title, hint, event)| {
+                            tile(id, path, title, hint, !busy, &lt).on_click(
+                                cx.listener(move |this, _, _, cx| this.pick(event.clone(), cx)),
+                            )
+                        });
+                        let mut rows = v_flex().w_full().gap(px(12.));
+                        while let Some(first) = tiles.next() {
+                            rows = rows.child(
+                                h_flex()
+                                    .w_full()
+                                    .items_stretch()
+                                    .gap(px(12.))
+                                    .child(first)
+                                    .children(tiles.next()),
+                            );
+                        }
+                        rows
+                    })
                     .children(self.problem.clone().map(|p| {
                         div()
                             .text_size(lt.text(text::SMALL))

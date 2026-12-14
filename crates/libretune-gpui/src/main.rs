@@ -36,6 +36,7 @@ mod tabs;
 mod temp_cal_view;
 mod theme;
 mod tps_view;
+mod ts_import;
 mod tune_diff;
 mod tune_files;
 mod ui;
