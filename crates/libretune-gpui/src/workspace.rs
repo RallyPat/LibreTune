@@ -3251,9 +3251,12 @@ impl Workspace {
                             &id,
                             // The open page's highlight is on the content,
                             // so it comes and goes with the row.
+                            // The row's height, not h_full: the list item
+                            // wraps its children in a box of its own height,
+                            // so the highlight came out narrower than hover's.
                             h_flex()
                                 .w_full()
-                                .h_full()
+                                .h(px(row_height))
                                 .rounded(px(6.))
                                 .when(active, |row| row.bg(colors.accent_tint))
                                 .gap(px(8.))
