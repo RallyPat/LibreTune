@@ -1321,7 +1321,8 @@ impl DialogView {
                     })),
             )
             .when(field.power_cycle, |l| {
-                l.child(div().child(tag("Needs a power cycle", Tone::Warn, lt)))
+                // In a row, so the tag is as wide as its words.
+                l.child(h_flex().child(tag("Needs a power cycle", Tone::Warn, lt)))
             });
         div()
             .id(SharedString::from(format!("row-{name}")))
