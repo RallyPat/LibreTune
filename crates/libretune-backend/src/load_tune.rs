@@ -255,6 +255,7 @@ impl Backend {
             } else {
                 eprintln!("[INFO] ✓ Saved tune to project: {:?}", project_tune_path);
                 // Update the stored tune path to point to the project's tune file
+                crate::save_tune::keep_project_copy(self, &project_tune_path, tune.clone()).await;
                 *self.current_tune_path.lock().await = Some(project_tune_path);
             }
         }

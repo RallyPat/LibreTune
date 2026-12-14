@@ -166,6 +166,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn closing_keeps_a_loaded_tune() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (dir, session, tune_path) = project_with_an_edit().await;
+        let mut picked = TuneFile::new("loader test 1");
+        picked.pages.insert(0, vec![7; 16]);
+        let picked_path = dir.path().join("picked.msq");
+        picked.save(&picked_path).unwrap();
+        session
+            .load_tune(picked_path.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+        assert_eq!(saved_ve_row(&tune_path), [7, 7, 7, 7]);
+
+        session.close_project().await.unwrap();
+
+        assert_eq!(
+            saved_ve_row(&tune_path),
+            [7, 7, 7, 7],
+            "close reverted the load"
+        );
+    }
+
+    #[tokio::test]
     async fn with_no_project_open_there_is_nothing_to_report_or_change() {
         let session = Backend::for_test();
 
