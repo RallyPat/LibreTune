@@ -235,7 +235,7 @@ impl Render for WelcomeView {
                 "welcome-new",
                 icon::NEW_PROJECT,
                 "New Project",
-                "Pick the ECU's definition and start a tune.",
+                "Connect the ECU, or start without one.",
                 WelcomeEvent::NewProject,
             ),
             (

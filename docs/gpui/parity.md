@@ -37,7 +37,7 @@ The GPUI migration is done when every box in this file is ticked
 - [ ] Title-bar menu bar (Windows/Linux): Alt+access-key opens a menu, ←/→ between menus (skipping dividers), ↑/↓ in a menu, Enter, Esc, hover-switch, nested submenus, checked items, disabled items, shortcut column, "⋯ More menus" overflow — `components/tuner-ui/MenuBar.tsx`
 - [ ] Menu labels translated, with access keys and shortcuts in the locale strings — `i18n/locales/*/menu.json`
 - File menu, with a project open — `menus/buildMenuItems.ts`
-  - [ ] Connect ECU / New Project… (Ctrl/⌘+N)
+  - [ ] Connect ECU / New Project… (Ctrl/⌘+N) — *built, waiting for the hand test: File › New Project… (⌘N), see the wizard row*
   - [ ] Import TS Project… — *built, waiting for the hand test (see the wizard row)*
   - [ ] Search for INI Online… — *built, waiting for the hand test*
   - [ ] Close Project
@@ -154,7 +154,7 @@ The GPUI migration is done when every box in this file is ticked
   - [ ] Reset to Defaults (rpm, afr, map, coolant, if the INI has them); empty means INI auto-detect *(GPUI: "Use the INI's defaults" clears the choice, so the INI's front-page gauges apply)*
 
 ### Keyboard shortcuts
-- [ ] Ctrl/⌘+N Connect ECU / New Project — `hooks/useGlobalShortcuts.ts`
+- [ ] Ctrl/⌘+N Connect ECU / New Project — `hooks/useGlobalShortcuts.ts` — *built, waiting for the hand test: opens the New Project wizard*
 - [ ] Ctrl/⌘+O Load Tune — `hooks/useGlobalShortcuts.ts`
 - [ ] Ctrl/⌘+S adds a named checkpoint *(changed: PLAN "Autosave and history")* — *built, waiting for the hand test*
 - [ ] Ctrl/⌘+B Burn (only when connected and modified) — `hooks/useGlobalShortcuts.ts`
@@ -396,7 +396,7 @@ dropped.
 
 ### Startup and projects — `App.tsx`
 - [ ] Startup: INI repository init, INI and project lists, settings restore, hotkeys, onboarding check, reopen last project (`last_project_path`), restore last tab — *built, waiting for the hand test: reopens the demo if it was open at quit, else the last project, else the welcome screen; tabs come back per project (M1); onboarding is M8* *(M5: Settings › General › "Open the last project at startup" (on by default, new `open_last_project`); off starts at the welcome screen; built, waiting for the hand test)*
-- [ ] Welcome screen (no project): ECU status card (state, signature, definition); Connect ECU, New Offline Project, Open Existing Project (folder picker), Import TunerStudio Project — `components/WelcomeView.tsx` — *built, waiting for the hand test: New Project, Open Project…, Demo ECU tiles (`welcome.rs`); Import TS Project… tile added (the four tiles two by two); Connect ECU comes with its wizard; no ECU status card (nothing is connected before a project opens)*
+- [ ] Welcome screen (no project): ECU status card (state, signature, definition); Connect ECU, New Offline Project, Open Existing Project (folder picker), Import TunerStudio Project — `components/WelcomeView.tsx` — *built, waiting for the hand test: New Project, Open Project…, Demo ECU tiles (`welcome.rs`); Import TS Project… tile added (the four tiles two by two); New Project opens the Connect ECU wizard; no ECU status card (nothing is connected before a project opens)*
   - [ ] Recent projects (8): name, signature, modified; click opens — *built, waiting for the hand test ("3 hours ago")*
   - [ ] Delete project with a two-click confirm (`delete_project`) — *built, waiting for the hand test: the trash icon on hover, then "Delete it and all its files?" Cancel / Delete*
   - [ ] Live gauges on the welcome screen *(React: four hardcoded tiles)*
@@ -410,13 +410,13 @@ dropped.
 - [ ] Import TS project wizard: pick folder (needs project.properties), "What gets imported"; preview (name, INI, tune, restore points, PC variables, port @ baud); Import, then open with a Dashboard (`preview_tunerstudio_import`, `import_tunerstudio_project`) — `components/dialogs/ImportProjectWizard.tsx` — *built, waiting for the hand test (`ts_import.rs`): File › Import TS Project… and a welcome tile pick the folder, then one dialog lists what comes across (project, definition, tune, restore points, PC variables, port at baud) above the folder's path; Import leaves the demo, imports and opens the project. A folder without projectCfg/project.properties is a toast; a name already taken is said in the dialog. Checked with a scratch folder holding a real rusEFI definition and tune. Not yet: renaming on import*
 
 ### Connecting
-- [ ] Connect ECU wizard (Ctrl/⌘+N): "Step N of M", Cancel / Back / Next / Finish — `components/dialogs/ConnectEcuWizard.tsx`, `utils/connectEcuWizard.ts`
-  - [ ] Transport: USB/Serial, Bluetooth, WiFi/TCP, "No connection right now"
-  - [ ] Serial/BT: port list scanned on entry, Refresh, baud 9600–921600, Bluetooth pairing hint
-  - [ ] WiFi: host (192.168.4.1) and TCP port (29000) *(React: WiFi projects never connect)*
-  - [ ] Connect: reads and cleans the signature, "✓ ECU detected" or error + Retry
-  - [ ] Resolve INI: local match (exact, then partial), derived rusEFI/FOME/Speeduino download with Retry, online search (8, "Download & use"), "Choose .ini manually…"
-  - [ ] Name step (offline: INI dropdown and Browse); Finish creates the project and connects
+- [ ] Connect ECU wizard (Ctrl/⌘+N): "Step N of M", Cancel / Back / Next / Finish — `components/dialogs/ConnectEcuWizard.tsx`, `utils/connectEcuWizard.ts` — *built, waiting for the hand test (`new_ecu.rs`, backend `identify.rs`). Changed: two steps, not five. Step one is the Connect dialog's form (USB/Serial with Bluetooth ports labelled and the pairing hint, or WiFi/TCP 192.168.4.1:29000, baud, timeout, data mode) with Start Without an ECU (the definition-first New Project dialog) and Detect ECU; step two shows the signature, the definition and the project name, with Back and Create and Connect. Detect reads the signature over a connection of its own, closed again (`read_ecu_signature`; the signature is cleaned of padding in the backend, not the UI). The definition search is in the backend (`find_definition`): library exact then close match, then the firmware's published one (rusEFI/FOME per build, Speeduino's release), then up to 8 online candidates with Download & Use, then Choose .ini…. Create and Connect makes the project, opens it and connects as step one said; the new project takes the ECU's tune without the difference dialog. Checked over TCP with the simulator on a real rusEFI definition (the published URL 404ed and said so; the definition came from a file). Not checked: serial, Bluetooth, a successful published download, online candidates*
+  - [ ] Transport: USB/Serial, Bluetooth, WiFi/TCP, "No connection right now" — *built, waiting for the hand test (see the wizard row)*
+  - [ ] Serial/BT: port list scanned on entry, Refresh, baud 9600–921600, Bluetooth pairing hint — *built, waiting for the hand test (see the wizard row); changed: the Connect dialog's bauds (9600–115200)*
+  - [ ] WiFi: host (192.168.4.1) and TCP port (29000) *(React: WiFi projects never connect)* — *built, waiting for the hand test (see the wizard row)*
+  - [ ] Connect: reads and cleans the signature, "✓ ECU detected" or error + Retry — *built, waiting for the hand test (see the wizard row); a failed detect stays on step one with why, and Detect ECU is the retry*
+  - [ ] Resolve INI: local match (exact, then partial), derived rusEFI/FOME/Speeduino download with Retry, online search (8, "Download & use"), "Choose .ini manually…" — *built, waiting for the hand test (see the wizard row)*
+  - [ ] Name step (offline: INI dropdown and Browse); Finish creates the project and connects — *built, waiting for the hand test (see the wizard row)*
 - [ ] ECU Connection dialog — `components/tuner-ui/dialogs/ConnectionDialog.tsx` — *built, waiting for the hand test: ECU › Connect… (`connect.rs`), needs an open project*
   - [ ] Mode Serial/USB or TCP/WiFi (locked while connected) *(React: TCP needs a serial port to be selected)* — *built, waiting for the hand test; TCP connected to the simulator; the dialog only opens while disconnected*
   - [ ] Serial port list labelled with product or "Bluetooth", Refresh, Bluetooth latency hint, last successful port note — *built, waiting for the hand test: the project's port, else the last that worked, else the first USB port is picked*

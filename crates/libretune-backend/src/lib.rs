@@ -52,6 +52,7 @@ pub mod git;
 pub mod history;
 pub mod host;
 pub mod hotkeys;
+pub mod identify;
 pub mod ini_dialogs;
 pub mod ini_meta;
 pub mod ini_metadata;

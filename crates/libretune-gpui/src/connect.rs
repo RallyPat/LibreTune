@@ -175,7 +175,7 @@ pub struct ConnectForm {
 }
 
 impl ConnectForm {
-    fn new(
+    pub(crate) fn new(
         backend: BackendHandle,
         start: Start,
         window: &mut Window,
@@ -261,6 +261,23 @@ impl ConnectForm {
         .detach();
     }
 
+    /// Over TCP to `host`:`port` (debug runs).
+    #[cfg(debug_assertions)]
+    pub(crate) fn use_tcp(
+        &mut self,
+        host: &str,
+        port: u16,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.via = Via::Tcp;
+        self.host
+            .update(cx, |i, cx| i.set_value(host.to_string(), window, cx));
+        self.tcp_port
+            .update(cx, |i, cx| i.set_value(port.to_string(), window, cx));
+        cx.notify();
+    }
+
     /// The timeout to use: the one picked, else the definition's, else 2 s.
     fn timeout(&self) -> u64 {
         self.timeout_ms
@@ -274,7 +291,7 @@ impl ConnectForm {
     }
 
     /// What Connect asks for, or why it can't yet.
-    fn request(&mut self, cx: &mut Context<Self>) -> Option<ConnectRequest> {
+    pub(crate) fn request(&mut self, cx: &mut Context<Self>) -> Option<ConnectRequest> {
         let host = self.host.read(cx).value().trim().to_string();
         let tcp_port = self.tcp_port.read(cx).value().trim().parse::<u16>().ok();
         let problem = match self.via {
@@ -302,7 +319,7 @@ impl ConnectForm {
     }
 
     /// What to remember for the project.
-    fn link(&self, req: &ConnectRequest) -> LinkPrefs {
+    pub(crate) fn link(&self, req: &ConnectRequest) -> LinkPrefs {
         LinkPrefs {
             via: req.via,
             host: req.host.clone(),

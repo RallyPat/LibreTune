@@ -259,7 +259,7 @@ impl Backend {
 
 /// Build the connection and run `open` on a dedicated OS thread (not Tokio's
 /// blocking pool), waiting at most [`HANDSHAKE_TIMEOUT`].
-async fn handshake_on_thread<F>(
+pub(crate) async fn handshake_on_thread<F>(
     config: ConnectionConfig,
     protocol: Option<libretune_core::ini::ProtocolSettings>,
     endianness: libretune_core::ini::Endianness,

@@ -66,7 +66,7 @@ Documents), never the Tauri app's; a `LIBRETUNE_DEBUG_DATA` run keeps its
 projects in `<folder>/projects`.
 `LIBRETUNE_DEBUG_START=demo|welcome|last|<project folder>` picks what opens
 (a screenshot run starts the demo unless told otherwise);
-`LIBRETUNE_DEBUG_NEW_PROJECT=1` opens New Project on the welcome screen and
+`LIBRETUNE_DEBUG_NEW_PROJECT=1` opens the New Project wizard on the welcome screen (`=offline`: the definition-first dialog) and
 `LIBRETUNE_DEBUG_CREATE=<name>,<ini file>` imports the INI, makes a project
 with it and opens it.
 `LIBRETUNE_DEBUG_CONNECT=dialog` opens ECU › Connect… once a project is open;
@@ -74,7 +74,7 @@ with it and opens it.
 (and disconnects later), printing `[connect]` lines. `LIBRETUNE_DEBUG_TUNE_DIFF=ecu|project`
 settles a tune difference found on connect without the dialog. `LIBRETUNE_DEBUG_INI_MISMATCH=[backup,]continue|disconnect|use`
 answers the different-firmware dialog the same way (use: the first
-definition offered), printing `[ini-mismatch]` lines. `LIBRETUNE_DEBUG_START=welcome LIBRETUNE_DEBUG_IMPORT_TS=<folder>` shows the import preview for a TS project folder and `LIBRETUNE_DEBUG_IMPORT_TS_GO=1` presses Import. `LIBRETUNE_DEBUG_OPEN=BaseMap` opens Tools › Generate Base Map… and `LIBRETUNE_DEBUG_BASE_MAP_WRITE=1` writes it at once. `LIBRETUNE_DEBUG_OPEN=History` opens File › History… 4 s in (after start-up edits) and `…=Checkpoint` the checkpoint dialog; `LIBRETUNE_DEBUG_CHECKPOINT=<name>` adds one 3 s in (`[checkpoint]`). `LIBRETUNE_DEBUG_LOAD_TUNE=<file>` loads a tune as Load Tune would (`[load-tune]`); `LIBRETUNE_DEBUG_OPEN=LoadTune` opens the dialog and `…=Audit` the load audit. `LIBRETUNE_DEBUG_TEMP_UNITS=c|f` answers the temperature-units question (`[temp-units]`). `LIBRETUNE_DEBUG_ONLINE_INI=1` opens
+definition offered), printing `[ini-mismatch]` lines. `LIBRETUNE_DEBUG_NEW_PROJECT=1` opens the New Project wizard (`=offline`: the definition-first dialog); with it `LIBRETUNE_DEBUG_NEW_ECU=tcp:<host>:<port>` fills in TCP and presses Detect, `LIBRETUNE_DEBUG_NEW_ECU_INI=<file>` stands in for Choose .ini… and `LIBRETUNE_DEBUG_NEW_ECU_CREATE=1` presses Create and Connect. `LIBRETUNE_DEBUG_START=welcome LIBRETUNE_DEBUG_IMPORT_TS=<folder>` shows the import preview for a TS project folder and `LIBRETUNE_DEBUG_IMPORT_TS_GO=1` presses Import. `LIBRETUNE_DEBUG_OPEN=BaseMap` opens Tools › Generate Base Map… and `LIBRETUNE_DEBUG_BASE_MAP_WRITE=1` writes it at once. `LIBRETUNE_DEBUG_OPEN=History` opens File › History… 4 s in (after start-up edits) and `…=Checkpoint` the checkpoint dialog; `LIBRETUNE_DEBUG_CHECKPOINT=<name>` adds one 3 s in (`[checkpoint]`). `LIBRETUNE_DEBUG_LOAD_TUNE=<file>` loads a tune as Load Tune would (`[load-tune]`); `LIBRETUNE_DEBUG_OPEN=LoadTune` opens the dialog and `…=Audit` the load audit. `LIBRETUNE_DEBUG_TEMP_UNITS=c|f` answers the temperature-units question (`[temp-units]`). `LIBRETUNE_DEBUG_ONLINE_INI=1` opens
 Search for INI Online once the session is open (seed
 `<data>/online_ini_cache.json` with a fresh listing so it doesn't scan the
 real sources). A simulator served over

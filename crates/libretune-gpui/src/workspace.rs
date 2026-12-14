@@ -172,6 +172,11 @@ pub struct Workspace {
     /// Whether the tune's change history can undo / redo (the title bar's
     /// buttons and the Edit menu).
     undo_state: (bool, bool),
+    /// Connect like this once the project being opened has loaded (a
+    /// project the New Project wizard just made for a detected ECU).
+    then_connect: Option<(ConnectRequest, LinkPrefs)>,
+    /// That connect's project is new: it takes the ECU's tune unasked.
+    take_ecu_tune: bool,
     /// The link's traffic, once a second while connected.
     metrics: Option<libretune_backend::metrics::ConnectionMetrics>,
     /// The welcome screen, while nothing is open.
@@ -328,6 +333,8 @@ impl Workspace {
             asking_units: false,
             autosave_failed: None,
             undo_state: (false, false),
+            then_connect: None,
+            take_ecu_tune: false,
             metrics: None,
             welcome: None,
             link: Link::Idle,
@@ -467,9 +474,18 @@ impl Workspace {
                 let this = cx.entity().downgrade();
                 let w = self.window;
                 let labels = menu_tree::target_labels(&self.nodes);
+                // A project just made for this ECU has only the definition's
+                // defaults: it takes the ECU's tune.
+                let new_project = std::mem::take(&mut self.take_ecu_tune);
                 // Debug: LIBRETUNE_DEBUG_TUNE_DIFF=ecu|project picks at once.
-                #[cfg(debug_assertions)]
-                if let Ok(pick) = std::env::var("LIBRETUNE_DEBUG_TUNE_DIFF") {
+                let pick = if new_project {
+                    Some("ecu".to_string())
+                } else if cfg!(debug_assertions) {
+                    std::env::var("LIBRETUNE_DEBUG_TUNE_DIFF").ok()
+                } else {
+                    None
+                };
+                if let Some(pick) = pick {
                     let ecu = pick == "ecu";
                     cx.spawn(async move |this, cx| {
                         let r = backend
@@ -482,8 +498,17 @@ impl Workspace {
                             })
                             .await
                             .and_then(|r| r.map_err(String::from));
+                        #[cfg(debug_assertions)]
                         eprintln!("[tune-diff] use {pick}: {r:?}");
-                        let _ = this.update(cx, |w, cx| w.tune_diff_settled(ecu, cx));
+                        let _ = this.update(cx, |w, cx| match r {
+                            Ok(()) => w.tune_diff_settled(ecu, cx),
+                            Err(e) => notify::toast(
+                                w.window,
+                                Toast::Error,
+                                format!("Couldn't take the ECU's tune: {e}"),
+                                cx,
+                            ),
+                        });
                     })
                     .detach();
                     return;
@@ -693,8 +718,32 @@ impl Workspace {
         cx.defer(move |cx| crate::ts_import::start(backend, this, cx));
     }
 
-    /// File › New Project….
+    /// File › New Project… (⌘N): the wizard for the ECU that's plugged in,
+    /// which can hand over to [`Workspace::new_project_offline`].
     pub fn new_project(&mut self, cx: &mut Context<Self>) {
+        let this = cx.entity().downgrade();
+        let backend = self.backend.clone();
+        let handle = self.window;
+        cx.spawn(async move |_, cx| {
+            let settings = backend.run(|b| async move { b.load_settings() }).await.ok();
+            let start = crate::connect::Start {
+                project_port: None,
+                project_baud: 0,
+                last_port: settings.as_ref().and_then(|s| s.last_serial_port.clone()),
+                packet_mode: settings
+                    .map(|s| s.runtime_packet_mode)
+                    .unwrap_or_else(|| "Auto".into()),
+                link: LinkPrefs::default(),
+            };
+            let _ = handle.update(cx, |_, window, cx| {
+                crate::new_ecu::open(backend, this, start, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// New Project without an ECU: the definition first.
+    pub fn new_project_offline(&mut self, cx: &mut Context<Self>) {
         let this = cx.entity().downgrade();
         let backend = self.backend.clone();
         let handle = self.window;
@@ -703,6 +752,11 @@ impl Workspace {
                 crate::new_project::open(backend, this, window, cx);
             });
         });
+    }
+
+    /// Connect with `req` once the project being opened has loaded.
+    pub fn connect_once_open(&mut self, req: ConnectRequest, link: LinkPrefs) {
+        self.then_connect = Some((req, link));
     }
 
     /// File › Search for INI Online….
@@ -1420,8 +1474,10 @@ impl Workspace {
         if DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
             return;
         }
-        if std::env::var_os("LIBRETUNE_DEBUG_NEW_PROJECT").is_some() {
-            self.new_project(cx);
+        match std::env::var("LIBRETUNE_DEBUG_NEW_PROJECT").as_deref() {
+            Ok("offline") => self.new_project_offline(cx),
+            Ok(_) => self.new_project(cx),
+            Err(_) => {}
         }
         if let Ok(folder) = std::env::var("LIBRETUNE_DEBUG_IMPORT_TS") {
             let (this, backend) = (cx.entity().downgrade(), self.backend.clone());
@@ -1511,6 +1567,25 @@ impl Workspace {
         self.restore_folders(cx);
         self.refresh_tree(cx);
         self.set_title(cx);
+        if let Some((req, link)) = self.then_connect.take() {
+            let w = self.window;
+            let this = cx.entity().downgrade();
+            self.take_ecu_tune = true;
+            self.connect(
+                req,
+                Some(link),
+                Box::new(move |r, cx| {
+                    if let Err(e) = r {
+                        notify::toast(w, Toast::Error, format!("Couldn't connect: {e}"), cx);
+                    }
+                    // After the sync's events: later connects ask again.
+                    cx.defer(move |cx| {
+                        let _ = this.update(cx, |w, _| w.take_ecu_tune = false);
+                    });
+                }),
+                cx,
+            );
+        }
         #[cfg(debug_assertions)]
         self.debug_open(cx);
         #[cfg(debug_assertions)]
@@ -4177,7 +4252,7 @@ fn sync_percent(read: usize, total: usize) -> u8 {
 }
 
 /// A connect error as the user should read it, with what to try.
-fn connect_error(e: &str) -> String {
+pub(crate) fn connect_error(e: &str) -> String {
     let lower = e.to_lowercase();
     if lower.contains("access is denied") || lower.contains("access denied") {
         format!(
