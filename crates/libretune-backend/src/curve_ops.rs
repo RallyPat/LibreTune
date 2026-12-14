@@ -696,6 +696,26 @@ mod tests {
         );
     }
 
+    /// With no tune open the cache is the only copy, and it takes the edit.
+    #[tokio::test]
+    async fn an_edit_with_no_tune_open_reaches_the_cache() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = curve_session().await;
+        *session.current_tune.lock().await = None;
+
+        session
+            .update_curve_data(
+                "crankCurve".into(),
+                Some(vec![160.0, 140.0, 120.0, 100.0]),
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(cache_bytes(&session, 36).await, [160, 140, 120, 100]);
+        assert!(*session.tune_modified.lock().await);
+    }
+
     /// #413: the tune kept the values as entered, not as the ECU stores them.
     #[tokio::test]
     async fn an_edit_that_rounds_is_kept_as_the_ecu_stores_it() {
