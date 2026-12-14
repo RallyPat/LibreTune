@@ -89,7 +89,7 @@ TCP stands in for an ECU.
   After the first hand test: ⌘Q quits (native app menu), closing the
   window quits, and text is one step larger (body 14, labels 13). M1 adds a
   text-size setting on top.
-- **M1 built (2026-12-11), waiting for the hand test**: unified title bar
+- **M1 done (built 2026-12-11, hand-tested 2026-12-14)**: unified title bar
   (sidebar toggle, ECU name, save/burn/settings; the connection state is in the status bar), sidebar
   tree from the INI `[Menu]` (hidden entries left out, disabled ones greyed,
   icons for dialog/table/curve/built-in/help), tabs (open or switch, close,
@@ -120,6 +120,10 @@ TCP stands in for an ECU.
   edge to split, dividers, keyboard commands, layout saved per project in
   `panes/<project>.json`) and the quit check (#425, `leaving.rs`: ⌘W never
   closes the window, ⇧⌘W does, and leaving asks about an unburned tune).
+- **M2–M5 done (hand-tested 2026-12-14)**: table editor and curves, INI
+  dialogs, dashboard, project and connection flows. `parity.md` has their
+  rows ticked; the ones still open are not built yet, belong to a later
+  milestone, can't be tried on macOS, or are left out pending a decision.
 
 ## Look
 
