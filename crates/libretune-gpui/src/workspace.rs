@@ -3634,7 +3634,7 @@ impl Workspace {
                 pane,
                 index: i,
                 title: tab.label().into(),
-                icon: content_icon(&tab.content),
+                icon: self.tab_icon(tab),
                 lt: lt.clone(),
             };
             h_flex()
@@ -3666,7 +3666,7 @@ impl Workspace {
                 })
                 .child(
                     Icon::empty()
-                        .path(content_icon(&tab.content))
+                        .path(self.tab_icon(tab))
                         .size(px(14.))
                         .text_color(if is_active {
                             colors.accent
@@ -5162,7 +5162,7 @@ struct DraggedTab {
     pane: PaneId,
     index: usize,
     title: SharedString,
-    icon: &'static str,
+    icon: SharedString,
     lt: Lt,
 }
 
@@ -5184,7 +5184,7 @@ impl Render for DraggedTab {
             .opacity(0.9)
             .child(
                 Icon::empty()
-                    .path(self.icon)
+                    .path(self.icon.clone())
                     .size(px(14.))
                     .text_color(colors.accent),
             )
@@ -5403,11 +5403,12 @@ fn tab_list_rows(
     cx: &mut Context<PopoverState>,
 ) -> AnyElement {
     let colors = lt.colors;
-    let Some((tabs, active)) = workspace.upgrade().and_then(|w| {
-        w.read(cx)
-            .panes
-            .tabs(pane)
-            .map(|t| (t.all().to_vec(), t.active_index()))
+    let Some((tabs, active, icons)) = workspace.upgrade().and_then(|w| {
+        let w = w.read(cx);
+        w.panes.tabs(pane).map(|t| {
+            let icons: Vec<SharedString> = t.all().iter().map(|tab| w.tab_icon(tab)).collect();
+            (t.all().to_vec(), t.active_index(), icons)
+        })
     }) else {
         return div().into_any_element();
     };
@@ -5439,7 +5440,7 @@ fn tab_list_rows(
                 })
                 .child(
                     Icon::empty()
-                        .path(content_icon(&tab.content))
+                        .path(icons[i].clone())
                         .size(px(14.))
                         .text_color(if is_active {
                             colors.accent
@@ -5538,6 +5539,23 @@ impl TabMenu {
                 self.close_others,
                 TabCommand::CloseOthers,
             ))
+    }
+}
+
+impl Workspace {
+    /// A tab's icon: the one its sidebar row shows, so the two match. A
+    /// tab no row opens (one opened from inside a dialog) goes by its
+    /// title, with the same rules.
+    fn tab_icon(&self, tab: &Tab) -> SharedString {
+        match &tab.content {
+            Content::Ini { kind, target } => {
+                let label = menu_tree::find_target(&self.nodes, target)
+                    .map(|n| n.label.as_str())
+                    .unwrap_or(&tab.title);
+                row_icon(*kind, label)
+            }
+            other => content_icon(other).into(),
+        }
     }
 }
 
