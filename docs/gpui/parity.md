@@ -100,7 +100,7 @@ The GPUI migration is done when every box in this file is ticked
 - [x] Tree from INI menus: submenus are folders; table, dialog, std and help items are leaves
 - [ ] Items whose condition fails are shown disabled, with the tooltip "Condition not met: <expr>"
 - [x] Header shows the project name
-- [x] Per-node icons from label keywords (~60 rules) with per-type defaults — `utils/nodeIcons.tsx`
+- [ ] Per-node icons from label keywords (~60 rules) with per-type defaults — `utils/nodeIcons.tsx`
 - [x] Search box: Ctrl/⌘+K or "/" focuses it, Esc clears and blurs, × clears *(GPUI: built, hand-tested 2026-12-14; "/" only when not typing in a text box; also View › Search the Sidebar; Enter opens the first result)*
   - [x] Matches label, id and the deep field index (`get_searchable_index`) *(GPUI: built; a row found by a field inside it shows that field, faint, beside its name)*
   - [x] Keeps parent folders and expands them while searching; restores the previous expansion afterwards *(GPUI: built for the filter box)*
