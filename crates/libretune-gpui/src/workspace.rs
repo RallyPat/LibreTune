@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState, Redo, Undo};
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu};
 use gpui_kit::component::popover::{Popover, PopoverState};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
@@ -58,7 +58,10 @@ use crate::temp_cal_view::TempCalView;
 use crate::theme::text;
 use crate::tps_view::{TpsEvent, TpsView};
 use crate::ui::motion::{self, fade_in, sliding, Axis as MotionAxis};
-use crate::ui::{bar_button, bar_separator, dot, menu_row, note, page_heading, pill};
+use crate::ui::{
+    bar_button, bar_separator, dot, menu_heading, menu_row, menu_row_keyed, note, page_heading,
+    pill,
+};
 use crate::units::Units;
 use crate::welcome::{WelcomeEvent, WelcomeView};
 
@@ -157,6 +160,9 @@ pub struct Workspace {
     project_key: Option<String>,
     /// The open project; `None` for the demo ECU or with nothing open.
     project: Option<CurrentProjectInfo>,
+    /// The projects folder's projects, latest first: the title bar's
+    /// switcher lists them.
+    projects: Vec<libretune_backend::project_listing::ProjectInfoResponse>,
     /// Watches the project's serial port: auto-connect, and a lost link.
     watch: crate::auto_connect::Watch,
     /// The serial port of the connected ECU (not over TCP).
@@ -334,6 +340,7 @@ impl Workspace {
             asking_units: false,
             autosave_failed: None,
             undo_state: (false, false),
+            projects: Vec::new(),
             then_connect: None,
             take_ecu_tune: false,
             metrics: None,
@@ -1548,6 +1555,7 @@ impl Workspace {
 
     fn loaded(&mut self, loaded: Loaded, cx: &mut Context<Self>) {
         self.project = loaded.project;
+        self.list_projects(cx);
         self.status = Some(loaded.status);
         self.gauges = loaded.gauges;
         self.channels = loaded.channels;
@@ -3009,29 +3017,7 @@ impl Workspace {
                         b.on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
                     }),
                 )
-                .child(
-                    v_flex()
-                        .w(px(if fit.signature { 140. } else { 90. }))
-                        .flex_shrink_0()
-                        .px(px(6.))
-                        .line_height(relative(1.2))
-                        .child(
-                            div()
-                                .text_size(lt.text(text::ROW))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .truncate()
-                                .child(name),
-                        )
-                        .when(fit.signature, |col| {
-                            col.child(
-                                div()
-                                    .text_size(lt.text(text::TINY))
-                                    .text_color(colors.muted)
-                                    .truncate()
-                                    .child(signature),
-                            )
-                        }),
-                )
+                .child(self.project_switcher(name, signature, fit.signature, open, &lt, cx))
                 // No Save button: changes are kept as they happen (M5).
                 // The welcome screen has nothing to burn, undo or show.
                 .when(!open, |row| {
@@ -4620,6 +4606,130 @@ impl Workspace {
             },
             cx,
         )
+    }
+
+    /// List the projects folder again, for the switcher.
+    fn list_projects(&mut self, cx: &mut Context<Self>) {
+        let listed = self.backend.run(|b| async move { b.list_projects().await });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(projects)) = listed.await {
+                let _ = this.update(cx, |w, cx| {
+                    w.projects = projects;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// The title bar's project name and definition. With something open it
+    /// is a menu: the other projects, to switch to, and New, Open and Close.
+    fn project_switcher(
+        &self,
+        name: String,
+        signature: String,
+        show_signature: bool,
+        open: bool,
+        lt: &Lt,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = lt.colors;
+        let width = if show_signature { 140. } else { 90. };
+        let text = v_flex()
+            .flex_shrink(1.)
+            .min_w_0()
+            .items_start()
+            .line_height(relative(1.2))
+            .child(
+                div()
+                    .w_full()
+                    .text_size(lt.text(text::ROW))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(colors.text)
+                    .truncate()
+                    .child(name),
+            )
+            .when(show_signature, |col| {
+                col.child(
+                    div()
+                        .w_full()
+                        .text_size(lt.text(text::TINY))
+                        .text_color(colors.muted)
+                        .truncate()
+                        .child(signature),
+                )
+            });
+        if !open {
+            return div()
+                .w(px(width))
+                .flex_shrink_0()
+                .px(px(6.))
+                .child(text)
+                .into_any_element();
+        }
+        let this = cx.entity().downgrade();
+        let projects = self.projects.clone();
+        let current = self.project.as_ref().map(|p| p.path.clone());
+        let lt = lt.clone();
+        Button::new("project-switcher")
+            .ghost()
+            .w(px(width + 20.))
+            .h(px(40.))
+            .flex_shrink_0()
+            .px(px(6.))
+            .tooltip("Switch project")
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap(px(4.))
+                    .child(text)
+                    .child(
+                        Icon::empty()
+                            .path(icon::TAB_LIST)
+                            .size(px(14.))
+                            .flex_shrink_0()
+                            .text_color(colors.muted),
+                    )
+                    .child(div().flex_1()),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.list_projects(cx)),
+            )
+            .dropdown_menu(move |menu, _, _| {
+                let mut menu = menu
+                    .min_w(px(280.))
+                    .max_h(px(420.))
+                    .scrollable(true)
+                    .item(menu_heading("Projects", &lt));
+                for p in &projects {
+                    let here = current.as_deref() == Some(p.path.as_str());
+                    let (this, path) = (this.clone(), p.path.clone());
+                    menu = menu.item(
+                        menu_row_keyed(p.name.clone(), Some(p.signature.clone()), &lt)
+                            .checked(here)
+                            .on_click(move |_, _, cx| {
+                                if !here {
+                                    let path = path.clone();
+                                    let _ =
+                                        this.update(cx, |w, cx| w.open(Opening::Project(path), cx));
+                                }
+                            }),
+                    );
+                }
+                let command =
+                    |label: &'static str, run: fn(&mut Workspace, &mut Context<Workspace>)| {
+                        let this = this.clone();
+                        menu_row(label, &lt).on_click(move |_, _, cx| {
+                            let _ = this.update(cx, run);
+                        })
+                    };
+                menu.separator()
+                    .item(command("New Project…", Workspace::new_project))
+                    .item(command("Open Project…", Workspace::open_project_folder))
+                    .item(command("Close Project", Workspace::close_project))
+            })
+            .into_any_element()
     }
 
     /// Ask the backend whether there's something to undo or redo.
