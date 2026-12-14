@@ -466,7 +466,12 @@ impl<J: Judge> Walk<'_, J> {
                 if !self.shown(visibility_condition) || !self.shown(enabled_condition) {
                     return None;
                 }
-                Some(self.named_panel(name, position.clone(), depth))
+                // A panel whose content is all hidden (Speeduino's staging
+                // table, shown in one mode only) would draw an empty frame.
+                match self.named_panel(name, position.clone(), depth) {
+                    Item::Panel(panel) if panel.items.is_empty() => None,
+                    item => Some(item),
+                }
             }
             C::Field {
                 label,
@@ -931,6 +936,9 @@ dialog = presets, "Presets"
         settingOption = "Zero", level=0, greyed=0
         settingOption = "Some", level=1.5, greyed=3
 
+dialog = onlyWhenOn, ""
+    field = "Shown when on", greyed, { mode == 2 }, {}
+
 dialog = outer, "Outer"
     field = "#Heading"
     field = "Mode", mode
@@ -938,6 +946,7 @@ dialog = outer, "Outer"
     field = "Hidden when off", hidden, { mode == 2 }, {}
     panel = inner, West
     panel = gone, East, {}, { mode == 2 }
+    panel = onlyWhenOn, South
 "##;
 
     #[test]
@@ -1028,7 +1037,8 @@ dialog = outer, "Outer"
                 other => format!("{other:?}"),
             })
             .collect();
-        // mode is 0 (Off): the hidden field and the conditioned panel go.
+        // mode is 0 (Off): the hidden field and the conditioned panel go,
+        // and so does onlyWhenOn, whose one field is hidden: no empty frame.
         assert_eq!(
             labels,
             ["text Heading", "field mode", "field level", "panel inner"]
@@ -1065,6 +1075,12 @@ dialog = outer, "Outer"
             names,
             ["mode", "level", "hidden", "gone"],
             "shown, and a missing panel named"
+        );
+        assert!(
+            page.body.items.iter().any(
+                |i| matches!(i, Item::Panel(p) if p.name == "onlyWhenOn" && p.items.len() == 1)
+            ),
+            "its field shown, the panel is back"
         );
     }
 }
