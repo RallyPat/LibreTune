@@ -111,9 +111,13 @@ impl Render for HelpView {
         v_flex()
             .id("help-page")
             .size_full()
+            // A wide pane centres the column; tables, curves and the
+            // dashboard keep the full width.
+            .items_center()
             .overflow_y_scrollbar()
             .child(
                 v_flex()
+                    .w_full()
                     .max_w(px(720.))
                     .gap(px(18.))
                     .pb(px(24.))

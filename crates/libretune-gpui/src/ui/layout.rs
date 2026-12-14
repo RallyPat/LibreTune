@@ -135,8 +135,9 @@ pub fn section_header(title: impl Into<SharedString>, lt: &Lt) -> impl IntoEleme
 }
 
 /// A field row in a section (`.fr`): the label on the left, the control in
-/// a 200 px column on the right (down to 120 px in a narrow section), or
-/// just as wide as it is when `compact` (a switch). `dim` greys out a
+/// a 200 px column on the right, or just as wide as it is when `compact` (a
+/// switch). Where the label's 180 px and the control don't both fit (a
+/// narrow pane), the control wraps under the label. `dim` greys out a
 /// disabled one (its control too).
 pub fn field_row(
     label: impl IntoElement,
@@ -151,10 +152,20 @@ pub fn field_row(
         .min_h(px(40.))
         .px(px(16.))
         .py(px(2.))
-        .gap(px(16.))
+        .flex_wrap()
+        .gap_x(px(16.))
+        .gap_y(px(4.))
         .text_size(lt.text(text::ROW))
         .text_color(if dim { colors.faint } else { colors.text })
-        .child(div().flex_1().min_w(px(96.)).overflow_hidden().child(label))
+        .child(
+            div()
+                .flex_grow(1.)
+                .flex_shrink(1.)
+                .flex_basis(px(180.))
+                .min_w(px(96.))
+                .overflow_hidden()
+                .child(label),
+        )
         .child(
             div()
                 .when(!compact, |c| {

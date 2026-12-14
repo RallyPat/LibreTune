@@ -1518,6 +1518,9 @@ impl Render for DialogView {
         v_flex()
             .id("dialog-page")
             .size_full()
+            // A wide pane centres the column; tables, curves and the
+            // dashboard keep the full width.
+            .items_center()
             .overflow_y_scrollbar()
             .child(
                 v_flex()

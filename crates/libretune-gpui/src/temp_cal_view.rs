@@ -594,9 +594,13 @@ impl Render for TempCalView {
         v_flex()
             .id("temp-cal-page")
             .size_full()
+            // A wide pane centres the column; tables, curves and the
+            // dashboard keep the full width.
+            .items_center()
             .overflow_y_scrollbar()
             .child(
                 v_flex()
+                    .w_full()
                     .max_w(px(720.))
                     .gap(px(16.))
                     .pb(px(24.))
