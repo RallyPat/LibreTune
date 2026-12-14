@@ -166,6 +166,8 @@ pub struct Workspace {
     temperature: Option<libretune_backend::temperature_units::UnitsStatus>,
     /// The temperature question is open: nothing connects meanwhile.
     asking_units: bool,
+    /// The last autosave error shown, so it isn't repeated.
+    autosave_failed: Option<String>,
     /// The welcome screen, while nothing is open.
     welcome: Option<(Entity<WelcomeView>, Subscription)>,
     /// A connect under way, and how far its tune read has got.
@@ -257,6 +259,7 @@ impl Workspace {
         Self::poll_logging(backend.clone(), cx);
         Self::poll_ports(backend.clone(), cx);
         Self::keep_online_listing_fresh(backend.clone(), cx);
+        Self::autosave(backend.clone(), cx);
         crate::table_prefs::load(&backend, cx);
         Self::start(backend.clone(), layout.demo, cx);
         // The close button asks first, like Quit (#425).
@@ -317,6 +320,7 @@ impl Workspace {
             over_tcp: false,
             temperature: None,
             asking_units: false,
+            autosave_failed: None,
             welcome: None,
             link: Link::Idle,
             partial_sync: None,
@@ -533,6 +537,8 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let result = backend
                 .run(move |b| async move {
+                    // What the open project changed since its last autosave.
+                    let _ = b.autosave_tune().await;
                     let project = match opening {
                         Opening::Demo => {
                             b.set_demo_mode(true).await?;
@@ -597,6 +603,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let closed = backend
                 .run(|b| async move {
+                    b.autosave_tune().await?;
                     b.set_demo_mode(false).await?;
                     b.stop_realtime_stream().await?;
                     b.close_project().await?;
@@ -883,6 +890,8 @@ impl Workspace {
                 this.link = Link::Idle;
                 match synced {
                     Ok((sync, project)) => {
+                        // Just read: what the ECU runs is what it has burned.
+                        this.unburned = false;
                         this.over_tcp = serial.is_none();
                         this.serial_port = serial;
                         if let (Some(link), Some(key)) = (&link, &this.project_key) {
@@ -1016,13 +1025,8 @@ impl Workspace {
         }
         let backend = self.backend.clone();
         let window = self.window;
+        let unburned = self.unburned;
         cx.spawn(async move |this, cx| {
-            let unburned = backend
-                .run(|b| async move { b.get_tune_info().await.map(|i| i.modified) })
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .unwrap_or(false);
             if unburned {
                 let asked = window.update(cx, |_, window, cx| {
                     window.prompt(
@@ -1149,6 +1153,42 @@ impl Workspace {
             if this.update(cx, |w, cx| w.port_seen(present, cx)).is_err() {
                 break;
             }
+        })
+        .detach();
+    }
+
+    /// Every [`AUTOSAVE`], write the open project's tune to its tune file
+    /// if it changed (PLAN.md, "Autosave and history"). Not while a connect
+    /// is reading the ECU's tune.
+    fn autosave(backend: BackendHandle, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(AUTOSAVE).await;
+            let due = this.update(cx, |w, _| {
+                w.project.is_some() && w.link == Link::Idle && w.busy.is_none()
+            });
+            match due {
+                Err(_) => break,
+                Ok(false) => continue,
+                Ok(true) => {}
+            }
+            let saved = backend
+                .run(|b| async move { b.autosave_tune().await })
+                .await
+                .and_then(|r| r.map_err(String::from));
+            let _ = this.update(cx, |w, cx| match saved {
+                Ok(_) => w.autosave_failed = None,
+                // Said once per kind of failure, not every two seconds.
+                Err(e) if w.autosave_failed.as_deref() != Some(e.as_str()) => {
+                    notify::toast(
+                        w.window,
+                        Toast::Error,
+                        format!("Couldn't save the tune: {e}"),
+                        cx,
+                    );
+                    w.autosave_failed = Some(e);
+                }
+                Err(_) => {}
+            });
         })
         .detach();
     }
@@ -2426,19 +2466,11 @@ impl Workspace {
         self.leaving = true;
         let backend = self.backend.clone();
         let window = self.window;
+        let state = TuneState {
+            connected: self.ecu_connected(),
+            unburned: self.unburned,
+        };
         cx.spawn(async move |this, cx| {
-            let state = backend
-                .run(|b| async move {
-                    let info = b.get_tune_info().await.ok();
-                    let status = b.get_connection_status().await.ok();
-                    TuneState {
-                        connected: status
-                            .is_some_and(|s| !s.demo_mode && s.state == ConnectionState::Connected),
-                        unburned: info.is_some_and(|i| i.modified),
-                    }
-                })
-                .await
-                .unwrap_or_default();
             let mut go = true;
             if let Some(question) = leaving::question(state) {
                 let labels = question.labels();
@@ -2483,6 +2515,12 @@ impl Workspace {
                         }
                     }
                 };
+            }
+            if go {
+                // Edits since the last autosave.
+                let _ = backend
+                    .run(|b| async move { b.autosave_tune().await })
+                    .await;
             }
             let _ = this.update(cx, |this, cx| {
                 this.leaving = false;
@@ -3946,6 +3984,9 @@ impl Workspace {
 }
 
 /// Told how a connect went: connected, or why not.
+/// How often the tune is written to the project when it changed.
+const AUTOSAVE: Duration = Duration::from_secs(2);
+
 /// The open project's link, as Settings › Connection shows it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProjectLink {

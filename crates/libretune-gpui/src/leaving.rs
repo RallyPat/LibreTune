@@ -40,26 +40,21 @@ impl Question {
     }
 }
 
+/// Only a connected ECU is asked about: the tune itself is kept in the
+/// project as it changes, so offline there is nothing to lose.
 pub fn question(state: TuneState) -> Option<Question> {
-    if !state.unburned {
+    if !state.unburned || !state.connected {
         return None;
     }
-    Some(if state.connected {
-        Question {
-            message: "The ECU has changes that aren't burned",
-            detail: "The ECU loses changes that aren't burned when it powers off.",
-            answers: vec![
-                ("Burn and Quit", Answer::BurnAndQuit),
-                ("Quit Without Burning", Answer::Quit),
-                ("Cancel", Answer::Stay),
-            ],
-        }
-    } else {
-        Question {
-            message: "The tune has changes that aren't burned",
-            detail: "No ECU is connected to burn them to.",
-            answers: vec![("Quit Anyway", Answer::Quit), ("Cancel", Answer::Stay)],
-        }
+    Some(Question {
+        message: "The ECU has changes that aren't burned",
+        detail: "The ECU loses changes that aren't burned when it powers off. They are \
+                 kept in the project either way.",
+        answers: vec![
+            ("Burn and Quit", Answer::BurnAndQuit),
+            ("Quit Without Burning", Answer::Quit),
+            ("Cancel", Answer::Stay),
+        ],
     })
 }
 
@@ -93,14 +88,7 @@ mod tests {
         let offline = question(TuneState {
             connected: false,
             unburned: true,
-        })
-        .expect("asks");
-        assert!(
-            offline
-                .answers
-                .iter()
-                .all(|(_, a)| *a != Answer::BurnAndQuit),
-            "nothing to burn to"
-        );
+        });
+        assert_eq!(offline, None, "kept in the project, nothing to burn to");
     }
 }

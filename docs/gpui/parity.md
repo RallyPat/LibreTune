@@ -441,7 +441,7 @@ dropped.
 - [ ] INI changed while connected → "Syncing with ECU…" and resync; demo mode change → refresh — `hooks/useEcuEventListeners.ts`
 
 ### Tune files
-- [ ] Autosave: every change kept in the project as it happens, grouped into history entries with their source (you, AutoTune, AI, load, reset) *(changed: PLAN "Autosave and history")*
+- [ ] Autosave: every change kept in the project as it happens, grouped into history entries with their source (you, AutoTune, AI, load, reset) *(changed: PLAN "Autosave and history")* — *autosave built, waiting for the hand test: the tune goes to the project's `CurrentTune.msq` within 2 s of a change (and before closing, opening another project or quitting), never back to a file it was loaded from (`autosave_tune`); a failure says so once. Checked: an offline table edit survived the app being killed. The history entries come next. Before this, GPUI never wrote the tune: offline edits were lost at quit*
 - [ ] Export Tune… (.msq/.json) replaces the Save dialog *(changed: PLAN "Autosave and history")* — `components/tuner-ui/dialogs/SaveDialog.tsx`
 - [ ] Load dialog: recent tune files (click selects, double-click loads), Browse… (.msq/.json), Load — `components/tuner-ui/dialogs/LoadDialog.tsx`
 - [ ] Open tables and curves refresh after a load (`tune:loaded`)
