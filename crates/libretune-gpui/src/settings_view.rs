@@ -822,6 +822,28 @@ impl SettingsView {
                     None,
                 )
             }
+            Setting::Traffic => {
+                let text = match self.workspace.upgrade() {
+                    Some(w) => {
+                        let w = w.read(cx);
+                        match w.metrics() {
+                            Some(m) => traffic(m),
+                            None if w.in_demo() => "None: the demo ECU is simulated".into(),
+                            None => "Not connected".into(),
+                        }
+                    }
+                    None => "Not connected".into(),
+                };
+                (
+                    div()
+                        .font_family(text::NUM_FONT)
+                        .text_size(lt.text(text::CONTROL))
+                        .text_color(lt.colors.muted)
+                        .child(text)
+                        .into_any_element(),
+                    None,
+                )
+            }
             Setting::OpenLast => {
                 let backend = self.backend(cx);
                 let me = cx.entity().downgrade();
@@ -1893,9 +1915,35 @@ fn export_shortcuts(window: AnyWindowHandle, cx: &mut App) {
     .detach();
 }
 
+/// "In 1.2 KB/s · Out 96 B/s · 21 packets/s".
+fn traffic(m: &libretune_backend::metrics::ConnectionMetrics) -> String {
+    format!(
+        "In {} · Out {} · {:.0} packets/s",
+        rate(m.rx_bps),
+        rate(m.tx_bps),
+        m.rx_pkts_s + m.tx_pkts_s
+    )
+}
+
+/// Bytes a second, in B/s below a kilobyte, else KB/s with one decimal.
+fn rate(bps: f64) -> String {
+    if bps < 1000.0 {
+        format!("{:.0} B/s", bps.max(0.0))
+    } else {
+        format!("{:.1} KB/s", bps / 1000.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::hex;
+
+    #[test]
+    fn rates_read_in_bytes_or_kilobytes() {
+        assert_eq!(super::rate(96.4), "96 B/s");
+        assert_eq!(super::rate(1234.0), "1.2 KB/s");
+        assert_eq!(super::rate(-1.0), "0 B/s");
+    }
     use crate::theme::Palette;
 
     #[test]

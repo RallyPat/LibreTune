@@ -121,6 +121,7 @@ pub enum Setting {
     IniTemperature,
     OpenLast,
     Demo,
+    Traffic,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -293,6 +294,13 @@ pub const TOPICS: &[Topic] = &[
         "Connect when this project's ECU is plugged in, and again after it was unplugged.",
         "automatic reconnect plug usb",
         Some(T::AutoConnect),
+    ),
+    topic(
+        S::Connection,
+        "Traffic",
+        "Bytes and packets a second, each way, while connected.",
+        "metrics rx tx bandwidth speed bytes packets",
+        Some(T::Traffic),
     ),
     topic(
         S::Connection,

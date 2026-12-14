@@ -172,6 +172,8 @@ pub struct Workspace {
     /// Whether the tune's change history can undo / redo (the title bar's
     /// buttons and the Edit menu).
     undo_state: (bool, bool),
+    /// The link's traffic, once a second while connected.
+    metrics: Option<libretune_backend::metrics::ConnectionMetrics>,
     /// The welcome screen, while nothing is open.
     welcome: Option<(Entity<WelcomeView>, Subscription)>,
     /// A connect under way, and how far its tune read has got.
@@ -326,6 +328,7 @@ impl Workspace {
             asking_units: false,
             autosave_failed: None,
             undo_state: (false, false),
+            metrics: None,
             welcome: None,
             link: Link::Idle,
             partial_sync: None,
@@ -442,6 +445,14 @@ impl Workspace {
                 }
                 if let Some((tps, _)) = &self.tps {
                     tps.update(cx, |t, cx| t.set_live(&self.values, cx));
+                }
+                return;
+            }
+            UiEvent::Backend(libretune_backend::Event::ConnectionMetrics(m)) => {
+                // Once a second: only Settings › Connection shows it.
+                self.metrics = Some(m);
+                if let Some(settings) = &self.settings {
+                    settings.update(cx, |_, cx| cx.notify());
                 }
                 return;
             }
@@ -1132,6 +1143,7 @@ impl Workspace {
     /// After a disconnect: no live values, nothing read partly.
     fn link_closed(&mut self, cx: &mut Context<Self>) {
         self.values.clear();
+        self.metrics = None;
         self.dash.update(cx, |d, cx| d.clear_live(cx));
         self.partial_sync = None;
         self.serial_port = None;
@@ -4424,6 +4436,13 @@ impl Workspace {
             }
         })
         .detach();
+    }
+
+    /// The link's traffic, while connected.
+    pub fn metrics(&self) -> Option<&libretune_backend::metrics::ConnectionMetrics> {
+        self.metrics
+            .as_ref()
+            .filter(|_| self.ecu_connected() || self.in_demo())
     }
 
     /// Whether the demo ECU is what's open.

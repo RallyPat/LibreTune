@@ -90,7 +90,7 @@ The GPUI migration is done when every box in this file is ticked
 - [ ] No Save button; a kept / not-burned state next to Burn *(changed: PLAN "Autosave and history")*
 - [ ] Burn: red "burn pending" when connected and modified; tooltip says disconnected / pending / nothing to burn
 - [ ] Connect / Disconnect toggle (opens the ECU Connection dialog; shows active when connected)
-- [ ] Connection info: Rx/Tx bytes/s and runtime packet mode — `components/layout/ConnectionMetrics.tsx`
+- [ ] Connection info: Rx/Tx bytes/s and runtime packet mode — `components/layout/ConnectionMetrics.tsx` *(GPUI: in Settings › Connection (Traffic, Runtime packet mode), not the status bar)*
 - [ ] Realtime (goes to the Dashboard; INI has a front page or gauges)
 - [ ] Start/Stop logging (`start_logging` at 10 Hz / `stop_logging`; INI has datalog or output channels)
 - [ ] Settings
@@ -455,7 +455,7 @@ dropped.
 - [ ] Default runtime packet mode (`runtime_packet_mode`) — *built, waiting for the hand test: Auto / Burst / OCH / Off in Settings › Connection; the Connect dialog starts from it*
 - [ ] Auto-sync and reconnect after controller commands (`auto_reconnect_after_controller_command`, on) — *dropped: React never acted on it (see Reconnect above)*
 - [ ] Auto-reconnect after firmware updates (`auto_reconnect_after_firmware`, on) — *with Firmware (M8)*
-- [ ] Live connection metrics (Rx/Tx B/s) in settings
+- [ ] Live connection metrics (Rx/Tx B/s) in settings — *built, waiting for the hand test: Settings › Connection › Traffic: "In 45.5 KB/s · Out 220 B/s · 40 packets/s" once a second while connected (checked against the TCP simulator); the demo says it has none; only the settings page redraws for it*
 - [ ] Demo mode (simulated ECU), applied at once and starting/stopping the stream (`set_demo_mode`) — *built, waiting for the hand test: Settings › General › Demo mode: Start the Demo / Leave the Demo (back to the welcome screen); also the welcome screen's Demo tile*
 - [ ] Auto-burn on close: offer to burn unburned changes on close or disconnect (`auto_burn_on_close`) *(changed: PLAN "Autosave and history")*
 - [ ] Auto-commit on save: dropped; git commits at burn / connect markers instead *(changed: PLAN "Autosave and history")*
