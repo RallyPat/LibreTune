@@ -245,6 +245,7 @@ pub async fn save_tune_inner(
     // `current_tune` (and the whole string context takes `definition`,
     // `current_tune` and `current_project`) on a 50 ms deadline.
     let tune_to_write = tune.clone();
+    let saved = tune.clone();
     drop(tune_guard);
     drop(cache_guard);
     drop(def_guard);
@@ -264,8 +265,25 @@ pub async fn save_tune_inner(
 
     *state.current_tune_path.lock().await = Some(save_path.clone());
     *state.tune_modified.lock().await = false;
+    keep_project_copy(state, &save_path, saved).await;
 
     Ok(save_path.to_string_lossy().to_string())
+}
+
+/// A tune saved to the open project's tune file becomes the project's copy
+/// too. Closing the project writes that copy (`Project::close`), so a stale
+/// one would put back the tune as it was when the project opened.
+pub(crate) async fn keep_project_copy(
+    state: &crate::Backend,
+    saved_to: &std::path::Path,
+    tune: libretune_core::tune::TuneFile,
+) {
+    let mut project = state.current_project.lock().await;
+    if let Some(project) = project.as_mut() {
+        if project.current_tune_path() == saved_to {
+            project.current_tune = Some(tune);
+        }
+    }
 }
 
 impl Backend {

@@ -201,6 +201,7 @@ impl Backend {
         tune.save(&tune_path)
             .map_err(|e| format!("Failed to save tune to project: {}", e))?;
 
+        crate::save_tune::keep_project_copy(self, &tune_path, tune.clone()).await;
         *self.current_tune.lock().await = Some(tune);
         *self.current_tune_path.lock().await = Some(tune_path);
         *self.tune_modified.lock().await = false;

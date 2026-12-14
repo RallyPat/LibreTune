@@ -417,6 +417,7 @@ impl Backend {
                     eprintln!("[INFO] apply_base_map: auto-saved tune to {:?}", tune_path);
                     // Update the current tune path so future operations find it
                     drop(project_guard);
+                    crate::save_tune::keep_project_copy(self, &tune_path, tune.clone()).await;
                     *self.current_tune_path.lock().await = Some(tune_path);
                     *self.tune_modified.lock().await = false;
                 }
