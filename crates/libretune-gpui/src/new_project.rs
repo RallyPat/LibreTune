@@ -344,7 +344,7 @@ impl Render for NewProjectForm {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default(),
-            None => "An empty tune (the definition's defaults)".into(),
+            None => "No tune: it's read from the ECU when you connect".into(),
         };
         v_flex()
             .gap(px(16.))

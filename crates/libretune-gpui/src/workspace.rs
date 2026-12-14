@@ -59,8 +59,8 @@ use crate::theme::text;
 use crate::tps_view::{TpsEvent, TpsView};
 use crate::ui::motion::{self, fade_in, sliding, Axis as MotionAxis};
 use crate::ui::{
-    bar_button, bar_separator, dot, menu_heading, menu_row, menu_row_keyed, note, page_heading,
-    pill,
+    bar_button, bar_separator, button, dot, menu_heading, menu_row, menu_row_keyed, note,
+    page_heading, pill, primary_button,
 };
 use crate::units::Units;
 use crate::welcome::{WelcomeEvent, WelcomeView};
@@ -163,6 +163,10 @@ pub struct Workspace {
     /// The projects folder's projects, latest first: the title bar's
     /// switcher lists them.
     projects: Vec<libretune_backend::project_listing::ProjectInfoResponse>,
+    /// The tune holds the ECU's values. A project made without a tune file
+    /// has none until the ECU's tune is read or one is loaded, and its
+    /// tables, curves and dialogs say so instead of showing made-up values.
+    tune_has_values: bool,
     /// Watches the project's serial port: auto-connect, and a lost link.
     watch: crate::auto_connect::Watch,
     /// The serial port of the connected ECU (not over TCP).
@@ -235,6 +239,8 @@ struct Loaded {
     curves: HashSet<String>,
     /// INI name → the words inside it, for the sidebar search.
     index: HashMap<String, Vec<String>>,
+    /// The tune holds the ECU's values (see [`Workspace::tune_has_values`]).
+    has_values: bool,
 }
 
 impl Workspace {
@@ -341,6 +347,7 @@ impl Workspace {
             autosave_failed: None,
             undo_state: (false, false),
             projects: Vec::new(),
+            tune_has_values: true,
             then_connect: None,
             take_ecu_tune: false,
             metrics: None,
@@ -538,6 +545,7 @@ impl Workspace {
             ) => {
                 self.reload_all(cx);
                 self.refresh_undo(cx);
+                self.check_tune_values(cx);
             }
             UiEvent::Backend(libretune_backend::Event::MigrationNeeded(report)) => {
                 let _ = self.window.update(cx, |_, window, cx| {
@@ -1555,6 +1563,7 @@ impl Workspace {
 
     fn loaded(&mut self, loaded: Loaded, cx: &mut Context<Self>) {
         self.project = loaded.project;
+        self.tune_has_values = loaded.has_values;
         self.list_projects(cx);
         self.status = Some(loaded.status);
         self.gauges = loaded.gauges;
@@ -3485,7 +3494,7 @@ impl Workspace {
     ) -> impl IntoElement {
         let lt = Lt::get(cx).clone();
         let tab_bar = self.tab_bar(id, &lt, window, cx);
-        let content = self.content(id, &lt);
+        let content = self.content(id, &lt, cx);
         let zone = self
             .drop_target
             .filter(|(pane, _)| *pane == id && cx.has_active_drag())
@@ -3829,9 +3838,21 @@ impl Workspace {
             .content(move |_, _, cx| tab_list_rows(&this, pane, &lt, cx))
     }
 
-    fn content(&self, pane: PaneId, lt: &Lt) -> AnyElement {
+    fn content(&self, pane: PaneId, lt: &Lt, cx: &mut Context<Self>) -> AnyElement {
         let tab = self.panes.tabs(pane).and_then(|t| t.active()).cloned();
         let page = match tab {
+            Some(tab)
+                if !self.tune_has_values
+                    && matches!(
+                        tab.content,
+                        Content::Ini {
+                            kind: Kind::Table | Kind::Curve | Kind::Dialog,
+                            ..
+                        }
+                    ) =>
+            {
+                self.no_tune(&tab.title, lt, cx)
+            }
             None => v_flex()
                 .gap(px(12.))
                 .max_w(px(640.))
@@ -4350,6 +4371,7 @@ async fn load_session(
         curves: b.get_curves().await?.into_iter().map(|c| c.name).collect(),
         // Searching by name still works without it.
         index: b.get_searchable_index().await.unwrap_or_default(),
+        has_values: b.tune_has_values().await,
     })
 }
 
@@ -4606,6 +4628,54 @@ impl Workspace {
             },
             cx,
         )
+    }
+
+    /// Ask the backend again whether the tune holds the ECU's values.
+    fn check_tune_values(&mut self, cx: &mut Context<Self>) {
+        let has = self
+            .backend
+            .run(|b| async move { b.tune_has_values().await });
+        cx.spawn(async move |this, cx| {
+            if let Ok(has) = has.await {
+                let _ = this.update(cx, |w, cx| {
+                    if w.tune_has_values != has {
+                        w.tune_has_values = has;
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// A table, curve or dialog of a project with no tune yet: where its
+    /// values come from.
+    fn no_tune(&self, title: &str, lt: &Lt, cx: &mut Context<Self>) -> AnyElement {
+        let connected = self.ecu_connected();
+        v_flex()
+            .gap(px(12.))
+            .max_w(px(640.))
+            .child(page_heading(title.to_string(), "No tune yet", lt))
+            .child(note(
+                "This project was made without a tune, and its definition has no values \
+                 to start from. Connect to the ECU to read its tune, or load a tune file.",
+                lt,
+            ))
+            .child(
+                h_flex()
+                    .gap(px(8.))
+                    .when(!connected, |row| {
+                        row.child(
+                            primary_button("no-tune-connect", "Connect…")
+                                .on_click(cx.listener(|this, _, _, cx| this.open_connect(cx))),
+                        )
+                    })
+                    .child(
+                        button("no-tune-load", "Load Tune File…")
+                            .on_click(cx.listener(|this, _, _, cx| this.load_tune(cx))),
+                    ),
+            )
+            .into_any_element()
     }
 
     /// List the projects folder again, for the switcher.
