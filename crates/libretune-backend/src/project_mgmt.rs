@@ -108,6 +108,63 @@ mod tests {
     use libretune_core::project::Project;
     use libretune_core::tune::TuneFile;
 
+    /// A project that has its tune when it opens, with one edit made.
+    async fn project_with_an_edit() -> (tempfile::TempDir, Backend, std::path::PathBuf) {
+        let (dir, project) = crate::test_fixtures::make_project(TEST_INI);
+        let tune_path = project.current_tune_path();
+        let mut tune = TuneFile::new(project.config.signature.clone());
+        tune.pages.insert(0, vec![0; 16]);
+        tune.save(&tune_path).unwrap();
+        let session = Backend::for_test();
+        session
+            .open_project(project.path.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+        crate::table_internals::update_constant_array_internal(
+            &session,
+            "veRow",
+            vec![85.0, 20.0, 30.0, 40.0],
+        )
+        .await
+        .unwrap();
+        (dir, session, tune_path)
+    }
+
+    fn saved_ve_row(tune_path: &std::path::Path) -> Vec<u8> {
+        TuneFile::load(tune_path).unwrap().pages[&0][2..6].to_vec()
+    }
+
+    #[tokio::test]
+    async fn closing_keeps_the_tune_as_last_saved() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (_dir, session, tune_path) = project_with_an_edit().await;
+        session.save_tune(None).await.unwrap();
+        assert_eq!(saved_ve_row(&tune_path), [85, 20, 30, 40]);
+
+        session.close_project().await.unwrap();
+
+        assert_eq!(
+            saved_ve_row(&tune_path),
+            [85, 20, 30, 40],
+            "close reverted the save"
+        );
+    }
+
+    #[tokio::test]
+    async fn closing_keeps_a_tune_saved_to_the_project() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (_dir, session, tune_path) = project_with_an_edit().await;
+        session.save_tune_to_project().await.unwrap();
+
+        session.close_project().await.unwrap();
+
+        assert_eq!(
+            saved_ve_row(&tune_path),
+            [85, 20, 30, 40],
+            "close reverted the save"
+        );
+    }
+
     #[tokio::test]
     async fn with_no_project_open_there_is_nothing_to_report_or_change() {
         let session = Backend::for_test();
