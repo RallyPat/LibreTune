@@ -1940,6 +1940,10 @@ impl Workspace {
                 .detach();
                 continue;
             }
+            if label == "NewProject" {
+                self.new_project_offline(cx);
+                continue;
+            }
             if label == "Audit" {
                 let backend = self.backend.clone();
                 let window = self.window;
