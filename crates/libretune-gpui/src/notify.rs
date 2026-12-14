@@ -5,6 +5,7 @@
 //! dismisses one; it hides by itself after 5 s (the kit's), or after the
 //! time given to [`toast_for`].
 
+use gpui_kit::component::scroll::ScrollableElement as _;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -163,7 +164,7 @@ pub fn error_dialog(
                             div()
                                 .id("error-details")
                                 .max_h(px(220.))
-                                .overflow_y_scroll()
+                                .overflow_y_scrollbar()
                                 .p(px(10.))
                                 .rounded(px(6.))
                                 .bg(colors.raised)

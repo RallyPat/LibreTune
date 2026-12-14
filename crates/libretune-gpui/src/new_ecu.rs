@@ -9,6 +9,7 @@
 //! dialog (`new_project.rs`).
 
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex, Disableable as _, WindowExt as _};
 use gpui_kit::*;
 use libretune_backend::identify::{DefinitionSearch, FoundIn};
@@ -437,7 +438,7 @@ impl NewEcu {
                     section_box(&lt)
                         .id("new-ecu-online")
                         .max_h(px(220.))
-                        .overflow_y_scroll()
+                        .overflow_y_scrollbar()
                         .children(search.online.iter().take(8).enumerate().map(|(i, e)| {
                             let entry = e.clone();
                             let downloading = busy.as_deref() == Some(e.download_url.as_str());

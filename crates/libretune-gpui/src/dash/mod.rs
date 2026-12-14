@@ -14,6 +14,7 @@ pub mod model;
 mod panel;
 pub mod prefs;
 
+use gpui_kit::component::scroll::ScrollableElement as _;
 use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
@@ -2117,7 +2118,7 @@ impl DashView {
         div()
             .id("dashboard")
             .size_full()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .child(
                 v_flex()
                     .w_full()

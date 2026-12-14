@@ -1,5 +1,6 @@
 //! An INI help topic in a tab: its text, and its web help when it has one.
 
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -110,7 +111,7 @@ impl Render for HelpView {
         v_flex()
             .id("help-page")
             .size_full()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .child(
                 v_flex()
                     .max_w(px(720.))

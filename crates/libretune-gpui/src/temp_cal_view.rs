@@ -10,6 +10,7 @@
 //! connection uses, which is the curve Write sends. One page instead of
 //! React's three-step wizard: points, fit and preview are all visible.
 
+use gpui_kit::component::scroll::ScrollableElement as _;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -594,7 +595,7 @@ impl Render for TempCalView {
         v_flex()
             .id("temp-cal-page")
             .size_full()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .child(
                 v_flex()
                     .max_w(px(720.))

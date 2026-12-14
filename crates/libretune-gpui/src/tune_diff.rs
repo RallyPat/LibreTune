@@ -5,6 +5,7 @@
 //! ECU's: easier to read than two copies of each dialog. Until the user
 //! picks, the app shows the project's tune and the ECU runs its own.
 
+use gpui_kit::component::scroll::ScrollableElement as _;
 use std::collections::HashMap;
 
 use gpui_kit::component::button::Button;
@@ -291,7 +292,7 @@ impl Render for TuneDiff {
             .w(px(220.))
             .flex_shrink_0()
             .h_full()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .gap(px(2.))
             .children(index.iter().enumerate().map(|(i, e)| {
                 let on = i == self.picked;
@@ -333,7 +334,7 @@ impl Render for TuneDiff {
             .flex_1()
             .min_w_0()
             .h_full()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .child(
                 h_flex()
                     .px(px(12.))

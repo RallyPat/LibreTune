@@ -7,6 +7,7 @@
 //! project's restore points first. With an ECU connected, LibreTune then
 //! asks whether to send the loaded tune to it.
 
+use gpui_kit::component::scroll::ScrollableElement as _;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -223,7 +224,7 @@ impl Render for LoadTune {
             Some(files) => section_box(&lt)
                 .id("load-tune-list")
                 .max_h(px(320.))
-                .overflow_y_scroll()
+                .overflow_y_scrollbar()
                 .children(files.iter().enumerate().map(|(i, (e, modified))| {
                     let on = self.picked == Some(i);
                     let title = e.project.clone().unwrap_or_else(|| e.file.clone());
@@ -443,7 +444,7 @@ pub fn show_migration(report: MigrationReport, window: &mut Window, cx: &mut App
                 v_flex()
                     .id("migration")
                     .max_h(px(460.))
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .gap(px(14.))
                     .child(
                         h_flex().gap(px(10.)).child(tag(severity, tone, &lt)).child(
@@ -518,7 +519,7 @@ pub fn show_audit(issues: Vec<LoadIssue>, window: &mut Window, cx: &mut App) {
                         section_box(&lt)
                             .id("audit-list")
                             .max_h(px(list_h))
-                            .overflow_y_scroll()
+                            .overflow_y_scrollbar()
                             .children(issues.iter().enumerate().map(|(i, issue)| {
                                 let (label, tone) = match issue.severity {
                                     Severity::Error => ("Error", Tone::Warn),

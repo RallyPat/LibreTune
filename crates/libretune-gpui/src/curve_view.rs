@@ -14,6 +14,7 @@
 //! the operations are `table_grid`'s, the curve's Y values being a table of
 //! one row.
 
+use gpui_kit::component::scroll::ScrollableElement as _;
 use std::cell::Cell as StdCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -1135,6 +1136,17 @@ impl Focusable for CurveView {
 
 impl Render for CurveView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The plot keeps its height, so a short pane scrolls to the values.
+        div()
+            .id("curve-scroll")
+            .size_full()
+            .overflow_y_scrollbar()
+            .child(self.page(window, cx))
+    }
+}
+
+impl CurveView {
+    fn page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         if self._focus_out.is_none() {
             self._focus_out = Some(cx.on_focus_out(&self.focus, window, |this, _, _, cx| {
                 if this.edit.is_none() && this.selected {
@@ -1166,7 +1178,8 @@ impl Render for CurveView {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.end_drag(cx)),
             )
-            .size_full()
+            .w_full()
+            .min_h_full()
             .flex()
             .flex_col()
             .gap(px(12.));

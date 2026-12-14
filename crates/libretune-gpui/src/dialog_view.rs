@@ -7,6 +7,7 @@
 //! whose conditions changed follow. West / East panels sit side by side, as
 //! do all of a panel's panels when the INI asks for `xAxis`.
 
+use gpui_kit::component::scroll::ScrollableElement as _;
 use std::collections::HashMap;
 
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -1550,7 +1551,7 @@ impl Render for DialogView {
         v_flex()
             .id("dialog-page")
             .size_full()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .child(
                 v_flex()
                     .w_full()

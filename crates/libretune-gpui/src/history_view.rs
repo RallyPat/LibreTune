@@ -6,6 +6,7 @@
 
 use chrono::{DateTime, Local, TimeZone as _};
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex, Disableable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -304,7 +305,7 @@ impl Render for HistoryView {
                 div()
                     .id("history-list")
                     .max_h(px(460.))
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .child(list),
             )
             .children(self.problem.clone().map(|p| {

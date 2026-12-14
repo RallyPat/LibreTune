@@ -9,6 +9,7 @@
 //! Write sends. The choices are kept in `afr_calibration.json` once
 //! written.
 
+use gpui_kit::component::scroll::ScrollableElement as _;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -577,7 +578,7 @@ impl Render for AfrCalView {
         v_flex()
             .id("afr-cal-page")
             .size_full()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .child(
                 v_flex()
                     .max_w(px(720.))

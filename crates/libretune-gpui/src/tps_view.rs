@@ -8,6 +8,7 @@
 //! span and the INI's range in the backend, which writes both constants as
 //! a field edit would (Burn keeps them).
 
+use gpui_kit::component::scroll::ScrollableElement as _;
 use std::collections::HashMap;
 
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -316,7 +317,7 @@ impl Render for TpsView {
         v_flex()
             .id("tps-page")
             .size_full()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .child(
                 v_flex()
                     .max_w(px(720.))

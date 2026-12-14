@@ -1,6 +1,7 @@
 //! The main window: title bar, sidebar (the INI's menus), tabs, status bar.
 //! Laid out after the canvas's main screen (`Main.dc.html`).
 
+use gpui_kit::component::scroll::ScrollableElement as _;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -3558,7 +3559,7 @@ impl Workspace {
                         div()
                             .id(("pane-scroll", key))
                             .size_full()
-                            .overflow_y_scroll()
+                            .overflow_y_scrollbar()
                             // Switching tabs shows the content at once (the
                             // user found a fade-in in the way).
                             .child(div().size_full().child(content)),
@@ -5191,7 +5192,7 @@ fn tab_list_rows(
         .min_w(px(220.))
         .max_w(px(360.))
         .max_h(px(420.))
-        .overflow_y_scroll()
+        .overflow_y_scrollbar()
         .gap(px(1.))
         .text_size(lt.text(text::CONTROL))
         .children(tabs.into_iter().enumerate().map(|(i, tab)| {

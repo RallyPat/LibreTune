@@ -2,6 +2,7 @@
 //! typed. It shows them in the units the card shows (the preferred ones);
 //! the dashboard turns them back into the file's units.
 
+use gpui_kit::component::scroll::ScrollableElement as _;
 use std::rc::Rc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -598,7 +599,7 @@ impl Render for CardPanel {
             .w(px(340.))
             .h_full()
             .flex_shrink_0()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .border_l_1()
             .border_color(colors.border)
             .bg(colors.panel)

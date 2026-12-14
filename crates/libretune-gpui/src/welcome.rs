@@ -6,6 +6,7 @@
 
 use chrono::{DateTime, Utc};
 use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex, Icon};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -291,7 +292,7 @@ impl Render for WelcomeView {
         div()
             .id("welcome")
             .size_full()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .bg(lt.colors.bg)
             .child(
                 v_flex()

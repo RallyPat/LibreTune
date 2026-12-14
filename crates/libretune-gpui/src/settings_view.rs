@@ -6,6 +6,7 @@
 //! What sections and settings exist, and searching them, is
 //! [`crate::settings_model`]; this file draws them.
 
+use gpui_kit::component::scroll::ScrollableElement as _;
 use std::collections::HashMap;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -1351,7 +1352,7 @@ impl SettingsView {
             section_box(lt)
                 .id(id)
                 .h(px(height))
-                .overflow_y_scroll()
+                .overflow_y_scrollbar()
                 .p(px(4.))
         };
         let name_cell = |title: String, name: Option<String>| {
@@ -1528,7 +1529,7 @@ impl Render for SettingsView {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     // The page column, centred in the space beside the list.
                     .child(
                         div().w_full().flex().justify_center().child(

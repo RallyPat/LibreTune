@@ -4,6 +4,7 @@
 //! change history, so Undo takes it back.
 
 use gpui_kit::component::input::InputState;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex, Disableable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -344,7 +345,7 @@ impl Render for BaseMapForm {
         v_flex()
             .id("base-map")
             .max_h(px(520.))
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .gap(px(12.))
             .child(note(
                 "Writes the VE, ignition and AFR tables (over their current bins) and reqFuel \

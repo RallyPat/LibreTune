@@ -92,6 +92,15 @@ fn main() {
             cx.set_global(units::Units(units::load(&app_data)));
             cx.set_global(AppData(app_data));
             look::apply(look, cx.window_appearance(), cx);
+            // Scrollbars follow macOS's "Show scroll bars" setting.
+            gpui_kit::component::theme::Theme::sync_scrollbar_appearance(cx);
+            // LIBRETUNE_SCROLLBARS=always keeps them shown, for screenshots.
+            if std::env::var("LIBRETUNE_SCROLLBARS").as_deref() == Ok("always") {
+                gpui_kit::component::theme::Theme::set_scrollbar_mode(
+                    gpui_kit::component::scroll::ScrollbarMode::Always,
+                    cx,
+                );
+            }
 
             app_actions(cx);
             // Binds the shortcuts and sets the menus, which show them.

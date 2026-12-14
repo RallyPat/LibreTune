@@ -6,6 +6,7 @@
 //! missing or old); Refresh scans now.
 
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex, Disableable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -252,7 +253,7 @@ impl Render for OnlineInis {
         let rows = v_flex()
             .id("online-inis")
             .h(px(320.))
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .gap(px(2.))
             .when(self.entries.is_none() && self.loading, |l| {
                 l.child(muted(
