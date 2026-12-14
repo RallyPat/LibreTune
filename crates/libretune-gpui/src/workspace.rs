@@ -251,6 +251,7 @@ impl Workspace {
         Self::tick(cx);
         Self::poll_logging(backend.clone(), cx);
         Self::poll_ports(backend.clone(), cx);
+        Self::keep_online_listing_fresh(backend.clone(), cx);
         crate::table_prefs::load(&backend, cx);
         Self::start(backend.clone(), layout.demo, cx);
         // The close button asks first, like Quit (#425).
@@ -1140,6 +1141,26 @@ impl Workspace {
             let present = ports.contains(&port);
             if this.update(cx, |w, cx| w.port_seen(present, cx)).is_err() {
                 break;
+            }
+        })
+        .detach();
+    }
+
+    /// Every 30 minutes, refresh the online INI listing if it's older than
+    /// a day (the backend decides), so Search for INI Online opens at once.
+    fn keep_online_listing_fresh(backend: BackendHandle, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_secs(30 * 60))
+                .await;
+            if this.update(cx, |_, _| ()).is_err() {
+                break;
+            }
+            let refreshed = backend
+                .run(|b| async move { b.refresh_online_inis_if_stale().await })
+                .await;
+            if let Ok(Err(e)) = refreshed {
+                eprintln!("[online-ini] background refresh failed: {e}");
             }
         })
         .detach();
