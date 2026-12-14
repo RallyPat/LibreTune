@@ -24,10 +24,11 @@ use libretune_core::protocol::ConnectionState;
 
 use crate::afr_cal_view::AfrCalView;
 use crate::app_menus::{
-    CloseProject, CloseTab, CloseWindow, Connect, Disconnect, FocusNextPane, FocusPreviousPane,
-    MergePanes, Minimize, MoveTabToNextPane, MoveTabToPreviousPane, NewProject, NextTab,
-    OpenProject, OpenSettings, OpenTool, PreviousTab, Quit, SearchIniOnline, SearchSidebar,
-    SidebarOnLeft, SidebarOnRight, SplitDown, SplitRight, ToggleFullScreen, ToggleSidebar, Zoom,
+    CloseProject, CloseTab, CloseWindow, Connect, Disconnect, ExportTune, FocusNextPane,
+    FocusPreviousPane, LoadTune, MergePanes, Minimize, MoveTabToNextPane, MoveTabToPreviousPane,
+    NewProject, NextTab, OpenProject, OpenSettings, OpenTool, PreviousTab, Quit, SearchIniOnline,
+    SearchSidebar, SidebarOnLeft, SidebarOnRight, SplitDown, SplitRight, ToggleFullScreen,
+    ToggleSidebar, Zoom,
 };
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
@@ -487,6 +488,14 @@ impl Workspace {
                 libretune_backend::Event::TuneLoaded(_)
                 | libretune_backend::Event::PageLoadingComplete,
             ) => self.reload_all(cx),
+            UiEvent::Backend(libretune_backend::Event::MigrationNeeded(report)) => {
+                let _ = self.window.update(cx, |_, window, cx| {
+                    crate::tune_files::show_migration(report, window, cx)
+                });
+            }
+            UiEvent::Backend(libretune_backend::Event::LoadAudit(summary)) => {
+                self.load_audit(summary.errors, summary.warnings, cx)
+            }
             UiEvent::Backend(_) => {}
         }
         cx.notify();
@@ -1751,10 +1760,39 @@ impl Workspace {
                 let _ = this.update(cx, |w, cx| w.refresh_tree(cx));
             });
         }
+        // LIBRETUNE_DEBUG_LOAD_TUNE=<file>: load it as Load Tune would.
+        if let Ok(path) = std::env::var("LIBRETUNE_DEBUG_LOAD_TUNE") {
+            let done = crate::tune_files::debug_load(&self.backend, path.clone());
+            cx.spawn(async move |this, cx| {
+                let result = done.await;
+                eprintln!("[load-tune] {result:?}");
+                if result.is_ok() {
+                    let _ = this.update(cx, |w, cx| w.tune_file_loaded(&path, cx));
+                }
+            })
+            .detach();
+        }
         let Ok(list) = std::env::var("LIBRETUNE_DEBUG_OPEN") else {
             return;
         };
         for label in list.split(',').map(str::trim) {
+            if label == "LoadTune" {
+                self.load_tune(cx);
+                continue;
+            }
+            if label == "Audit" {
+                let issues = self.backend.run(|b| async move { b.load_audit().await });
+                let window = self.window;
+                cx.spawn(async move |_, cx| {
+                    if let Ok(issues) = issues.await {
+                        let _ = window.update(cx, |_, window, cx| {
+                            crate::tune_files::show_audit(issues, window, cx)
+                        });
+                    }
+                })
+                .detach();
+                continue;
+            }
             if label == "Sidebar" || label == "Folders" {
                 // Toggles the sidebar, or opens/closes every folder, once
                 // the window has settled (with LIBRETUNE_DEBUG_SLOW_MOTION,
@@ -3984,6 +4022,14 @@ impl Workspace {
 }
 
 /// Told how a connect went: connected, or why not.
+fn plural(n: usize, one: &'static str, many: &'static str) -> &'static str {
+    if n == 1 {
+        one
+    } else {
+        many
+    }
+}
+
 /// How often the tune is written to the project when it changed.
 const AUTOSAVE: Duration = Duration::from_secs(2);
 
@@ -4247,6 +4293,136 @@ impl Workspace {
         .detach();
     }
 
+    /// File › Load Tune….
+    pub fn load_tune(&mut self, cx: &mut Context<Self>) {
+        let Some(project) = &self.project else {
+            notify::toast(self.window, Toast::Info, "Open a project first.", cx);
+            return;
+        };
+        let open = Some(std::path::PathBuf::from(&project.path));
+        let backend = self.backend.clone();
+        let this = cx.entity().downgrade();
+        let _ = self.window.update(cx, |_, window, cx| {
+            crate::tune_files::open_load(backend, this, open, window, cx)
+        });
+    }
+
+    /// A tune file became the project's: say so, and with an ECU
+    /// connected offer to send it there.
+    pub fn tune_file_loaded(&mut self, path: &str, cx: &mut Context<Self>) {
+        let name = std::path::Path::new(path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.to_string());
+        notify::toast(
+            self.window,
+            Toast::Success,
+            format!("Loaded {name}. The tune before it is in the restore points."),
+            cx,
+        );
+        self.reload_all(cx);
+        if !self.ecu_connected() {
+            return;
+        }
+        let backend = self.backend.clone();
+        let window = self.window;
+        cx.spawn(async move |this, cx| {
+            let asked = window.update(cx, |_, window, cx| {
+                window.prompt(
+                    PromptLevel::Info,
+                    "Send the loaded tune to the ECU?",
+                    Some(
+                        "The ECU still runs its own tune. Write and Burn puts the loaded one \
+                         on it, merged onto the ECU's pages.",
+                    ),
+                    &["Write and Burn", "Not Now"],
+                    cx,
+                )
+            });
+            let write = match asked {
+                Ok(a) => a.await.ok() == Some(0),
+                Err(_) => false,
+            };
+            if !write {
+                return;
+            }
+            let written = backend
+                .run(|b| async move { b.use_project_tune().await })
+                .await
+                .and_then(|r| r.map_err(String::from));
+            let _ = this.update(cx, |this, cx| match written {
+                Ok(()) => {
+                    this.unburned = false;
+                    this.reload_all(cx);
+                    notify::toast(
+                        this.window,
+                        Toast::Success,
+                        "Wrote the loaded tune to the ECU and burned it",
+                        cx,
+                    );
+                }
+                Err(e) => notify::error_dialog(
+                    this.window,
+                    "Couldn't send the tune",
+                    "The project has the loaded tune; the ECU still runs its own.",
+                    Some(e),
+                    cx,
+                ),
+            });
+        })
+        .detach();
+    }
+
+    /// File › Export Tune….
+    pub fn export_tune(&mut self, cx: &mut Context<Self>) {
+        let Some(project) = &self.project else {
+            notify::toast(self.window, Toast::Info, "Open a project first.", cx);
+            return;
+        };
+        let folder = std::path::PathBuf::from(&project.path);
+        let name = project.name.clone();
+        crate::tune_files::export(self.backend.clone(), self.window, folder, name, cx);
+    }
+
+    /// The definition or tune loaded with problems: say how many, with
+    /// Review to list them.
+    fn load_audit(&mut self, errors: usize, warnings: usize, cx: &mut Context<Self>) {
+        let message = match (errors, warnings) {
+            (0, 0) => return,
+            (e, 0) => format!("{e} {} while loading", plural(e, "error", "errors")),
+            (0, w) => format!("{w} {} while loading", plural(w, "warning", "warnings")),
+            (e, w) => format!(
+                "{e} {} and {w} {} while loading",
+                plural(e, "error", "errors"),
+                plural(w, "warning", "warnings")
+            ),
+        };
+        let backend = self.backend.clone();
+        let window = self.window;
+        notify::toast_with_action(
+            window,
+            if errors > 0 {
+                Toast::Warning
+            } else {
+                Toast::Info
+            },
+            message,
+            "Review",
+            move |cx| {
+                let issues = backend.run(|b| async move { b.load_audit().await });
+                cx.spawn(async move |cx| {
+                    if let Ok(issues) = issues.await {
+                        let _ = window.update(cx, |_, window, cx| {
+                            crate::tune_files::show_audit(issues, window, cx)
+                        });
+                    }
+                })
+                .detach();
+            },
+            cx,
+        );
+    }
+
     /// Whether the open project's definition reads temperatures in Celsius,
     /// when it has the choice.
     pub fn temperature_units(&self) -> Option<&libretune_backend::temperature_units::UnitsStatus> {
@@ -4456,6 +4632,8 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
     on::<OpenProject>(&workspace, cx, |w, cx| w.open_project_folder(cx));
     on::<CloseProject>(&workspace, cx, |w, cx| w.close_project(cx));
     on::<SearchIniOnline>(&workspace, cx, |w, cx| w.search_ini_online(cx));
+    on::<LoadTune>(&workspace, cx, |w, cx| w.load_tune(cx));
+    on::<ExportTune>(&workspace, cx, |w, cx| w.export_tune(cx));
     on::<Connect>(&workspace, cx, |w, cx| w.open_connect(cx));
     on::<Disconnect>(&workspace, cx, |w, cx| w.disconnect(cx));
     on::<CloseTab>(&workspace, cx, |w, cx| w.close_tab(cx));

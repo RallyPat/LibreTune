@@ -55,6 +55,33 @@ pub fn toast(window: AnyWindowHandle, kind: Kind, message: impl Into<SharedStrin
     push(window, note, cx);
 }
 
+/// A toast with one action button; it stays until dismissed or the
+/// button is pressed, which closes it and runs `on_action`.
+pub fn toast_with_action(
+    window: AnyWindowHandle,
+    kind: Kind,
+    message: impl Into<SharedString>,
+    label: &'static str,
+    on_action: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) {
+    let on_action = std::rc::Rc::new(on_action);
+    let note = Notification::new()
+        .message(message)
+        .with_type(kind.kit())
+        .action(move |_, _, cx| {
+            let on_action = on_action.clone();
+            let me = cx.entity().downgrade();
+            gpui_kit::component::button::Button::new("toast-action")
+                .label(label)
+                .on_click(move |_, window, cx| {
+                    on_action(cx);
+                    let _ = me.update(cx, |n, cx| n.dismiss(window, cx));
+                })
+        });
+    push(window, note, cx);
+}
+
 /// Shows a toast that stays for `stay` (for messages that need reading).
 pub fn toast_for(
     window: AnyWindowHandle,
