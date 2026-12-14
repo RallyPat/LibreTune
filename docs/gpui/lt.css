@@ -130,6 +130,8 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .tag.danger{background:var(--danger-tint);color:var(--danger)} .tag.ok{background:var(--ok-tint);color:var(--ok)}
 .badge{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:var(--on-accent);font:600 11px var(--font-num);box-sizing:border-box}
 .pill{display:inline-flex;align-items:center;gap:8px;height:26px;padding:0 10px;border:1px solid var(--border);border-radius:var(--r-full);font-size:12px;white-space:nowrap;box-sizing:border-box}
+/* A small pill in the status bar (ui::pill small), e.g. "Not logging" with a faint dot, "Logging 03:07" with a blinking danger dot */
+.pill.sm{height:20px;padding:0 8px;gap:6px}
 .note{display:flex;gap:10px;padding:10px 14px;border-radius:var(--r-lg);background:var(--raised);font-size:12.5px;color:var(--muted);line-height:1.5}
 .note > svg{flex-shrink:0;margin-top:2px;color:var(--faint)}
 .note b{color:var(--text)}

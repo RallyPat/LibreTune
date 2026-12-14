@@ -4,6 +4,7 @@ use gpui_kit::*;
 
 use crate::look::Lt;
 use crate::theme::text;
+use gpui_kit::prelude::FluentBuilder as _;
 
 /// A quiet information box (`.note`). With a hairline edge (as the design's
 /// `.slider` has): by day `raised` is lighter than the page background, so
@@ -51,6 +52,29 @@ pub fn tag(text: impl Into<SharedString>, tone: Tone, lt: &Lt) -> impl IntoEleme
         .text_size(lt.text(text::SMALL))
         .font_weight(FontWeight::MEDIUM)
         .child(text.into())
+}
+
+/// A status pill (`.pill`, 26 px): a dot in `color` and its label, in a
+/// rounded outline, as the title bar's connection state. `small` makes it
+/// 20 px (`.pill.sm`), for the status bar. An empty label leaves the dot
+/// alone.
+pub fn pill(color: Hsla, label: impl Into<SharedString>, small: bool, lt: &Lt) -> Div {
+    let c = lt.colors;
+    let label: SharedString = label.into();
+    div()
+        .flex()
+        .items_center()
+        .flex_shrink_0()
+        .gap(px(if small { 6. } else { 8. }))
+        .h(px(if small { 20. } else { 26. }))
+        .px(px(if small { 8. } else { 10. }))
+        .rounded_full()
+        .border_1()
+        .border_color(c.border)
+        .text_size(lt.text(text::SMALL))
+        .whitespace_nowrap()
+        .child(dot(color))
+        .when(!label.is_empty(), |p| p.child(label))
 }
 
 /// A status dot (`7 px`).

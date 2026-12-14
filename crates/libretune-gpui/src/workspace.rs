@@ -58,7 +58,7 @@ use crate::temp_cal_view::TempCalView;
 use crate::theme::text;
 use crate::tps_view::{TpsEvent, TpsView};
 use crate::ui::motion::{self, fade_in, sliding, Axis as MotionAxis};
-use crate::ui::{bar_button, bar_separator, dot, menu_row, note, page_heading};
+use crate::ui::{bar_button, bar_separator, dot, menu_row, note, page_heading, pill};
 use crate::units::Units;
 use crate::welcome::{WelcomeEvent, WelcomeView};
 
@@ -4037,18 +4037,16 @@ impl Workspace {
                     .child(format!("{rate} Hz")),
             )
             .child({
+                // A pill like the connection's: a faint dot when idle, a
+                // blinking red one while recording.
                 let (recording, ms) = self.logging.unwrap_or((false, 0));
-                h_flex()
-                    .gap(px(6.))
-                    .when(recording, |l| {
-                        l.text_color(colors.text)
-                            .child(dot(if logging_dot_lit(recording, ms) {
-                                colors.danger
-                            } else {
-                                colors.danger.opacity(0.25)
-                            }))
-                    })
-                    .child(logging_label(recording, ms))
+                let color = match (recording, logging_dot_lit(recording, ms)) {
+                    (false, _) => colors.faint,
+                    (true, true) => colors.danger,
+                    (true, false) => colors.danger.opacity(0.25),
+                };
+                pill(color, logging_label(recording, ms), true, &lt)
+                    .when(recording, |p| p.text_color(colors.text))
             })
             .child(
                 div()
@@ -5116,22 +5114,14 @@ fn connection_pill(demo: bool, live: bool, with_text: bool, lt: &Lt) -> impl Int
         (true, false) => (colors.ok, "Connected"),
         (false, _) => (colors.faint, "Offline"),
     };
-    h_flex()
+    // Narrow, the dot alone, its label in a tooltip.
+    let shown = if with_text { label } else { "" };
+    pill(color, shown, false, lt)
         .id("connection")
-        .flex_shrink_0()
-        .gap(px(8.))
-        .h(px(26.))
-        .px(px(10.))
         .mr(px(10.))
-        .rounded_full()
-        .border_1()
-        .border_color(colors.border)
-        .text_size(lt.text(text::SMALL))
-        .whitespace_nowrap()
-        .child(dot(color))
-        .when(with_text, |pill| pill.child(label))
         .when(!with_text, |pill| {
-            pill.tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+            pill.px(px(9.))
+                .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
         })
 }
 
