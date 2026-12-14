@@ -62,6 +62,10 @@ pub fn text_field(state: &Entity<InputState>, focused: bool, lt: &Lt) -> Div {
     boxed_field(state, "", focused, false, lt)
 }
 
+/// The height of a field on a page: text and number fields and the
+/// dropdowns beside them line up.
+pub const FIELD_H: f32 = 32.;
+
 fn boxed_field(
     state: &Entity<InputState>,
     units: impl Into<SharedString>,
@@ -72,7 +76,7 @@ fn boxed_field(
     let colors = lt.colors;
     let units: SharedString = units.into();
     h_flex()
-        .h(px(32.))
+        .h(px(FIELD_H))
         .pl(px(10.))
         .pr(px(10.))
         .gap(px(8.))
@@ -289,6 +293,7 @@ pub fn select_button(
         .label(label)
         .dropdown_caret(true)
         .w_full()
+        .h(px(FIELD_H))
         .justify_between()
 }
 
