@@ -176,10 +176,10 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 /* data table */
 .grid{border-collapse:separate;border-spacing:0;overflow:clip;border:1px solid var(--border);border-radius:var(--r-lg)}
 .grid th{height:var(--h-row);padding:0 8px;font:500 calc(var(--fs-cell) - 1px) var(--font-num);color:var(--muted);background:var(--raised);border-right:1px solid var(--border);border-bottom:1px solid var(--border)}
-.grid td{height:var(--h-row);padding:0 8px;text-align:center;font:500 var(--fs-cell) var(--font-num);color:var(--cell-text);border-right:1px solid var(--cell-line);border-bottom:1px solid var(--cell-line);position:relative}
+.grid td{height:var(--h-row);padding:0 8px;text-align:center;font:400 var(--fs-cell) var(--font-num);color:var(--cell-text);border-right:1px solid var(--cell-line);border-bottom:1px solid var(--cell-line);position:relative}
 .grid tr > *:last-child{border-right:0} .grid tbody tr:last-child > *{border-bottom:0}
 .grid td.sel{box-shadow:inset 0 0 0 999px var(--accent-tint),inset 0 0 0 1px var(--accent)}
-.grid td.live{box-shadow:inset 0 0 0 2px var(--live-ring);font-weight:700}
+.grid td.live{box-shadow:inset 0 0 0 2px var(--live-ring);font-weight:600}
 .grid td.trail{text-decoration:underline dotted}
 .grid td.mod::before{content:"";position:absolute;top:3px;left:3px;width:5px;height:5px;border-radius:50%;background:var(--accent)}
 .grid td.lock::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(135deg,transparent 0 5px,rgba(127,127,127,.18) 5px 6px)}

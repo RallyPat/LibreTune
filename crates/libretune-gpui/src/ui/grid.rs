@@ -129,7 +129,7 @@ pub fn grid_editor(input: &Entity<InputState>, lt: &Lt) -> Div {
                 .px_0()
                 .font_family(text::NUM_FONT)
                 .text_size(lt.text(text::CELL))
-                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .font_weight(gpui_kit::FontWeight::NORMAL)
                 .text_color(colors.cell_text),
         )
 }
@@ -155,9 +155,9 @@ pub fn grid_cell(label: impl Into<SharedString>, look: CellLook, lt: &Lt) -> Div
         .font_family(text::NUM_FONT)
         .text_size(lt.text(text::CELL))
         .font_weight(if look.live {
-            gpui_kit::FontWeight::BOLD
+            gpui_kit::FontWeight::SEMIBOLD
         } else {
-            gpui_kit::FontWeight::MEDIUM
+            gpui_kit::FontWeight::NORMAL
         })
         .text_color(if look.pending {
             colors.accent
