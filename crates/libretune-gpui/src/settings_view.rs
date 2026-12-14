@@ -885,6 +885,41 @@ impl SettingsView {
                     None,
                 )
             }
+            Setting::IniTemperature => {
+                let status = self.workspace.upgrade().map(|w| {
+                    let w = w.read(cx);
+                    (
+                        w.project_link().is_some(),
+                        w.temperature_units()
+                            .map(|t| (t.ini_uses_celsius, t.celsius)),
+                    )
+                });
+                let workspace = self.workspace.clone();
+                let control = match status {
+                    Some((true, Some((true, celsius)))) => segmented(
+                        "ini-temperature",
+                        vec![("Celsius", true), ("Fahrenheit", false)],
+                        celsius,
+                        lt,
+                        move |celsius, cx| {
+                            let _ =
+                                workspace.update(cx, |w, cx| w.set_temperature_units(celsius, cx));
+                        },
+                    )
+                    .into_any_element(),
+                    Some((true, Some((false, _)))) => div()
+                        .text_size(lt.text(text::SMALL))
+                        .text_color(lt.colors.faint)
+                        .child("This project's definition has no choice")
+                        .into_any_element(),
+                    _ => div()
+                        .text_size(lt.text(text::SMALL))
+                        .text_color(lt.colors.faint)
+                        .child("Open a project to choose")
+                        .into_any_element(),
+                };
+                (control, None)
+            }
             Setting::Sidebar => {
                 let side = self
                     .workspace

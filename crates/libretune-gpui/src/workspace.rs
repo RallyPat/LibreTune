@@ -161,6 +161,11 @@ pub struct Workspace {
     serial_port: Option<String>,
     /// The project was last connected over TCP (it doesn't auto-connect).
     over_tcp: bool,
+    /// Whether the definition has a Celsius/Fahrenheit switch, and how it
+    /// was read.
+    temperature: Option<libretune_backend::temperature_units::UnitsStatus>,
+    /// The temperature question is open: nothing connects meanwhile.
+    asking_units: bool,
     /// The welcome screen, while nothing is open.
     welcome: Option<(Entity<WelcomeView>, Subscription)>,
     /// A connect under way, and how far its tune read has got.
@@ -310,6 +315,8 @@ impl Workspace {
             watch: Default::default(),
             serial_port: None,
             over_tcp: false,
+            temperature: None,
+            asking_units: false,
             welcome: None,
             link: Link::Idle,
             partial_sync: None,
@@ -1172,7 +1179,7 @@ impl Workspace {
             enabled: self.auto_connects().is_some(),
             present,
             connected: self.ecu_connected() && self.serial_port.is_some(),
-            busy: self.link != Link::Idle || self.busy.is_some(),
+            busy: self.link != Link::Idle || self.busy.is_some() || self.asking_units,
         };
         let was_waiting = self.watch.waiting();
         match self.watch.step(seen, Instant::now()) {
@@ -1406,6 +1413,7 @@ impl Workspace {
             _ => false,
         };
         self.watch.arm();
+        self.check_temperature_units(cx);
         self.restore_folders(cx);
         self.refresh_tree(cx);
         self.set_title(cx);
@@ -4194,6 +4202,121 @@ impl Workspace {
                     );
                 });
             }
+        })
+        .detach();
+    }
+
+    /// Whether the open project's definition reads temperatures in Celsius,
+    /// when it has the choice.
+    pub fn temperature_units(&self) -> Option<&libretune_backend::temperature_units::UnitsStatus> {
+        self.temperature.as_ref()
+    }
+
+    /// Read how the definition takes temperatures; ask when it has the
+    /// choice and nothing has answered it.
+    fn check_temperature_units(&mut self, cx: &mut Context<Self>) {
+        self.temperature = None;
+        if self.project.is_none() {
+            return;
+        }
+        let status = self
+            .backend
+            .run(|b| async move { b.get_temperature_units_status().await });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(status)) = status.await else {
+                return;
+            };
+            let ask = status.needs_choice;
+            let _ = this.update(cx, |this, cx| {
+                this.temperature = Some(status);
+                if ask {
+                    this.ask_temperature_units(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn ask_temperature_units(&mut self, cx: &mut Context<Self>) {
+        self.asking_units = true;
+        let window = self.window;
+        cx.spawn(async move |this, cx| {
+            // Debug: LIBRETUNE_DEBUG_TEMP_UNITS=c|f answers at once.
+            #[cfg(debug_assertions)]
+            if let Ok(answer) = std::env::var("LIBRETUNE_DEBUG_TEMP_UNITS") {
+                eprintln!("[temp-units] asked; answering {answer}");
+                let _ = this.update(cx, |this, cx| {
+                    this.asking_units = false;
+                    this.set_temperature_units(answer == "c", cx);
+                });
+                return;
+            }
+            let asked = window.update(cx, |_, window, cx| {
+                window.prompt(
+                    PromptLevel::Info,
+                    "Celsius or Fahrenheit for this ECU's temperatures?",
+                    Some(
+                        "This definition can read and write the ECU's temperature settings \
+                         and tables in either unit. LibreTune remembers the answer in the \
+                         project. What you see is still set in Settings › Units.",
+                    ),
+                    &["Celsius", "Fahrenheit"],
+                    cx,
+                )
+            });
+            let answer = match asked {
+                Ok(a) => a.await.ok(),
+                Err(_) => None,
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.asking_units = false;
+                if let Some(answer) = answer {
+                    this.set_temperature_units(answer == 0, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Record the definition's temperature unit in the project and open it
+    /// again, so the definition is read with it.
+    pub fn set_temperature_units(&mut self, celsius: bool, cx: &mut Context<Self>) {
+        let Some(path) = self.project.as_ref().map(|p| p.path.clone()) else {
+            return;
+        };
+        if self.ecu_connected() {
+            notify::toast(
+                self.window,
+                Toast::Info,
+                "Disconnect first: the definition is read again.",
+                cx,
+            );
+            return;
+        }
+        let saved = self
+            .backend
+            .run(move |b| async move { b.set_temperature_units(celsius).await });
+        cx.spawn(async move |this, cx| {
+            let result = saved.await.and_then(|r| r.map_err(String::from));
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(_) => {
+                    let unit = if celsius { "°C" } else { "°F" };
+                    notify::toast(
+                        this.window,
+                        Toast::Success,
+                        format!("Temperatures in the definition are now in {unit}"),
+                        cx,
+                    );
+                    this.open(Opening::Project(path), cx);
+                }
+                Err(e) => notify::toast(
+                    this.window,
+                    Toast::Error,
+                    format!("Couldn't save the temperature unit: {e}"),
+                    cx,
+                ),
+            });
         })
         .detach();
     }

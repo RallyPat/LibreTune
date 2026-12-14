@@ -74,7 +74,7 @@ with it and opens it.
 (and disconnects later), printing `[connect]` lines. `LIBRETUNE_DEBUG_TUNE_DIFF=ecu|project`
 settles a tune difference found on connect without the dialog. `LIBRETUNE_DEBUG_INI_MISMATCH=[backup,]continue|disconnect|use`
 answers the different-firmware dialog the same way (use: the first
-definition offered), printing `[ini-mismatch]` lines. `LIBRETUNE_DEBUG_ONLINE_INI=1` opens
+definition offered), printing `[ini-mismatch]` lines. `LIBRETUNE_DEBUG_TEMP_UNITS=c|f` answers the temperature-units question (`[temp-units]`). `LIBRETUNE_DEBUG_ONLINE_INI=1` opens
 Search for INI Online once the session is open (seed
 `<data>/online_ini_cache.json` with a fresh listing so it doesn't scan the
 real sources). A simulator served over

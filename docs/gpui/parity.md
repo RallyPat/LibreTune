@@ -141,7 +141,7 @@ The GPUI migration is done when every box in this file is ticked
 - [ ] Density: comfortable / compact (PLAN "Look")
 - [ ] Accent colour seed and overridable ok/warn/danger colours (PLAN "Look")
 - [ ] Text size setting (PLAN M1)
-- [ ] Units preset: Metric (°C, kPa) / Imperial (°F, PSI) / Custom (`units_system`) *(React: Custom is saved as Metric)* — `SettingsDialog.tsx` *(GPUI: built; Custom shows when the units below are a mix; the INI's `CELSIUS` switch moves to project settings in M5, PLAN "Units are how values are shown")*
+- [ ] Units preset: Metric (°C, kPa) / Imperial (°F, PSI) / Custom (`units_system`) *(React: Custom is saved as Metric)* — `SettingsDialog.tsx` *(GPUI: built; Custom shows when the units below are a mix; the INI's `CELSIUS` switch is the project's "Temperatures in the definition", PLAN "Units are how values are shown")*
 - Unit preferences, applied app-wide (gauges, tables, dialogs, AI unit hints) — `contexts/useUnitPreferences.tsx`, `utils/unitConversions.ts` *(React: only the AI assistant reads them. GPUI: built in core `display_units`, applied to the dashboard and status bar; tables and dialogs with M2/M3, the assistant with M8)*
   - [ ] Temperature: °C / °F / K
   - [ ] Pressure: kPa / PSI / bar / inHg
@@ -405,7 +405,7 @@ dropped.
 - [ ] Create/open project: loading overlay, menus, default tabs, error details dialog on failure (`create_project`, `open_project`) — *built, waiting for the hand test*
 - [ ] Close project returns to the welcome screen (`close_project`) — *built, waiting for the hand test (File › Close Project; the next start shows the welcome screen too)*
 - [ ] Open another project while one is open (no React path; Close Project first) — *built, waiting for the hand test: File › New Project… / Open Project… replace what is open*
-- [ ] Temperature-units prompt when the INI branches on CELSIUS: Celsius / Fahrenheit, saved and the project reopened (`get_temperature_units_status`, `set_temperature_units`)
+- [ ] Temperature-units prompt when the INI branches on CELSIUS: Celsius / Fahrenheit, saved and the project reopened (`get_temperature_units_status`, `set_temperature_units`) — *built, waiting for the hand test: asked once when a project opens, as a system alert (Celsius is the default); nothing auto-connects while it's open; also Settings › Units › "Temperatures in the definition" per project, which reopens the project (refused while connected)*
 - [ ] Generate Base Map dialog: cylinders, displacement, injector size, fuel (Gasoline/E85/E100/Methanol/LPG), aspiration, stroke, injection mode, ignition mode, idle/redline, boost target, WOT AFR; preview (reqFuel, prime pulse, RPM range; VE / Ignition / AFR / Enrichments tabs); Edit Specs; Apply to Current Tune / Use as Starting Tune (`generate_base_map`, `apply_base_map`) — `components/dialogs/BaseMapDialog.tsx`
 - [ ] Import TS project wizard: pick folder (needs project.properties), "What gets imported"; preview (name, INI, tune, restore points, PC variables, port @ baud); Import, then open with a Dashboard (`preview_tunerstudio_import`, `import_tunerstudio_project`) — `components/dialogs/ImportProjectWizard.tsx`
 

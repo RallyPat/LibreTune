@@ -119,6 +119,7 @@ pub enum Setting {
     Port,
     AutoConnect,
     PacketMode,
+    IniTemperature,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -354,6 +355,13 @@ pub const TOPICS: &[Topic] = &[
         "Its stoichiometric ratio converts between AFR and lambda.",
         "stoich gasoline petrol e85 ethanol methanol diesel flex",
         Some(Setting::Fuel),
+    ),
+    topic(
+        S::Units,
+        "Temperatures in the definition",
+        "Some definitions (Speeduino, MegaSquirt) read and write the ECU's temperatures in °C or °F. Kept in the project, which opens again to apply it.",
+        "celsius fahrenheit ini definition project ecu",
+        Some(Setting::IniTemperature),
     ),
     topic(
         S::DataLogging,
