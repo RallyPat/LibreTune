@@ -9,7 +9,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::notification::{Notification, NotificationType};
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::theme::Theme;
 use gpui_kit::component::{h_flex, v_flex, Icon, IconName, WindowExt as _};
 use gpui_kit::prelude::*;
@@ -28,14 +28,31 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn kit(self) -> NotificationType {
+    /// The kit's icon for this kind, in its colour.
+    fn icon(self, cx: &App) -> Icon {
+        let theme = Theme::global(cx);
         match self {
-            Kind::Info => NotificationType::Info,
-            Kind::Success => NotificationType::Success,
-            Kind::Warning => NotificationType::Warning,
-            Kind::Error => NotificationType::Error,
+            Kind::Info => Icon::new(IconName::Info).text_color(theme.info),
+            Kind::Success => Icon::new(IconName::CircleCheck).text_color(theme.success),
+            Kind::Warning => Icon::new(IconName::TriangleAlert).text_color(theme.warning),
+            Kind::Error => Icon::new(IconName::CircleX).text_color(theme.danger),
         }
     }
+}
+
+/// A toast's icon and message, centred on each other. The kit pins its own
+/// type icon 18 px from the top while the message centres in the toast, so
+/// beside an action button (a taller toast) the two no longer lined up.
+fn note(kind: Kind, message: impl Into<SharedString>) -> Notification {
+    let message: SharedString = message.into();
+    Notification::new().content(move |_, _, cx| {
+        h_flex()
+            .items_center()
+            .gap(px(10.))
+            .child(div().flex_shrink_0().child(kind.icon(cx)))
+            .child(div().flex_1().min_w_0().text_sm().child(message.clone()))
+            .into_any_element()
+    })
 }
 
 /// Where toasts go and how wide they are: bottom right, clear of the status
@@ -52,8 +69,7 @@ pub fn place_toasts(cx: &mut App) {
 
 /// Shows a toast in `window`, hiding after 5 s.
 pub fn toast(window: AnyWindowHandle, kind: Kind, message: impl Into<SharedString>, cx: &mut App) {
-    let note = Notification::new().message(message).with_type(kind.kit());
-    push(window, note, cx);
+    push(window, note(kind, message), cx);
 }
 
 /// A toast with one action button; it stays until dismissed or the
@@ -67,19 +83,16 @@ pub fn toast_with_action(
     cx: &mut App,
 ) {
     let on_action = std::rc::Rc::new(on_action);
-    let note = Notification::new()
-        .message(message)
-        .with_type(kind.kit())
-        .action(move |_, _, cx| {
-            let on_action = on_action.clone();
-            let me = cx.entity().downgrade();
-            gpui_kit::component::button::Button::new("toast-action")
-                .label(label)
-                .on_click(move |_, window, cx| {
-                    on_action(cx);
-                    let _ = me.update(cx, |n, cx| n.dismiss(window, cx));
-                })
-        });
+    let note = note(kind, message).action(move |_, _, cx| {
+        let on_action = on_action.clone();
+        let me = cx.entity().downgrade();
+        gpui_kit::component::button::Button::new("toast-action")
+            .label(label)
+            .on_click(move |_, window, cx| {
+                on_action(cx);
+                let _ = me.update(cx, |n, cx| n.dismiss(window, cx));
+            })
+    });
     push(window, note, cx);
 }
 
@@ -93,10 +106,8 @@ pub fn toast_for(
 ) {
     struct Timed;
     let key: SharedString = format!("{:?}", SystemTime::now()).into();
-    let note = Notification::new()
+    let note = note(kind, message)
         .id1::<Timed>(key.clone())
-        .message(message)
-        .with_type(kind.kit())
         .autohide(false);
     push(window, note, cx);
     cx.spawn(async move |cx| {
