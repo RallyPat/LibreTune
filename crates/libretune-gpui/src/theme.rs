@@ -412,7 +412,7 @@ pub mod text {
     /// UI text (`--font-ui`), bundled in `assets/fonts`.
     pub const UI_FONT: &str = "Inter";
     /// Numbers, values and cells (`--font-num`), bundled in `assets/fonts`.
-    pub const NUM_FONT: &str = "JetBrains Mono";
+    pub const NUM_FONT: &str = "IBM Plex Mono";
 
     /// Page headings (`.t-display`, the canvas's page `h1`).
     pub const DISPLAY: f32 = 20.0;

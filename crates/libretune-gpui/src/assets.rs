@@ -160,17 +160,17 @@ pub mod icon {
     pub const REFRESH: &str = "icons/refresh-cw.svg";
 }
 
-/// The design's fonts (`lt.css`: Inter for text, JetBrains Mono for numbers),
+/// The design's fonts (`lt.css`: Inter for text, IBM Plex Mono for numbers),
 /// both under the SIL Open Font License (`assets/fonts/LICENSE-*`).
 pub const FONTS: [&[u8]; 8] = [
     include_bytes!("../assets/fonts/Inter-Regular.ttf"),
     include_bytes!("../assets/fonts/Inter-Medium.ttf"),
     include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
     include_bytes!("../assets/fonts/Inter-Bold.ttf"),
-    include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
-    include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf"),
-    include_bytes!("../assets/fonts/JetBrainsMono-SemiBold.ttf"),
-    include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf"),
+    include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf"),
+    include_bytes!("../assets/fonts/IBMPlexMono-Medium.ttf"),
+    include_bytes!("../assets/fonts/IBMPlexMono-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/IBMPlexMono-Bold.ttf"),
 ];
 
 /// Make the bundled fonts available to the app.

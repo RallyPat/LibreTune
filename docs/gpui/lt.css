@@ -16,7 +16,7 @@
   --series-1:#5b9cff; --series-2:#e3a64a; --series-3:#46b882; --series-4:#c38bf0; --series-5:#ef7a8e; --series-6:#5cc6d0;
   --cell-text:#f2f4f6; --cell-line:rgba(0,0,0,.18); --live-ring:#ffffff;
   /* type */
-  --font-ui:Inter,system-ui,sans-serif; --font-num:'JetBrains Mono',ui-monospace,monospace;
+  --font-ui:Inter,system-ui,sans-serif; --font-num:'IBM Plex Mono',ui-monospace,monospace;
   --fs-body:13px; --fs-cell:13px;
   /* space, radius, elevation */
   --sp-1:2px; --sp-2:4px; --sp-3:6px; --sp-4:8px; --sp-5:12px; --sp-6:16px; --sp-7:20px; --sp-8:24px; --sp-9:32px;

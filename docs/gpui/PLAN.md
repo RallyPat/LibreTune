@@ -101,7 +101,7 @@ TCP stands in for an ECU.
   live), comfortable/compact, four text sizes (also ⌘+/⌘−/⌘0), accent.
   Not yet seen: the Windows/Linux title-bar menus (no machine here).
   After the hand test: sizes, fonts and layout now follow the canvas
-  (`Main.dc.html`, `Appearance.dc.html`): Inter and JetBrains Mono bundled,
+  (`Main.dc.html`, `Appearance.dc.html`): Inter and IBM Plex Mono bundled,
   the type scale from `lt.css` (body 13, tree 13, tabs and buttons 12.5,
   status bar 12, page headings 20; tested against the file), 52 px title bar,
   240 px sidebar with a filter and expand/collapse all (folders open by
