@@ -22,6 +22,7 @@ mod notify;
 mod online_ini;
 mod panes;
 mod readouts;
+mod settings_definitions;
 mod settings_model;
 mod settings_view;
 mod status_channels;

@@ -216,8 +216,13 @@ impl OnlineInis {
                 }
                 cx.notify();
             });
-            if ok && project {
-                let _ = workspace.update(cx, |w, cx| w.definition_switched(cx));
+            if ok {
+                let _ = workspace.update(cx, |w, cx| {
+                    w.note_definitions_changed(cx);
+                    if project {
+                        w.definition_switched(cx);
+                    }
+                });
             }
         })
         .detach();

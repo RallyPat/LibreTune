@@ -78,6 +78,8 @@ pub fn traffic_lights() -> Point<Pixels> {
 
 pub struct Workspace {
     backend: BackendHandle,
+    /// Bumped whenever the INI library changes, so open lists reload.
+    definitions_changes: u64,
     focus: FocusHandle,
     /// The Settings view, while it's open: it takes the place of the
     /// sidebar and the panes.
@@ -258,6 +260,7 @@ impl Workspace {
         let dash = cx.new(|cx| DashView::new(backend.clone(), cx));
         Self {
             backend,
+            definitions_changes: 0,
             focus,
             dash,
             settings: None,
@@ -3929,6 +3932,17 @@ impl Workspace {
     #[allow(dead_code)]
     pub fn backend(&self) -> &BackendHandle {
         &self.backend
+    }
+
+    /// How many times the INI library has changed since the start.
+    pub fn definitions_changes(&self) -> u64 {
+        self.definitions_changes
+    }
+
+    /// A definition was added to or removed from the library.
+    pub fn note_definitions_changed(&mut self, cx: &mut Context<Self>) {
+        self.definitions_changes += 1;
+        cx.notify();
     }
 }
 

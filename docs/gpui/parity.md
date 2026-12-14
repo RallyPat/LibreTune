@@ -435,7 +435,7 @@ dropped.
   - [ ] Local matches with Exact/Partial badges; Browse for INI; Search Online
   - [ ] Online tab (automatic when nothing local): connectivity check, results with Download, retry states
   - [ ] Cancel / Continue Anyway / Use Selected INI (`update_project_ini` with resync)
-- [ ] Search for INI Online dialog: filter, "Use local file…", Refresh (cache fallback notice), last-updated line, Download & Use — `components/dialogs/OnlineIniDialog.tsx` — *built, waiting for the hand test (`online_ini.rs`, File › Search for INI Online…; not yet looked at on screen): changed: with no project open it only adds to your definitions ("Download", "Add Local File…"); with one, using a definition while connected closes the link (its protocol came from the old one) and says to connect again*
+- [ ] Search for INI Online dialog: filter, "Use local file…", Refresh (cache fallback notice), last-updated line, Download & Use — `components/dialogs/OnlineIniDialog.tsx` — *built, waiting for the hand test (`online_ini.rs`, File › Search for INI Online…): changed: with no project open it only adds to your definitions ("Download", "Add Local File…"); with one, using a definition while connected closes the link (its protocol came from the old one) and says to connect again*
 - [ ] Background stale INI-listing refresh every 30 min (`refresh_online_inis_if_stale`)
 - [ ] Tune mismatch "Difference Report" after sync: one changed INI dialog per page, project vs ECU side by side (read-only, changed fields highlighted), Previous/Next, Use LibreTune Settings / Ignore / Use ECU Settings — `components/dialogs/TuneMismatchDialog.tsx` — *built, waiting for the hand test (`tune_diff.rs`): changed: a list of the dialogs that differ (named as in the sidebar) and, for the one picked, only its changed settings, project beside ECU (a table or array as "N values differ"); Decide Later / Use the ECU's / Use the Project's (writes and burns)*
 - [ ] INI changed while connected → "Syncing with ECU…" and resync; demo mode change → refresh — `hooks/useEcuEventListeners.ts`
@@ -460,8 +460,8 @@ dropped.
 - [ ] Auto-burn on close: offer to burn unburned changes on close or disconnect (`auto_burn_on_close`) *(changed: PLAN "Autosave and history")*
 - [ ] Auto-commit on save: dropped; git commits at burn / connect markers instead *(changed: PLAN "Autosave and history")*
 - [ ] Commit message format with {date}, {time}, {table} (`commit_message_format`) *(React: {table} is not filled in)*
-- [ ] ECU Definitions tab: Import INI File…, imported list (name, signature), Remove with confirm (`import_ini`, `list_repository_inis`, `remove_ini`)
-- [ ] INI include folders: Add Folder…, Find TS Folder (`detect_ts_include_dirs`), Remove, takes effect on the next load (`ini_include_dirs`)
+- [ ] ECU Definitions tab: Import INI File…, imported list (name, signature), Remove with confirm (`import_ini`, `list_repository_inis`, `remove_ini`) — *built, waiting for the hand test (`settings_definitions.rs`, Settings › ECU definitions): Search Online… beside Import INI File… (imports several at once); Remove asks in the row; the list follows downloads from Search Online; GPUI keeps its own library, so it starts empty*
+- [ ] INI include folders: Add Folder…, Find TS Folder (`detect_ts_include_dirs`), Remove, takes effect on the next load (`ini_include_dirs`) — *built, waiting for the hand test: "Look for Folders" lists those found with Add; a folder that's gone is tagged Not found*
 
 ## M6 — logging
 

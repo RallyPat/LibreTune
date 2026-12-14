@@ -21,6 +21,7 @@ use crate::keys;
 use crate::layout::Side;
 use crate::look::{self, Density, Look, Lt, Mode, TextSize, Variant};
 use crate::notify::{self, Kind as Toast};
+use crate::settings_definitions::Definitions;
 use crate::settings_model::{self, Section, Setting, Topic};
 use crate::status_channels;
 use crate::table_prefs::{self, TablePrefs};
@@ -63,6 +64,8 @@ pub struct SettingsView {
     _keys: Subscription,
     /// For the window-layout settings (the sidebar's side).
     workspace: WeakEntity<Workspace>,
+    /// The INI library and include folders (ECU definitions).
+    definitions: Option<Entity<Definitions>>,
 }
 
 impl SettingsView {
@@ -114,6 +117,13 @@ impl SettingsView {
         if let Some(workspace) = workspace.upgrade() {
             cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
         }
+        let definitions = workspace.upgrade().map(|w| {
+            let backend = w.read(cx).backend().clone();
+            let weak = workspace.clone();
+            let definitions = cx.new(|cx| Definitions::new(backend, weak, cx));
+            cx.observe(&definitions, |_, _, cx| cx.notify()).detach();
+            definitions
+        });
         Self {
             focus,
             section,
@@ -124,6 +134,7 @@ impl SettingsView {
             clash: None,
             _keys: keys_sub,
             workspace,
+            definitions,
         }
     }
 
@@ -696,6 +707,58 @@ impl SettingsView {
                     )
                     .into_any_element(),
                     None,
+                )
+            }
+            Setting::Definitions => {
+                let Some(d) = self.definitions.clone() else {
+                    return div().into_any_element();
+                };
+                let busy = d.read(cx).working();
+                let (online, import) = (d.clone(), d.clone());
+                let list = d.update(cx, |d, cx| d.library(lt, cx));
+                (
+                    h_flex()
+                        .gap(px(8.))
+                        .child(
+                            button("ini-online", "Search Online…")
+                                .tooltip("Definitions the firmware projects publish")
+                                .on_click(move |_, _, cx| {
+                                    online.update(cx, |d, cx| d.search_online(cx))
+                                }),
+                        )
+                        .child(
+                            button("ini-import", "Import INI File…")
+                                .disabled(busy)
+                                .on_click(move |_, _, cx| import.update(cx, |d, cx| d.import(cx))),
+                        )
+                        .into_any_element(),
+                    Some(list),
+                )
+            }
+            Setting::IncludeFolders => {
+                let Some(d) = self.definitions.clone() else {
+                    return div().into_any_element();
+                };
+                let (look, add) = (d.clone(), d.clone());
+                let list = d.update(cx, |d, cx| d.include_folders(lt, cx));
+                (
+                    h_flex()
+                        .gap(px(8.))
+                        .child(
+                            button("include-look", "Look for Folders")
+                                .tooltip(
+                                    "Include folders of other tuning software on this computer",
+                                )
+                                .on_click(move |_, _, cx| {
+                                    look.update(cx, |d, cx| d.look_for_folders(cx))
+                                }),
+                        )
+                        .child(
+                            button("include-add-folder", "Add Folder…")
+                                .on_click(move |_, _, cx| add.update(cx, |d, cx| d.add_folder(cx))),
+                        )
+                        .into_any_element(),
+                    Some(list),
                 )
             }
             Setting::Sidebar => {

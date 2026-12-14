@@ -78,7 +78,8 @@ impl Section {
             | Section::Tables
             | Section::Dashboards
             | Section::Keyboard => None,
-            Section::General | Section::Connection | Section::Definitions => Some("in M5"),
+            Section::Definitions => None,
+            Section::General | Section::Connection => Some("in M5"),
             Section::DataLogging => Some("in M6"),
             Section::AutoTune => Some("in M7"),
             Section::Assistant => Some("in M8"),
@@ -113,6 +114,8 @@ pub enum Setting {
     LargePercent,
     DashSync,
     DashRate,
+    Definitions,
+    IncludeFolders,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -388,10 +391,17 @@ pub const TOPICS: &[Topic] = &[
     ),
     topic(
         S::Definitions,
-        "Imported INI files",
-        "",
-        "ini definition signature import",
-        None,
+        "Your definitions",
+        "The INI files new projects start from. Projects keep their own copy.",
+        "ini definition signature import imported remove library download online",
+        Some(T::Definitions),
+    ),
+    topic(
+        S::Definitions,
+        "INI include folders",
+        "Where to look for files an INI includes. Used the next time a definition loads.",
+        "include inc folder directory path",
+        Some(T::IncludeFolders),
     ),
 ];
 
