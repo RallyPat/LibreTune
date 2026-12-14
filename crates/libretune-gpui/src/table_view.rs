@@ -1865,6 +1865,29 @@ impl TableView {
         !self.writing
     }
 
+    /// Undo or redo with this table's own steps: for a tune the change
+    /// history can't see (no page images, as before it was ever read from
+    /// an ECU).
+    pub fn walk_local(&mut self, back: bool, cx: &mut Context<Self>) {
+        let Some(data) = &mut self.data else {
+            return;
+        };
+        let now = data.z_values.clone();
+        let values = if back {
+            self.history.undo(&now)
+        } else {
+            self.history.redo(&now)
+        };
+        let Some(values) = values else {
+            return;
+        };
+        data.z_values = values;
+        self.problem = None;
+        self.warning = None;
+        self.last_step = None;
+        self.write(cx);
+    }
+
     /// Write the values shown to the ECU, one write at a time and at most
     /// one per [`WRITE_GAP`]: changes made meanwhile go together in the
     /// next. Once all are in, the

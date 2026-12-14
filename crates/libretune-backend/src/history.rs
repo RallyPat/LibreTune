@@ -124,12 +124,23 @@ fn constants_touched<'d>(def: &'d EcuDefinition, changes: &[Change]) -> Vec<(&'d
 
 /// What a constant is to the user: the table or curve it's part of, the
 /// dialog it's set in, or its name.
-fn thing(def: &EcuDefinition, name: &str) -> String {
+///
+/// Bins several tables share go to one whose values changed too (`with`),
+/// else to the first by name.
+fn thing(def: &EcuDefinition, name: &str, with: &[&str]) -> String {
     let mut tables: Vec<_> = def.tables.values().collect();
     tables.sort_by(|a, b| a.name.cmp(&b.name));
+    if let Some(t) = tables.iter().find(|t| t.map == name) {
+        return t.title.clone();
+    }
+    let axis_of = |t: &&&libretune_core::ini::TableDefinition| {
+        t.x_bins == name || t.y_bins.as_deref() == Some(name)
+    };
     if let Some(t) = tables
         .iter()
-        .find(|t| t.map == name || t.x_bins == name || t.y_bins.as_deref() == Some(name))
+        .filter(axis_of)
+        .find(|t| with.contains(&t.map.as_str()))
+        .or_else(|| tables.iter().find(axis_of))
     {
         return t.title.clone();
     }
@@ -166,8 +177,11 @@ fn thing(def: &EcuDefinition, name: &str) -> String {
 /// The things `changes` touch, each once, with the values changed in it.
 fn things_touched(def: &EcuDefinition, changes: &[Change]) -> Vec<Touched> {
     let mut out: Vec<Touched> = Vec::new();
-    for (c, values) in constants_touched(def, changes) {
-        let name = thing(def, &c.name);
+    let touched = constants_touched(def, changes);
+    let names: Vec<&str> = touched.iter().map(|(c, _)| c.name.as_str()).collect();
+    for (c, values) in &touched {
+        let values = *values;
+        let name = thing(def, &c.name, &names);
         match out.iter_mut().find(|t| t.thing == name) {
             Some(t) => t.values += values,
             None => out.push(Touched {
@@ -697,6 +711,23 @@ mod tests {
         let history = session.tune_history().await;
         assert_eq!(history.entries[0].source, Some(Source::Outside));
         assert_eq!(history.entries[0].label, "reqFuel");
+    }
+
+    #[test]
+    fn shared_bins_go_with_the_table_whose_values_changed() {
+        use libretune_core::ini::EcuDefinition;
+        use libretune_core::tune::history::Change;
+        let def = EcuDefinition::from_str(crate::test_fixtures::AUTOTUNE_INI).unwrap();
+        let change = |offset: u16| Change {
+            page: 0,
+            offset,
+            before: vec![0],
+            after: vec![1],
+        };
+        // A VE Table 2 cell and an RPM bin all three tables share.
+        assert_eq!(super::label(&def, &[change(50), change(16)]), "VE Table 2");
+        // The bin alone: the first table using it.
+        assert_eq!(super::label(&def, &[change(16)]), "AFR Table");
     }
 
     #[tokio::test]

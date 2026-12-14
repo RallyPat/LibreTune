@@ -1574,6 +1574,15 @@ impl Workspace {
 
     /// Open a Tools menu tool in a tab (a placeholder until its milestone).
     fn open_tool(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        if id == "base_map" {
+            let backend = self.backend.clone();
+            let handle = self.window;
+            self.close_settings(cx);
+            let _ = self.window.update(cx, |_, window, cx| {
+                crate::base_map_view::open(backend, handle, window, cx)
+            });
+            return;
+        }
         let Some(tool) = libretune_core::tools_menu::all()
             .into_iter()
             .find(|t| t.id == id)
@@ -1823,6 +1832,10 @@ impl Workspace {
         for label in list.split(',').map(str::trim) {
             if label == "LoadTune" {
                 self.load_tune(cx);
+                continue;
+            }
+            if label == "BaseMap" {
+                self.open_tool("base_map", cx);
                 continue;
             }
             if label == "Checkpoint" {
@@ -2332,19 +2345,30 @@ impl Workspace {
                 let view = cx.new(|cx| CurveView::new(backend, key.0.clone(), cx));
                 let from = key.clone();
                 let events =
-                    cx.subscribe(&view, move |this, _, event: &CurveEvent, cx| match event {
-                        CurveEvent::History => this.refresh_undo(cx),
-                        CurveEvent::Walk(back) => this.walk_tune(
-                            if *back { Step::Undo } else { Step::Redo },
-                            |_, _| {},
-                            cx,
-                        ),
-                        CurveEvent::Written => {
-                            this.unburned = true;
-                            this.curve_written(&from, cx);
-                            this.refresh_undo(cx);
-                        }
-                    });
+                    cx.subscribe(
+                        &view,
+                        move |this, emitter, event: &CurveEvent, cx| match event {
+                            CurveEvent::History => this.refresh_undo(cx),
+                            CurveEvent::Walk(back) => {
+                                let (back, curve) = (*back, emitter.downgrade());
+                                this.walk_tune(
+                                    if back { Step::Undo } else { Step::Redo },
+                                    move |r, cx| {
+                                        if r == Ok(false) {
+                                            let _ =
+                                                curve.update(cx, |c, cx| c.walk_local(back, cx));
+                                        }
+                                    },
+                                    cx,
+                                )
+                            }
+                            CurveEvent::Written => {
+                                this.unburned = true;
+                                this.curve_written(&from, cx);
+                                this.refresh_undo(cx);
+                            }
+                        },
+                    );
                 self.curve_views.insert(key, (view, events));
             }
         }
@@ -2357,19 +2381,32 @@ impl Workspace {
                 let view = cx.new(|cx| TableView::new(backend, key.0.clone(), project, cx));
                 let from = key.clone();
                 let events =
-                    cx.subscribe(&view, move |this, _, event: &TableEvent, cx| match event {
-                        TableEvent::History => this.refresh_undo(cx),
-                        TableEvent::Walk(back) => this.walk_tune(
-                            if *back { Step::Undo } else { Step::Redo },
-                            |_, _| {},
-                            cx,
-                        ),
-                        TableEvent::Written => {
-                            this.unburned = true;
-                            this.table_written(&from, cx);
-                            this.refresh_undo(cx);
-                        }
-                    });
+                    cx.subscribe(
+                        &view,
+                        move |this, emitter, event: &TableEvent, cx| match event {
+                            TableEvent::History => this.refresh_undo(cx),
+                            TableEvent::Walk(back) => {
+                                // Nothing in the tune's history (a tune it can't
+                                // see): the table's own steps.
+                                let (back, table) = (*back, emitter.downgrade());
+                                this.walk_tune(
+                                    if back { Step::Undo } else { Step::Redo },
+                                    move |r, cx| {
+                                        if r == Ok(false) {
+                                            let _ =
+                                                table.update(cx, |t, cx| t.walk_local(back, cx));
+                                        }
+                                    },
+                                    cx,
+                                )
+                            }
+                            TableEvent::Written => {
+                                this.unburned = true;
+                                this.table_written(&from, cx);
+                                this.refresh_undo(cx);
+                            }
+                        },
+                    );
                 self.table_events.insert(key.clone(), events);
                 self.tables.insert(key, view);
             }

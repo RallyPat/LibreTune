@@ -211,6 +211,15 @@ impl Backend {
     /// constants get re-applied whenever `<pageData>` is not exact-length-complete,
     /// so the mismatch dialog returns forever.
     pub async fn use_ecu_tune(&self) -> BackendResult<()> {
+        use libretune_core::tune::history::Source;
+        self.record_history(Source::You).await;
+        let used = self.use_ecu_tune_inner().await;
+        self.record_history_as(Source::Ecu, "The ECU's tune".into())
+            .await;
+        used
+    }
+
+    async fn use_ecu_tune_inner(&self) -> BackendResult<()> {
         let tune_path = {
             let project_guard = self.current_project.lock().await;
             project_guard

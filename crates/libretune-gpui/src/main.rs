@@ -4,6 +4,7 @@ mod afr_cal_view;
 mod app_menus;
 mod assets;
 mod auto_connect;
+mod base_map_view;
 mod bridge;
 mod connect;
 mod crash;

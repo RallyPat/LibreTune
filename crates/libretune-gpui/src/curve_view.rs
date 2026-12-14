@@ -243,6 +243,22 @@ impl CurveView {
         !self.writing
     }
 
+    /// Undo or redo with this curve's own steps (see
+    /// [`crate::table_view::TableView::walk_local`]).
+    pub fn walk_local(&mut self, back: bool, cx: &mut Context<Self>) {
+        let values = if back {
+            self.history.undo(&self.values)
+        } else {
+            self.history.redo(&self.values)
+        };
+        if let Some(values) = values {
+            self.values = values;
+            self.problem = None;
+            self.last_step = None;
+            self.write(cx);
+        }
+    }
+
     /// Change the Y values of `selection` with `edit` (which returns how
     /// many stopped at the limits), as one step to undo unless `record` is
     /// false and there is one already (a held key).
