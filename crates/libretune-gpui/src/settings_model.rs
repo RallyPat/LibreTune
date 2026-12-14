@@ -471,7 +471,10 @@ mod tests {
             ["Text size"],
             "section name counts"
         );
-        assert_eq!(titles(&search("fahrenheit")), ["Temperature"]);
+        assert_eq!(
+            titles(&search("fahrenheit")),
+            ["Temperature", "Temperatures in the definition"]
+        );
         assert!(search("left nowhere").is_empty(), "every word must match");
     }
 }
