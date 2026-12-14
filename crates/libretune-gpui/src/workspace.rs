@@ -155,6 +155,12 @@ pub struct Workspace {
     project_key: Option<String>,
     /// The open project; `None` for the demo ECU or with nothing open.
     project: Option<CurrentProjectInfo>,
+    /// Watches the project's serial port: auto-connect, and a lost link.
+    watch: crate::auto_connect::Watch,
+    /// The serial port of the connected ECU (not over TCP).
+    serial_port: Option<String>,
+    /// The project was last connected over TCP (it doesn't auto-connect).
+    over_tcp: bool,
     /// The welcome screen, while nothing is open.
     welcome: Option<(Entity<WelcomeView>, Subscription)>,
     /// A connect under way, and how far its tune read has got.
@@ -244,6 +250,7 @@ impl Workspace {
         Self::listen(events, cx);
         Self::tick(cx);
         Self::poll_logging(backend.clone(), cx);
+        Self::poll_ports(backend.clone(), cx);
         crate::table_prefs::load(&backend, cx);
         Self::start(backend.clone(), layout.demo, cx);
         // The close button asks first, like Quit (#425).
@@ -299,6 +306,9 @@ impl Workspace {
             panes: Panes::default(),
             project_key: None,
             project: None,
+            watch: Default::default(),
+            serial_port: None,
+            over_tcp: false,
             welcome: None,
             link: Link::Idle,
             partial_sync: None,
@@ -672,7 +682,10 @@ impl Workspace {
                 .and_then(|r| r.map_err(String::from));
             let _ = this.update(cx, |this, cx| {
                 if connected {
-                    this.dash.update(cx, |d, cx| d.clear_live(cx));
+                    this.link_closed(cx);
+                    // With auto-connect on, it connects again under the new
+                    // definition.
+                    this.watch.arm();
                     notify::toast(
                         this.window,
                         Toast::Warning,
@@ -820,7 +833,7 @@ impl Workspace {
                         let _ = backend
                             .run(|b| async move { b.disconnect_ecu().await })
                             .await;
-                        Err("Disconnected: the ECU's firmware doesn't match the project.".into())
+                        Err(FIRMWARE_DECLINED.into())
                     }
                 }
             };
@@ -839,6 +852,7 @@ impl Workspace {
                 this.link = Link::Syncing(0);
                 cx.notify();
             });
+            let serial = (req.via == Via::Serial).then(|| req.port.clone());
             let r = req;
             let synced = backend
                 .run(move |b| async move {
@@ -861,6 +875,8 @@ impl Workspace {
                 this.link = Link::Idle;
                 match synced {
                     Ok((sync, project)) => {
+                        this.over_tcp = serial.is_none();
+                        this.serial_port = serial;
                         if let (Some(link), Some(key)) = (&link, &this.project_key) {
                             crate::connect::remember(key, link, cx);
                         }
@@ -1045,10 +1061,9 @@ impl Workspace {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.values.clear();
-                this.dash.update(cx, |d, cx| d.clear_live(cx));
-                this.partial_sync = None;
-                this.refresh_status(cx);
+                this.link_closed(cx);
+                // Not again until the ECU is unplugged and plugged back.
+                this.watch.disarm();
                 notify::toast(this.window, Toast::Info, "Disconnected", cx);
             });
         })
@@ -1071,6 +1086,171 @@ impl Workspace {
                     cx.notify();
                 });
             }
+        })
+        .detach();
+    }
+
+    /// After a disconnect: no live values, nothing read partly.
+    fn link_closed(&mut self, cx: &mut Context<Self>) {
+        self.values.clear();
+        self.dash.update(cx, |d, cx| d.clear_live(cx));
+        self.partial_sync = None;
+        self.serial_port = None;
+        self.refresh_status(cx);
+    }
+
+    /// The project auto-connects, over serial, to a port it knows.
+    fn auto_connects(&self) -> Option<String> {
+        let project = self.project.as_ref()?;
+        if !project.connection.auto_connect {
+            return None;
+        }
+        if self.over_tcp {
+            return None;
+        }
+        project.connection.port.clone()
+    }
+
+    /// Every [`crate::auto_connect::POLL`]: list the serial ports when one
+    /// matters (the connected ECU's, or the one the project auto-connects
+    /// to) and do what [`crate::auto_connect::Watch`] says.
+    fn poll_ports(backend: BackendHandle, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(crate::auto_connect::POLL)
+                .await;
+            let wanted = this.update(cx, |w, _| {
+                let demo = w.status.as_ref().is_some_and(|s| s.demo_mode);
+                if demo || w.project.is_none() {
+                    return None;
+                }
+                w.serial_port.clone().or_else(|| w.auto_connects())
+            });
+            let port = match wanted {
+                Err(_) => break,
+                Ok(None) => continue,
+                Ok(Some(port)) => port,
+            };
+            let listed = backend
+                .run(|b| async move { b.get_serial_ports(Some(false)).await })
+                .await
+                .ok()
+                .and_then(Result::ok);
+            let Some(ports) = listed else { continue };
+            let present = ports.contains(&port);
+            if this.update(cx, |w, cx| w.port_seen(present, cx)).is_err() {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    fn port_seen(&mut self, present: bool, cx: &mut Context<Self>) {
+        use crate::auto_connect::{Seen, Step};
+        let seen = Seen {
+            enabled: self.auto_connects().is_some(),
+            present,
+            connected: self.ecu_connected() && self.serial_port.is_some(),
+            busy: self.link != Link::Idle || self.busy.is_some(),
+        };
+        let was_waiting = self.watch.waiting();
+        match self.watch.step(seen, Instant::now()) {
+            Step::Wait => {
+                if was_waiting != self.watch.waiting() {
+                    cx.notify();
+                }
+            }
+            Step::Connect => self.auto_connect(cx),
+            Step::Lost => self.link_lost(cx),
+        }
+    }
+
+    /// Connect to the project's port as it was last connected, quietly:
+    /// a failure is tried again a few times, then left until a replug.
+    fn auto_connect(&mut self, cx: &mut Context<Self>) {
+        let Some(project) = &self.project else { return };
+        let Some(port) = project.connection.port.clone() else {
+            return;
+        };
+        let baud = match project.connection.baud_rate {
+            0 => crate::connect::BAUDS[0],
+            b => b,
+        };
+        let key = self.project_key.clone().unwrap_or_default();
+        let link = cx
+            .try_global::<AppData>()
+            .map(|AppData(dir)| crate::connect::load_link(dir, &key))
+            .unwrap_or_default();
+        let backend = self.backend.clone();
+        cx.spawn(async move |this, cx| {
+            let (mode, defaults) = backend
+                .run(|b| async move {
+                    (
+                        b.load_settings().runtime_packet_mode,
+                        b.get_protocol_defaults().await.ok(),
+                    )
+                })
+                .await
+                .unwrap_or_else(|_| ("Auto".into(), None));
+            let timeout_ms = link
+                .timeout_ms
+                .or_else(|| defaults.map(|d| d.timeout_ms as u64).filter(|t| *t > 0))
+                .unwrap_or(2000);
+            let req = ConnectRequest {
+                via: Via::Serial,
+                port,
+                baud,
+                host: link.host.clone(),
+                tcp_port: link.tcp_port,
+                timeout_ms,
+                packet_mode: mode,
+            };
+            let me = this.clone();
+            let done: ConnectDone = Box::new(move |result, cx| {
+                if let Err(e) = result {
+                    eprintln!("[auto-connect] {e}");
+                    let _ = me.update(cx, |w, cx| {
+                        if e == FIRMWARE_DECLINED {
+                            // Asked and answered: not again until a replug.
+                            w.watch.disarm();
+                        } else {
+                            w.watch.failed(Instant::now());
+                        }
+                        cx.notify();
+                    });
+                }
+            });
+            let _ = this.update(cx, |w, cx| w.connect(req, None, done, cx));
+        })
+        .detach();
+    }
+
+    /// The connected ECU's port went away (unplugged, or the ECU reset):
+    /// close the link and say so.
+    fn link_lost(&mut self, cx: &mut Context<Self>) {
+        let port = self.serial_port.clone().unwrap_or_default();
+        let backend = self.backend.clone();
+        cx.spawn(async move |this, cx| {
+            let _ = backend
+                .run(|b| async move {
+                    let _ = b.stop_realtime_stream().await;
+                    b.disconnect_ecu().await
+                })
+                .await;
+            let _ = this.update(cx, |w, cx| {
+                w.link_closed(cx);
+                let again = if w.auto_connects().is_some() {
+                    " LibreTune connects again when it's back."
+                } else {
+                    ""
+                };
+                notify::toast(
+                    w.window,
+                    Toast::Warning,
+                    format!("Lost the ECU: {port} went away.{again}"),
+                    cx,
+                );
+            });
         })
         .detach();
     }
@@ -1200,6 +1380,11 @@ impl Workspace {
         self.set_tools_menu(&loaded.caps, cx);
         self.caps = Some(loaded.caps);
         self.restore_panes(cx);
+        self.over_tcp = match (&self.project_key, cx.try_global::<AppData>()) {
+            (Some(key), Some(AppData(dir))) => crate::connect::load_link(dir, key).via == Via::Tcp,
+            _ => false,
+        };
+        self.watch.arm();
         self.restore_folders(cx);
         self.refresh_tree(cx);
         self.set_title(cx);
@@ -3493,7 +3678,12 @@ impl Workspace {
                 ),
                 None => (colors.ok, "Connected".to_string()),
             },
-            (None, false) => (colors.faint, "Not connected".to_string()),
+            (None, false) => match self.auto_connects() {
+                Some(port) if self.watch.waiting() && !demo => {
+                    (colors.faint, format!("Waiting for the ECU on {port}"))
+                }
+                _ => (colors.faint, "Not connected".to_string()),
+            },
         };
         let prefs = Units::get(cx);
         let channels = self
@@ -3727,6 +3917,18 @@ impl Workspace {
 }
 
 /// Told how a connect went: connected, or why not.
+/// The open project's link, as Settings › Connection shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProjectLink {
+    pub port: Option<String>,
+    pub baud: u32,
+    pub auto: bool,
+    pub over_tcp: bool,
+}
+
+/// Why a connect ended when the firmware dialog's Disconnect was picked.
+const FIRMWARE_DECLINED: &str = "Disconnected: the ECU's firmware doesn't match the project.";
+
 pub type ConnectDone = Box<dyn FnOnce(Result<(), String>, &mut App)>;
 
 /// A connect under way.
@@ -3932,6 +4134,47 @@ impl Workspace {
     #[allow(dead_code)]
     pub fn backend(&self) -> &BackendHandle {
         &self.backend
+    }
+
+    /// How the open project reaches its ECU, for Settings › Connection.
+    pub fn project_link(&self) -> Option<ProjectLink> {
+        let p = self.project.as_ref()?;
+        Some(ProjectLink {
+            port: p.connection.port.clone(),
+            baud: p.connection.baud_rate,
+            auto: p.connection.auto_connect,
+            over_tcp: self.over_tcp,
+        })
+    }
+
+    /// Turn the open project's auto-connect on or off.
+    pub fn set_auto_connect(&mut self, on: bool, cx: &mut Context<Self>) {
+        if let Some(p) = &mut self.project {
+            p.connection.auto_connect = on;
+        }
+        if on {
+            self.watch.arm();
+        }
+        cx.notify();
+        let saved = self
+            .backend
+            .run(move |b| async move { b.update_project_auto_connect(on).await });
+        cx.spawn(async move |this, cx| {
+            if let Err(e) = saved.await.and_then(|r| r.map_err(String::from)) {
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(p) = &mut this.project {
+                        p.connection.auto_connect = !on;
+                    }
+                    notify::toast(
+                        this.window,
+                        Toast::Error,
+                        format!("Couldn't save auto-connect: {e}"),
+                        cx,
+                    );
+                });
+            }
+        })
+        .detach();
     }
 
     /// How many times the INI library has changed since the start.

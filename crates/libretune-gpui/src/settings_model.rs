@@ -78,8 +78,8 @@ impl Section {
             | Section::Tables
             | Section::Dashboards
             | Section::Keyboard => None,
-            Section::Definitions => None,
-            Section::General | Section::Connection => Some("in M5"),
+            Section::Definitions | Section::Connection => None,
+            Section::General => Some("in M5"),
             Section::DataLogging => Some("in M6"),
             Section::AutoTune => Some("in M7"),
             Section::Assistant => Some("in M8"),
@@ -116,6 +116,9 @@ pub enum Setting {
     DashRate,
     Definitions,
     IncludeFolders,
+    Port,
+    AutoConnect,
+    PacketMode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -285,23 +288,23 @@ pub const TOPICS: &[Topic] = &[
     topic(
         S::Connection,
         "Port and baud rate",
-        "",
-        "serial usb com tty speed",
-        None,
+        "Picked in ECU › Connect…; each project keeps its own.",
+        "serial usb com tty speed tcp wifi host",
+        Some(T::Port),
     ),
     topic(
         S::Connection,
         "Auto-connect",
-        "Connect when the ECU's port appears.",
-        "automatic reconnect",
-        None,
+        "Connect when this project's ECU is plugged in, and again after it was unplugged.",
+        "automatic reconnect plug usb",
+        Some(T::AutoConnect),
     ),
     topic(
         S::Connection,
         "Runtime packet mode",
-        "",
-        "fast comms protocol",
-        None,
+        "How live data is read. Auto uses the fastest the ECU offers. Used at the next connect.",
+        "fast comms protocol burst och data mode",
+        Some(T::PacketMode),
     ),
     topic(
         S::Appearance,

@@ -428,8 +428,8 @@ dropped.
   - [ ] Status line (Connected / Connecting / Syncing N% / Waiting / Auto-connecting / Disconnected); Connect / Disconnect / Close; closes after connecting — *built, waiting for the hand test: the status bar says Connecting… / Reading the tune… N% / Connected (· n of m pages read); the dialog shows Connecting… and why it failed, and closes once connected; Disconnect is in the ECU menu*
 - [ ] Connect pipeline: falls back to the first port with a warning; saves port and baud; "Access denied" releases port blockers and hints to replug; sync with progress; partial sync feeds the status bar — `App.tsx` (`connect`, `doSync`) — *built, waiting for the hand test: no silent fallback to another port (the dialog picks one you see); "access denied" hints to replug; a different firmware asks Disconnect / Continue Anyway before the tune is read (the full mismatch dialog is below)*
 - [ ] Disconnect stops the stream and logging (`disconnect_ecu`) — *built, waiting for the hand test: asks Burn and Disconnect / Disconnect / Cancel when unburned; the cards show "—" again*
-- [ ] Auto-connect when the project's port appears (polled every 400 ms; serial only; "Auto-connected" toast) — `hooks/useAutoConnect.ts`
-- [ ] Reconnect after controller commands / firmware (8 s × 10 or 2 s × 4 tries; toasts) — `hooks/useReconnectHandler.ts`
+- [ ] Auto-connect when the project's port appears (polled every 400 ms; serial only; "Auto-connected" toast) — `hooks/useAutoConnect.ts` — *built, waiting for the hand test (`auto_connect.rs`): changed: polled every 500 ms; connects when the port is there at project open or comes back after being gone, not again right after a Disconnect (unplug and plug it in first); 3 tries 2 s apart; the status bar says "Waiting for the ECU on <port>"; new: when the connected port goes away (unplugged, the ECU reset) the link is closed with "Lost the ECU: <port> went away", and auto-connect picks it up when it's back*
+- [ ] Reconnect after controller commands / firmware (8 s × 10 or 2 s × 4 tries; toasts) — `hooks/useReconnectHandler.ts` — *React's controller-command path is never triggered (nothing sends `reconnect:request` with that source); a command that resets the ECU drops its port, which the lost-link check and auto-connect above handle; the firmware reconnect comes with Firmware (M8)*
 - [ ] Signature mismatch dialog: ECU vs INI signature, partial/full text — `components/dialogs/SignatureMismatchDialog.tsx` — *built, waiting for the hand test (`ini_mismatch.rs`), for a full mismatch (a partial one is a toast and the sync goes on, as in React): changed: Save ECU Tune First is "Back Up the ECU's Tune", which reads the ECU's pages into `ecuBackups/<signature>_<time>.msq` in the project and changes nothing else (`backup_ecu_tune`; React's synced then saved the shown tune, the project's when they differ, to a file named relative to the app's folder); online results show in the dialog; after a switch the link is closed and the connect starts over under the new definition (the protocol is fixed at the handshake); Disconnect / Continue Anyway / Use Selected*
   - [ ] Save Current ECU Tune First (sync, save `ecu_backup_<time>.msq`)
   - [ ] Local matches with Exact/Partial badges; Browse for INI; Search Online
@@ -450,11 +450,11 @@ dropped.
 - [ ] Load audit prompt "N errors, M warnings": Not now / Review (list with file:line and source) — `components/dialogs/LoadAuditDialog.tsx`
 
 ### Project, connection and definitions settings
-- [ ] Auto-connect to ECU when the port is available (per project, `update_project_auto_connect`)
+- [ ] Auto-connect to ECU when the port is available (per project, `update_project_auto_connect`) — *built, waiting for the hand test: Settings › Connection, Off / On, with why it can't work yet (no project, TCP, no port known)*
 - [ ] Project ECU definition: shows the INI, Change… picks another (`update_project_ini`)
-- [ ] Default runtime packet mode (`runtime_packet_mode`)
-- [ ] Auto-sync and reconnect after controller commands (`auto_reconnect_after_controller_command`, on)
-- [ ] Auto-reconnect after firmware updates (`auto_reconnect_after_firmware`, on)
+- [ ] Default runtime packet mode (`runtime_packet_mode`) — *built, waiting for the hand test: Auto / Burst / OCH / Off in Settings › Connection; the Connect dialog starts from it*
+- [ ] Auto-sync and reconnect after controller commands (`auto_reconnect_after_controller_command`, on) — *dropped: React never acted on it (see Reconnect above)*
+- [ ] Auto-reconnect after firmware updates (`auto_reconnect_after_firmware`, on) — *with Firmware (M8)*
 - [ ] Live connection metrics (Rx/Tx B/s) in settings
 - [ ] Demo mode (simulated ECU), applied at once and starting/stopping the stream (`set_demo_mode`)
 - [ ] Auto-burn on close: offer to burn unburned changes on close or disconnect (`auto_burn_on_close`) *(changed: PLAN "Autosave and history")*

@@ -32,7 +32,7 @@ use crate::ui::{
     section_box, segmented, setting_row, tag, Tone,
 };
 use crate::units::{self, Units};
-use crate::workspace::Workspace;
+use crate::workspace::{ProjectLink, Workspace};
 use libretune_core::display_units::{Fuel, Mixture, Preset, Pressure, Speed, Temperature};
 use libretune_core::hotkeys::{self, Group};
 
@@ -66,6 +66,8 @@ pub struct SettingsView {
     workspace: WeakEntity<Workspace>,
     /// The INI library and include folders (ECU definitions).
     definitions: Option<Entity<Definitions>>,
+    /// `runtime_packet_mode`, once read.
+    packet_mode: Option<String>,
 }
 
 impl SettingsView {
@@ -124,6 +126,21 @@ impl SettingsView {
             cx.observe(&definitions, |_, _, cx| cx.notify()).detach();
             definitions
         });
+        if let Some(w) = workspace.upgrade() {
+            let read = w
+                .read(cx)
+                .backend()
+                .run(|b| async move { b.load_settings().runtime_packet_mode });
+            cx.spawn(async move |this, cx| {
+                if let Ok(mode) = read.await {
+                    let _ = this.update(cx, |this, cx| {
+                        this.packet_mode = Some(mode);
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
+        }
         Self {
             focus,
             section,
@@ -135,6 +152,7 @@ impl SettingsView {
             _keys: keys_sub,
             workspace,
             definitions,
+            packet_mode: None,
         }
     }
 
@@ -759,6 +777,112 @@ impl SettingsView {
                         )
                         .into_any_element(),
                     Some(list),
+                )
+            }
+            Setting::Port => {
+                let link = self
+                    .workspace
+                    .upgrade()
+                    .and_then(|w| w.read(cx).project_link());
+                let now = match &link {
+                    None => "No project open".to_string(),
+                    Some(l) if l.over_tcp => "TCP / WiFi".to_string(),
+                    Some(ProjectLink {
+                        port: Some(p),
+                        baud,
+                        ..
+                    }) => format!("{p} at {baud} baud"),
+                    Some(_) => "Not connected yet".to_string(),
+                };
+                let workspace = self.workspace.clone();
+                (
+                    h_flex()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .text_size(lt.text(text::CONTROL))
+                                .text_color(lt.colors.muted)
+                                .child(now),
+                        )
+                        .child(
+                            button("settings-connect", "Connect…")
+                                .disabled(link.is_none())
+                                .on_click(move |_, _, cx| {
+                                    let _ = workspace.update(cx, |w, cx| {
+                                        w.close_settings(cx);
+                                        w.open_connect(cx);
+                                    });
+                                }),
+                        )
+                        .into_any_element(),
+                    None,
+                )
+            }
+            Setting::AutoConnect => {
+                let link = self
+                    .workspace
+                    .upgrade()
+                    .and_then(|w| w.read(cx).project_link());
+                let why = match &link {
+                    None => Some("Open a project to choose."),
+                    Some(l) if l.over_tcp => Some("Serial only: this project connects over TCP."),
+                    Some(l) if l.port.is_none() => {
+                        Some("Connect once from ECU › Connect…, so LibreTune knows the port.")
+                    }
+                    _ => None,
+                };
+                let workspace = self.workspace.clone();
+                (
+                    segmented(
+                        "auto-connect",
+                        vec![("Off", false), ("On", true)],
+                        link.as_ref().is_some_and(|l| l.auto),
+                        lt,
+                        move |on, cx| {
+                            let _ = workspace.update(cx, |w, cx| w.set_auto_connect(on, cx));
+                        },
+                    )
+                    .into_any_element(),
+                    why.map(|w| note(w, lt).into_any_element()),
+                )
+            }
+            Setting::PacketMode => {
+                let backend = self.backend(cx);
+                let me = cx.entity().downgrade();
+                let current = self.packet_mode.clone().unwrap_or_else(|| "Auto".into());
+                let current = crate::connect::PACKET_MODES
+                    .iter()
+                    .map(|(v, _)| *v)
+                    .find(|v| *v == current)
+                    .unwrap_or("Auto");
+                (
+                    segmented(
+                        "packet-mode",
+                        crate::connect::PACKET_MODES
+                            .iter()
+                            .map(|(v, l)| (*l, *v))
+                            .collect(),
+                        current,
+                        lt,
+                        move |mode, cx| {
+                            let _ = me.update(cx, |this, cx| {
+                                this.packet_mode = Some(mode.to_string());
+                                cx.notify();
+                            });
+                            if let Some(b) = &backend {
+                                let saved = b.run(move |b| async move {
+                                    b.update_setting("runtime_packet_mode".into(), mode.into())
+                                        .await
+                                });
+                                cx.spawn(async move |_| {
+                                    let _ = saved.await;
+                                })
+                                .detach();
+                            }
+                        },
+                    )
+                    .into_any_element(),
+                    None,
                 )
             }
             Setting::Sidebar => {

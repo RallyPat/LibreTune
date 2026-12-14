@@ -3,6 +3,7 @@
 mod afr_cal_view;
 mod app_menus;
 mod assets;
+mod auto_connect;
 mod bridge;
 mod connect;
 mod crash;
