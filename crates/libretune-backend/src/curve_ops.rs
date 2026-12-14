@@ -209,22 +209,26 @@ fn write_constant_array_values(
             .write_to_bytes(&mut raw_data, offset, raw_val, ctx.endianness);
     }
 
-    if cache.write_bytes(constant.page, constant.offset, &raw_data) {
-        if let Some(tune) = tune.as_mut() {
-            // What the bytes hold, which encoding may have rounded (#413).
-            tune.constants.insert(
-                constant.name.clone(),
-                crate::table_internals::stored_value(
-                    constant,
-                    &raw_data,
-                    ctx.endianness,
-                    libretune_core::tune::TuneValue::Array(values.to_vec()),
-                ),
+    // The tune takes the edit even when the cache has no page to put it in:
+    // a tune saved by registered TS holds named values, not page images, so
+    // offline its pages stay unloaded. Only writing when the cache took the
+    // bytes threw such edits away while reporting success.
+    let kept = match tune.as_mut() {
+        Some(tune) => {
+            crate::table_internals::sync_constant_into_tune(
+                cache,
+                tune,
+                constant,
+                &raw_data,
+                ctx.endianness,
+                0,
+                libretune_core::tune::TuneValue::Array(values.to_vec()),
             );
-
-            tune.patch_page_bytes(constant.page, constant.offset, &raw_data);
+            true
         }
-
+        None => cache.write_bytes(constant.page, constant.offset, &raw_data),
+    };
+    if kept {
         *tune_modified = true;
     }
 
@@ -621,6 +625,66 @@ mod tests {
         assert!(*session.tune_modified.lock().await);
         let curve = session.get_curve_data("crankCurve".into()).await.unwrap();
         assert_eq!(curve.x_bins, [-10.0, 10.0, 30.0, 70.0]);
+    }
+
+    /// A tune saved by registered TS holds named values and no page images,
+    /// so offline the cache has no page to write to. The edit still has to
+    /// reach the tune: it used to be dropped while the write reported success.
+    #[tokio::test]
+    async fn an_edit_to_a_tune_without_page_images_is_kept() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(META_INI).await;
+        let def = session.definition.lock().await.clone().unwrap();
+        let mut tune = TuneFile::new(def.signature.clone());
+        tune.constants.insert(
+            "crankBins".into(),
+            TuneValue::Array(vec![0.0, 20.0, 40.0, 80.0]),
+        );
+        tune.constants.insert(
+            "crankVals".into(),
+            TuneValue::Array(vec![150.0, 130.0, 110.0, 100.0]),
+        );
+        *session.tune_cache.lock().await = Some(TuneCache::from_definition(&def));
+        *session.current_tune.lock().await = Some(tune);
+
+        session
+            .update_curve_data(
+                "crankCurve".into(),
+                Some(vec![160.0, 140.0, 120.0, 100.0]),
+                None,
+            )
+            .await
+            .unwrap();
+
+        let curve = session.get_curve_data("crankCurve".into()).await.unwrap();
+        assert_eq!(curve.y_bins, [160.0, 140.0, 120.0, 100.0]);
+        assert_eq!(curve.x_bins, [0.0, 20.0, 40.0, 80.0]);
+        assert!(*session.tune_modified.lock().await);
+        let tune = session.current_tune.lock().await;
+        assert_eq!(
+            tune.as_ref().unwrap().constant_pages.get("crankVals"),
+            Some(&0)
+        );
+    }
+
+    /// With no tune open the cache is the only copy, and it takes the edit.
+    #[tokio::test]
+    async fn an_edit_with_no_tune_open_reaches_the_cache() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = curve_session().await;
+        *session.current_tune.lock().await = None;
+
+        session
+            .update_curve_data(
+                "crankCurve".into(),
+                Some(vec![160.0, 140.0, 120.0, 100.0]),
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(cache_bytes(&session, 36).await, [160, 140, 120, 100]);
+        assert!(*session.tune_modified.lock().await);
     }
 
     /// #413: the tune kept the values as entered, not as the ECU stores them.
