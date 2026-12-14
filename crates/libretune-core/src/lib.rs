@@ -62,6 +62,7 @@ pub mod plugin_system;
 pub mod project;
 pub mod protocol;
 pub mod realtime;
+pub mod sidebar_icons;
 pub mod simulator;
 pub mod table_file;
 pub mod table_grid;

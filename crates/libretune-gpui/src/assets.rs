@@ -206,9 +206,65 @@ pub fn load_fonts(cx: &gpui_kit::App) {
 
 pub struct AppAssets;
 
+/// `icons/<name>.svg` for each name, from `assets/icons`.
+macro_rules! icon_files {
+    ($($name:literal),* $(,)?) => {
+        &[$((
+            concat!("icons/", $name, ".svg"),
+            include_bytes!(concat!("../assets/icons/", $name, ".svg")) as &[u8],
+        )),*]
+    };
+}
+
+/// The sidebar's icons picked from row labels (core `sidebar_icons`) that
+/// [`EXTRA`] doesn't already have.
+const SIDEBAR: &[(&str, &[u8])] = icon_files!(
+    "arrow-up-down",
+    "battery-charging",
+    "car",
+    "circle-alert",
+    "circle-dot",
+    "circuit-board",
+    "disc-3",
+    "droplet",
+    "droplets",
+    "fan",
+    "git-branch",
+    "key-round",
+    "layers",
+    "lightbulb",
+    "list-ordered",
+    "memory-stick",
+    "network",
+    "puzzle",
+    "radio",
+    "rocket",
+    "route",
+    "scroll-text",
+    "settings-2",
+    "shield-alert",
+    "shield-check",
+    "sliders-vertical",
+    "snowflake",
+    "sparkles",
+    "stethoscope",
+    "thermometer",
+    "toggle-left",
+    "trending-up",
+    "triangle-alert",
+    "usb",
+    "wind",
+    "zap",
+);
+
+/// Every file this crate ships.
+fn own() -> impl Iterator<Item = &'static (&'static str, &'static [u8])> {
+    EXTRA.iter().chain(SIDEBAR)
+}
+
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        match EXTRA.iter().find(|(p, _)| *p == path) {
+        match own().find(|(p, _)| *p == path) {
             Some((_, bytes)) => Ok(Some(Cow::Borrowed(bytes))),
             None => gpui_kit::assets::Assets.load(path),
         }
@@ -217,8 +273,7 @@ impl AssetSource for AppAssets {
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         let mut all = gpui_kit::assets::Assets.list(path)?;
         all.extend(
-            EXTRA
-                .iter()
+            own()
                 .filter(|(p, _)| p.starts_with(path))
                 .map(|(p, _)| SharedString::from(*p)),
         );
@@ -232,6 +287,17 @@ impl AssetSource for AppAssets {
 mod tests {
     use super::{icon, AppAssets, FONTS};
     use gpui_kit::AssetSource;
+
+    #[test]
+    fn every_sidebar_icon_core_can_pick_loads() {
+        for name in libretune_core::sidebar_icons::ALL {
+            let path = format!("icons/{name}.svg");
+            assert!(
+                AppAssets.load(&path).ok().flatten().is_some(),
+                "{path} doesn't load"
+            );
+        }
+    }
 
     #[test]
     fn every_icon_the_views_use_loads() {

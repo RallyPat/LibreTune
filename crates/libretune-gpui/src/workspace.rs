@@ -3221,6 +3221,7 @@ impl Workspace {
                     let top_group = kind == Kind::Group && entry.depth() == 0;
                     let icon_color = if active { colors.accent } else { colors.faint };
                     let label = item.label.clone();
+                    let row_icon = row_icon(kind, &label);
                     let ranges = menu_tree::match_ranges(&label, &query);
                     let mark = HighlightStyle {
                         color: Some(colors.accent),
@@ -3266,7 +3267,7 @@ impl Workspace {
                                 })
                                 .child(
                                     Icon::empty()
-                                        .path(kind_icon(kind))
+                                        .path(row_icon)
                                         .size(px(15.))
                                         .text_color(icon_color),
                                 )
@@ -5372,6 +5373,15 @@ fn search_button(with_prompt: bool, lt: &Lt) -> impl IntoElement {
                 .child("⌘K"),
         )
         .tooltip(|window, cx| Tooltip::new("The command palette arrives in M9").build(window, cx))
+}
+
+/// A sidebar row's icon: one picked from its label (core
+/// `sidebar_icons`), else the icon of what it opens.
+fn row_icon(kind: Kind, label: &str) -> SharedString {
+    match libretune_core::sidebar_icons::for_label(label) {
+        Some(name) => format!("icons/{name}.svg").into(),
+        None => kind_icon(kind).into(),
+    }
 }
 
 fn kind_icon(kind: Kind) -> &'static str {
