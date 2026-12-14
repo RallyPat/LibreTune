@@ -239,9 +239,7 @@ impl Render for TpsView {
                             .when(live, |r| r.child(capture(id, wot))),
                         false,
                         false,
-                        false,
-                        &lt,
-                    )
+                        &lt)
                 };
                 let stored = |v: Option<f64>| v.map_or_else(|| "—".to_string(), |v| table_grid::format_value(v, 0));
                 v_flex()
@@ -260,9 +258,7 @@ impl Render for TpsView {
                                             .child(div().text_size(lt.text(text::SMALL)).text_color(lt.colors.muted).child(units.clone())),
                                         true,
                                         false,
-                                        false,
-                                        &lt,
-                                    ))
+                                        &lt))
                                     .child(field_row(
                                         "Swept so far",
                                         div().font_family(text::NUM_FONT).child(match self.swept {
@@ -275,9 +271,7 @@ impl Render for TpsView {
                                         }),
                                         true,
                                         false,
-                                        false,
-                                        &lt,
-                                    ))
+                                        &lt))
                                 })
                                 .child(row("Throttle closed", &self.closed, "tps-cap-closed", false))
                                 .child(row("Throttle wide open", &self.wot, "tps-cap-wot", true)),

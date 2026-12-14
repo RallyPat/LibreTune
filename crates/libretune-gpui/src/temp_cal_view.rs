@@ -439,13 +439,12 @@ impl Render for TempCalView {
 
         let setup = v_flex()
             .py(px(4.))
-            .child(field_row("Sensor", sensor, true, false, false, &lt))
-            .child(field_row("Thermistor", picker, false, false, false, &lt))
+            .child(field_row("Sensor", sensor, true, false, &lt))
+            .child(field_row("Thermistor", picker, false, false, &lt))
             .children(self.bias.as_ref().map(|(input, _)| {
                 field_row(
                     "Bias resistor",
                     self.field(input, "Ω", window, cx, &lt),
-                    false,
                     false,
                     false,
                     &lt,

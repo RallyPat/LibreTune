@@ -137,14 +137,12 @@ pub fn section_header(title: impl Into<SharedString>, lt: &Lt) -> impl IntoEleme
 /// A field row in a section (`.fr`): the label on the left, the control in
 /// a 200 px column on the right (down to 120 px in a narrow section), or
 /// just as wide as it is when `compact` (a switch). `dim` greys out a
-/// disabled one (its control too); `picked` marks the one the description
-/// is about.
+/// disabled one (its control too).
 pub fn field_row(
     label: impl IntoElement,
     control: impl IntoElement,
     compact: bool,
     dim: bool,
-    picked: bool,
     lt: &Lt,
 ) -> Div {
     let colors = lt.colors;
@@ -156,12 +154,6 @@ pub fn field_row(
         .gap(px(16.))
         .text_size(lt.text(text::ROW))
         .text_color(if dim { colors.faint } else { colors.text })
-        .when(picked, |row| {
-            row.bg(colors.accent_tint)
-                .border_l_2()
-                .border_color(colors.accent)
-                .pl(px(14.))
-        })
         .child(div().flex_1().min_w(px(96.)).overflow_hidden().child(label))
         .child(
             div()

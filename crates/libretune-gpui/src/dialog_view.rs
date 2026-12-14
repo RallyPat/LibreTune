@@ -32,7 +32,7 @@ use crate::menu_tree::Kind;
 use crate::table_view::{Shown, TableEvent, TableView};
 use crate::theme::text;
 use crate::ui::{
-    button, field_row, menu_row, note, number_field, page_heading, section_box, section_header,
+    button, field_row, menu_row, number_field, page_heading, section_box, section_header,
     select_button, switch, tag, Tone,
 };
 use crate::units::Units;
@@ -73,8 +73,6 @@ pub struct DialogView {
     stale_sliders: HashMap<String, f32>,
     /// Text for an input at the next draw: its field was read again.
     stale: HashMap<String, String>,
-    /// The field the description is about.
-    picked: Option<String>,
     loads: u64,
     /// The live channels the page shows or its lights read, and their
     /// values now.
@@ -118,7 +116,6 @@ impl DialogView {
             stale: HashMap::new(),
             sliders: HashMap::new(),
             stale_sliders: HashMap::new(),
-            picked: None,
             loads: 0,
             running: None,
             sends: 0,
@@ -646,7 +643,6 @@ impl DialogView {
                         let value = s
                             .unvalue(shown)
                             .clamp(format.min.min(format.max), format.max.max(format.min));
-                        this.picked = Some(field.clone());
                         this.write(field.clone(), value, cx);
                     }
                 },
@@ -670,10 +666,7 @@ impl DialogView {
                         this.commit(&field, window, cx);
                         cx.notify();
                     }
-                    InputEvent::Focus => {
-                        this.picked = Some(field.clone());
-                        cx.notify();
-                    }
+                    InputEvent::Focus => {}
                     InputEvent::Change => {}
                 },
             );
@@ -780,11 +773,6 @@ impl DialogView {
             });
         })
         .detach();
-    }
-
-    fn pick(&mut self, name: &str, cx: &mut Context<Self>) {
-        self.picked = Some(name.to_string());
-        cx.notify();
     }
 
     fn panel(
@@ -1129,7 +1117,6 @@ impl DialogView {
                         }),
                     false,
                     false,
-                    false,
                     lt,
                 )
                 .into_any_element()
@@ -1171,7 +1158,6 @@ impl DialogView {
                     })),
                     false,
                     !enabled,
-                    false,
                     lt,
                 )
                 .into_any_element()
@@ -1193,7 +1179,6 @@ impl DialogView {
 
     fn field_row(&self, field: &Field, lt: &Lt, window: &Window, cx: &Context<Self>) -> AnyElement {
         let name = field.name.clone();
-        let picked = self.picked.as_deref() == Some(name.as_str());
         let dim = !field.enabled;
         let compact = matches!(field.control, Control::Check { .. });
         let control: AnyElement = match &field.control {
@@ -1255,7 +1240,6 @@ impl DialogView {
                                 popup.item(menu_row(label.clone(), &lt2).on_click(
                                     move |_, _, cx| {
                                         let _ = this.update(cx, |v, cx| {
-                                            v.picked = Some(field_name.clone());
                                             v.write(field_name.clone(), raw as f64, cx)
                                         });
                                     },
@@ -1274,10 +1258,7 @@ impl DialogView {
                         lt,
                         move |now, _, cx| {
                             let value = if now != flip { 1.0 } else { 0.0 };
-                            let _ = this.update(cx, |v, cx| {
-                                v.picked = Some(field_name.clone());
-                                v.write(field_name.clone(), value, cx)
-                            });
+                            let _ = this.update(cx, |v, cx| v.write(field_name.clone(), value, cx));
                         },
                     ))
                     .into_any_element()
@@ -1326,8 +1307,7 @@ impl DialogView {
             });
         div()
             .id(SharedString::from(format!("row-{name}")))
-            .on_click(cx.listener(move |this, _, _, cx| this.pick(&name, cx)))
-            .child(field_row(label, control, compact, dim, picked, lt))
+            .child(field_row(label, control, compact, dim, lt))
             .into_any_element()
     }
 
@@ -1354,23 +1334,9 @@ impl DialogView {
                 }),
             true,
             false,
-            false,
             lt,
         )
         .into_any_element()
-    }
-
-    /// The picked field's label and help, under the page.
-    fn description(&self, lt: &Lt) -> impl IntoElement {
-        let field = self.picked.as_deref().and_then(|n| self.field(n));
-        let body = match field {
-            Some(f) => match &f.help {
-                Some(help) if !help.trim().is_empty() => format!("{}: {}", f.label, help.trim()),
-                _ => format!("{}: no description available.", f.label),
-            },
-            None => "Click a field to see its description.".to_string(),
-        };
-        note(body, lt)
     }
 
     #[cfg(debug_assertions)]
@@ -1596,8 +1562,7 @@ impl Render for DialogView {
                             .text_size(lt.text(text::SMALL))
                             .text_color(color)
                             .child(m)
-                    }))
-                    .child(self.description(&lt)),
+                    })),
             )
             .into_any_element()
     }

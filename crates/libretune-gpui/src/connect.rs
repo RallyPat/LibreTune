@@ -390,7 +390,7 @@ impl Render for ConnectForm {
             )
         };
         let mut rows: Vec<AnyElement> =
-            vec![field_row("Connect over", via, true, false, false, &lt).into_any_element()];
+            vec![field_row("Connect over", via, true, false, &lt).into_any_element()];
         let picker = |id: &'static str, shown: String, items: Vec<(String, Pick)>| {
             let lt = lt.clone();
             let this = this.clone();
@@ -444,7 +444,7 @@ impl Render for ConnectForm {
                         icon_path_button("connect-refresh", icon::REFRESH, "Look for ports again")
                             .on_click(cx.listener(|this, _, _, cx| this.scan(cx))),
                     );
-                rows.push(field_row("Port", port_row, false, false, false, &lt).into_any_element());
+                rows.push(field_row("Port", port_row, false, false, &lt).into_any_element());
                 let bauds = BAUDS
                     .iter()
                     .map(|&b| {
@@ -458,7 +458,6 @@ impl Render for ConnectForm {
                     field_row(
                         "Baud rate",
                         picker("connect-baud", self.baud.to_string(), bauds),
-                        false,
                         false,
                         false,
                         &lt,
@@ -491,7 +490,6 @@ impl Render for ConnectForm {
                         text_field(&self.host, false, &lt),
                         false,
                         false,
-                        false,
                         &lt,
                     )
                     .into_any_element(),
@@ -500,7 +498,6 @@ impl Render for ConnectForm {
                     field_row(
                         "TCP port",
                         number_field(&self.tcp_port, "", false, &lt),
-                        false,
                         false,
                         false,
                         &lt,
@@ -528,7 +525,6 @@ impl Render for ConnectForm {
                 ),
                 false,
                 false,
-                false,
                 &lt,
             )
             .into_any_element(),
@@ -550,7 +546,6 @@ impl Render for ConnectForm {
             field_row(
                 "Runtime data",
                 picker("connect-mode", mode_label.to_string(), modes),
-                false,
                 false,
                 false,
                 &lt,

@@ -450,9 +450,7 @@ impl Render for AfrCalView {
             },
         );
 
-        let row = |label: String, control: AnyElement| {
-            field_row(label, control, false, false, false, &lt)
-        };
+        let row = |label: String, control: AnyElement| field_row(label, control, false, false, &lt);
         let mut source = v_flex()
             .py(px(4.))
             .child(row("Wideband controller".into(), picker.into_any_element()));
@@ -470,7 +468,6 @@ impl Render for AfrCalView {
             "Correct against a reference",
             correction,
             true,
-            false,
             false,
             &lt,
         ));
