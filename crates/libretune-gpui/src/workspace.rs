@@ -3046,15 +3046,16 @@ impl Workspace {
                         .on_click(cx.listener(|this, _, _, cx| this.burn(cx))),
                     )
                     .when(fit.history, |row| {
-                        // Undo and redo walk the tune's change history.
-                        let (can_undo, can_redo) = self.undo_state;
+                        // Undo and redo walk the tune's change history, or
+                        // the open table's own steps (as Cmd+Z does).
+                        let (can_undo, can_redo) = self.undo_buttons(cx);
                         row.child(bar_separator(&lt))
                             .child(
                                 bar_button("undo", icon::UNDO, None, "Undo", can_undo, &lt).when(
                                     can_undo,
                                     |b| {
                                         b.on_click(cx.listener(|this, _, _, cx| {
-                                            this.walk_tune(Step::Undo, |_, _| {}, cx)
+                                            this.walk_from_bar(true, cx)
                                         }))
                                     },
                                 ),
@@ -3064,7 +3065,7 @@ impl Workspace {
                                     can_redo,
                                     |b| {
                                         b.on_click(cx.listener(|this, _, _, cx| {
-                                            this.walk_tune(Step::Redo, |_, _| {}, cx)
+                                            this.walk_from_bar(false, cx)
                                         }))
                                     },
                                 ),
@@ -4566,6 +4567,57 @@ impl Workspace {
             && self.curve_views.values().all(|(c, _)| c.read(cx).settled())
     }
 
+    /// The focused pane's open table or curve.
+    fn active_editor(&self) -> Option<Editor> {
+        let tab = self.panes.focused_tabs().active()?;
+        let Content::Ini { kind, target } = &tab.content else {
+            return None;
+        };
+        let key = (target.clone(), tab.copy);
+        match kind {
+            Kind::Table => self.tables.get(&key).map(|t| Editor::Table(t.clone())),
+            Kind::Curve => self
+                .curve_views
+                .get(&key)
+                .map(|(c, _)| Editor::Curve(c.clone())),
+            _ => None,
+        }
+    }
+
+    /// What the title bar's undo and redo offer: the tune's history, or
+    /// the open editor's own steps for a tune the history can't see (no
+    /// page images).
+    fn undo_buttons(&self, cx: &App) -> (bool, bool) {
+        let (undo, redo) = self.undo_state;
+        let (local_undo, local_redo) = match self.active_editor() {
+            Some(Editor::Table(t)) => t.read(cx).local_steps(),
+            Some(Editor::Curve(c)) => c.read(cx).local_steps(),
+            None => (false, false),
+        };
+        (undo || local_undo, redo || local_redo)
+    }
+
+    /// The title bar's undo or redo: the tune's history first, then the open
+    /// editor's own steps, as Cmd+Z in the editor does.
+    fn walk_from_bar(&mut self, back: bool, cx: &mut Context<Self>) {
+        let step = if back { Step::Undo } else { Step::Redo };
+        let editor = self.active_editor();
+        self.walk_tune(
+            step,
+            move |r, cx| {
+                if r != Ok(false) {
+                    return;
+                }
+                match editor {
+                    Some(Editor::Table(t)) => t.update(cx, |t, cx| t.walk_local(back, cx)),
+                    Some(Editor::Curve(c)) => c.update(cx, |c, cx| c.walk_local(back, cx)),
+                    None => {}
+                }
+            },
+            cx,
+        )
+    }
+
     /// Ask the backend whether there's something to undo or redo.
     fn refresh_undo(&mut self, cx: &mut Context<Self>) {
         cx.notify();
@@ -4911,6 +4963,12 @@ fn tree_row_motion(moving: Option<(bool, u64, usize)>, id: &str, row: Div) -> An
         .into_any_element(),
         None => row.into_any_element(),
     }
+}
+
+/// An open table or curve editor.
+enum Editor {
+    Table(Entity<TableView>),
+    Curve(Entity<CurveView>),
 }
 
 #[derive(Clone)]

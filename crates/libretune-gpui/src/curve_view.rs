@@ -248,6 +248,12 @@ impl CurveView {
         !self.writing
     }
 
+    /// Whether this editor's own steps can undo and redo: what the title
+    /// bar's buttons offer when the tune's history has nothing.
+    pub fn local_steps(&self) -> (bool, bool) {
+        (self.history.can_undo(), self.history.can_redo())
+    }
+
     /// Undo or redo with this curve's own steps (see
     /// [`crate::table_view::TableView::walk_local`]).
     pub fn walk_local(&mut self, back: bool, cx: &mut Context<Self>) {

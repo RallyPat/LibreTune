@@ -1865,6 +1865,12 @@ impl TableView {
         !self.writing
     }
 
+    /// Whether this table's own steps can undo and redo: what the title
+    /// bar's buttons offer when the tune's history has nothing.
+    pub fn local_steps(&self) -> (bool, bool) {
+        (self.history.can_undo(), self.history.can_redo())
+    }
+
     /// Undo or redo with this table's own steps: for a tune the change
     /// history can't see (no page images, as before it was ever read from
     /// an ECU).
