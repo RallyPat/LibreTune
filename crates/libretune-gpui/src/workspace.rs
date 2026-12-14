@@ -3981,10 +3981,36 @@ impl Workspace {
                     None,
                     &prefs,
                 );
-                format!("{label} {value} {units}").trim_end().to_string()
+                (label, format!("{value} {units}").trim_end().to_string())
             })
-            .collect::<Vec<_>>()
-            .join(" · ");
+            .collect::<Vec<_>>();
+        // Readings that don't fit wrap onto a second line, which is hidden,
+        // so a narrow window drops whole readings instead of cutting one.
+        let channels = h_flex()
+            .flex_1()
+            .min_w_0()
+            .h(px(28.))
+            .flex_wrap()
+            .justify_end()
+            .content_start()
+            .overflow_hidden()
+            .children(channels.into_iter().enumerate().map(|(i, (label, value))| {
+                h_flex()
+                    .h(px(28.))
+                    .flex_shrink_0()
+                    .gap(px(6.))
+                    .when(i > 0, |c| {
+                        c.pl(px(6.))
+                            .child(div().text_color(colors.faint).child("·"))
+                    })
+                    .child(label)
+                    .child(
+                        div()
+                            .font_family(text::NUM_FONT)
+                            .text_color(colors.text)
+                            .child(value),
+                    )
+            }));
         h_flex()
             .h(px(28.))
             .flex_shrink_0()
@@ -3997,8 +4023,7 @@ impl Workspace {
             .text_color(colors.muted)
             .whitespace_nowrap()
             .child(h_flex().gap(px(6.)).child(dot(color)).child(state))
-            .child(div().flex_1())
-            .child(div().font_family(text::NUM_FONT).truncate().child(channels))
+            .child(channels)
             .child(
                 div()
                     .font_family(text::NUM_FONT)
