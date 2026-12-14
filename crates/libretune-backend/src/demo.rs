@@ -582,6 +582,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_demo_tune_burns() {
+        // Its sensor pickers (blend parameters, axis overrides) all sit on
+        // "Zero"; they are not pins, so they don't stop a burn.
+        let _ini = INI_SYMBOLS.lock().await;
+        let (_host, session) = recorded_session();
+        session.set_demo_mode(true).await.expect("enable demo mode");
+
+        let report = crate::pin_conflicts::scan_pin_conflicts(&session)
+            .await
+            .unwrap();
+        assert!(!report.has_conflicts(), "{}", report.summary());
+        session.burn_to_ecu(None).await.expect("burn");
+    }
+
+    #[tokio::test]
     async fn enabling_demo_mode_again_leaves_the_running_demo_alone() {
         let _ini = INI_SYMBOLS.lock().await;
         let (host, session) = recorded_session();
