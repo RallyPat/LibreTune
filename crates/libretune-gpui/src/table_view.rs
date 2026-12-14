@@ -43,8 +43,8 @@ use crate::theme::text;
 use crate::ui::{
     button, grid_cell, grid_corner, grid_editor, grid_frame, grid_head, grid_row, grid_trail,
     menu_heading, menu_row_keyed, note, number_field, page_heading, primary_button, segmented,
-    surface_info, surface_marks, table_surface, CellLook, Picked, SurfaceLook, CELL_MAX_W,
-    CELL_MIN_W, HEAD_W,
+    surface_info, surface_marks, table_surface, tool_button, CellLook, Picked, SurfaceLook,
+    CELL_MAX_W, CELL_MIN_W, HEAD_W,
 };
 use crate::units::Units;
 use gpui_kit::component::tooltip::Tooltip;
@@ -2461,8 +2461,12 @@ impl TableView {
             }
         };
         let off = !self.selected;
-        let op = |id: &'static str, label: &'static str, help: &str, op: Operation| {
-            button(id, label)
+        let op = |id: &'static str,
+                  icon: &'static str,
+                  label: &'static str,
+                  help: &str,
+                  op: Operation| {
+            tool_button(id, icon, label)
                 .disabled(off)
                 .tooltip(tip(
                     help,
@@ -2475,7 +2479,7 @@ impl TableView {
         };
         row()
             .child(
-                button("table-set-equal", "Set Equal")
+                tool_button("table-set-equal", "icons/equal.svg", "Set Equal")
                     .disabled(off)
                     .tooltip(tip(
                         "Set the selected cells to one value",
@@ -2484,7 +2488,7 @@ impl TableView {
                     .on_click(cx.listener(|this, _, window, cx| this.set_equal(window, cx))),
             )
             .child(
-                button("table-multiply", "Multiply…")
+                tool_button("table-multiply", "icons/x.svg", "Multiply…")
                     .disabled(off)
                     .tooltip(tip("Multiply the selected cells", "table.scale"))
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -2492,7 +2496,7 @@ impl TableView {
                     })),
             )
             .child(
-                button("table-add", "Add…")
+                tool_button("table-add", "icons/diff.svg", "Add…")
                     .disabled(off)
                     .tooltip("Add to the selected cells (a minus subtracts)")
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -2502,24 +2506,28 @@ impl TableView {
             .child(div().w(px(1.)).h(px(20.)).mx(px(4.)).bg(lt.colors.border))
             .child(op(
                 "table-interpolate",
+                "icons/scan.svg",
                 "Interpolate",
                 "Interpolate between the corners",
                 Operation::Interpolate,
             ))
             .child(op(
                 "table-across",
+                "icons/move-horizontal.svg",
                 "Across",
                 "Interpolate across each row",
                 Operation::InterpolateAcross,
             ))
             .child(op(
                 "table-down",
+                "icons/move-vertical.svg",
                 "Down",
                 "Interpolate down each column",
                 Operation::InterpolateDown,
             ))
             .child(op(
                 "table-smooth",
+                "icons/waves.svg",
                 "Smooth",
                 "Smooth towards the neighbours",
                 Operation::Smooth,
@@ -2576,7 +2584,7 @@ impl TableView {
                 })
             })
             .child(
-                button("table-follow", "Follow")
+                tool_button("table-follow", "icons/crosshair.svg", "Follow")
                     .selected(self.follow)
                     .tooltip(tip(
                         if self.follow {

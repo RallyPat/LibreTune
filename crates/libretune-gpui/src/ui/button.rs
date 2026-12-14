@@ -10,6 +10,19 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
     Button::new(id).outline().label(label)
 }
 
+/// A page button with a leading icon by asset path (`.btn.page` with an
+/// `.ico` before the label): tool rows such as the table toolbar.
+pub fn tool_button(
+    id: impl Into<ElementId>,
+    icon_path: &'static str,
+    label: impl Into<SharedString>,
+) -> Button {
+    Button::new(id)
+        .outline()
+        .icon(Icon::empty().path(icon_path))
+        .label(label)
+}
+
 /// The page's main action (`.btn.primary.page`, 32 px): filled with the
 /// accent. One per place at most.
 pub fn primary_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {

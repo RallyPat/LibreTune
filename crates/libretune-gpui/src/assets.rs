@@ -7,6 +7,29 @@ use gpui_kit::{AssetSource, Result, SharedString};
 
 /// Icons LibreTune adds to gpui-kit's set, by asset path.
 const EXTRA: &[(&str, &[u8])] = &[
+    (
+        "icons/equal.svg",
+        include_bytes!("../assets/icons/equal.svg"),
+    ),
+    ("icons/x.svg", include_bytes!("../assets/icons/x.svg")),
+    ("icons/diff.svg", include_bytes!("../assets/icons/diff.svg")),
+    ("icons/scan.svg", include_bytes!("../assets/icons/scan.svg")),
+    (
+        "icons/move-horizontal.svg",
+        include_bytes!("../assets/icons/move-horizontal.svg"),
+    ),
+    (
+        "icons/move-vertical.svg",
+        include_bytes!("../assets/icons/move-vertical.svg"),
+    ),
+    (
+        "icons/waves.svg",
+        include_bytes!("../assets/icons/waves.svg"),
+    ),
+    (
+        "icons/crosshair.svg",
+        include_bytes!("../assets/icons/crosshair.svg"),
+    ),
     ("icons/pin.svg", include_bytes!("../assets/icons/pin.svg")),
     (
         "icons/pencil.svg",

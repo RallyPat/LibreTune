@@ -38,7 +38,7 @@ use crate::table_view::{axis_title, pressed, Shown};
 use crate::theme::text;
 use crate::ui::{
     button, curve_plot, grid_cell, grid_editor, grid_frame, grid_head, grid_row, menu_heading,
-    menu_row_keyed, note, page_heading, CellLook, PlotData, CELL_MIN_W, HEAD_W,
+    menu_row_keyed, note, page_heading, tool_button, CellLook, PlotData, CELL_MIN_W, HEAD_W,
 };
 use crate::units::Units;
 use gpui_kit::component::Disableable as _;
@@ -937,7 +937,7 @@ impl CurveView {
             .gap(px(8.))
             .min_h(px(34.))
             .child(
-                button("curve-equal", "Set Equal")
+                tool_button("curve-equal", "icons/equal.svg", "Set Equal")
                     .disabled(off)
                     .tooltip(tip(
                         "Set the selected points to one value",
@@ -947,7 +947,7 @@ impl CurveView {
             )
             .child(div().w(px(1.)).h(px(20.)).bg(lt.colors.border))
             .child(
-                button("curve-interpolate", "Interpolate")
+                tool_button("curve-interpolate", "icons/scan.svg", "Interpolate")
                     .disabled(off)
                     .tooltip(tip(
                         "Fill the selected points on a line between the first and last",
@@ -958,7 +958,7 @@ impl CurveView {
                     })),
             )
             .child(
-                button("curve-smooth", "Smooth")
+                tool_button("curve-smooth", "icons/waves.svg", "Smooth")
                     .disabled(off)
                     .tooltip(tip("Even out the selected points", "table.smooth"))
                     .on_click(cx.listener(|this, _, window, cx| {
