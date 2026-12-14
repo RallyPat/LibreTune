@@ -468,6 +468,20 @@ impl Backend {
         Ok(())
     }
 
+    /// Whether there's something to undo or redo, counting changes not
+    /// yet recorded (an edit made a moment ago).
+    pub async fn history_status(&self) -> (bool, bool) {
+        let kept = self.history.lock().await;
+        let Some(k) = kept.as_ref() else {
+            return (false, false);
+        };
+        let pending = match self.tune_cache.lock().await.as_ref() {
+            Some(cache) => !k.log.pending(&pages_of(cache)).is_empty(),
+            None => false,
+        };
+        (pending || k.log.can_undo(), !pending && k.log.can_redo())
+    }
+
     /// The history, latest first.
     pub async fn tune_history(&self) -> TuneHistory {
         let kept = self.history.lock().await;
@@ -620,7 +634,9 @@ mod tests {
         let _symbols = INI_SYMBOLS.lock().await;
         let (session, _host, _dir) = session_with_project(TEST_INI).await;
         with_tune(&session).await;
+        assert_eq!(session.history_status().await, (false, false));
         set_row(&session, [5.0, 0.0, 0.0, 0.0]).await;
+        assert_eq!(session.history_status().await, (true, false));
         assert!(session.undo_tune().await.unwrap());
         assert_eq!(named_row(&session).await, vec![0.0; 4]);
     }

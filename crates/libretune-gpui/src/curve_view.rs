@@ -110,6 +110,8 @@ enum Editing {
 pub enum CurveEvent {
     /// What undo and redo can do changed.
     History,
+    /// ⌘Z (`true`) or ⇧⌘Z here: the tune's change history takes it.
+    Walk(bool),
     /// New values reached the tune: other copies read again.
     Written,
 }
@@ -232,26 +234,13 @@ impl CurveView {
         )
     }
 
-    pub fn can_undo(&self) -> bool {
-        self.history.can_undo()
-    }
-
-    pub fn can_redo(&self) -> bool {
-        self.history.can_redo()
-    }
-
     pub fn walk(&mut self, back: bool, cx: &mut Context<Self>) {
-        let values = if back {
-            self.history.undo(&self.values)
-        } else {
-            self.history.redo(&self.values)
-        };
-        if let Some(values) = values {
-            self.values = values;
-            self.problem = None;
-            self.last_step = None;
-            self.write(cx);
-        }
+        cx.emit(CurveEvent::Walk(back));
+    }
+
+    /// No write of this curve's is under way.
+    pub fn settled(&self) -> bool {
+        !self.writing
     }
 
     /// Change the Y values of `selection` with `edit` (which returns how

@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
+use gpui_kit::component::input::{Escape, Input, InputEvent, InputState, Redo, Undo};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
 use gpui_kit::component::popover::{Popover, PopoverState};
@@ -24,11 +24,11 @@ use libretune_core::protocol::ConnectionState;
 
 use crate::afr_cal_view::AfrCalView;
 use crate::app_menus::{
-    CloseProject, CloseTab, CloseWindow, Connect, Disconnect, ExportTune, FocusNextPane,
-    FocusPreviousPane, LoadTune, MergePanes, Minimize, MoveTabToNextPane, MoveTabToPreviousPane,
-    NewProject, NextTab, OpenProject, OpenSettings, OpenTool, PreviousTab, Quit, SearchIniOnline,
-    SearchSidebar, SidebarOnLeft, SidebarOnRight, SplitDown, SplitRight, ToggleFullScreen,
-    ToggleSidebar, Zoom,
+    AddCheckpoint, CloseProject, CloseTab, CloseWindow, Connect, Disconnect, ExportTune,
+    FocusNextPane, FocusPreviousPane, LoadTune, MergePanes, Minimize, MoveTabToNextPane,
+    MoveTabToPreviousPane, NewProject, NextTab, OpenProject, OpenSettings, OpenTool, PreviousTab,
+    Quit, SearchIniOnline, SearchSidebar, ShowHistory, SidebarOnLeft, SidebarOnRight, SplitDown,
+    SplitRight, ToggleFullScreen, ToggleSidebar, Zoom,
 };
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
@@ -169,6 +169,9 @@ pub struct Workspace {
     asking_units: bool,
     /// The last autosave error shown, so it isn't repeated.
     autosave_failed: Option<String>,
+    /// Whether the tune's change history can undo / redo (the title bar's
+    /// buttons and the Edit menu).
+    undo_state: (bool, bool),
     /// The welcome screen, while nothing is open.
     welcome: Option<(Entity<WelcomeView>, Subscription)>,
     /// A connect under way, and how far its tune read has got.
@@ -322,6 +325,7 @@ impl Workspace {
             temperature: None,
             asking_units: false,
             autosave_failed: None,
+            undo_state: (false, false),
             welcome: None,
             link: Link::Idle,
             partial_sync: None,
@@ -487,7 +491,10 @@ impl Workspace {
             UiEvent::Backend(
                 libretune_backend::Event::TuneLoaded(_)
                 | libretune_backend::Event::PageLoadingComplete,
-            ) => self.reload_all(cx),
+            ) => {
+                self.reload_all(cx);
+                self.refresh_undo(cx);
+            }
             UiEvent::Backend(libretune_backend::Event::MigrationNeeded(report)) => {
                 let _ = self.window.update(cx, |_, window, cx| {
                     crate::tune_files::show_migration(report, window, cx)
@@ -1185,7 +1192,10 @@ impl Workspace {
                 .await
                 .and_then(|r| r.map_err(String::from));
             let _ = this.update(cx, |w, cx| match saved {
-                Ok(_) => w.autosave_failed = None,
+                Ok(_) => {
+                    w.autosave_failed = None;
+                    w.refresh_undo(cx);
+                }
                 // Said once per kind of failure, not every two seconds.
                 Err(e) if w.autosave_failed.as_deref() != Some(e.as_str()) => {
                     notify::toast(
@@ -1760,6 +1770,18 @@ impl Workspace {
                 let _ = this.update(cx, |w, cx| w.refresh_tree(cx));
             });
         }
+        // LIBRETUNE_DEBUG_CHECKPOINT=<name>: add one, 3 s in.
+        if let Ok(name) = std::env::var("LIBRETUNE_DEBUG_CHECKPOINT") {
+            let backend = self.backend.clone();
+            cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                let added = backend
+                    .run(|b| async move { b.add_checkpoint(name).await })
+                    .await;
+                eprintln!("[checkpoint] {added:?}");
+            })
+            .detach();
+        }
         // LIBRETUNE_DEBUG_LOAD_TUNE=<file>: load it as Load Tune would.
         if let Ok(path) = std::env::var("LIBRETUNE_DEBUG_LOAD_TUNE") {
             let done = crate::tune_files::debug_load(&self.backend, path.clone());
@@ -1778,6 +1800,20 @@ impl Workspace {
         for label in list.split(',').map(str::trim) {
             if label == "LoadTune" {
                 self.load_tune(cx);
+                continue;
+            }
+            if label == "Checkpoint" {
+                self.add_checkpoint(cx);
+                continue;
+            }
+            if label == "History" {
+                // After the start-up edits (LIBRETUNE_DEBUG_TABLE_OP) and a
+                // checkpoint (LIBRETUNE_DEBUG_CHECKPOINT) are in.
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_secs(4)).await;
+                    let _ = this.update(cx, |w, cx| w.show_history(cx));
+                })
+                .detach();
                 continue;
             }
             if label == "Audit" {
@@ -2274,10 +2310,16 @@ impl Workspace {
                 let from = key.clone();
                 let events =
                     cx.subscribe(&view, move |this, _, event: &CurveEvent, cx| match event {
-                        CurveEvent::History => cx.notify(),
+                        CurveEvent::History => this.refresh_undo(cx),
+                        CurveEvent::Walk(back) => this.walk_tune(
+                            if *back { Step::Undo } else { Step::Redo },
+                            |_, _| {},
+                            cx,
+                        ),
                         CurveEvent::Written => {
                             this.unburned = true;
-                            this.curve_written(&from, cx)
+                            this.curve_written(&from, cx);
+                            this.refresh_undo(cx);
                         }
                     });
                 self.curve_views.insert(key, (view, events));
@@ -2293,10 +2335,16 @@ impl Workspace {
                 let from = key.clone();
                 let events =
                     cx.subscribe(&view, move |this, _, event: &TableEvent, cx| match event {
-                        TableEvent::History => cx.notify(),
+                        TableEvent::History => this.refresh_undo(cx),
+                        TableEvent::Walk(back) => this.walk_tune(
+                            if *back { Step::Undo } else { Step::Redo },
+                            |_, _| {},
+                            cx,
+                        ),
                         TableEvent::Written => {
                             this.unburned = true;
-                            this.table_written(&from, cx)
+                            this.table_written(&from, cx);
+                            this.refresh_undo(cx);
                         }
                     });
                 self.table_events.insert(key.clone(), events);
@@ -2445,11 +2493,6 @@ impl Workspace {
             .into_iter()
             .filter_map(|pane| self.pane_table(pane))
             .collect()
-    }
-
-    /// The table the focused pane shows, directly or as its dialog's.
-    fn active_table(&self) -> Option<Entity<TableView>> {
-        self.pane_table(self.panes.focused())
     }
 
     /// The table `pane` shows, directly or as its dialog's.
@@ -2854,39 +2897,28 @@ impl Workspace {
                         .on_click(cx.listener(|this, _, _, cx| this.burn(cx))),
                     )
                     .when(fit.history, |row| {
-                        // Undo and redo follow the table in the focused pane
-                        // (one history for the whole tune comes with M5).
-                        let table = self.active_table();
-                        let curve = self.pane_curve(self.panes.focused());
-                        let (can_undo, can_redo) = match (&table, &curve) {
-                            (Some(t), _) => {
-                                let t = t.read(cx);
-                                (t.can_undo(), t.can_redo())
-                            }
-                            (None, Some(c)) => {
-                                let c = c.read(cx);
-                                (c.can_undo(), c.can_redo())
-                            }
-                            (None, None) => (false, false),
-                        };
-                        let walk = |back: bool| {
-                            let (table, curve) = (table.clone(), curve.clone());
-                            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                                if let Some(table) = &table {
-                                    table.update(cx, |t, cx| t.walk(back, cx));
-                                } else if let Some(curve) = &curve {
-                                    curve.update(cx, |c, cx| c.walk(back, cx));
-                                }
-                            }
-                        };
+                        // Undo and redo walk the tune's change history.
+                        let (can_undo, can_redo) = self.undo_state;
                         row.child(bar_separator(&lt))
                             .child(
-                                bar_button("undo", icon::UNDO, None, "Undo", can_undo, &lt)
-                                    .when(can_undo, |b| b.on_click(walk(true))),
+                                bar_button("undo", icon::UNDO, None, "Undo", can_undo, &lt).when(
+                                    can_undo,
+                                    |b| {
+                                        b.on_click(cx.listener(|this, _, _, cx| {
+                                            this.walk_tune(Step::Undo, |_, _| {}, cx)
+                                        }))
+                                    },
+                                ),
                             )
                             .child(
-                                bar_button("redo", icon::REDO, None, "Redo", can_redo, &lt)
-                                    .when(can_redo, |b| b.on_click(walk(false))),
+                                bar_button("redo", icon::REDO, None, "Redo", can_redo, &lt).when(
+                                    can_redo,
+                                    |b| {
+                                        b.on_click(cx.listener(|this, _, _, cx| {
+                                            this.walk_tune(Step::Redo, |_, _| {}, cx)
+                                        }))
+                                    },
+                                ),
                             )
                     })
                     .child(bar_separator(&lt))
@@ -4048,6 +4080,15 @@ const FIRMWARE_DECLINED: &str = "Disconnected: the ECU's firmware doesn't match 
 pub type ConnectDone = Box<dyn FnOnce(Result<(), String>, &mut App)>;
 
 /// A connect under way.
+/// A move along the tune's change history.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Step {
+    Undo,
+    Redo,
+    /// To just after this entry.
+    To(u64),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Link {
     Idle,
@@ -4291,6 +4332,113 @@ impl Workspace {
             }
         })
         .detach();
+    }
+
+    /// Undo, redo or go back to an entry of the tune's change history, once
+    /// the table and curve writes under way are in (so an undo takes back
+    /// the latest change). `done` hears how it went.
+    pub fn walk_tune(
+        &mut self,
+        step: Step,
+        done: impl FnOnce(Result<bool, String>, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if self.project.is_none() {
+            done(Ok(false), cx);
+            return;
+        }
+        let backend = self.backend.clone();
+        cx.spawn(async move |this, cx| {
+            for _ in 0..100 {
+                let settled = this.update(cx, |w, cx| w.settled(cx)).unwrap_or(true);
+                if settled {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(30))
+                    .await;
+            }
+            let result = backend
+                .run(move |b| async move {
+                    match step {
+                        Step::Undo => b.undo_tune().await,
+                        Step::Redo => b.redo_tune().await,
+                        Step::To(id) => b.tune_back_to(id).await,
+                    }
+                })
+                .await
+                .and_then(|r| r.map_err(String::from));
+            let _ = this.update(cx, |w, cx| {
+                match &result {
+                    Ok(true) if w.ecu_connected() => w.unburned = true,
+                    Err(e) => notify::toast(
+                        w.window,
+                        Toast::Error,
+                        format!("Couldn't change the tune: {e}"),
+                        cx,
+                    ),
+                    _ => {}
+                }
+                w.refresh_undo(cx);
+            });
+            cx.update(|cx| done(result, cx));
+        })
+        .detach();
+    }
+
+    /// No table or curve has a write under way.
+    fn settled(&self, cx: &App) -> bool {
+        self.tables.values().all(|t| t.read(cx).settled())
+            && self.curve_views.values().all(|(c, _)| c.read(cx).settled())
+    }
+
+    /// Ask the backend whether there's something to undo or redo.
+    fn refresh_undo(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        if self.project.is_none() {
+            self.undo_state = (false, false);
+            return;
+        }
+        let status = self
+            .backend
+            .run(|b| async move { b.history_status().await });
+        cx.spawn(async move |this, cx| {
+            if let Ok(state) = status.await {
+                let _ = this.update(cx, |w, cx| {
+                    if w.undo_state != state {
+                        w.undo_state = state;
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// File › History….
+    pub fn show_history(&mut self, cx: &mut Context<Self>) {
+        if self.project.is_none() {
+            notify::toast(self.window, Toast::Info, "Open a project first.", cx);
+            return;
+        }
+        let backend = self.backend.clone();
+        let this = cx.entity().downgrade();
+        let _ = self.window.update(cx, |_, window, cx| {
+            crate::history_view::open(backend, this, window, cx)
+        });
+    }
+
+    /// File › Add Checkpoint… (⌘S).
+    pub fn add_checkpoint(&mut self, cx: &mut Context<Self>) {
+        if self.project.is_none() {
+            notify::toast(self.window, Toast::Info, "Open a project first.", cx);
+            return;
+        }
+        let backend = self.backend.clone();
+        let handle = self.window;
+        let _ = self.window.update(cx, |_, window, cx| {
+            crate::history_view::add_checkpoint(backend, handle, window, cx)
+        });
     }
 
     /// File › Load Tune….
@@ -4633,6 +4781,14 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
     on::<CloseProject>(&workspace, cx, |w, cx| w.close_project(cx));
     on::<SearchIniOnline>(&workspace, cx, |w, cx| w.search_ini_online(cx));
     on::<LoadTune>(&workspace, cx, |w, cx| w.load_tune(cx));
+    on::<Undo>(&workspace, cx, |w, cx| {
+        w.walk_tune(Step::Undo, |_, _| {}, cx)
+    });
+    on::<Redo>(&workspace, cx, |w, cx| {
+        w.walk_tune(Step::Redo, |_, _| {}, cx)
+    });
+    on::<ShowHistory>(&workspace, cx, |w, cx| w.show_history(cx));
+    on::<AddCheckpoint>(&workspace, cx, |w, cx| w.add_checkpoint(cx));
     on::<ExportTune>(&workspace, cx, |w, cx| w.export_tune(cx));
     on::<Connect>(&workspace, cx, |w, cx| w.open_connect(cx));
     on::<Disconnect>(&workspace, cx, |w, cx| w.disconnect(cx));

@@ -74,7 +74,7 @@ with it and opens it.
 (and disconnects later), printing `[connect]` lines. `LIBRETUNE_DEBUG_TUNE_DIFF=ecu|project`
 settles a tune difference found on connect without the dialog. `LIBRETUNE_DEBUG_INI_MISMATCH=[backup,]continue|disconnect|use`
 answers the different-firmware dialog the same way (use: the first
-definition offered), printing `[ini-mismatch]` lines. `LIBRETUNE_DEBUG_LOAD_TUNE=<file>` loads a tune as Load Tune would (`[load-tune]`); `LIBRETUNE_DEBUG_OPEN=LoadTune` opens the dialog and `…=Audit` the load audit. `LIBRETUNE_DEBUG_TEMP_UNITS=c|f` answers the temperature-units question (`[temp-units]`). `LIBRETUNE_DEBUG_ONLINE_INI=1` opens
+definition offered), printing `[ini-mismatch]` lines. `LIBRETUNE_DEBUG_OPEN=History` opens File › History… 4 s in (after start-up edits) and `…=Checkpoint` the checkpoint dialog; `LIBRETUNE_DEBUG_CHECKPOINT=<name>` adds one 3 s in (`[checkpoint]`). `LIBRETUNE_DEBUG_LOAD_TUNE=<file>` loads a tune as Load Tune would (`[load-tune]`); `LIBRETUNE_DEBUG_OPEN=LoadTune` opens the dialog and `…=Audit` the load audit. `LIBRETUNE_DEBUG_TEMP_UNITS=c|f` answers the temperature-units question (`[temp-units]`). `LIBRETUNE_DEBUG_ONLINE_INI=1` opens
 Search for INI Online once the session is open (seed
 `<data>/online_ini_cache.json` with a fresh listing so it doesn't scan the
 real sources). A simulator served over
@@ -245,11 +245,18 @@ decides what the engine runs after the next key-off and flash wears.
   recorded as an entry and can be undone.
 - Two states, shown in the title bar next to Burn and in the status bar:
   kept here (always) and in the ECU (after a burn).
-- The log, grouping and markers are built in the backend first (M5); the
-  table editor (M2) gets its undo from it. Until then each table keeps its
-  own undo (core `table_grid::History`), which the title bar's buttons and
-  ⌘Z / ⇧⌘Z use for the focused pane's table. Open: the connect prompt when
-  the ECU's tune differs, and compacting old entries into daily snapshots.
+- The log, grouping and markers are built in the backend (core
+  `tune::history`, backend `history.rs`; M5): changes are found by
+  comparing the tune's pages with how the history last saw them, so no
+  write path reports itself. Autosave (every 2 s) records the user's
+  edits; the backend's bulk changes (load, reset, base map, AutoTune, the
+  assistant, reading the ECU) record what was pending as the user's first,
+  then their own under their source. ⌘Z / ⇧⌘Z, the title bar's buttons and
+  the History panel all move one cursor; the tables' and curves' own undo
+  now hands over to it. Kept in the project's `history.json` with the
+  definition's fingerprint (another definition starts it again). Open: the
+  connect prompt when the ECU's tune differs, View Changes, git commits at
+  markers, branches, and compacting old entries into daily snapshots.
 
 ### Redrawing (live data)
 

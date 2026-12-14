@@ -194,6 +194,8 @@ const TURN_SPAN: f32 = 500.0;
 pub enum TableEvent {
     /// What undo and redo can do changed (the title bar's buttons).
     History,
+    /// ⌘Z (`true`) or ⇧⌘Z here: the tune's change history takes it.
+    Walk(bool),
     /// New values reached the tune: other copies of the table read again.
     Written,
 }
@@ -1453,8 +1455,8 @@ impl TableView {
         });
     }
 
-    /// Seed the values from the generator: one step to undo, unless the
-    /// bins are rebuilt too (then, as Re-bin, the history starts again).
+    /// Seed the values from the generator (and the bins, if asked): one
+    /// entry in the tune's change history.
     fn generate(&mut self, g: crate::table_dialogs::Generate, cx: &mut Context<Self>) {
         let Some(data) = &self.data else {
             return;
@@ -1588,7 +1590,8 @@ impl TableView {
         });
     }
 
-    /// Resize the table (and those sharing its size). Not undoable.
+    /// Resize the table (and those sharing its size); undone through the
+    /// tune's change history.
     fn resize(&mut self, cols: usize, rows: usize, cx: &mut Context<Self>) {
         let Some(data) = &self.data else {
             return;
@@ -1624,8 +1627,8 @@ impl TableView {
         .detach();
     }
 
-    /// Give the table new bins (and its values moved onto them, or kept).
-    /// Not undoable: the history starts again.
+    /// Give the table new bins (and its values moved onto them, or kept);
+    /// undone through the tune's change history.
     fn rebin(&mut self, rebin: crate::table_dialogs::Rebin, cx: &mut Context<Self>) {
         let Some(data) = &self.data else {
             return;
@@ -1851,33 +1854,15 @@ impl TableView {
         self.write(cx);
     }
 
-    pub fn can_undo(&self) -> bool {
-        self.history.can_undo()
-    }
-
-    pub fn can_redo(&self) -> bool {
-        self.history.can_redo()
-    }
-
-    /// Undo (`back`) or redo the last change to this table.
+    /// Undo (`back`) or redo: the tune's change history does it, once the
+    /// writes this table has under way are in ([`Self::settled`]).
     pub fn walk(&mut self, back: bool, cx: &mut Context<Self>) {
-        let Some(data) = &mut self.data else {
-            return;
-        };
-        let now = data.z_values.clone();
-        let values = if back {
-            self.history.undo(&now)
-        } else {
-            self.history.redo(&now)
-        };
-        let Some(values) = values else {
-            return;
-        };
-        data.z_values = values;
-        self.problem = None;
-        self.warning = None;
-        self.last_step = None;
-        self.write(cx);
+        cx.emit(TableEvent::Walk(back));
+    }
+
+    /// No write of this table's is under way.
+    pub fn settled(&self) -> bool {
+        !self.writing
     }
 
     /// Write the values shown to the ECU, one write at a time and at most

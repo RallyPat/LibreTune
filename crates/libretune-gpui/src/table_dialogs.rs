@@ -251,7 +251,7 @@ impl Render for RebinForm {
                 div()
                     .text_size(lt.text(text::SMALL))
                     .text_color(colors.muted)
-                    .child("The bins are put in order when applied. Re-binning can't be undone."),
+                    .child("The bins are put in order when applied."),
             )
             .children(self.problem.clone().map(|p| {
                 div()
@@ -688,8 +688,7 @@ impl Render for SizeForm {
                     .text_size(lt.text(text::SMALL))
                     .text_color(colors.muted)
                     .child(format!(
-                        "At most {} cells in all. Tables that share this size change with it. \
-                         Resizing can't be undone.",
+                        "At most {} cells in all. Tables that share this size change with it.",
                         i.max_elements
                     )),
             )
