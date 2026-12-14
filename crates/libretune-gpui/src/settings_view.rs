@@ -68,6 +68,8 @@ pub struct SettingsView {
     definitions: Option<Entity<Definitions>>,
     /// `runtime_packet_mode`, once read.
     packet_mode: Option<String>,
+    /// `open_last_project`, once read.
+    open_last: Option<bool>,
 }
 
 impl SettingsView {
@@ -127,14 +129,15 @@ impl SettingsView {
             definitions
         });
         if let Some(w) = workspace.upgrade() {
-            let read = w
-                .read(cx)
-                .backend()
-                .run(|b| async move { b.load_settings().runtime_packet_mode });
+            let read = w.read(cx).backend().run(|b| async move {
+                let s = b.load_settings();
+                (s.runtime_packet_mode, s.open_last_project)
+            });
             cx.spawn(async move |this, cx| {
-                if let Ok(mode) = read.await {
+                if let Ok((mode, open_last)) = read.await {
                     let _ = this.update(cx, |this, cx| {
                         this.packet_mode = Some(mode);
+                        this.open_last = Some(open_last);
                         cx.notify();
                     });
                 }
@@ -153,6 +156,7 @@ impl SettingsView {
             workspace,
             definitions,
             packet_mode: None,
+            open_last: None,
         }
     }
 
@@ -816,6 +820,72 @@ impl SettingsView {
                         )
                         .into_any_element(),
                     None,
+                )
+            }
+            Setting::OpenLast => {
+                let backend = self.backend(cx);
+                let me = cx.entity().downgrade();
+                (
+                    segmented(
+                        "open-last",
+                        vec![("Off", false), ("On", true)],
+                        self.open_last.unwrap_or(true),
+                        lt,
+                        move |on, cx| {
+                            let _ = me.update(cx, |this, cx| {
+                                this.open_last = Some(on);
+                                cx.notify();
+                            });
+                            if let Some(b) = &backend {
+                                let saved = b.run(move |b| async move {
+                                    b.update_setting("open_last_project".into(), on.to_string())
+                                        .await
+                                });
+                                cx.spawn(async move |_| {
+                                    let _ = saved.await;
+                                })
+                                .detach();
+                            }
+                        },
+                    )
+                    .into_any_element(),
+                    None,
+                )
+            }
+            Setting::Demo => {
+                let in_demo = self
+                    .workspace
+                    .upgrade()
+                    .is_some_and(|w| w.read(cx).in_demo());
+                let workspace = self.workspace.clone();
+                let (now, label) = if in_demo {
+                    ("Running the demo ECU.", "Leave the Demo")
+                } else {
+                    ("Not running.", "Start the Demo")
+                };
+                (
+                    h_flex()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .text_size(lt.text(text::CONTROL))
+                                .text_color(lt.colors.muted)
+                                .child(now),
+                        )
+                        .child(button("settings-demo", label).on_click(move |_, _, cx| {
+                            let _ = workspace.update(cx, |w, cx| {
+                                w.close_settings(cx);
+                                if in_demo {
+                                    w.close_project(cx);
+                                } else {
+                                    w.open(crate::workspace::Opening::Demo, cx);
+                                }
+                            });
+                        }))
+                        .into_any_element(),
+                    in_demo.then(|| {
+                        note("Leaving it goes back to the welcome screen.", lt).into_any_element()
+                    }),
                 )
             }
             Setting::AutoConnect => {

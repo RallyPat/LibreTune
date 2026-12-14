@@ -53,7 +53,7 @@ impl Section {
     /// The line under the section's heading.
     pub fn summary(self) -> &'static str {
         match self {
-            Section::General => "Startup, demo mode and how LibreTune asks before acting.",
+            Section::General => "What opens at startup, and the demo ECU.",
             Section::Appearance => "Changes apply immediately.",
             Section::Connection => "How LibreTune finds and talks to the ECU.",
             Section::Units => {
@@ -78,8 +78,7 @@ impl Section {
             | Section::Tables
             | Section::Dashboards
             | Section::Keyboard => None,
-            Section::Definitions | Section::Connection => None,
-            Section::General => Some("in M5"),
+            Section::Definitions | Section::Connection | Section::General => None,
             Section::DataLogging => Some("in M6"),
             Section::AutoTune => Some("in M7"),
             Section::Assistant => Some("in M8"),
@@ -120,6 +119,8 @@ pub enum Setting {
     AutoConnect,
     PacketMode,
     IniTemperature,
+    OpenLast,
+    Demo,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,23 +157,16 @@ pub const TOPICS: &[Topic] = &[
     topic(
         S::General,
         "Open the last project at startup",
-        "",
-        "launch start recent",
-        None,
+        "Or the demo, if that was open. Off starts at the welcome screen.",
+        "launch start recent welcome",
+        Some(T::OpenLast),
     ),
     topic(
         S::General,
         "Demo mode",
         "A simulated ECU, for trying things without hardware.",
         "simulator simulated",
-        None,
-    ),
-    topic(
-        S::General,
-        "Confirmations",
-        "Large-change warnings and the burn reminder.",
-        "warn alert prompt threshold",
-        None,
+        Some(T::Demo),
     ),
     topic(
         S::Appearance,

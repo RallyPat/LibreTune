@@ -51,6 +51,10 @@ pub struct Settings {
     pub show_all_help_icons: bool, // Show help icons on all fields (true) or only fields with descriptions (false)
 
     // Session persistence
+    /// Open the last project (or the demo) at startup, rather than the
+    /// welcome screen.
+    #[serde(default = "default_true")]
+    pub open_last_project: bool,
     #[serde(default)]
     pub last_project_path: Option<String>,
     #[serde(default)]
@@ -391,6 +395,7 @@ fn default_settings() -> Settings {
         indicator_text_fit: String::new(),
         status_bar_channels: Vec::new(),
         show_all_help_icons: default_true(),
+        open_last_project: default_true(),
         last_project_path: None,
         last_active_tab: None,
         sidebar_visible: default_true(),
@@ -706,6 +711,9 @@ fn apply_setting(settings: &mut Settings, key: &str, value: &str) -> Result<(), 
                 value.parse().map_err(|_| "Invalid boolean value")?
         }
         // Session persistence
+        "open_last_project" => {
+            settings.open_last_project = value.parse().map_err(|_| "Invalid boolean value")?
+        }
         "last_project_path" => {
             settings.last_project_path = if value.is_empty() {
                 None
@@ -1099,6 +1107,7 @@ mod command_tests {
             ("table_trail_color", "#000", json!("#000")),
             ("table_trail_fade_sec", "3.5", json!(3.5)),
             ("controller_commands_allowed", "true", json!(true)),
+            ("open_last_project", "false", json!(false)),
             ("last_project_path", "/p", json!("/p")),
             ("last_active_tab", "ve", json!("ve")),
             ("sidebar_visible", "false", json!(false)),

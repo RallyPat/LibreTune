@@ -395,7 +395,7 @@ dropped.
 ## M5 — project and connection flows
 
 ### Startup and projects — `App.tsx`
-- [ ] Startup: INI repository init, INI and project lists, settings restore, hotkeys, onboarding check, reopen last project (`last_project_path`), restore last tab — *built, waiting for the hand test: reopens the demo if it was open at quit, else the last project, else the welcome screen; tabs come back per project (M1); onboarding is M8*
+- [ ] Startup: INI repository init, INI and project lists, settings restore, hotkeys, onboarding check, reopen last project (`last_project_path`), restore last tab — *built, waiting for the hand test: reopens the demo if it was open at quit, else the last project, else the welcome screen; tabs come back per project (M1); onboarding is M8* *(M5: Settings › General › "Open the last project at startup" (on by default, new `open_last_project`); off starts at the welcome screen; built, waiting for the hand test)*
 - [ ] Welcome screen (no project): ECU status card (state, signature, definition); Connect ECU, New Offline Project, Open Existing Project (folder picker), Import TunerStudio Project — `components/WelcomeView.tsx` — *built, waiting for the hand test: New Project, Open Project…, Demo ECU tiles (`welcome.rs`); Connect ECU and Import come with their flows; no ECU status card (nothing is connected before a project opens)*
   - [ ] Recent projects (8): name, signature, modified; click opens — *built, waiting for the hand test ("3 hours ago")*
   - [ ] Delete project with a two-click confirm (`delete_project`) — *built, waiting for the hand test: the trash icon on hover, then "Delete it and all its files?" Cancel / Delete*
@@ -456,7 +456,7 @@ dropped.
 - [ ] Auto-sync and reconnect after controller commands (`auto_reconnect_after_controller_command`, on) — *dropped: React never acted on it (see Reconnect above)*
 - [ ] Auto-reconnect after firmware updates (`auto_reconnect_after_firmware`, on) — *with Firmware (M8)*
 - [ ] Live connection metrics (Rx/Tx B/s) in settings
-- [ ] Demo mode (simulated ECU), applied at once and starting/stopping the stream (`set_demo_mode`)
+- [ ] Demo mode (simulated ECU), applied at once and starting/stopping the stream (`set_demo_mode`) — *built, waiting for the hand test: Settings › General › Demo mode: Start the Demo / Leave the Demo (back to the welcome screen); also the welcome screen's Demo tile*
 - [ ] Auto-burn on close: offer to burn unburned changes on close or disconnect (`auto_burn_on_close`) *(changed: PLAN "Autosave and history")*
 - [ ] Auto-commit on save: dropped; git commits at burn / connect markers instead *(changed: PLAN "Autosave and history")*
 - [ ] Commit message format with {date}, {time}, {table} (`commit_message_format`) *(React: {table} is not filled in)*

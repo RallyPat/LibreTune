@@ -512,17 +512,28 @@ impl Workspace {
     /// quit, else the last project, else the welcome screen.
     fn start(backend: BackendHandle, demo_last: bool, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let (last, repository) = backend
+            let (last, open_last, repository) = backend
                 .run(|b| async move {
                     // The definitions folder: New Project lists it.
                     let repository = b.init_ini_repository().await.err();
-                    (b.load_settings().last_project_path, repository)
+                    let settings = b.load_settings();
+                    (
+                        settings.last_project_path,
+                        settings.open_last_project,
+                        repository,
+                    )
                 })
                 .await
-                .unwrap_or_default();
+                .unwrap_or((None, true, None));
             if let Some(e) = repository {
                 eprintln!("[start] the definitions folder didn't open: {e}");
             }
+            // Settings › General › Open the last project at startup.
+            let (demo_last, last) = if open_last {
+                (demo_last, last)
+            } else {
+                (false, None)
+            };
             let first = first_opening(debug_start(), demo_last, last);
             let _ = this.update(cx, |this, cx| match first {
                 Some(opening) => this.open(opening, cx),
@@ -4413,6 +4424,11 @@ impl Workspace {
             }
         })
         .detach();
+    }
+
+    /// Whether the demo ECU is what's open.
+    pub fn in_demo(&self) -> bool {
+        self.status.as_ref().is_some_and(|s| s.demo_mode)
     }
 
     /// File › History….
