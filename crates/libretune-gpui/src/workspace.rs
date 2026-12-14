@@ -2957,8 +2957,6 @@ impl Workspace {
             f32::from(window.viewport_size().width),
             lt.look.text_size.scale(),
         );
-        let demo = self.status.as_ref().is_some_and(|s| s.demo_mode);
-        let live = self.rate.per_second(Instant::now()) > 0;
         let name = self.session_name().unwrap_or("LibreTune").to_string();
         let signature = self
             .project
@@ -3104,7 +3102,6 @@ impl Workspace {
                         &lt,
                     ))
                     .child(div().flex_1().min_w_0())
-                    .child(connection_pill(demo, live, fit.pill_text, &lt))
                     .child(search_button(fit.search_prompt, &lt))
                 }),
         )
@@ -5105,24 +5102,6 @@ fn burn_button(
             b.child(if burning { "Burning…" } else { "Burn" })
         })
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-}
-
-fn connection_pill(demo: bool, live: bool, with_text: bool, lt: &Lt) -> impl IntoElement {
-    let colors = lt.colors;
-    let (color, label) = match (live, demo) {
-        (true, true) => (colors.ok, "Demo ECU · simulated"),
-        (true, false) => (colors.ok, "Connected"),
-        (false, _) => (colors.faint, "Offline"),
-    };
-    // Narrow, the dot alone, its label in a tooltip.
-    let shown = if with_text { label } else { "" };
-    pill(color, shown, false, lt)
-        .id("connection")
-        .mr(px(10.))
-        .when(!with_text, |pill| {
-            pill.px(px(9.))
-                .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
-        })
 }
 
 /// Where the command palette will be (M9: PLAN "Command palette and the
