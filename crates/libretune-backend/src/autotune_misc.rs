@@ -81,6 +81,28 @@ pub struct AutoTuneHeatEntry {
 }
 
 impl Backend {
+    /// Send AutoTune's recommendations; one entry in the change history.
+    pub async fn send_autotune_recommendations(&self, table_name: String) -> BackendResult<()> {
+        use libretune_core::tune::history::Source;
+        self.record_history(Source::You).await;
+        let sent = self.send_autotune_recommendations_inner(table_name).await;
+        self.record_history(Source::AutoTune).await;
+        sent
+    }
+
+    /// Send and burn AutoTune's recommendations; an entry and a burn marker
+    /// in the change history.
+    pub async fn burn_autotune_recommendations(&self, table_name: String) -> BackendResult<()> {
+        use libretune_core::tune::history::{Mark, Source};
+        self.record_history(Source::You).await;
+        let burned = self.burn_autotune_recommendations_inner(table_name).await;
+        self.record_history(Source::AutoTune).await;
+        if burned.is_ok() {
+            self.mark_history(Mark::Burned).await;
+        }
+        burned
+    }
+
     pub async fn get_autotune_status(&self) -> BackendResult<AutotuneStatus> {
         let config_guard = self.autotune_config.lock().await;
         // Sample tallies come from the live state, not the config, so the
@@ -246,7 +268,7 @@ impl Backend {
     /// * `table_name` - Target VE table name
     ///
     /// Returns: Nothing on success
-    pub async fn send_autotune_recommendations(&self, table_name: String) -> BackendResult<()> {
+    async fn send_autotune_recommendations_inner(&self, table_name: String) -> BackendResult<()> {
         let session_signature = {
             let config_guard = self.autotune_config.lock().await;
             config_guard
@@ -418,7 +440,7 @@ impl Backend {
     /// * `table_name` - Target table to burn
     ///
     /// Returns: Nothing on success
-    pub async fn burn_autotune_recommendations(&self, table_name: String) -> BackendResult<()> {
+    async fn burn_autotune_recommendations_inner(&self, table_name: String) -> BackendResult<()> {
         let session_signature = self
             .autotune_config
             .lock()

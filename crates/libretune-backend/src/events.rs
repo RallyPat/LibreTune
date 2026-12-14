@@ -105,6 +105,8 @@ pub enum TuneSource {
     /// The ECU's tune was kept over the project's after a mismatch, and
     /// saved as the project's tune.
     Ecu,
+    /// Undone, redone, or taken back to an entry of the change history.
+    History,
 }
 
 impl TuneSource {
@@ -118,6 +120,7 @@ impl TuneSource {
             TuneSource::BaseMap => "base-map",
             TuneSource::EcuSync => "ecu-sync",
             TuneSource::Ecu => "ecu",
+            TuneSource::History => "history",
         }
     }
 }

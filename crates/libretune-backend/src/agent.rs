@@ -995,6 +995,19 @@ fn push_drift_warning(
 }
 
 impl Backend {
+    /// [`Self::agent_apply_proposals_inner`], recorded in the change
+    /// history as the assistant's.
+    pub async fn agent_apply_proposals(
+        &self,
+        request: ApplyProposalsRequest,
+    ) -> BackendResult<ApplyProposalsResponse> {
+        use libretune_core::tune::history::Source;
+        self.record_history(Source::You).await;
+        let applied = self.agent_apply_proposals_inner(request).await;
+        self.record_history(Source::Assistant).await;
+        applied
+    }
+
     /// List all saved chats for the current project.
     pub async fn agent_list_chats(&self) -> BackendResult<Vec<ChatSummary>> {
         let proj = self.current_project.lock().await;
@@ -1220,7 +1233,7 @@ impl Backend {
     /// **Nothing is burned to the ECU** — writes go to the working tune (and
     /// ECU RAM when connected, exactly like a manual table edit), and the tune
     /// is flagged modified so the user is prompted to burn afterward.
-    pub async fn agent_apply_proposals(
+    async fn agent_apply_proposals_inner(
         &self,
         request: ApplyProposalsRequest,
     ) -> BackendResult<ApplyProposalsResponse> {

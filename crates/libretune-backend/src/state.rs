@@ -285,6 +285,8 @@ pub struct Backend {
     pub tune_mismatch_snapshot: Mutex<Option<TuneMismatchSnapshot>>,
     /// Issues found when the current project was loaded (see `commands::load_audit`).
     pub load_audit: Mutex<Vec<libretune_core::load_audit::LoadIssue>>,
+    /// The open project's change history (`history.rs`).
+    pub history: Mutex<Option<crate::history::Kept>>,
     pub demo_mode: Mutex<bool>,
     pub wasm_plugin_manager: Mutex<Option<WasmPluginManager>>,
     pub migration_report: Mutex<Option<MigrationReport>>,
@@ -420,6 +422,7 @@ impl Backend {
             ecu_unconfirmed: Mutex::new(Default::default()),
             tune_mismatch_snapshot: Mutex::new(None),
             load_audit: Mutex::new(Vec::new()),
+            history: Mutex::new(None),
             demo_mode: Mutex::new(false),
             console_history: Mutex::new(Vec::new()),
             rpm_state_tracker: Mutex::new(RpmStateTracker::new()),

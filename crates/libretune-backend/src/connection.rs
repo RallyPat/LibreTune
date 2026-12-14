@@ -68,10 +68,21 @@ async fn acquire_within(
 }
 
 impl Backend {
+    /// Disconnect, and mark it in the change history.
+    pub async fn disconnect_ecu(&self) -> BackendResult<()> {
+        let was_connected = self.connection.try_lock().map_or(true, |c| c.is_some());
+        let done = self.disconnect_ecu_inner().await;
+        if done.is_ok() && was_connected {
+            self.mark_history(libretune_core::tune::history::Mark::Disconnected)
+                .await;
+        }
+        done
+    }
+
     /// Disconnect from the ECU: stop the metrics and realtime tasks and drop
     /// the connection. Always succeeds, even while another task is inside a
     /// blocking read (Issue #71).
-    pub async fn disconnect_ecu(&self) -> BackendResult<()> {
+    async fn disconnect_ecu_inner(&self) -> BackendResult<()> {
         // Issue #71: raise the connection's cancel flag FIRST. The task we need
         // out of the way is inside a blocking read holding `self.connection`,
         // so any signal that has to acquire that lock arrives too late by

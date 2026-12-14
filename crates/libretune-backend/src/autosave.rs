@@ -10,6 +10,16 @@ impl Backend {
     /// loaded from another file becomes the project's, and that file is
     /// left alone.
     pub async fn autosave_tune(&self) -> BackendResult<bool> {
+        // What changed since the last look goes into the change history
+        // first, and the history is kept with the tune.
+        self.record_history(libretune_core::tune::history::Source::You)
+            .await;
+        let saved = self.autosave_tune_only().await;
+        self.save_history().await?;
+        saved
+    }
+
+    async fn autosave_tune_only(&self) -> BackendResult<bool> {
         let path = {
             let project = self.current_project.lock().await;
             match project.as_ref() {

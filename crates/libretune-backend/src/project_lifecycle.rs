@@ -8,6 +8,15 @@ use libretune_core::project::{load_math_channels, Project};
 use libretune_core::tune::{TuneCache, TuneFile};
 
 impl Backend {
+    /// Open a project, and its change history.
+    pub async fn open_project(&self, path: String) -> BackendResult<CurrentProjectInfo> {
+        let opened = self.open_project_inner(path).await;
+        if opened.is_ok() {
+            self.start_history().await;
+        }
+        opened
+    }
+
     pub async fn create_project(
         &self,
         name: String,
@@ -113,7 +122,7 @@ impl Backend {
         Ok(response)
     }
 
-    pub async fn open_project(&self, path: String) -> BackendResult<CurrentProjectInfo> {
+    async fn open_project_inner(&self, path: String) -> BackendResult<CurrentProjectInfo> {
         eprintln!("\n[INFO] ========================================");
         eprintln!("[INFO] OPENING PROJECT: {}", path);
         eprintln!("[INFO] ========================================");

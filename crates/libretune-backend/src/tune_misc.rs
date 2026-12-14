@@ -32,6 +32,19 @@ pub(crate) async fn project_tune_target(
 }
 
 impl Backend {
+    /// Merge the project's tune onto the ECU's, write and burn it; an entry and a burn marker in the change history.
+    pub async fn use_project_tune(self: &Arc<Self>) -> BackendResult<()> {
+        use libretune_core::tune::history::{Mark, Source};
+        self.record_history(Source::You).await;
+        let done = self.use_project_tune_inner().await;
+        self.record_history_as(Source::Loaded, "The project's tune, sent to the ECU".into())
+            .await;
+        if done.is_ok() {
+            self.mark_history(Mark::Burned).await;
+        }
+        done
+    }
+
     /// Update a string-type constant
     pub async fn update_constant_string(&self, name: String, value: String) -> BackendResult<()> {
         // Snapshot only what we need from the definition, then drop the lock
@@ -112,7 +125,7 @@ impl Backend {
     /// Use LibreTune / project settings: merge MSQ constants onto the ECU base, save, write, burn.
     ///
     /// Never bulk-writes zero-padded "project pages" from Load Tune — that corrupts the ECU.
-    pub async fn use_project_tune(self: &Arc<Self>) -> BackendResult<()> {
+    async fn use_project_tune_inner(self: &Arc<Self>) -> BackendResult<()> {
         let (tune_path, ini_signature) = project_tune_target(self).await?;
 
         let mut project_msq = if tune_path.exists() {
