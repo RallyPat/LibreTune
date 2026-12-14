@@ -4635,19 +4635,33 @@ impl Workspace {
     ) -> AnyElement {
         let colors = lt.colors;
         let width = if show_signature { 140. } else { 90. };
+        // With a menu, its chevron follows the name, on the name's line.
+        let chevron = open.then(|| {
+            Icon::empty()
+                .path(icon::TAB_LIST)
+                .size(px(14.))
+                .flex_shrink_0()
+                .text_color(colors.muted)
+        });
         let text = v_flex()
-            .flex_shrink(1.)
+            .w_full()
             .min_w_0()
             .items_start()
             .line_height(relative(1.2))
             .child(
-                div()
-                    .w_full()
-                    .text_size(lt.text(text::ROW))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(colors.text)
-                    .truncate()
-                    .child(name),
+                h_flex()
+                    .max_w_full()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_size(lt.text(text::ROW))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(colors.text)
+                            .truncate()
+                            .child(name),
+                    )
+                    .children(chevron),
             )
             .when(show_signature, |col| {
                 col.child(
@@ -4673,25 +4687,12 @@ impl Workspace {
         let lt = lt.clone();
         Button::new("project-switcher")
             .ghost()
-            .w(px(width + 20.))
+            .w(px(width + 12.))
             .h(px(40.))
             .flex_shrink_0()
             .px(px(6.))
             .tooltip("Switch project")
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap(px(4.))
-                    .child(text)
-                    .child(
-                        Icon::empty()
-                            .path(icon::TAB_LIST)
-                            .size(px(14.))
-                            .flex_shrink_0()
-                            .text_color(colors.muted),
-                    )
-                    .child(div().flex_1()),
-            )
+            .child(text)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.list_projects(cx)),
