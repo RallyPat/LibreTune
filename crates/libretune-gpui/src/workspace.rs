@@ -1940,9 +1940,12 @@ impl Workspace {
                 continue;
             }
             if label == "Audit" {
-                let issues = self.backend.run(|b| async move { b.load_audit().await });
+                let backend = self.backend.clone();
                 let window = self.window;
                 cx.spawn(async move |_, cx| {
+                    // The audit is kept a moment after the project opens.
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    let issues = backend.run(|b| async move { b.load_audit().await });
                     if let Ok(issues) = issues.await {
                         let _ = window.update(cx, |_, window, cx| {
                             crate::tune_files::show_audit(issues, window, cx)

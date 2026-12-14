@@ -492,9 +492,13 @@ pub fn show_migration(report: MigrationReport, window: &mut Window, cx: &mut App
 /// "Loaded with N problems": the list, with where in the INI each came
 /// from.
 pub fn show_audit(issues: Vec<LoadIssue>, window: &mut Window, cx: &mut App) {
-    window.open_dialog(cx, move |dialog, _, cx| {
+    window.open_dialog(cx, move |dialog, window, cx| {
         let lt = Lt::get(cx).clone();
         let colors = lt.colors;
+        // As tall as the window allows, so more of a long list shows.
+        let list_h = (f32::from(window.viewport_size().height) - 300.).max(240.);
+        let report = audit_text(&issues);
+        let count = issues.len();
         dialog
             .w(px(680.))
             .title("What didn't load as written")
@@ -513,7 +517,7 @@ pub fn show_audit(issues: Vec<LoadIssue>, window: &mut Window, cx: &mut App) {
                     .child(
                         section_box(&lt)
                             .id("audit-list")
-                            .max_h(px(420.))
+                            .max_h(px(list_h))
                             .overflow_y_scroll()
                             .children(issues.iter().enumerate().map(|(i, issue)| {
                                 let (label, tone) = match issue.severity {
@@ -541,10 +545,11 @@ pub fn show_audit(issues: Vec<LoadIssue>, window: &mut Window, cx: &mut App) {
                                                     .font_family(text::NUM_FONT)
                                                     .text_size(lt.text(text::SMALL))
                                                     .text_color(colors.muted)
-                                                    .truncate()
                                                     .child(format!(
                                                         "{}:{}  {}",
-                                                        l.file, l.line, l.text
+                                                        l.file,
+                                                        l.line,
+                                                        shown_line(&l.text)
                                                     ))
                                             })),
                                     );
@@ -553,19 +558,90 @@ pub fn show_audit(issues: Vec<LoadIssue>, window: &mut Window, cx: &mut App) {
                     ),
             )
             .footer(
-                h_flex().w_full().justify_end().child(
-                    primary_button("audit-ok", "Close")
-                        .on_click(|_, window, cx| window.close_dialog(cx)),
-                ),
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .child(
+                        button("audit-copy", "Copy All").on_click(move |_, window, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(report.clone()));
+                            let what = if count == 1 { "item" } else { "items" };
+                            notify::toast(
+                                window.window_handle(),
+                                Toast::Success,
+                                format!("Copied {count} {what} to the clipboard."),
+                                cx,
+                            );
+                        }),
+                    )
+                    .child(
+                        primary_button("audit-ok", "Close")
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    ),
             )
     });
 }
 
+/// An INI line for reading: runs of spaces and tabs (column alignment in
+/// the file) become one space, so a long line wraps instead of running off.
+fn shown_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The audit as plain text for the clipboard, each line as written in the
+/// file, for pasting into a bug report.
+fn audit_text(issues: &[LoadIssue]) -> String {
+    let mut out = String::new();
+    for issue in issues {
+        let label = match issue.severity {
+            Severity::Error => "Error",
+            Severity::Warning => "Warning",
+        };
+        out.push_str(&format!("{label}: {}\n", issue.message));
+        if let Some(l) = &issue.location {
+            out.push_str(&format!("    {}:{}  {}\n", l.file, l.line, l.text));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{entries, migration_sections, TuneEntry};
+    use super::{audit_text, entries, migration_sections, shown_line, TuneEntry};
+    use libretune_core::load_audit::{LoadIssue, Severity, SourceLocation};
     use libretune_core::tune::migration::MigrationReport;
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn the_audit_copies_as_written_and_shows_lines_that_wrap() {
+        let line = "pinLayout\t= bits,   U08,      15, [0:7], \"INVALID\", \"A\"";
+        let issues = vec![
+            LoadIssue {
+                severity: Severity::Warning,
+                message: "bits constant pinLayout has 2 options".into(),
+                location: Some(SourceLocation {
+                    file: "definition.ini".into(),
+                    line: 256,
+                    text: line.into(),
+                }),
+            },
+            LoadIssue {
+                severity: Severity::Error,
+                message: "no [Constants] section".into(),
+                location: None,
+            },
+        ];
+        assert_eq!(
+            audit_text(&issues),
+            format!(
+                "Warning: bits constant pinLayout has 2 options\n    definition.ini:256  {line}\n\
+                 Error: no [Constants] section\n"
+            )
+        );
+        assert_eq!(
+            shown_line(line),
+            "pinLayout = bits, U08, 15, [0:7], \"INVALID\", \"A\""
+        );
+    }
 
     #[test]
     fn other_projects_tunes_are_offered_by_project() {
