@@ -80,6 +80,9 @@ pub struct CurveView {
     /// A point being dragged on the plot: which, the values before, and
     /// the Y span the drag measures against (held still while it moves).
     drag: Option<Drag>,
+    /// The left button went down on a cell and is still held: moving over
+    /// other cells stretches the selection to them.
+    sweeping: bool,
     /// Where the plot was last painted.
     plot_at: Rc<StdCell<Option<Bounds<Pixels>>>>,
     /// The live X and the curve's value there.
@@ -143,6 +146,7 @@ impl CurveView {
             generation: 0,
             last_step: None,
             drag: None,
+            sweeping: false,
             plot_at: Rc::new(StdCell::new(None)),
             live: None,
             cursor_color: None,
@@ -377,7 +381,22 @@ impl CurveView {
             pick
         };
         self.selected = true;
+        self.sweeping = true;
         cx.notify();
+    }
+
+    /// A drag across the cells stretches the selection to the one under
+    /// the mouse.
+    fn sweep_over(&mut self, i: usize, e: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if !self.sweeping || e.pressed_button != Some(MouseButton::Left) {
+            self.sweeping = false;
+            return;
+        }
+        let selection = self.selection.clone().extend_to((i, 0));
+        if selection != self.selection {
+            self.selection = selection;
+            cx.notify();
+        }
     }
 
     // Editing
@@ -622,6 +641,8 @@ impl CurveView {
             return;
         };
         self.click_point(i, e, window, cx);
+        // A point dragged on the plot moves its value; it doesn't select.
+        self.sweeping = false;
         if !e.modifiers.shift && !e.modifiers.secondary(cx) {
             self.drag = Some((i, self.values.clone(), y_span));
         }
@@ -658,6 +679,7 @@ impl CurveView {
     }
 
     fn end_drag(&mut self, cx: &mut Context<Self>) {
+        self.sweeping = false;
         let Some((_, before, _)) = self.drag.take() else {
             return;
         };
@@ -868,6 +890,7 @@ impl CurveView {
                         }
                     }),
                 )
+                .on_mouse_move(cx.listener(move |this, e, _, cx| this.sweep_over(i, e, cx)))
                 .into_any_element()
         });
         let y_cells = (0..self.count()).map(|i| {
@@ -902,6 +925,7 @@ impl CurveView {
                         }
                     }),
                 )
+                .on_mouse_move(cx.listener(move |this, e, _, cx| this.sweep_over(i, e, cx)))
                 .into_any_element()
         });
         grid_frame(lt)
@@ -1072,7 +1096,7 @@ impl CurveView {
     #[cfg(debug_assertions)]
     fn run_debug_ops(&mut self, ops: String, window: &mut Window, cx: &mut Context<Self>) {
         // LIBRETUNE_DEBUG_CURVE_OP=select:a,b|interpolate|smooth|set:<v>|
-        // x:<i>,<v>|drag:<i>,<fy>|undo, `+` between them.
+        // x:<i>,<v>|drag:<i>,<fy>|sweep:a,b|undo, `+` between them.
         for op in ops.split('+').filter(|op| !op.is_empty()) {
             let (name, arg) = op.split_once(':').unwrap_or((op, ""));
             let nums: Vec<f64> = arg
@@ -1083,6 +1107,29 @@ impl CurveView {
                 ("select", [a, b]) => {
                     self.selection = Selection::cell((*a as usize, 0)).extend_to((*b as usize, 0));
                     self.selected = true;
+                }
+                ("sweep", [a, b]) => {
+                    // A press on cell a, the mouse held down over a..=b.
+                    let down = MouseDownEvent {
+                        button: MouseButton::Left,
+                        click_count: 1,
+                        ..Default::default()
+                    };
+                    self.click_point(*a as usize, &down, window, cx);
+                    let held = MouseMoveEvent {
+                        pressed_button: Some(MouseButton::Left),
+                        ..Default::default()
+                    };
+                    let (a, b) = (*a as usize, *b as usize);
+                    let path: Vec<usize> = if a <= b {
+                        (a..=b).collect()
+                    } else {
+                        (b..=a).rev().collect()
+                    };
+                    for i in path {
+                        self.sweep_over(i, &held, cx);
+                    }
+                    self.end_drag(cx);
                 }
                 ("interpolate", _) => self.operate(Operation::Interpolate, window, cx),
                 ("smooth", _) => self.operate(Operation::Smooth, window, cx),
