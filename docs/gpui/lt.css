@@ -165,9 +165,8 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .tab.dirty::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--muted)}
 /* A pinned tab: a 13px pin (--faint, --text on hover) where the × would be; pinned tabs come first. A copy's title ends " (2)". Right-click: the kit's popup menu (Duplicate, Pin, Move Left/Right, Move to New Pane, Close, Close Other Tabs) */
 .tab .pin{width:13px;height:13px;color:var(--faint)}
-/* A right-click menu row (ui::menu_row): the kit's menu, min 200px wide, rows at the body size */
-.menu-item{height:30px;padding:0 4px;font-size:13px;display:flex;align-items:center}
-.menu-item .kbd{margin-left:auto;padding-left:24px;font-size:12px;color:var(--faint)}
+/* Menu rows in the app (ui::menu_item, ui/menu.rs) are .mi inside the kit's menu, min 200px wide: an icon only on rows that make or copy something (New…, Duplicate…, Edit Layout), then one thing at the right: a shortcut (.mi kbd), a faint hint ("sync") or a count (.tag). Rows that delete or reset are red (.mi.danger) and come last, after a separator. Group names over rows are .mgroup; what the menu is about (a table's cell) is .menu-head */
+.mi.danger{color:var(--danger)}
 .menu-head{height:26px;padding:0 4px;font:12px var(--font-num);color:var(--muted);display:flex;align-items:center}
 .ti{display:flex;align-items:center;gap:8px;height:var(--h-tree);padding:0 8px;border-radius:var(--r-md);font-size:13px;white-space:nowrap;color:var(--text)}
 .ti > svg{color:var(--faint);flex-shrink:0}

@@ -59,8 +59,8 @@ use crate::theme::text;
 use crate::tps_view::{TpsEvent, TpsView};
 use crate::ui::motion::{self, fade_in, sliding, Axis as MotionAxis};
 use crate::ui::{
-    bar_button, bar_separator, button, dot, menu_heading, menu_row, menu_row_keyed, note,
-    page_heading, pill, primary_button,
+    bar_button, bar_separator, button, dot, menu_heading, menu_item, menu_row, menu_row_keyed,
+    note, page_heading, pill, primary_button,
 };
 use crate::units::Units;
 use crate::welcome::{WelcomeEvent, WelcomeView};
@@ -5514,8 +5514,14 @@ impl TabMenu {
     ) -> PopupMenu {
         let item = |label: &'static str, enabled: bool, command: TabCommand| {
             let workspace = workspace.clone();
-            menu_row(label, lt)
-                .disabled(!enabled)
+            let row = menu_item(label, lt);
+            let row = match command {
+                TabCommand::Duplicate => row.icon(icon::DUPLICATE),
+                TabCommand::Pin(_) => row.icon(icon::PIN),
+                _ => row,
+            };
+            row.disabled(!enabled)
+                .into_item()
                 .on_click(move |_, _, cx| {
                     let _ = workspace.update(cx, |w, cx| w.tab_command(pane, index, command, cx));
                 })

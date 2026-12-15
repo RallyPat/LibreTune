@@ -121,6 +121,9 @@ pub struct DashView {
     /// Debug runs: open the designer once the dashboard is read, with
     /// this card's settings (screenshots).
     debug_edit: Option<String>,
+    /// Debug builds: the ⋯ menu drawn open (`LIBRETUNE_DEBUG_DASH_MENU`),
+    /// for screenshots.
+    debug_menu: Option<Entity<gpui_kit::component::menu::PopupMenu>>,
 }
 
 /// The designer's state.
@@ -203,6 +206,7 @@ impl DashView {
             editing: None,
             focus: cx.focus_handle(),
             debug_edit: None,
+            debug_menu: None,
         };
         this.start(cx);
         this
@@ -1762,7 +1766,7 @@ impl DashView {
         if let Some(e) = &self.editing {
             return self.edit_header(e, lt, cx);
         }
-        use crate::ui::{icon_button, menu_heading, menu_row};
+        use crate::ui::{icon_button, menu_group, menu_row};
         use gpui_kit::component::button::ButtonVariants as _;
         use gpui_kit::component::menu::DropdownMenu as _;
         use gpui_kit::component::IconName;
@@ -1808,7 +1812,7 @@ impl DashView {
                     if i > 0 {
                         popup = popup.separator();
                     }
-                    popup = popup.item(menu_heading(group, &menu_lt));
+                    popup = popup.item(menu_group(group, &menu_lt));
                     for d in items {
                         let (this, path) = (this.clone(), d.path.clone());
                         popup = popup.item(
@@ -1834,30 +1838,8 @@ impl DashView {
         let menu_lt = lt.clone();
         let has_file = self.file.is_some();
         let demo = self.demo_running();
-        let more = icon_button("dash-more", IconName::Ellipsis, "Dashboard actions").dropdown_menu(move |popup, _, _| {
-            let item = |label: &'static str, enabled: bool, run: fn(&mut DashView, &mut Window, &mut Context<DashView>)| {
-                let this = this.clone();
-                menu_row(label, &menu_lt).disabled(!enabled).on_click(move |_, window, cx| {
-                    let _ = this.update(cx, |view, cx| run(view, window, cx));
-                })
-            };
-            popup
-                .min_w(px(240.))
-                .item(item("Edit Layout", has_file, |v, w, cx| v.start_edit(w, cx)))
-                .separator()
-                .item(item("New Dashboard…", true, |v, w, cx| v.new_dashboard(w, cx)))
-                .item(item("Duplicate…", has_file, |v, w, cx| v.duplicate(w, cx)))
-                .item(item("Rename…", has_file, |v, w, cx| v.rename(w, cx)))
-                .item(item("Delete…", has_file, |v, w, cx| v.delete(w, cx)))
-                .separator()
-                .item(item("Sync Ranges from INI", has_file, |v, w, cx| v.sync_ranges(Some(w), cx)))
-                .item(item(if demo { "Stop Gauge Demo" } else { "Gauge Demo" }, has_file, |v, _, cx| v.toggle_demo(cx)))
-                .separator()
-                .item(item("Import Dashboards…", true, |v, w, cx| v.import(w, cx)))
-                .item(item("Export…", has_file, |v, w, cx| v.export(w, cx)))
-                .separator()
-                .item(item("Reset Dashboards to Defaults…", true, |v, w, cx| v.reset_defaults(w, cx)))
-        });
+        let more = icon_button("dash-more", IconName::Ellipsis, "Dashboard actions")
+            .dropdown_menu(move |popup, _, _| actions_menu(popup, &this, has_file, demo, &menu_lt));
         h_flex()
             .flex_shrink_0()
             .px(px(PAD - 8.))
@@ -2188,7 +2170,25 @@ impl Render for DashView {
                         .map(|(p, _)| p.clone().into_any_element())
                 })
         });
+        if cfg!(debug_assertions)
+            && self.debug_menu.is_none()
+            && self.file.is_some()
+            && std::env::var_os("LIBRETUNE_DEBUG_DASH_MENU").is_some()
+        {
+            let (this, has_file, demo) = (cx.entity().downgrade(), true, self.demo_running());
+            let menu_lt = lt.clone();
+            self.debug_menu = Some(gpui_kit::component::menu::PopupMenu::build(
+                window,
+                cx,
+                move |popup, _, _| actions_menu(popup, &this, has_file, demo, &menu_lt),
+            ));
+        }
+        let debug_menu = self
+            .debug_menu
+            .clone()
+            .map(|menu| div().absolute().top(px(48.)).right(px(PAD)).child(menu));
         h_flex()
+            .relative()
             .size_full()
             .bg(lt.colors.bg)
             .track_focus(&self.focus)
@@ -2202,7 +2202,80 @@ impl Render for DashView {
                     .child(div().flex_1().min_h_0().child(body)),
             )
             .children(panel)
+            .children(debug_menu)
     }
+}
+
+/// The ⋯ menu: edit, the dashboard files, the INI's ranges and the demo,
+/// then what deletes or resets, in red.
+fn actions_menu(
+    popup: gpui_kit::component::menu::PopupMenu,
+    this: &WeakEntity<DashView>,
+    has_file: bool,
+    demo: bool,
+    lt: &Lt,
+) -> gpui_kit::component::menu::PopupMenu {
+    use crate::assets::icon;
+    use crate::ui::{menu_item, MenuItem};
+    type Act = fn(&mut DashView, &mut Window, &mut Context<DashView>);
+    let item = |row: MenuItem, enabled: bool, run: Act| {
+        let this = this.clone();
+        row.disabled(!enabled)
+            .into_item()
+            .on_click(move |_, window, cx| {
+                let _ = this.update(cx, |view, cx| run(view, window, cx));
+            })
+    };
+    let row = |label: &'static str| menu_item(label, lt);
+    let demo_label = if demo {
+        "Stop Gauge Demo"
+    } else {
+        "Gauge Demo"
+    };
+    popup
+        .min_w(px(240.))
+        .item(item(
+            row("Edit Layout").icon(icon::EDIT),
+            has_file,
+            |v, w, cx| v.start_edit(w, cx),
+        ))
+        .separator()
+        .item(item(
+            row("New Dashboard…").icon(icon::ADD),
+            true,
+            |v, w, cx| v.new_dashboard(w, cx),
+        ))
+        .item(item(
+            row("Duplicate…").icon(icon::DUPLICATE),
+            has_file,
+            |v, w, cx| v.duplicate(w, cx),
+        ))
+        .item(item(row("Rename…"), has_file, |v, w, cx| v.rename(w, cx)))
+        .separator()
+        .item(item(row("Import Dashboards…"), true, |v, w, cx| {
+            v.import(w, cx)
+        }))
+        .item(item(row("Export…"), has_file, |v, w, cx| v.export(w, cx)))
+        .separator()
+        .item(item(
+            row("Ranges from INI").hint("sync"),
+            has_file,
+            |v, w, cx| v.sync_ranges(Some(w), cx),
+        ))
+        .item(item(row(demo_label), has_file, |v, _, cx| {
+            v.toggle_demo(cx)
+        }))
+        .separator()
+        .item(item(
+            row("Reset Dashboards to Defaults…").danger(),
+            true,
+            |v, w, cx| v.reset_defaults(w, cx),
+        ))
+        .item(item(
+            row("Delete Dashboard…").danger(),
+            has_file,
+            |v, w, cx| v.delete(w, cx),
+        ))
 }
 
 /// What a menu row does to the dashboard.
