@@ -136,6 +136,17 @@ system menu bar, or in the custom title bar on Windows and Linux.
 
 ## Decisions
 
+### Table slice view, with M7 (2026-12-15)
+
+Not a third mode beside Grid and 3D drawing every row as a line (16+ lines
+is a tangle), but a slice view under or beside the grid that follows the
+selection: the selected cell's row as a line across X (VE against RPM) and
+its column as a line across Y (VE against load), the neighbouring rows
+faint. Drawn over them, dashed: the values when the table was opened, or
+AutoTune's proposal, so a change is seen to smooth the curve or add a bump
+before it is accepted. It lands with M7, where before and after matter
+most; the mocks' switch is Grid | 3D, as the app's.
+
 ### Logging: one Log tab, four lenses (2026-12-15)
 
 A log opens as one Log tab with four lenses on the same samples: Timeline
@@ -310,7 +321,7 @@ Measured on the demo, release build: ~3 % CPU on the dashboard.
 | M4 | Dashboard, redesigned (2026-12-12): flat instrument cards on a reflowing grid; every TS painter maps to one of five cards; `.dash` import re-skinned; designer for order, tile size and properties | The default dashboards show today's channels, ranges and limits as cards |
 | M5 | Project and connection flows: welcome / project picker, new project, connect wizard, signature mismatch, ECU sync, autosave and the change history (replacing Save, restore points and tune history), TS project import | A full new-project-to-tuning loop |
 | M6 | Logging: data log + playback, log charts, tooth / composite logger | |
-| M7 | AutoTune and the AFR delay test | |
+| M7 | AutoTune and the AFR delay test; the table editor's slice view (see "Table slice view") | |
 | M8 | The rest: AI assistant, MCP settings, firmware update, console, Lua editor, WASM plugins, math channels, dyno, 3D table, manual viewer, i18n | `parity.md` complete |
 | M9 | Workspace: the search index and the command palette on it (#423, see "Command palette and the search index"), drag/split panes and pop-outs (#424), save prompt on quit (rest of #425) | ⌘K finds any command, menu item, table, field, channel or setting, and going to a field opens its dialog at it |
 | M10 | Hardware pass (FOME board, Speeduino), remove Tauri, relicense, PR | |
