@@ -136,6 +136,19 @@ system menu bar, or in the custom title bar on Windows and Linux.
 
 ## Decisions
 
+### Logging: one Log tab, four lenses (2026-12-15)
+
+A log opens as one Log tab with four lenses on the same samples: Timeline
+(stacked lanes in real units on one time axis, a readout column of every
+channel at the cursor, a whole-log overview with the events found in it),
+Table (a histogram on a tune table's axes, e.g. mean AFR − target per VE
+cell, sparse cells hatched, sent to the table as proposals), Scatter and
+Stats. One filter bar serves every lens. The log and the tune are linked
+both ways: the log cursor shows on open tables, and picking a table cell
+finds its visits in the log. Recording is the user's: Start/Stop by default;
+"when the engine runs" and "the whole time I'm connected" are settings they
+turn on. Mockups: the "Logging, redesigned (M6)" row of the design canvas.
+
 ### Motion is part of the design system (2026-12-11)
 
 Animation is limited to four kinds, built only through `ui/motion.rs` and
