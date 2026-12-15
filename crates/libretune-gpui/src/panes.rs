@@ -247,10 +247,14 @@ impl Panes {
         self.focused_tabs_mut().open(content, title);
     }
 
-    /// ⌘T: a new tab in the focused pane, after its active tab; the pane's
-    /// own new tab if it has one already.
+    /// ⌘T: a new tab at the end of the focused pane's tabs; the pane's own
+    /// new tab if it has one already.
     pub fn open_new_tab(&mut self) {
-        self.focused_tabs_mut().open(Content::NewTab, "New Tab");
+        let tabs = self.focused_tabs_mut();
+        match tabs.position(&Content::NewTab) {
+            Some(index) => tabs.activate(index),
+            None => tabs.insert(tabs.len(), Tab::new(Content::NewTab, "New Tab")),
+        }
     }
 
     /// The focused pane's new tab, if it's the one showing.
@@ -817,6 +821,26 @@ mod tests {
         }
         let loaded = Panes::parse(&json.to_string()).expect("still loads");
         assert_eq!(shape(&loaded), shape(&panes));
+    }
+
+    #[test]
+    fn a_new_tab_opens_last_and_once_per_pane() {
+        let mut panes = with_tabs(&["VE", "AFR"]);
+        panes.open(ini("VE"), "VE");
+        panes.open_new_tab();
+        let titles: Vec<_> = panes
+            .focused_tabs()
+            .all()
+            .iter()
+            .map(|t| t.title.clone())
+            .collect();
+        assert_eq!(titles.last().map(String::as_str), Some("New Tab"));
+        assert_eq!(panes.focused_tabs().active_index(), titles.len() - 1);
+        // A second ⌘T brings the same one forward.
+        panes.open(ini("VE"), "VE");
+        panes.open_new_tab();
+        assert_eq!(panes.focused_tabs().len(), titles.len());
+        assert_eq!(panes.active_content(), Some(&Content::NewTab));
     }
 
     #[test]
