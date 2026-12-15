@@ -14,6 +14,9 @@ pub enum Content {
     Ini { kind: Kind, target: String },
     /// A tool from the Tools menu, by its id in `libretune_core::tools_menu`.
     Tool { id: String },
+    /// The app's and the project's settings. One at most, and not restored
+    /// on launch: somewhere to visit, not to keep open.
+    Settings,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -147,6 +147,32 @@ AutoTune's proposal, so a change is seen to smooth the curve or add a bump
 before it is accepted. It lands with M7, where before and after matter
 most; the mocks' switch is Grid | 3D, as the app's.
 
+### Settings is a tab (2026-12-15)
+
+With a project open, Settings opens as a tab like everything else, so it can
+sit split beside a table and show what a change does (colours, units, text
+size) while it's made. One Settings tab at most: ⌘, brings it forward, and
+⌘, on it (or ⌘W) closes it. It isn't restored on launch. On the welcome
+screen, with no panes to put it in, it still takes the whole window, with
+Back and Esc.
+
+### Lua: the assistant and the reference beside the editor, with M8 (2026-12-15)
+
+Most people won't know the firmware's Lua functions, so the Lua tab opens
+with the AI assistant docked beside the editor: describe the script, and its
+code lands in the editor as a change to accept or reject; errors from the
+Output pane go back to it to fix. Only the user sends a script to the ECU,
+and writing Lua needs the top capability tier (a script drives outputs).
+
+A Reference panel lists the Lua functions the firmware offers, searchable,
+grouped, each with its signature, what it returns and an example; hovering
+a call in the editor shows the same. Its data comes from the firmware
+project's own published Lua reference (rusEFI, FOME and epicEFI each from
+their own, never mixed), kept per firmware version, bundled so it works
+offline and refreshed with the definitions. The assistant reads the same
+list, so the two can't disagree. Speeduino and MegaSquirt have no Lua: the
+Lua tab doesn't appear for them.
+
 ### Logging: one Log tab, four lenses (2026-12-15)
 
 A log opens as one Log tab with four lenses on the same samples: Timeline

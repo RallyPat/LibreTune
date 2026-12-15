@@ -178,6 +178,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let colors = lt.colors;
+        let in_tab = self.in_tab(cx);
         // The selection slides from section to section.
         let picked = (!searching)
             .then(|| Section::ALL.iter().position(|s| *s == self.section))
@@ -209,28 +210,45 @@ impl SettingsView {
             .bg(colors.panel)
             .border_r_1()
             .border_color(colors.border)
-            .child({
-                let workspace = self.workspace.clone();
-                h_flex()
-                    .id("settings-back")
-                    .h(px(30.))
-                    .mb(px(8.))
-                    .px(px(8.))
-                    .gap(px(8.))
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(colors.raised))
-                    .text_size(lt.text(text::ROW))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(
-                        Icon::empty()
-                            .path(icon::BACK)
-                            .size(px(15.))
-                            .text_color(colors.muted),
-                    )
-                    .child("Settings")
-                    .tooltip(|window, cx| Tooltip::new("Back to the tune (Esc)").build(window, cx))
-                    .on_click(move |_, _, cx| close(&workspace, cx))
+            .when(in_tab, |nav| {
+                nav.child(
+                    div()
+                        .h(px(30.))
+                        .mb(px(8.))
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .text_size(lt.text(text::ROW))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Settings"),
+                )
+            })
+            .when(!in_tab, |nav| {
+                nav.child({
+                    let workspace = self.workspace.clone();
+                    h_flex()
+                        .id("settings-back")
+                        .h(px(30.))
+                        .mb(px(8.))
+                        .px(px(8.))
+                        .gap(px(8.))
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(colors.raised))
+                        .text_size(lt.text(text::ROW))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(
+                            Icon::empty()
+                                .path(icon::BACK)
+                                .size(px(15.))
+                                .text_color(colors.muted),
+                        )
+                        .child("Settings")
+                        .tooltip(|window, cx| {
+                            Tooltip::new("Back to the tune (Esc)").build(window, cx)
+                        })
+                        .on_click(move |_, _, cx| close(&workspace, cx))
+                })
             })
             .child(div().mb(px(10.)).child(search_field(&self.search, lt)))
             .child(
@@ -814,7 +832,7 @@ impl SettingsView {
                                 .disabled(link.is_none())
                                 .on_click(move |_, _, cx| {
                                     let _ = workspace.update(cx, |w, cx| {
-                                        w.close_settings(cx);
+                                        w.leave_settings_window(cx);
                                         w.open_connect(cx);
                                     });
                                 }),
@@ -1046,6 +1064,14 @@ impl SettingsView {
         self.workspace
             .upgrade()
             .map(|w| w.read(cx).backend().clone())
+    }
+
+    /// Whether this Settings is a tab (a project is open) rather than the
+    /// whole window over the welcome screen.
+    fn in_tab(&self, cx: &App) -> bool {
+        self.workspace
+            .upgrade()
+            .is_some_and(|w| w.read(cx).settings_in_tab())
     }
 
     /// While recording, a key press becomes the shortcut's keys: Esc
@@ -1512,12 +1538,14 @@ impl Render for SettingsView {
             "settings-page-search".to_string()
         };
         let workspace = self.workspace.clone();
+        // Esc leaves the whole-window Settings; a tab closes like any tab.
+        let in_tab = self.in_tab(cx);
         h_flex()
             .size_full()
             .track_focus(&self.focus)
             .key_context("Settings")
             .on_key_down(move |event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
+                if !in_tab && event.keystroke.key == "escape" {
                     close(&workspace, cx);
                 }
             })

@@ -1531,7 +1531,7 @@ impl Workspace {
     fn clear_session(&mut self, cx: &mut Context<Self>) {
         self.project_key = None;
         self.project = None;
-        self.close_settings(cx);
+        self.settings = None;
         self.panes = Panes::default();
         self.sync_views(cx);
         self.tables.clear();
@@ -1682,7 +1682,7 @@ impl Workspace {
         if id == "base_map" {
             let backend = self.backend.clone();
             let handle = self.window;
-            self.close_settings(cx);
+            self.leave_settings_window(cx);
             let _ = self.window.update(cx, |_, window, cx| {
                 crate::base_map_view::open(backend, handle, window, cx)
             });
@@ -1695,7 +1695,7 @@ impl Workspace {
             return;
         };
         let title = tool.label.trim_end_matches('…').to_string();
-        self.close_settings(cx);
+        self.leave_settings_window(cx);
         self.panes.open(Content::Tool { id: id.to_string() }, title);
         self.panes_changed(cx);
     }
@@ -1868,7 +1868,7 @@ impl Workspace {
     }
 
     /// Debug builds: `LIBRETUNE_DEBUG_OPEN="Trigger,Settings:Units"` opens
-    /// those at start (sidebar labels, or the Settings window at a section),
+    /// those at start (sidebar labels, or Settings at a section),
     /// for screenshots.
     #[cfg(debug_assertions)]
     fn debug_open(&mut self, cx: &mut Context<Self>) {
@@ -2013,7 +2013,7 @@ impl Workspace {
                 );
                 self.panes_changed(cx);
             } else if let Some(name) = label.strip_prefix("Std:") {
-                self.close_settings(cx);
+                self.leave_settings_window(cx);
                 self.panes.open(
                     Content::Ini {
                         kind: Kind::Builtin,
@@ -2100,15 +2100,31 @@ impl Workspace {
             }
         };
         let title = node.label.clone();
-        // Opening something shows it: leave Settings.
-        self.close_settings(cx);
+        // Opening something shows it: leave a full-window Settings.
+        self.leave_settings_window(cx);
         self.panes.open(content, title);
         self.panes_changed(cx);
     }
 
-    /// ⌘,: open the Settings view, or close it when it's open.
+    /// Whether Settings opens as a tab: with a project open. On the
+    /// welcome screen it takes the whole window.
+    pub fn settings_in_tab(&self) -> bool {
+        self.welcome.is_none()
+    }
+
+    /// Settings taking the whole window (over the welcome screen).
+    fn settings_window(&self) -> bool {
+        self.settings.is_some() && !self.settings_in_tab()
+    }
+
+    /// ⌘,: open Settings, or close it when it's what you're looking at.
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {
-        if self.settings.is_some() {
+        let looking = if self.settings_in_tab() {
+            self.panes.active_content() == Some(&Content::Settings)
+        } else {
+            self.settings.is_some()
+        };
+        if looking {
             self.close_settings(cx);
         } else {
             self.open_settings_at(None, cx);
@@ -2116,10 +2132,23 @@ impl Workspace {
     }
 
     fn open_settings_at(&mut self, section: Option<Section>, cx: &mut Context<Self>) {
-        if let Some(view) = &self.settings {
-            if let Some(section) = section {
-                view.update(cx, |v, cx| v.show(section, cx));
-            }
+        if self.settings_in_tab() {
+            // One Settings tab: opening it again brings it forward.
+            self.panes.open(Content::Settings, "Settings");
+            self.panes_changed(cx);
+        }
+        if let Some(view) = self.settings.clone() {
+            let handle = self.window;
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    view.update(cx, |v, cx| {
+                        if let Some(section) = section {
+                            v.show(section, cx);
+                        }
+                        window.focus(&v.focus_handle(cx), cx);
+                    });
+                });
+            });
             return;
         }
         // Making the view needs the window, which an app-level action
@@ -2145,11 +2174,24 @@ impl Workspace {
         });
     }
 
-    /// Back to the tune: the sidebar and panes return, with the focus.
+    /// Close Settings: its tab, or the whole-window view and back to the
+    /// welcome screen, with the focus.
     pub fn close_settings(&mut self, cx: &mut Context<Self>) {
-        if self.settings.take().is_none() {
+        if let Some((pane, index)) = self.panes.find(&Content::Settings) {
+            if self.panes.close(pane, index) {
+                self.panes_changed(cx);
+            }
             return;
         }
+        self.leave_settings_window(cx);
+    }
+
+    /// Leave a whole-window Settings; a Settings tab stays open.
+    pub fn leave_settings_window(&mut self, cx: &mut Context<Self>) {
+        if !self.settings_window() {
+            return;
+        }
+        self.settings = None;
         let focus = self.focus.clone();
         let handle = self.window;
         cx.defer(move |cx| {
@@ -2221,7 +2263,7 @@ impl Workspace {
     /// ⌘W: the focused pane's tab, or the pane when it's empty; never the
     /// window (#425).
     pub fn close_tab(&mut self, cx: &mut Context<Self>) {
-        if self.settings.is_some() {
+        if self.settings_window() {
             self.close_settings(cx);
         } else if self.panes.close_active() {
             self.panes_changed(cx);
@@ -2345,6 +2387,10 @@ impl Workspace {
                 _ => {}
             }
         }
+        // A closed Settings tab lets its view go (a whole-window one stays).
+        if self.settings_in_tab() && self.panes.find(&Content::Settings).is_none() {
+            self.settings = None;
+        }
         self.dialog_tables
             .retain(|dialog, _| dialogs.iter().any(|(d, _)| d == dialog));
         if !temp_cal_open {
@@ -2427,7 +2473,7 @@ impl Workspace {
                             } else {
                                 title.clone()
                             };
-                            this.close_settings(cx);
+                            this.leave_settings_window(cx);
                             this.panes.open(
                                 Content::Ini {
                                     kind: *kind,
@@ -2907,9 +2953,9 @@ impl Workspace {
     }
 
     /// ⌘K or "/": into the sidebar's search (showing the sidebar, and
-    /// leaving Settings, if need be).
+    /// leaving a full-window Settings, if need be).
     pub fn search_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.close_settings(cx);
+        self.leave_settings_window(cx);
         if !self.layout.sidebar_visible {
             self.show_sidebar(true, cx);
             self.save_layout(cx);
@@ -3841,6 +3887,16 @@ impl Workspace {
 
     fn content(&self, pane: PaneId, lt: &Lt, cx: &mut Context<Self>) -> AnyElement {
         let tab = self.panes.tabs(pane).and_then(|t| t.active()).cloned();
+        // Settings brings its own layout, edge to edge.
+        if tab.as_ref().is_some_and(|t| t.content == Content::Settings) {
+            return match &self.settings {
+                Some(view) => view
+                    .clone()
+                    .cached(StyleRefinement::default().size_full())
+                    .into_any_element(),
+                None => div().size_full().bg(lt.colors.bg).into_any_element(),
+            };
+        }
         let page = match tab {
             Some(tab)
                 if !self.tune_has_values
@@ -3943,6 +3999,8 @@ impl Workspace {
                     .child(page_heading(tab.title.clone(), "Tool", lt))
                     .child(note(tool_arrives(&id), lt))
                     .into_any_element(),
+                // Drawn edge to edge above.
+                Content::Settings => div().into_any_element(),
             },
         };
         v_flex()
@@ -4085,7 +4143,7 @@ impl Render for Workspace {
                 .flex_shrink_0()
                 .h(px(TITLE_BAR_HEIGHT)),
         );
-        let body = match &self.settings {
+        let body = match self.settings.as_ref().filter(|_| !self.settings_in_tab()) {
             _ if self.settings.is_none() && self.welcome.is_some() => {
                 let (welcome, _) = self.welcome.as_ref().expect("checked");
                 div()
@@ -5571,6 +5629,7 @@ fn content_icon(content: &Content) -> &'static str {
         Content::Ini { kind, .. } => kind_icon(*kind),
         Content::Tool { id } if id == "autotune" => icon::AUTOTUNE,
         Content::Tool { .. } => icon::TOOL,
+        Content::Settings => icon::GENERAL,
     }
 }
 

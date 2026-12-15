@@ -230,7 +230,7 @@ impl Panes {
         }];
     }
 
-    fn find(&self, content: &Content) -> Option<(PaneId, usize)> {
+    pub fn find(&self, content: &Content) -> Option<(PaneId, usize)> {
         self.panes
             .iter()
             .find_map(|(id, tabs)| tabs.position(content).map(|i| (*id, i)))
@@ -580,8 +580,8 @@ impl Panes {
             .unwrap_or_default()
     }
 
-    /// A saved layout, without tabs of content that no longer opens in a tab
-    /// (Settings became its own window), and repaired.
+    /// A saved layout, without its Settings tab (Settings isn't restored on
+    /// launch), and repaired.
     fn parse(json: &str) -> Option<Self> {
         fn drop_gone(value: &mut serde_json::Value) {
             match value {
@@ -793,8 +793,8 @@ mod tests {
         let mut panes = with_tabs(&["VE", "AFR"]);
         panes.split((0, 2), 0, Edge::Right);
         let mut json: serde_json::Value = serde_json::to_value(&panes).unwrap();
-        // Settings was a tab before it became its own view: put an active
-        // one in each pane, as an old layout file could have.
+        // Settings isn't restored on launch: put an active one in each
+        // pane, as an old layout file could have.
         for tabs in json["panes"].as_object_mut().unwrap().values_mut() {
             let list = tabs["tabs"].as_array_mut().unwrap();
             list.push(serde_json::json!({ "content": "Settings", "title": "Settings" }));
@@ -802,6 +802,22 @@ mod tests {
         }
         let loaded = Panes::parse(&json.to_string()).expect("still loads");
         assert_eq!(shape(&loaded), shape(&panes));
+    }
+
+    #[test]
+    fn settings_opens_once_and_a_saved_one_is_not_restored() {
+        let mut panes = with_tabs(&["VE"]);
+        let before = shape(&panes);
+        panes.open(Content::Settings, "Settings");
+        panes.open(ini("AFR"), "AFR");
+        panes.open(Content::Settings, "Settings");
+        // The second open brought the one Settings tab forward.
+        assert_eq!(panes.active_content(), Some(&Content::Settings));
+        let json = serde_json::to_string(&panes).unwrap();
+        let loaded = Panes::parse(&json).expect("loads");
+        assert!(loaded.find(&Content::Settings).is_none());
+        assert!(loaded.find(&ini("AFR")).is_some());
+        assert_ne!(shape(&loaded), before);
     }
 
     #[test]
