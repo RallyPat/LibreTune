@@ -247,6 +247,19 @@ impl Panes {
         self.focused_tabs_mut().open(content, title);
     }
 
+    /// ⌘T: a new tab in the focused pane, after its active tab; the pane's
+    /// own new tab if it has one already.
+    pub fn open_new_tab(&mut self) {
+        self.focused_tabs_mut().open(Content::NewTab, "New Tab");
+    }
+
+    /// The focused pane's new tab, if it's the one showing.
+    pub fn active_new_tab(&self) -> Option<(PaneId, usize)> {
+        let tabs = self.focused_tabs();
+        (tabs.active().map(|t| &t.content) == Some(&Content::NewTab))
+            .then(|| (self.focused, tabs.active_index()))
+    }
+
     pub fn activate(&mut self, pane: PaneId, index: usize) {
         if let Some(tabs) = self.panes.get_mut(&pane) {
             tabs.activate(index);
@@ -580,14 +593,16 @@ impl Panes {
             .unwrap_or_default()
     }
 
-    /// A saved layout, without its Settings tab (Settings isn't restored on
-    /// launch), and repaired.
+    /// A saved layout, without its Settings and new tabs (neither is
+    /// restored on launch), and repaired.
     fn parse(json: &str) -> Option<Self> {
         fn drop_gone(value: &mut serde_json::Value) {
             match value {
                 serde_json::Value::Object(map) => {
                     if let Some(serde_json::Value::Array(tabs)) = map.get_mut("tabs") {
-                        tabs.retain(|tab| tab["content"] != "Settings");
+                        tabs.retain(|tab| {
+                            tab["content"] != "Settings" && tab["content"] != "NewTab"
+                        });
                     }
                     map.values_mut().for_each(drop_gone);
                 }

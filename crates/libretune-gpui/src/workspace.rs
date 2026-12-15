@@ -27,9 +27,9 @@ use crate::afr_cal_view::AfrCalView;
 use crate::app_menus::{
     AddCheckpoint, CloseProject, CloseTab, CloseWindow, Connect, Disconnect, ExportTune,
     FocusNextPane, FocusPreviousPane, ImportTsProject, LoadTune, MergePanes, Minimize,
-    MoveTabToNextPane, MoveTabToPreviousPane, NewProject, NextTab, OpenProject, OpenSettings,
-    OpenTool, PreviousTab, Quit, SearchIniOnline, SearchSidebar, ShowHistory, SidebarOnLeft,
-    SidebarOnRight, SplitDown, SplitRight, ToggleFullScreen, ToggleSidebar, Zoom,
+    MoveTabToNextPane, MoveTabToPreviousPane, NewProject, NewTab, NextTab, OpenProject,
+    OpenSettings, OpenTool, PreviousTab, Quit, SearchIniOnline, SearchSidebar, ShowHistory,
+    SidebarOnLeft, SidebarOnRight, SplitDown, SplitRight, ToggleFullScreen, ToggleSidebar, Zoom,
 };
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
@@ -45,6 +45,7 @@ use crate::layout::{
 use crate::leaving::{self, Answer, TuneState};
 use crate::look::{AppData, Lt};
 use crate::menu_tree::{self, Kind, Node};
+use crate::new_tab::{NewTabView, Pick};
 use crate::notify::{self, Kind as Toast};
 use crate::panes::{self, drop_zone, Axis, Edge, PaneId, Panes, Zone};
 use crate::readouts::{
@@ -89,6 +90,11 @@ pub struct Workspace {
     /// The Settings view, while it's open: it takes the place of the
     /// sidebar and the panes.
     settings: Option<Entity<SettingsView>>,
+    /// The page every new tab shows (one search, shared: one is focused at
+    /// a time). Made with the first new tab, dropped with the last.
+    new_tab: Option<Entity<NewTabView>>,
+    /// What was opened lately in this project, newest first, for a new tab.
+    recent: Vec<(Content, String)>,
     status: Option<ConnectionStatus>,
     /// The INI front page's gauges, in order.
     gauges: Vec<GaugeInfo>,
@@ -304,6 +310,8 @@ impl Workspace {
             focus,
             dash,
             settings: None,
+            new_tab: None,
+            recent: Vec::new(),
             status: None,
             gauges: Vec::new(),
             channels: Vec::new(),
@@ -1532,6 +1540,7 @@ impl Workspace {
         self.project_key = None;
         self.project = None;
         self.settings = None;
+        self.recent.clear();
         self.panes = Panes::default();
         self.sync_views(cx);
         self.tables.clear();
@@ -1935,6 +1944,22 @@ impl Workspace {
             return;
         };
         for label in list.split(',').map(str::trim) {
+            // "NewTab" or "NewTab:ve": a new tab, with that in its search.
+            if let Some(rest) = label.strip_prefix("NewTab") {
+                let query = rest.trim_start_matches(':').to_string();
+                self.open_new_tab(cx);
+                let this = cx.entity().downgrade();
+                let handle = self.window;
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        let view = this.upgrade().and_then(|w| w.read(cx).new_tab.clone());
+                        if let Some(view) = view {
+                            view.update(cx, |v, cx| v.debug_search(&query, window, cx));
+                        }
+                    });
+                });
+                continue;
+            }
             if label == "LoadTune" {
                 self.load_tune(cx);
                 continue;
@@ -2200,6 +2225,113 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Remember the focused tab for a new tab's "opened lately" (not the
+    /// dashboard, Settings or a new tab itself).
+    fn note_recent(&mut self) {
+        const KEEP: usize = 8;
+        let Some(tab) = self.panes.focused_tabs().active() else {
+            return;
+        };
+        if matches!(
+            tab.content,
+            Content::Dashboard | Content::Settings | Content::NewTab
+        ) {
+            return;
+        }
+        self.recent.retain(|(c, _)| *c != tab.content);
+        self.recent
+            .insert(0, (tab.content.clone(), tab.title.clone()));
+        self.recent.truncate(KEEP);
+    }
+
+    /// ⌘T or + in the tab strip: a new tab in the focused pane, with the
+    /// focus in its search. Only with a project open (there are no tabs on
+    /// the welcome screen).
+    pub fn open_new_tab(&mut self, cx: &mut Context<Self>) {
+        if !self.settings_in_tab() {
+            return;
+        }
+        self.leave_settings_window(cx);
+        self.panes.open_new_tab();
+        self.panes_changed(cx);
+        let this = cx.entity().downgrade();
+        let existing = self.new_tab.clone();
+        let handle = self.window;
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                let view = match existing {
+                    Some(view) => view,
+                    None => {
+                        let view = cx.new(|cx| NewTabView::new(this.clone(), window, cx));
+                        let _ = this.update(cx, |w, cx| {
+                            w.new_tab = Some(view.clone());
+                            cx.notify();
+                        });
+                        view
+                    }
+                };
+                view.update(cx, |v, cx| v.start(window, cx));
+            });
+        });
+    }
+
+    /// The new tab's rows for `query` (see `new_tab::rows`).
+    pub fn new_tab_rows(&self, query: &str) -> Vec<crate::new_tab::Row> {
+        let recent: Vec<(Content, String, SharedString)> = self
+            .recent
+            .iter()
+            .map(|(content, title)| {
+                let icon = match content {
+                    Content::Ini { kind, .. } => row_icon(*kind, title),
+                    other => content_icon(other).into(),
+                };
+                (content.clone(), title.clone(), icon)
+            })
+            .collect();
+        let tools: Vec<(&'static str, &'static str)> = libretune_core::tools_menu::all()
+            .into_iter()
+            .map(|t| (t.id, t.label))
+            .collect();
+        crate::new_tab::rows(
+            &self.nodes,
+            &self.search_index,
+            &recent,
+            &tools,
+            query,
+            |node| row_icon(node.kind, &node.label),
+        )
+    }
+
+    /// Open what was picked on a new tab, in its place.
+    pub fn open_from_new_tab(&mut self, pick: Pick, cx: &mut Context<Self>) {
+        let spot = self.panes.active_new_tab();
+        match pick {
+            Pick::Node(id) => self.open_node(&id, cx),
+            Pick::Tool(id) => self.open_tool(id, cx),
+            Pick::Settings => self.open_settings_at(None, cx),
+            Pick::Again(content, title) => {
+                self.panes.open(content, title);
+                self.panes_changed(cx);
+            }
+        }
+        // It opened after the new tab (or was open already, elsewhere):
+        // the new tab goes, leaving it in its place.
+        let Some((pane, _)) = spot else {
+            return;
+        };
+        let still = self
+            .panes
+            .tabs(pane)
+            .and_then(|t| t.position(&Content::NewTab));
+        let showing = self.panes.focused() == pane
+            && self.panes.focused_tabs().active().map(|t| &t.content) == Some(&Content::NewTab);
+        if let Some(index) = still.filter(|_| !showing) {
+            if self.panes.close(pane, index) {
+                self.panes_changed(cx);
+            }
+        }
+    }
+
     pub fn sidebar_side(&self) -> Side {
         self.layout.sidebar_side
     }
@@ -2297,6 +2429,7 @@ impl Workspace {
 
     /// The pane layout changed: keep it and redraw.
     fn panes_changed(&mut self, cx: &mut Context<Self>) {
+        self.note_recent();
         self.sync_views(cx);
         self.reload_brought_forward(cx);
         if let (Some(key), Some(AppData(dir))) = (&self.project_key, cx.try_global::<AppData>()) {
@@ -2390,6 +2523,9 @@ impl Workspace {
         // A closed Settings tab lets its view go (a whole-window one stays).
         if self.settings_in_tab() && self.panes.find(&Content::Settings).is_none() {
             self.settings = None;
+        }
+        if self.panes.find(&Content::NewTab).is_none() {
+            self.new_tab = None;
         }
         self.dialog_tables
             .retain(|dialog, _| dialogs.iter().any(|(d, _)| d == dialog));
@@ -3801,6 +3937,21 @@ impl Workspace {
                             .on_children_prepainted(measure)
                             .children(items),
                     )
+                    .child(
+                        div().flex_shrink_0().px(px(4.)).child(
+                            crate::ui::icon_path_button(
+                                ("new-tab", pane as usize),
+                                icon::ADD,
+                                "New Tab (⌘T)",
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.panes.focus(pane);
+                                    this.open_new_tab(cx);
+                                },
+                            )),
+                        ),
+                    )
                     .children(underline_piece)
                     // The empty space after the last tab: dropping here moves a tab last.
                     .child(
@@ -3809,6 +3960,13 @@ impl Workspace {
                             .flex_1()
                             .min_w(px(32.))
                             .h_full()
+                            // A double click on the empty strip opens a new tab.
+                            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                                if event.click_count() == 2 {
+                                    this.panes.focus(pane);
+                                    this.open_new_tab(cx);
+                                }
+                            }))
                             .drag_over::<DraggedTab>(move |style, _, _, _| {
                                 style.bg(colors.accent_tint)
                             })
@@ -3887,6 +4045,12 @@ impl Workspace {
 
     fn content(&self, pane: PaneId, lt: &Lt, cx: &mut Context<Self>) -> AnyElement {
         let tab = self.panes.tabs(pane).and_then(|t| t.active()).cloned();
+        if tab.as_ref().is_some_and(|t| t.content == Content::NewTab) {
+            return match &self.new_tab {
+                Some(view) => view.clone().into_any_element(),
+                None => div().size_full().bg(lt.colors.bg).into_any_element(),
+            };
+        }
         // Settings brings its own layout, edge to edge.
         if tab.as_ref().is_some_and(|t| t.content == Content::Settings) {
             return match &self.settings {
@@ -4000,7 +4164,7 @@ impl Workspace {
                     .child(note(tool_arrives(&id), lt))
                     .into_any_element(),
                 // Drawn edge to edge above.
-                Content::Settings => div().into_any_element(),
+                Content::Settings | Content::NewTab => div().into_any_element(),
             },
         };
         v_flex()
@@ -5281,6 +5445,7 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
     on::<ExportTune>(&workspace, cx, |w, cx| w.export_tune(cx));
     on::<Connect>(&workspace, cx, |w, cx| w.open_connect(cx));
     on::<Disconnect>(&workspace, cx, |w, cx| w.disconnect(cx));
+    on::<NewTab>(&workspace, cx, |w, cx| w.open_new_tab(cx));
     on::<CloseTab>(&workspace, cx, |w, cx| w.close_tab(cx));
     on::<NextTab>(&workspace, cx, |w, cx| w.cycle_tab(true, cx));
     on::<PreviousTab>(&workspace, cx, |w, cx| w.cycle_tab(false, cx));
@@ -5630,6 +5795,7 @@ fn content_icon(content: &Content) -> &'static str {
         Content::Tool { id } if id == "autotune" => icon::AUTOTUNE,
         Content::Tool { .. } => icon::TOOL,
         Content::Settings => icon::GENERAL,
+        Content::NewTab => icon::SEARCH,
     }
 }
 

@@ -202,6 +202,14 @@ pub const SHORTCUTS: &[Shortcut] = &[
         None,
     ),
     s(
+        "tabs.new",
+        "New tab",
+        G::TabsAndPanes,
+        S::App,
+        &["secondary-t"],
+        None,
+    ),
+    s(
         "tabs.close",
         "Close tab",
         G::TabsAndPanes,

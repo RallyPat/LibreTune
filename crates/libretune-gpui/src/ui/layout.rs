@@ -1,6 +1,6 @@
 //! Page structure: headings, sections of rows, setting rows.
 
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex, Icon};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -73,6 +73,46 @@ pub fn divided(index: usize, row: impl IntoElement, lt: &Lt) -> Div {
     div()
         .when(index > 0, |d| d.border_t_1().border_color(lt.colors.border))
         .child(row)
+}
+
+/// A row in a list of things to open (`.lrow`): an icon, a name and, after
+/// it, where the thing is, fainter. `selected` is the row Enter opens.
+pub fn list_row(
+    id: impl Into<ElementId>,
+    icon_path: impl Into<SharedString>,
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    selected: bool,
+    lt: &Lt,
+) -> Stateful<Div> {
+    let colors = lt.colors;
+    h_flex()
+        .id(id)
+        .w_full()
+        .h(px(36.))
+        .px(px(10.))
+        .gap(px(10.))
+        .rounded(px(6.))
+        .cursor_pointer()
+        .text_size(lt.text(text::ROW))
+        .when(selected, |r| r.bg(colors.raised))
+        .hover(|s| s.bg(colors.raised))
+        .child(
+            Icon::empty()
+                .path(icon_path.into())
+                .size(px(15.))
+                .flex_shrink_0()
+                .text_color(colors.muted),
+        )
+        .child(div().flex_shrink_0().child(title.into()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(colors.faint)
+                .child(detail.into()),
+        )
 }
 
 /// A setting: its name and hint on the left, the control on the right, and

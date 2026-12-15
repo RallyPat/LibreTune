@@ -355,11 +355,30 @@ pub fn path_to_label(nodes: &[Node], label: &str) -> Option<Vec<String>> {
     })
 }
 
+/// Every row (not group) of `nodes`, in order, with the labels of the
+/// groups that lead to it: a flat list, for the new tab's search results.
+pub fn rows_with_paths(nodes: &[Node]) -> Vec<(Vec<String>, &Node)> {
+    fn walk<'a>(nodes: &'a [Node], path: &mut Vec<String>, out: &mut Vec<(Vec<String>, &'a Node)>) {
+        for node in nodes {
+            if node.kind == Kind::Group {
+                path.push(node.label.clone());
+                walk(&node.children, path, out);
+                path.pop();
+            } else {
+                out.push((path.clone(), node));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(nodes, &mut Vec::new(), &mut out);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        build, clean_label, find, first_row, folder_ids, match_ranges, path_to_label, search,
-        visible_rows, Kind,
+        build, clean_label, find, first_row, folder_ids, match_ranges, path_to_label,
+        rows_with_paths, search, visible_rows, Kind,
     };
     use libretune_core::ini::{Menu, MenuItem};
     use std::collections::BTreeSet;
@@ -437,6 +456,40 @@ mod tests {
                 ("Warmup", Kind::Curve, "cltCurve"),
                 ("Injector Settings", Kind::Dialog, "injectorDialog"),
                 ("Realtime", Kind::Builtin, "std_realtime"),
+            ]
+        );
+    }
+
+    #[test]
+    fn rows_come_flat_with_the_groups_that_lead_to_them() {
+        let menus = vec![
+            menu(
+                "Fuel",
+                vec![
+                    table("VE", "ve"),
+                    MenuItem::SubMenu {
+                        label: "More".into(),
+                        items: vec![dialog("Inj", "inj")],
+                        visibility_condition: None,
+                        enabled_condition: None,
+                        visible: true,
+                        enabled: true,
+                    },
+                ],
+            ),
+            menu("Spark", vec![table("Advance", "adv")]),
+        ];
+        let tree = build(&menus, &HashSet::new());
+        let rows: Vec<_> = rows_with_paths(&tree)
+            .into_iter()
+            .map(|(path, n)| (path.join(" › "), n.target.clone()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Fuel".to_string(), "ve".to_string()),
+                ("Fuel › More".to_string(), "inj".to_string()),
+                ("Spark".to_string(), "adv".to_string()),
             ]
         );
     }

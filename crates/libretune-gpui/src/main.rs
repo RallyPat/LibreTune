@@ -22,6 +22,7 @@ mod look;
 mod menu_tree;
 mod new_ecu;
 mod new_project;
+mod new_tab;
 mod notify;
 mod online_ini;
 mod panes;

@@ -17,6 +17,9 @@ pub enum Content {
     /// The app's and the project's settings. One at most, and not restored
     /// on launch: somewhere to visit, not to keep open.
     Settings,
+    /// An empty tab (⌘T, or + in the tab strip): a search for something to
+    /// open in it. One per pane, and not restored on launch.
+    NewTab,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

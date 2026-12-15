@@ -11,7 +11,7 @@
 //! |---|---|---|
 //! | `button.rs` | [`button()`], [`primary_button`], [`icon_button`], [`icon_path_button`], [`tile`] | `.btn.page`, `.btn.primary.page`, `.btn.ghost.icon.page`, `.tile` |
 //! | `field.rs` | [`search_field`], [`number_field`], [`text_field`], [`segmented`], [`switch`], [`select_button`], [`slider_field`] | `.search`, `.field`, `.seg`, `.switch`, `.select`, `.slider` |
-//! | `layout.rs` | [`page_heading`], [`group_heading`], [`section_box`], [`divided`], [`setting_row`], [`section_header`], [`field_row`] | `h1`, `.group-h`, `.sec`, `.sec > .row`, `.sec > header`, `.fr` |
+//! | `layout.rs` | [`page_heading`], [`group_heading`], [`section_box`], [`divided`], [`list_row`], [`setting_row`], [`section_header`], [`field_row`] | `h1`, `.group-h`, `.sec`, `.sec > .row`, `.lrow`, `.sec > header`, `.fr` |
 //! | `feedback.rs` | [`note`], [`tag`] ([`Tone`]), [`dot`], [`light`] | `.note`, `.tag.lg`, `.light` |
 //! | `keycap.rs` | [`keycaps`] | `.kbd-key.lg` |
 //! | `grid.rs` | [`grid_frame`], [`grid_row`], [`grid_head`], [`grid_corner`], [`grid_cell`] ([`CellLook`]), [`grid_editor`], [`grid_trail`] | `.grid`, `.trail`, `th`, `td.sel/.live/.lock/.mod/.bad/.pending/.editing`, `.h0`–`.h7` |

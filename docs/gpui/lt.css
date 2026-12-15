@@ -256,6 +256,11 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .group-h{display:flex;align-items:baseline;gap:var(--sp-4);font-size:15px;font-weight:600;color:var(--text)}
 .group-h small{font-size:13px;font-weight:400;color:var(--faint)}
 .sec > .row + .row{border-top:1px solid var(--border)}
+/* A row in a list of things to open (ui/layout.rs list_row), e.g. the new tab's results: icon, name, where it is; .on is the row Enter opens */
+.lrow{display:flex;align-items:center;gap:10px;height:36px;padding:0 10px;border-radius:6px;font-size:13px;cursor:pointer}
+.lrow:hover,.lrow.on{background:var(--raised)}
+.lrow .ico{width:15px;height:15px;color:var(--muted)}
+.lrow small{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--faint);font-size:13px}
 .tag.lg{height:22px;padding:0 8px;font-size:12px}
 .kbd-key.lg{min-width:26px;height:26px;padding:0 7px;border-color:var(--border-strong);border-radius:5px;background:var(--raised);font-family:var(--font-ui);font-size:12.5px;color:var(--text)}
 
