@@ -2400,10 +2400,12 @@ impl TableView {
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         // As tall with the amount open as with the buttons, so the grid
-        // stays put.
+        // stays put. On a narrow pane the buttons wrap to a second line,
+        // which pushes the grid down rather than hiding under it.
         let row = || {
             div()
                 .min_h(px(34.))
+                .flex_shrink_0()
                 .flex()
                 .flex_wrap()
                 .items_center()

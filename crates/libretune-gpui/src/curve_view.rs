@@ -960,9 +960,12 @@ impl CurveView {
             }
         };
         let off = !self.selected;
+        // Wraps on a narrow pane, pushing the curve down.
         div()
             .flex()
             .flex_row()
+            .flex_wrap()
+            .flex_shrink_0()
             .items_center()
             .gap(px(8.))
             .min_h(px(34.))
