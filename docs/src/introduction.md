@@ -59,4 +59,4 @@ Ready to start tuning? Head to the [Installation](./getting-started/installation
 
 ## License
 
-LibreTune is open-source software licensed under the [GPL-2.0 License](https://github.com/RallyPat/LibreTune/blob/main/LICENSE).
+LibreTune is open-source software licensed under the [GPL-3.0-or-later License](https://github.com/RallyPat/LibreTune/blob/main/LICENSE).

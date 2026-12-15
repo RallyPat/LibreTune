@@ -3,7 +3,7 @@
   "description": "Modern ECU tuning software for Speeduino, epicEFI, and compatible ECUs",
   "version": "0.1.0",
   "private": true,
-  "license": "GPL-2.0-only",
+  "license": "GPL-3.0-or-later",
   "author": "LibreTune Contributors",
   "repository": {
     "type": "git",

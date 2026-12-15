@@ -13,6 +13,21 @@ relevant.
 
 ## [Unreleased]
 
+### 2026-12-15 — Relicensed to GPL-3.0-or-later
+
+#### Changed
+
+- **The project license is now GPL-3.0-or-later** (was GPL-2.0-only). GPLv3
+  is compatible with Apache-2.0-only dependencies, which GPL-2.0 is not;
+  this unblocks linking GPUI (Apache-2.0-only) for the planned GPUI UI.
+  `CONTRIBUTING.md` now licenses new contributions under GPL-3.0-or-later,
+  and the About dialog, README badge, docs and `THIRD_PARTY_NOTICES.md`
+  were updated to match.
+- The firmware-reference guidance in `AGENTS.md` and the
+  `firmware-reference` skill now states the rule directly: reference code
+  (Speeduino GPL-2.0, rusEFI/FOME GPL-3.0) is never copied into LibreTune,
+  independent of LibreTune's own license.
+
 ### 2026-12-11 — ⌘W closes the tab, ⌘, opens Settings
 
 #### Fixed

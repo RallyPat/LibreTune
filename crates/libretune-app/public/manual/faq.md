@@ -12,7 +12,7 @@ LibreTune works with any ECU that uses the standard INI definition format:
 
 ### Is LibreTune free?
 
-Yes! LibreTune is open-source software licensed under GPL-2.0. You can use it for free, modify it, and distribute your modifications.
+Yes! LibreTune is open-source software licensed under GPL-3.0-or-later. You can use it for free, modify it, and distribute your modifications.
 
 ### Can I use my existing TunerStudio projects?
 
