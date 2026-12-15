@@ -75,12 +75,14 @@ pub fn divided(index: usize, row: impl IntoElement, lt: &Lt) -> Div {
         .child(row)
 }
 
-/// A row in a list of things to open (`.lrow`): an icon, a name and, after
-/// it, where the thing is, fainter. `selected` is the row Enter opens.
+/// A row in a list of things to open (`.lrow`): an icon, a name (`marks`,
+/// byte ranges of it, in the accent: what a search matched) and, after it,
+/// where the thing is, fainter. `selected` is the row Enter opens.
 pub fn list_row(
     id: impl Into<ElementId>,
     icon_path: impl Into<SharedString>,
     title: impl Into<SharedString>,
+    marks: Vec<std::ops::Range<usize>>,
     detail: impl Into<SharedString>,
     selected: bool,
     lt: &Lt,
@@ -104,7 +106,16 @@ pub fn list_row(
                 .flex_shrink_0()
                 .text_color(colors.muted),
         )
-        .child(div().flex_shrink_0().child(title.into()))
+        .child({
+            let mark = HighlightStyle {
+                color: Some(colors.accent),
+                font_weight: Some(FontWeight::SEMIBOLD),
+                ..Default::default()
+            };
+            div().flex_shrink_0().child(
+                StyledText::new(title.into()).with_highlights(marks.into_iter().map(|r| (r, mark))),
+            )
+        })
         .child(
             div()
                 .flex_1()

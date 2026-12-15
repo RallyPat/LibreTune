@@ -7,6 +7,10 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use std::ops::Range;
+
+use libretune_core::fuzzy;
+
 use crate::assets::icon;
 use crate::look::Lt;
 use crate::menu_tree::{self, Kind, Node};
@@ -34,14 +38,18 @@ pub enum Pick {
 pub struct Row {
     pub icon: SharedString,
     pub title: String,
+    /// The title's letters the search matched, to highlight.
+    pub marks: Vec<Range<usize>>,
     /// Where it is (the sidebar's groups), or what it is.
     pub detail: String,
     pub pick: Pick,
 }
 
 /// The rows for `query`. With none: what was opened lately (`recent`,
-/// newest first). Otherwise the sidebar's rows whose name matches, then
-/// those matching by something inside them, then tools and Settings.
+/// newest first). Otherwise a fuzzy search, best first: the sidebar's rows,
+/// tools and Settings by name (their letters in order, see
+/// `libretune_core::fuzzy`), or by their group and name ("fuel ve"), or by
+/// their INI name; after those, rows found by something inside them.
 pub fn rows(
     nodes: &[Node],
     index: &std::collections::HashMap<String, Vec<String>>,
@@ -57,53 +65,119 @@ pub fn rows(
             .map(|(content, title, icon)| Row {
                 icon: icon.clone(),
                 title: title.clone(),
+                marks: Vec::new(),
                 detail: "Opened lately".into(),
                 pick: Pick::Again(content.clone(), title.clone()),
             })
             .collect();
     }
-    let found = menu_tree::search(nodes, query, index);
-    let mut matched = menu_tree::rows_with_paths(&found.nodes);
-    // Named rows first; the sort keeps the sidebar's order within each.
-    matched.sort_by_key(|(_, node)| found.inside.contains_key(&node.id));
-    let mut out: Vec<Row> = matched
-        .into_iter()
-        .filter(|(_, node)| node.enabled && node.kind != Kind::Group)
-        .map(|(path, node)| {
-            let mut detail = path.join(" › ");
-            if let Some(term) = found.inside.get(&node.id) {
-                detail = format!("{detail} · has “{term}”");
-            }
+    // (score, row): named matches, ranked.
+    let mut named: Vec<(i32, Row)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (path, node) in menu_tree::rows_with_paths(nodes) {
+        if !node.enabled || node.kind == Kind::Group {
+            continue;
+        }
+        let detail = path.join(" › ");
+        if let Some((score, marks)) = rank(query, &node.label, &detail, Some(&node.target)) {
+            // An INI help topic (or a dialog in the INI's Help menu) is
+            // seldom what's wanted: after the rest.
+            let help = node.kind == Kind::Help
+                || path.first().is_some_and(|g| g.eq_ignore_ascii_case("help"));
+            let score = if help { score - 40 } else { score };
+            seen.insert(node.id.clone());
+            named.push((
+                score,
+                Row {
+                    icon: icon_for(node),
+                    title: node.label.clone(),
+                    marks,
+                    detail,
+                    pick: Pick::Node(node.id.clone()),
+                },
+            ));
+        }
+    }
+    for (id, label) in tools {
+        let title = label.trim_end_matches('…');
+        if let Some((score, marks)) = rank(query, title, "Tools", None) {
+            named.push((
+                score,
+                Row {
+                    icon: icon::TOOL.into(),
+                    title: title.to_string(),
+                    marks,
+                    detail: "Tools".into(),
+                    pick: Pick::Tool(id),
+                },
+            ));
+        }
+    }
+    if let Some((score, marks)) = rank(query, "Settings", "", None) {
+        named.push((
+            score,
             Row {
-                icon: icon_for(node),
-                title: node.label.clone(),
-                detail,
-                pick: Pick::Node(node.id.clone()),
-            }
-        })
-        .collect();
-    let lower = query.to_lowercase();
-    out.extend(
-        tools
-            .iter()
-            .filter(|(_, label)| label.to_lowercase().contains(&lower))
-            .map(|(id, label)| Row {
-                icon: icon::TOOL.into(),
-                title: label.trim_end_matches('…').to_string(),
-                detail: "Tools".into(),
-                pick: Pick::Tool(id),
-            }),
-    );
-    if "settings".contains(&lower) || lower.contains("setting") {
+                icon: icon::GENERAL.into(),
+                title: "Settings".into(),
+                marks,
+                detail: "The app's and the project's".into(),
+                pick: Pick::Settings,
+            },
+        ));
+    }
+    // Best first; equal scores keep the sidebar's order.
+    named.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    let mut out: Vec<Row> = named.into_iter().map(|(_, row)| row).collect();
+    // Then rows with the query in a field, axis or panel inside them.
+    let found = menu_tree::search(nodes, query, index);
+    for (path, node) in menu_tree::rows_with_paths(&found.nodes) {
+        let Some(term) = found.inside.get(&node.id) else {
+            continue;
+        };
+        if !node.enabled || seen.contains(&node.id) {
+            continue;
+        }
         out.push(Row {
-            icon: icon::GENERAL.into(),
-            title: "Settings".into(),
-            detail: "The app's and the project's".into(),
-            pick: Pick::Settings,
+            icon: icon_for(node),
+            title: node.label.clone(),
+            marks: Vec::new(),
+            detail: format!("{} · has “{term}”", path.join(" › ")),
+            pick: Pick::Node(node.id.clone()),
         });
     }
     out.truncate(MAX_ROWS);
     out
+}
+
+/// How well `query` finds `title`: by the title alone, else by its group
+/// and title together ("fuel ve"), else by its INI name, each worth less.
+/// The marks are the title's matched letters.
+fn rank(
+    query: &str,
+    title: &str,
+    group: &str,
+    ini_name: Option<&str>,
+) -> Option<(i32, Vec<Range<usize>>)> {
+    // Shorter titles first among equals, as a file finder does.
+    let short = |score: i32| score - title.chars().count() as i32 / 4;
+    if let Some(m) = fuzzy::find(query, title) {
+        return Some((short(m.score), m.ranges));
+    }
+    if !group.is_empty() {
+        let joined = format!("{group} {title}");
+        let offset = group.len() + 1;
+        if let Some(m) = fuzzy::find(query, &joined) {
+            let marks = m
+                .ranges
+                .into_iter()
+                .filter(|r| r.start >= offset)
+                .map(|r| r.start - offset..r.end - offset)
+                .collect();
+            return Some((short(m.score) - 20, marks));
+        }
+    }
+    let m = fuzzy::find(query, ini_name?)?;
+    Some((short(m.score) - 40, Vec::new()))
 }
 
 pub struct NewTabView {
@@ -216,6 +290,7 @@ impl Render for NewTabView {
                 ("new-tab-row", i),
                 row.icon,
                 row.title,
+                row.marks,
                 detail,
                 i == selected,
                 &lt,
@@ -305,28 +380,34 @@ mod tests {
     }
 
     #[test]
-    fn a_query_finds_rows_by_name_or_inside_then_tools_and_settings() {
+    fn a_query_finds_rows_fuzzily_best_first_then_inside_matches() {
         let index = HashMap::from([("afrTable1Tbl".to_string(), vec!["Lambda".to_string()])]);
         let tools = [("datalog", "Data Log…"), ("tooth_logger", "Tooth Logger")];
-        let by_name = rows(&tree(), &index, &[], &tools, "ve", icon_for);
-        assert_eq!(by_name[0].title, "VE Table");
-        assert_eq!(by_name[0].detail, "Fuel");
+        let titles = |q: &str| -> Vec<String> {
+            rows(&tree(), &index, &[], &tools, q, icon_for)
+                .into_iter()
+                .map(|r| r.title)
+                .collect()
+        };
+        // Letters in order, not together.
+        assert_eq!(titles("vetb"), ["VE Table"]);
+        assert_eq!(titles("aft")[0], "AFR Table");
+        // By group and name.
+        let by_group = rows(&tree(), &index, &[], &tools, "fuel ve", icon_for);
+        assert_eq!(by_group[0].title, "VE Table");
+        assert_eq!(by_group[0].marks, [0..2]);
+        // By INI name.
+        assert_eq!(titles("afrtable1"), ["AFR Table"]);
+        // Inside: after the named ones, saying what matched.
         let inside = rows(&tree(), &index, &[], &tools, "lambda", icon_for);
         assert_eq!(inside[0].title, "AFR Table");
         assert_eq!(inside[0].detail, "Fuel · has “Lambda”");
-        // A row named for the query comes before one that only has it inside.
-        let index = HashMap::from([("veTable1Tbl".to_string(), vec!["AFR target".to_string()])]);
-        let ranked = rows(&tree(), &index, &[], &[], "afr", icon_for);
-        assert_eq!(
-            ranked.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(),
-            ["AFR Table", "VE Table"]
-        );
-        let tool = rows(&tree(), &index, &[], &tools, "log", icon_for);
-        assert_eq!(
-            tool.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(),
-            ["Data Log", "Tooth Logger"]
-        );
-        let settings = rows(&tree(), &index, &[], &tools, "Sett", icon_for);
-        assert_eq!(settings.last().map(|r| &r.pick), Some(&Pick::Settings));
+        // Tools and Settings, by name.
+        assert_eq!(titles("toothl"), ["Tooth Logger"]);
+        let settings = rows(&tree(), &index, &[], &tools, "sett", icon_for);
+        assert_eq!(settings[0].pick, Pick::Settings);
+        // The matched letters are marked.
+        let marked = rows(&tree(), &index, &[], &tools, "vetab", icon_for);
+        assert_eq!(marked[0].marks, [0..2, 3..6]);
     }
 }
