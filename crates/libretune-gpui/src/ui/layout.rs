@@ -192,7 +192,7 @@ pub fn setting_row(
 }
 
 /// A section's title bar (`.sec > header`), 44 px, over its rows.
-pub fn section_header(title: impl Into<SharedString>, lt: &Lt) -> impl IntoElement {
+pub fn section_header(title: impl Into<SharedString>, lt: &Lt) -> Div {
     h_flex()
         .w_full()
         .min_h(px(44.))

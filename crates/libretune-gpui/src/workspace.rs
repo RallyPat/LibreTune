@@ -35,7 +35,8 @@ use crate::app_menus::{
     FocusNextPane, FocusPreviousPane, ImportTsProject, LoadTune, MergePanes, Minimize,
     MoveTabToNextPane, MoveTabToPreviousPane, NewProject, NewTab, NextTab, OpenProject,
     OpenSettings, OpenTool, PreviousTab, Quit, SearchIniOnline, SearchSidebar, ShowHistory,
-    SidebarOnLeft, SidebarOnRight, SplitDown, SplitRight, ToggleFullScreen, ToggleSidebar, Zoom,
+    SidebarOnLeft, SidebarOnRight, SplitDown, SplitRight, ToggleFullScreen, ToggleLogging,
+    ToggleSidebar, Zoom,
 };
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
@@ -1411,7 +1412,7 @@ impl Workspace {
     }
 
     /// A real ECU is connected (not the demo).
-    fn ecu_connected(&self) -> bool {
+    pub(crate) fn ecu_connected(&self) -> bool {
         self.status
             .as_ref()
             .is_some_and(|s| !s.demo_mode && s.state == ConnectionState::Connected)
@@ -1553,7 +1554,52 @@ impl Workspace {
     }
 
     /// Open a Tools menu tool in a tab (a placeholder until its milestone).
+    /// The Log tab (one): the title bar's Log, Tools › Data Logging.
+    pub fn open_log(&mut self, cx: &mut Context<Self>) {
+        self.leave_settings_window(cx);
+        self.panes.open(Content::Log, "Log");
+        self.panes_changed(cx);
+    }
+
+    /// Start or stop a recording (⌘L, ECU › Start/Stop Logging), whether
+    /// or not the Log tab is open.
+    fn toggle_logging(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.views.log.clone() {
+            view.update(cx, |v, cx| v.toggle(cx));
+            return;
+        }
+        let stop = self.logging.is_some_and(|(recording, _)| recording);
+        let done = self.backend.run(move |b| async move {
+            if stop {
+                b.stop_logging().await
+            } else {
+                b.start_recording().await
+            }
+        });
+        let window = self.window;
+        cx.spawn(async move |_, cx| {
+            let error = match done.await {
+                Ok(Ok(())) => return,
+                Ok(Err(e)) => e.to_string(),
+                Err(e) => e,
+            };
+            cx.update(|cx| {
+                crate::notify::toast(
+                    window,
+                    crate::notify::Kind::Error,
+                    format!("Couldn't start logging: {error}"),
+                    cx,
+                )
+            });
+        })
+        .detach();
+    }
+
     fn open_tool(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        if matches!(id, "datalog" | "datalog_viewer") {
+            self.open_log(cx);
+            return;
+        }
         if id == "base_map" {
             let backend = self.backend.clone();
             let handle = self.window;
@@ -2158,9 +2204,14 @@ impl Workspace {
                 };
             }
             if go {
-                // Edits since the last autosave.
+                // Edits since the last autosave, and a recording finished
+                // properly (its length written) rather than cut off.
                 let _ = backend
-                    .run(|b| async move { b.autosave_tune().await })
+                    .run(|b| async move {
+                        let saved = b.autosave_tune().await;
+                        let _ = b.stop_logging().await;
+                        saved
+                    })
                     .await;
             }
             let _ = this.update(cx, |this, cx| {
@@ -2177,7 +2228,7 @@ impl Workspace {
     }
 
     /// Whether the ECU is connected (the demo counts).
-    fn connected(&self) -> bool {
+    pub(crate) fn connected(&self) -> bool {
         self.status
             .as_ref()
             .is_some_and(|s| s.state == ConnectionState::Connected)
@@ -2481,14 +2532,17 @@ impl Workspace {
                         false,
                         &lt,
                     ))
-                    .child(bar_button(
-                        "log",
-                        icon::LOG,
-                        label(fit.view_labels, "Log"),
-                        "Data logging (M6)",
-                        false,
-                        &lt,
-                    ))
+                    .child(
+                        bar_button(
+                            "log",
+                            icon::LOG,
+                            label(fit.view_labels, "Log"),
+                            crate::keys::tip("Log: record and open logs", "log.record", cx),
+                            true,
+                            &lt,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.open_log(cx))),
+                    )
                     .child(div().flex_1().min_w_0())
                     .child(search_button(fit.search_prompt, &lt))
                 }),
@@ -3306,7 +3360,10 @@ impl Workspace {
                     .child(note(tool_arrives(&id), lt))
                     .into_any_element(),
                 // Drawn edge to edge above.
-                (None, Content::Settings | Content::NewTab) => div().into_any_element(),
+                // Drawn edge to edge above, or its view is on its way.
+                (None, Content::Settings | Content::NewTab | Content::Log) => {
+                    div().into_any_element()
+                }
             },
         };
         v_flex()
@@ -4597,6 +4654,7 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
     on::<Connect>(&workspace, cx, |w, cx| w.open_connect(cx));
     on::<Disconnect>(&workspace, cx, |w, cx| w.disconnect(cx));
     on::<NewTab>(&workspace, cx, |w, cx| w.open_new_tab(cx));
+    on::<ToggleLogging>(&workspace, cx, |w, cx| w.toggle_logging(cx));
     on::<CloseTab>(&workspace, cx, |w, cx| w.close_tab(cx));
     on::<NextTab>(&workspace, cx, |w, cx| w.cycle_tab(true, cx));
     on::<PreviousTab>(&workspace, cx, |w, cx| w.cycle_tab(false, cx));
@@ -4947,6 +5005,7 @@ fn content_icon(content: &Content) -> &'static str {
         Content::Tool { .. } => icon::TOOL,
         Content::Settings => icon::GENERAL,
         Content::NewTab => icon::SEARCH,
+        Content::Log => icon::LOG,
     }
 }
 

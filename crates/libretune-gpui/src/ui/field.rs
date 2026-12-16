@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{h_flex, Icon};
+use gpui_kit::component::{h_flex, v_flex, Icon};
 use gpui_kit::prelude::FluentBuilder as _;
 
 use super::motion::{fade_text, sliding, Axis};
@@ -333,4 +333,63 @@ pub fn slider_field(
                     .child(units),
             )
         })
+}
+
+/// One of a few choices, each explained (`.choice`): a radio dot, a title
+/// and a line saying what picking it means. Give it `.on_click`.
+pub fn choice_row(
+    id: impl Into<ElementId>,
+    checked: bool,
+    title: impl Into<SharedString>,
+    hint: impl Into<SharedString>,
+    lt: &Lt,
+) -> Stateful<Div> {
+    let colors = lt.colors;
+    h_flex()
+        .id(id)
+        .w_full()
+        .items_start()
+        .gap(px(10.))
+        .px(px(16.))
+        .py(px(12.))
+        .cursor_pointer()
+        .hover(|s| s.bg(colors.raised))
+        .child(
+            div()
+                .mt(px(2.))
+                .size(px(16.))
+                .flex_shrink_0()
+                .rounded_full()
+                .border_1()
+                .border_color(if checked {
+                    colors.accent
+                } else {
+                    colors.border_strong
+                })
+                .when(checked, |d| d.bg(colors.accent))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(checked, |d| {
+                    d.child(div().size(px(6.)).rounded_full().bg(gpui_kit::white()))
+                }),
+        )
+        .child(
+            v_flex()
+                .gap(px(2.))
+                .min_w_0()
+                .child(
+                    div()
+                        .text_size(lt.text(text::ROW))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(title.into()),
+                )
+                .child(
+                    div()
+                        .text_size(lt.text(text::SMALL))
+                        .text_color(colors.muted)
+                        .line_height(relative(1.4))
+                        .child(hint.into()),
+                ),
+        )
 }

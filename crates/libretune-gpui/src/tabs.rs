@@ -20,6 +20,8 @@ pub enum Content {
     /// An empty tab (⌘T, or + in the tab strip): a search for something to
     /// open in it. One per pane, and not restored on launch.
     NewTab,
+    /// Data logging (M6): recording, and the project's logs. One at most.
+    Log,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

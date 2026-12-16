@@ -82,6 +82,8 @@ actions!(
         // ECU (M5)
         Connect,
         Disconnect,
+        // Logging (M6)
+        ToggleLogging,
         // View
         ToggleSidebar,
         /// ⌘K or "/": the sidebar's search, until M9's command palette.
@@ -135,6 +137,7 @@ pub fn action_for(id: &str) -> Option<Box<dyn Action>> {
         "view.text_smaller" => Box::new(TextSmaller),
         "view.text_reset" => Box::new(TextReset),
         "tabs.new" => Box::new(NewTab),
+        "log.record" => Box::new(ToggleLogging),
         "tabs.close" => Box::new(CloseTab),
         "tabs.next" => Box::new(NextTab),
         "tabs.previous" => Box::new(PreviousTab),
@@ -262,6 +265,8 @@ pub fn menus(os: OperatingSystem, tool_entries: &[Entry]) -> Vec<Menu> {
         Menu::new("ECU").items([
             MenuItem::action("Connect…", Connect),
             MenuItem::action("Disconnect", Disconnect),
+            MenuItem::separator(),
+            MenuItem::action("Start/Stop Logging", ToggleLogging),
         ]),
     ]);
     if mac {

@@ -56,8 +56,8 @@ pub fn icon_button(id: impl Into<ElementId>, icon: IconName, tooltip: &'static s
 pub fn tile(
     id: impl Into<ElementId>,
     icon_path: &'static str,
-    title: &'static str,
-    hint: &'static str,
+    title: impl Into<SharedString>,
+    hint: impl Into<SharedString>,
     enabled: bool,
     lt: &crate::look::Lt,
 ) -> Stateful<Div> {
@@ -102,14 +102,14 @@ pub fn tile(
                     div()
                         .text_size(lt.text(text::ROW))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
+                        .child(title.into()),
                 )
                 .child(
                     div()
                         .text_size(lt.text(text::SMALL))
                         .text_color(colors.muted)
                         .line_height(relative(1.4))
-                        .child(hint),
+                        .child(hint.into()),
                 ),
         )
 }

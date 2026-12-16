@@ -146,6 +146,10 @@ pub mod icon {
     pub const BURN: &str = "icons/flame.svg";
     pub const AUTOTUNE: &str = "icons/wand-sparkles.svg";
     pub const LOG: &str = "icons/activity.svg";
+    /// Start a recording (gpui-kit's set).
+    pub const RECORD: &str = "icons/circle-dot.svg";
+    /// Stop a recording (gpui-kit's set).
+    pub const STOP: &str = "icons/square.svg";
     pub const COLLAPSE_ALL: &str = "icons/chevrons-down-up.svg";
     pub const SIDEBAR_RIGHT: &str = "icons/panel-right.svg";
     pub const BACK: &str = "icons/arrow-left.svg";

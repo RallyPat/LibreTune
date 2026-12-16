@@ -317,6 +317,12 @@ impl Workspace {
                     let pane = self.panes.focused();
                     self.tab_command(pane, index, command, cx);
                 }
+            } else if let Some(rest) = label.strip_prefix("Log") {
+                // "Log", or "Log:record" to start a recording too.
+                self.open_log(cx);
+                if rest == ":record" {
+                    self.toggle_logging(cx);
+                }
             } else if let Some(id) = label.strip_prefix("Tool:") {
                 let tool = libretune_core::tools_menu::all()
                     .into_iter()

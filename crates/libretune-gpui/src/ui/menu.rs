@@ -156,6 +156,7 @@ impl MenuItem {
                                 Tone::Neutral => (c.raised, c.muted),
                                 Tone::Accent => (c.accent_tint, c.accent),
                                 Tone::Warn => (c.warn_tint, c.warn),
+                                Tone::Danger => (c.danger_tint, c.danger),
                             };
                             div()
                                 .flex_shrink_0()

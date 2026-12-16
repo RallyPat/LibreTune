@@ -44,8 +44,8 @@ pub struct LogFile {
     pub name: String,
     pub modified: std::time::SystemTime,
     pub size_bytes: u64,
-    /// From a finished `.ltlog`'s footer; `None` for other formats, a log
-    /// being recorded, or one cut short.
+    /// An `.ltlog`'s length (from its footer, or its samples when it was
+    /// cut short); `None` for other formats and the log being recorded.
     pub length: Option<std::time::Duration>,
     pub recording: bool,
 }
@@ -64,9 +64,8 @@ pub fn log_files(dir: &std::path::Path, recording: Option<&std::path::Path>) -> 
             let meta = e.metadata().ok()?;
             let is_recording = recording == Some(path.as_path());
             let length = (format == LogFormat::Ltlog && !is_recording)
-                .then(|| libretune_core::datalog::ltlog::read_ltlog_footer(&path))
-                .flatten()
-                .map(|f| f.duration);
+                .then(|| libretune_core::datalog::ltlog::ltlog_length(&path))
+                .flatten();
             Some(LogFile {
                 name: path.file_name()?.to_string_lossy().to_string(),
                 modified: meta.modified().unwrap_or(std::time::UNIX_EPOCH),
@@ -165,12 +164,7 @@ impl Backend {
         // Stream to the project's datalogs/ folder, or app-data/datalogs when no
         // project is open. Recording without a file is not allowed — RAM is not
         // the log.
-        let stream_dir = {
-            let proj = self.current_project.lock().await;
-            proj.as_ref()
-                .map(|p| p.path.join("datalogs"))
-                .unwrap_or_else(|| self.app_data_dir().join("datalogs"))
-        };
+        let stream_dir = self.log_folder().await;
 
         let mut logger = self.data_logger.lock().await;
 
@@ -296,18 +290,19 @@ impl Backend {
         let _ = self.stop_logging().await;
     }
 
-    /// The project's logs (`datalogs/`), newest first, with their length
+    /// Where recordings go: the project's `datalogs/` folder, or app
+    /// data's when no project is open (the demo).
+    pub async fn log_folder(&self) -> PathBuf {
+        let proj = self.current_project.lock().await;
+        proj.as_ref()
+            .map(|p| p.path.join("datalogs"))
+            .unwrap_or_else(|| self.app_data_dir().join("datalogs"))
+    }
+
+    /// The logs in [`Self::log_folder`], newest first, with their length
     /// when the file says it. The one being recorded is marked.
     pub async fn recent_logs(&self) -> Vec<LogFile> {
-        let Some(dir) = self
-            .current_project
-            .lock()
-            .await
-            .as_ref()
-            .map(|p| p.path.join("datalogs"))
-        else {
-            return Vec::new();
-        };
+        let dir = self.log_folder().await;
         let recording = {
             let logger = self.data_logger.lock().await;
             logger
@@ -829,6 +824,11 @@ mod tests {
         session.stop_logging().await.unwrap();
         assert_eq!(session.get_logging_status().await.unwrap().entry_count, 2);
 
+        // The Log page lists where the recordings went.
+        let listed = session.recent_logs().await;
+        assert!(!listed.is_empty());
+        let folder = session.log_folder().await;
+        assert!(listed.iter().all(|l| l.path.starts_with(&folder)));
         assert!(session.list_datalog_files().await.is_empty(), "no project");
         assert_eq!(
             session.load_datalog_file("x.csv").await.err().unwrap(),

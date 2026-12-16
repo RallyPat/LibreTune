@@ -202,6 +202,14 @@ pub const SHORTCUTS: &[Shortcut] = &[
         None,
     ),
     s(
+        "log.record",
+        "Start or stop logging",
+        G::General,
+        S::App,
+        &["secondary-l"],
+        None,
+    ),
+    s(
         "tabs.new",
         "New tab",
         G::TabsAndPanes,

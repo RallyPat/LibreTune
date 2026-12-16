@@ -124,6 +124,24 @@ TCP stands in for an ECU.
   dialogs, dashboard, project and connection flows. `parity.md` has their
   rows ticked; the ones still open are not built yet, belong to a later
   milestone, can't be tried on macOS, or are left out pending a decision.
+- **M6 in progress (2026-12-16)**, in five steps, each hand-tested:
+  1. The Log tab and recording (built): the title bar's Log, Tools › Data
+     Logging and ⌘L (ECU › Start/Stop Logging). Start/Stop tile; how a
+     recording starts (Start and Stop, when the engine runs, the whole time
+     connected: backend `record_mode`, acted on in the backend); sample
+     rate; the logs in the datalogs folder, newest first, with length and
+     size (a log cut short by a crash gets its length from its samples);
+     quitting finishes a recording.
+  2. Timeline lens: lanes in real units, live while recording and for an
+     opened log; cursor readouts, zoom and scroll, the whole-log overview.
+  3. Table, Scatter and Stats lenses, the filter bar; the log cursor on
+     open tables.
+  4. Events found in a log (pulls, knock, fuel cut, rev limiter); Compare
+     two logs.
+  5. Diagnostics loggers: tooth, composite, trigger scope, CAN monitor.
+  Not done yet from the mockup: per-channel picking, the 2 GB limit for
+  the connected mode (it would delete old logs: needs a decision), and
+  the key-on/off thresholds in Settings.
 
 ## Look
 

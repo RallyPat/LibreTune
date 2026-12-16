@@ -335,6 +335,23 @@ pub fn read_ltlog_footer<P: AsRef<Path>>(path: P) -> Option<LtlogFooter> {
     })
 }
 
+/// A log's length: its footer's, or for one cut short (no footer: the app
+/// crashed or was killed while recording) its last sample's time, read
+/// block by block.
+pub fn ltlog_length<P: AsRef<Path>>(path: P) -> Option<Duration> {
+    let path = path.as_ref();
+    if let Some(footer) = read_ltlog_footer(path) {
+        return Some(footer.duration);
+    }
+    let mut last = None;
+    visit_ltlog(path, |e| {
+        last = Some(e.timestamp);
+        Ok(())
+    })
+    .ok()?;
+    last
+}
+
 fn footer_sample_count(path: &Path) -> Option<u64> {
     read_ltlog_footer(path).map(|f| f.samples)
 }
@@ -618,6 +635,16 @@ mod tests {
         w.flush_pending().unwrap();
         assert_eq!(read_ltlog_footer(&open), None);
         assert_eq!(read_ltlog_footer(dir.path().join("missing.ltlog")), None);
+
+        // Cut short (killed while recording): the length is the last
+        // sample's time.
+        w.push(&sample(2250, vec![900.0])).unwrap();
+        w.flush_pending().unwrap();
+        std::mem::forget(w);
+        assert_eq!(read_ltlog_footer(&open), None);
+        assert_eq!(ltlog_length(&open), Some(Duration::from_millis(2250)));
+        assert_eq!(ltlog_length(&path), Some(Duration::from_millis(1500)));
+        assert_eq!(ltlog_length(dir.path().join("missing.ltlog")), None);
     }
 
     #[test]

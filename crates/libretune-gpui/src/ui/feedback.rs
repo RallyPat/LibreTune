@@ -23,13 +23,14 @@ pub fn note(body: impl Into<SharedString>, lt: &Lt) -> impl IntoElement {
         .child(body.into())
 }
 
-/// A tag's colour (`.tag`, `.tag.accent`, `.tag.warn`).
+/// A tag's colour (`.tag`, `.tag.accent`, `.tag.warn`, `.tag.danger`).
 #[allow(dead_code)]
 #[derive(Clone, Copy)]
 pub enum Tone {
     Neutral,
     Accent,
     Warn,
+    Danger,
 }
 
 /// A tag beside a title (`.tag.lg`): "Changed", "Works in M2".
@@ -39,6 +40,7 @@ pub fn tag(text: impl Into<SharedString>, tone: Tone, lt: &Lt) -> impl IntoEleme
         Tone::Neutral => (c.raised, c.muted),
         Tone::Accent => (c.accent_tint, c.accent),
         Tone::Warn => (c.warn_tint, c.warn),
+        Tone::Danger => (c.danger_tint, c.danger),
     };
     div()
         .flex_shrink_0()
