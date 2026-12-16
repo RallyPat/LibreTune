@@ -3314,6 +3314,13 @@ impl Workspace {
                 None => div().size_full().bg(lt.colors.bg).into_any_element(),
             };
         }
+        // The Log tab lays itself out: its page, or a log edge to edge.
+        if tab.as_ref().is_some_and(|t| t.content == Content::Log) {
+            return match &self.views.log {
+                Some(view) => view.clone().into_any_element(),
+                None => div().size_full().bg(lt.colors.bg).into_any_element(),
+            };
+        }
         // Settings brings its own layout, edge to edge.
         if tab.as_ref().is_some_and(|t| t.content == Content::Settings) {
             return match &self.settings {

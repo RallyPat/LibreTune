@@ -18,6 +18,7 @@ mod keys;
 mod layout;
 mod leaving;
 mod locks;
+mod log_timeline;
 mod log_view;
 mod look;
 mod menu_tree;

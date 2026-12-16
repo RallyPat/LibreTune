@@ -268,6 +268,43 @@ pub fn axis_range(min: f64, max: f64) -> (f64, f64) {
     ((lo / step).floor() * step, (hi / step).ceil() * step)
 }
 
+/// The stretch of a log on screen, `win`, zoomed by `factor` (under 1 zooms
+/// in) around time `at`, which stays where it is on screen. Never shorter
+/// than `shortest` seconds, never longer than the log, kept inside it.
+pub fn zoom_window(
+    win: (f64, f64),
+    at: f64,
+    factor: f64,
+    log: (f64, f64),
+    shortest: f64,
+) -> (f64, f64) {
+    let span = win.1 - win.0;
+    let new = (span * factor).clamp(shortest.min(log.1 - log.0), (log.1 - log.0).max(shortest));
+    let share = if span > 0.0 { (at - win.0) / span } else { 0.5 };
+    let start = at - new * share.clamp(0.0, 1.0);
+    keep_inside((start, start + new), log)
+}
+
+/// `win` moved by `by` seconds, kept inside the log.
+pub fn pan_window(win: (f64, f64), by: f64, log: (f64, f64)) -> (f64, f64) {
+    keep_inside((win.0 + by, win.1 + by), log)
+}
+
+/// `win` slid (not resized) to lie inside `log`; the whole log when longer.
+pub fn keep_inside(win: (f64, f64), log: (f64, f64)) -> (f64, f64) {
+    let span = win.1 - win.0;
+    if span >= log.1 - log.0 {
+        return (log.0, log.0 + span.max(log.1 - log.0));
+    }
+    if win.0 < log.0 {
+        (log.0, log.0 + span)
+    } else if win.1 > log.1 {
+        (log.1 - span, log.1)
+    } else {
+        win
+    }
+}
+
 /// The round number (1, 2, 2.5 or 5 times a power of ten) at or above `x`.
 fn round_step(x: f64) -> f64 {
     let p = 10f64.powf(x.log10().floor());
@@ -397,6 +434,42 @@ mod tests {
         assert_eq!(clock(158.6, false), "02:39");
         assert_eq!(clock(3723.0, false), "1:02:03");
         assert_eq!(clock(59.96, true), "01:00.0");
+    }
+
+    #[test]
+    fn zooming_keeps_the_pointer_still_and_the_window_in_the_log() {
+        let log = (0.0, 240.0);
+        // Zoom in around 150 s in a 100–200 s window: 150 stays mid-screen.
+        assert_eq!(
+            zoom_window((100.0, 200.0), 150.0, 0.5, log, 1.0),
+            (125.0, 175.0)
+        );
+        // Around the left edge, the left edge stays.
+        assert_eq!(
+            zoom_window((100.0, 200.0), 100.0, 0.5, log, 1.0),
+            (100.0, 150.0)
+        );
+        // Not past the shortest, nor longer than the log.
+        assert_eq!(
+            zoom_window((100.0, 102.0), 101.0, 0.1, log, 1.0),
+            (100.5, 101.5)
+        );
+        assert_eq!(zoom_window((100.0, 200.0), 150.0, 9.0, log, 1.0), log);
+        // Zooming out by the end slides back inside.
+        assert_eq!(
+            zoom_window((200.0, 240.0), 240.0, 2.0, log, 1.0),
+            (160.0, 240.0)
+        );
+        // A log shorter than the shortest window shows whole.
+        assert_eq!(
+            zoom_window((0.0, 0.5), 0.2, 0.5, (0.0, 0.5), 1.0),
+            (0.0, 0.5)
+        );
+
+        assert_eq!(pan_window((100.0, 200.0), 30.0, log), (130.0, 230.0));
+        assert_eq!(pan_window((100.0, 200.0), 90.0, log), (140.0, 240.0));
+        assert_eq!(pan_window((100.0, 200.0), -150.0, log), (0.0, 100.0));
+        assert_eq!(keep_inside((0.0, 30.0), (0.0, 12.0)), (0.0, 30.0));
     }
 
     #[test]

@@ -1,0 +1,1225 @@
+//! A log on a timeline (M6 step 2, `LogTimeline.dc.html`): lanes of
+//! channels against time in real units, a cursor with the values under
+//! it, a selection summed up, zoom and scroll, and the whole log in an
+//! overview strip. The log being recorded is followed as it grows.
+//!
+//! The data comes from `Backend::log_columns` / `live_columns`; the
+//! thinning, cursor lookup, sums, ticks, axis ends and window math are
+//! `libretune_core::datalog::view`'s. This file draws and handles input.
+
+use std::cell::Cell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui_kit::component::{h_flex, v_flex, Disableable as _};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use libretune_backend::data_logging::{default_timeline, LiveColumns, ShownChannel};
+use libretune_core::datalog::view::{
+    axis_range, clock, keep_inside, pan_window, sample_at, spread, time_ticks, trace, zoom_window,
+    LogColumns,
+};
+use libretune_core::display_units::UnitPrefs;
+
+use crate::assets::icon;
+use crate::bridge::BackendHandle;
+use crate::look::Lt;
+use crate::theme::text;
+use crate::ui::{button, icon_path_button, note, toolbar_divider, toolbar_row};
+use crate::units::Units;
+
+/// The left and right value axes' width.
+const AXIS_W: f32 = 48.0;
+/// The values column on the right.
+const ASIDE_W: f32 = 320.0;
+/// How long a live window is when the recording starts following.
+const LIVE_SPAN: f64 = 30.0;
+/// The shortest stretch zoomed into, in seconds.
+const SHORTEST: f64 = 0.5;
+/// How often a recording is asked for its new samples.
+const LIVE_POLL: Duration = Duration::from_millis(100);
+
+/// One channel on the timeline: what it is, and its colour.
+#[derive(Clone)]
+struct Shown {
+    channel: ShownChannel,
+    color: Hsla,
+}
+
+/// What a press on the timeline started.
+#[derive(Clone, Copy)]
+enum Press {
+    /// On the lanes, at this time: a click sets the cursor, a drag selects.
+    Lanes { at: f64, x: Pixels },
+    /// On the overview: the window follows the pointer.
+    Overview,
+}
+
+pub enum TimelineEvent {
+    /// Back to the list of logs.
+    Back,
+}
+
+impl EventEmitter<TimelineEvent> for Timeline {}
+
+pub struct Timeline {
+    backend: BackendHandle,
+    pub path: PathBuf,
+    name: String,
+    /// Still being recorded: followed as it grows.
+    recording: bool,
+    lanes: Vec<Vec<Shown>>,
+    /// Read out at the cursor, not drawn.
+    extra: Vec<Shown>,
+    data: LogColumns,
+    /// Each shown channel's whole-log range, in its own units.
+    ranges: Vec<(String, (f64, f64))>,
+    /// The stretch on screen, in seconds from the log's start.
+    window: (f64, f64),
+    /// The window keeps the newest samples in view (a recording).
+    follow: bool,
+    cursor: Option<f64>,
+    selection: Option<(f64, f64)>,
+    press: Option<Press>,
+    /// Where the first lane's plot and the overview were last painted:
+    /// every lane shares the plot's left edge and width.
+    plot: Rc<Cell<Option<Bounds<Pixels>>>>,
+    overview: Rc<Cell<Option<Bounds<Pixels>>>>,
+    focus: FocusHandle,
+    loaded: bool,
+    error: Option<String>,
+}
+
+impl Timeline {
+    pub fn new(backend: BackendHandle, path: PathBuf, cx: &mut Context<Self>) -> Self {
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let this = Self {
+            backend,
+            path,
+            name,
+            recording: false,
+            lanes: Vec::new(),
+            extra: Vec::new(),
+            data: LogColumns::default(),
+            ranges: Vec::new(),
+            window: (0.0, 1.0),
+            follow: false,
+            cursor: None,
+            selection: None,
+            press: None,
+            plot: Rc::default(),
+            overview: Rc::default(),
+            focus: cx.focus_handle(),
+            loaded: false,
+            error: None,
+        };
+        this.load(cx);
+        this
+    }
+
+    /// Opens the log: its channels, the lanes they make, and their samples;
+    /// then, for a recording, follows it.
+    fn load(&self, cx: &mut Context<Self>) {
+        let (backend, path) = (self.backend.clone(), self.path.clone());
+        cx.spawn(async move |this, cx| {
+            let opened = {
+                let path = path.clone();
+                backend
+                    .run(move |b| async move { b.open_log(path).await })
+                    .await
+            };
+            let opened = match opened {
+                Ok(Ok(o)) => o,
+                Ok(Err(e)) => return Self::failed(&this, e.to_string(), cx),
+                Err(e) => return Self::failed(&this, e, cx),
+            };
+            let (lanes, extra) = default_timeline(&opened.channels);
+            let Ok(series) = this.read_with(cx, |_, cx| Lt::get(cx).colors.series) else {
+                return;
+            };
+            let mut next = 0;
+            let mut paint = |c: ShownChannel| {
+                let color = series[next % series.len()];
+                next += 1;
+                Shown { channel: c, color }
+            };
+            let lanes: Vec<Vec<Shown>> = lanes
+                .into_iter()
+                .map(|l| l.into_iter().map(&mut paint).collect())
+                .collect();
+            let extra: Vec<Shown> = extra.into_iter().map(&mut paint).collect();
+            let names = shown_names(&lanes, &extra);
+            let read = {
+                let path = path.clone();
+                let names = names.clone();
+                backend
+                    .run(move |b| async move { b.log_columns(path, names).await })
+                    .await
+            };
+            let data = match read {
+                Ok(Ok(d)) => d,
+                Ok(Err(e)) => return Self::failed(&this, e.to_string(), cx),
+                Err(e) => return Self::failed(&this, e, cx),
+            };
+            let alive = this.update(cx, |this, cx| {
+                this.recording = opened.recording;
+                this.lanes = lanes;
+                this.extra = extra;
+                this.set_data(data);
+                let log = this.extent();
+                this.window = if opened.recording {
+                    this.follow = true;
+                    (log.1 - LIVE_SPAN, log.1)
+                } else {
+                    log
+                };
+                this.loaded = true;
+                cx.notify();
+            });
+            if alive.is_ok() && opened.recording {
+                Self::follow_recording(this, backend, path, names, cx).await;
+            }
+        })
+        .detach();
+    }
+
+    fn failed(this: &WeakEntity<Self>, error: String, cx: &mut AsyncApp) {
+        let _ = this.update(cx, |this, cx| {
+            this.error = Some(error);
+            this.loaded = true;
+            cx.notify();
+        });
+    }
+
+    /// Asks the recording for its new samples until it ends, then reads
+    /// the finished file once more.
+    async fn follow_recording(
+        this: WeakEntity<Self>,
+        backend: BackendHandle,
+        path: PathBuf,
+        names: Vec<String>,
+        cx: &mut AsyncApp,
+    ) {
+        loop {
+            cx.background_executor().timer(LIVE_POLL).await;
+            let Ok(since) = this.read_with(cx, |this, _| this.data.time_s.len()) else {
+                return;
+            };
+            let live = {
+                let (path, names) = (path.clone(), names.clone());
+                backend
+                    .run(move |b| async move { b.live_columns(path, since, names).await })
+                    .await
+            };
+            let reread = match live {
+                Ok(LiveColumns::More(more)) => {
+                    if !more.time_s.is_empty() {
+                        let alive = this.update(cx, |this, cx| {
+                            let mut data = std::mem::take(&mut this.data);
+                            data.append(more);
+                            this.set_data(data);
+                            this.keep_following();
+                            cx.notify();
+                        });
+                        if alive.is_err() {
+                            return;
+                        }
+                    }
+                    false
+                }
+                Ok(LiveColumns::Behind) => true,
+                Ok(LiveColumns::Finished) | Err(_) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.recording = false;
+                        cx.notify();
+                    });
+                    true
+                }
+            };
+            if reread {
+                let read = {
+                    let (path, names) = (path.clone(), names.clone());
+                    backend
+                        .run(move |b| async move { b.log_columns(path, names).await })
+                        .await
+                };
+                let finished = this
+                    .update(cx, |this, cx| {
+                        if let Ok(Ok(data)) = read {
+                            this.set_data(data);
+                            this.keep_following();
+                        }
+                        cx.notify();
+                        !this.recording
+                    })
+                    .unwrap_or(true);
+                if finished {
+                    return;
+                }
+            }
+        }
+    }
+
+    fn set_data(&mut self, data: LogColumns) {
+        self.ranges = data
+            .columns
+            .iter()
+            .map(|(name, values)| {
+                let (lo, hi) = values
+                    .iter()
+                    .filter(|v| !v.is_nan())
+                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &v| {
+                        (lo.min(v as f64), hi.max(v as f64))
+                    });
+                (name.clone(), (lo, hi))
+            })
+            .collect();
+        self.data = data;
+    }
+
+    /// The log's first and last sample times (a second long when empty).
+    fn extent(&self) -> (f64, f64) {
+        match (self.data.time_s.first(), self.data.time_s.last()) {
+            (Some(&a), Some(&b)) if b > a => (a, b),
+            (Some(&a), _) => (a, a + 1.0),
+            _ => (0.0, 1.0),
+        }
+    }
+
+    fn keep_following(&mut self) {
+        if self.follow {
+            let span = self.window.1 - self.window.0;
+            let end = self.extent().1;
+            self.window = (end - span, end);
+        }
+    }
+
+    fn set_window(&mut self, window: (f64, f64), cx: &mut Context<Self>) {
+        let log = self.extent();
+        self.window = keep_inside(window, log);
+        // Scrolled away from the newest, it stops following; back at the
+        // end of a recording, it follows again.
+        self.follow = self.recording && self.window.1 >= log.1 - 1e-6;
+        cx.notify();
+    }
+
+    fn fit(&mut self, cx: &mut Context<Self>) {
+        let log = self.extent();
+        self.set_window(log, cx);
+    }
+
+    fn jump_to_newest(&mut self, cx: &mut Context<Self>) {
+        let span = (self.window.1 - self.window.0).min(LIVE_SPAN.max(SHORTEST));
+        let end = self.extent().1;
+        self.set_window((end - span, end), cx);
+        self.follow = self.recording;
+    }
+
+    fn zoom(&mut self, at: f64, factor: f64, cx: &mut Context<Self>) {
+        let log = self.extent();
+        let w = zoom_window(self.window, at, factor, log, SHORTEST);
+        self.set_window(w, cx);
+    }
+
+    /// The time under a point of the lanes, from where they were painted.
+    fn time_at(&self, x: Pixels) -> Option<f64> {
+        let b = self.plot.get()?;
+        let share = f64::from(f32::from(x - b.origin.x) / f32::from(b.size.width).max(1.0));
+        Some(self.window.0 + share.clamp(0.0, 1.0) * (self.window.1 - self.window.0))
+    }
+
+    fn press_lanes(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        if let Some(at) = self.time_at(e.position.x) {
+            self.press = Some(Press::Lanes {
+                at,
+                x: e.position.x,
+            });
+        }
+    }
+
+    fn press_overview(&mut self, e: &MouseDownEvent, cx: &mut Context<Self>) {
+        self.press = Some(Press::Overview);
+        self.center_on_overview(e.position.x, cx);
+    }
+
+    fn center_on_overview(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let Some(b) = self.overview.get() else {
+            return;
+        };
+        let log = self.extent();
+        let share = f64::from(f32::from(x - b.origin.x) / f32::from(b.size.width).max(1.0));
+        let at = log.0 + share.clamp(0.0, 1.0) * (log.1 - log.0);
+        let half = (self.window.1 - self.window.0) / 2.0;
+        self.set_window((at - half, at + half), cx);
+    }
+
+    fn drag(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if e.pressed_button != Some(MouseButton::Left) {
+            self.press = None;
+            return;
+        }
+        match self.press {
+            Some(Press::Lanes { at, x }) if f32::from((e.position.x - x).abs()) > 3.0 => {
+                if let Some(now) = self.time_at(e.position.x) {
+                    self.selection = Some((at.min(now), at.max(now)));
+                    cx.notify();
+                }
+            }
+            Some(Press::Overview) => self.center_on_overview(e.position.x, cx),
+            _ => {}
+        }
+    }
+
+    fn release(&mut self, e: &MouseUpEvent, cx: &mut Context<Self>) {
+        if let Some(Press::Lanes { at, x }) = self.press.take() {
+            if f32::from((e.position.x - x).abs()) <= 3.0 {
+                self.cursor = Some(at);
+                self.selection = None;
+                cx.notify();
+            }
+        }
+    }
+
+    /// The wheel: up and down zoom around the pointer, sideways (or with
+    /// shift) scrolls.
+    fn wheel(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) {
+        let d = e.delta.pixel_delta(px(16.));
+        let (dx, dy) = (f32::from(d.x), f32::from(d.y));
+        let width = self.plot.get().map_or(800.0, |b| f32::from(b.size.width));
+        let span = self.window.1 - self.window.0;
+        if e.modifiers.shift || dx.abs() > dy.abs() {
+            let by = if dx.abs() > dy.abs() { dx } else { dy };
+            let log = self.extent();
+            let w = pan_window(self.window, -f64::from(by / width) * span, log);
+            self.set_window(w, cx);
+        } else if dy != 0.0 {
+            let at = self
+                .time_at(e.position.x)
+                .unwrap_or((self.window.0 + self.window.1) / 2.0);
+            self.zoom(at, f64::from((-dy / 300.0).exp()), cx);
+        }
+    }
+
+    /// Arrows move the cursor a sample (with shift, a second); + and −
+    /// zoom around it; 0 shows the whole log; Escape clears the selection.
+    fn key(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let k = &e.keystroke;
+        if k.modifiers.platform || k.modifiers.control {
+            return;
+        }
+        let around = self.cursor.unwrap_or((self.window.0 + self.window.1) / 2.0);
+        match k.key.as_str() {
+            "left" | "right" => {
+                let ahead = k.key == "right";
+                let t = &self.data.time_s;
+                let now = self.cursor.unwrap_or(self.window.1);
+                let next = if k.modifiers.shift {
+                    Some(now + if ahead { 1.0 } else { -1.0 })
+                } else {
+                    sample_at(t, now).and_then(|i| {
+                        let j = if ahead {
+                            (i + 1).min(t.len() - 1)
+                        } else {
+                            i.saturating_sub(1)
+                        };
+                        t.get(j).copied()
+                    })
+                };
+                if let Some(next) = next {
+                    let log = self.extent();
+                    let next = next.clamp(log.0, log.1);
+                    self.cursor = Some(next);
+                    // Keep the cursor on screen.
+                    let span = self.window.1 - self.window.0;
+                    if next < self.window.0 || next > self.window.1 {
+                        self.set_window((next - span / 2.0, next + span / 2.0), cx);
+                    }
+                    cx.notify();
+                }
+            }
+            "=" | "+" => self.zoom(around, 0.5, cx),
+            "-" => self.zoom(around, 2.0, cx),
+            "0" => self.fit(cx),
+            "escape" => {
+                self.selection = None;
+                cx.notify();
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    /// The time the values are read at: the cursor, else the newest on
+    /// screen.
+    fn reading_at(&self) -> f64 {
+        self.cursor
+            .unwrap_or_else(|| self.window.1.min(self.extent().1))
+    }
+
+    fn range_of(&self, name: &str) -> (f64, f64) {
+        self.ranges
+            .iter()
+            .find(|(n, _)| n == name)
+            .map_or((0.0, 1.0), |(_, r)| *r)
+    }
+
+    fn value_at(&self, name: &str, t: f64) -> Option<f64> {
+        let i = sample_at(&self.data.time_s, t)?;
+        let v = *self.data.column(name)?.get(i)?;
+        (!v.is_nan()).then_some(v as f64)
+    }
+
+    fn toolbar(&self, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = lt.colors;
+        let log = self.extent();
+        let whole = (self.window.1 - self.window.0) >= (log.1 - log.0) - 1e-6;
+        toolbar_row()
+            .child(
+                icon_path_button("log-back", icon::BACK, "All logs")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(TimelineEvent::Back))),
+            )
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(lt.text(text::ROW))
+                            .font_weight(FontWeight::MEDIUM)
+                            .truncate()
+                            .child(self.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(lt.text(text::SMALL))
+                            .text_color(colors.muted)
+                            .font_family(text::NUM_FONT)
+                            .child(if self.recording {
+                                format!("Recording · {}", clock(log.1, false))
+                            } else {
+                                clock(log.1 - log.0, false)
+                            }),
+                    ),
+            )
+            .when(self.recording, |t| {
+                t.child(crate::ui::tag("Recording", crate::ui::Tone::Danger, lt))
+            })
+            .child(div().flex_1())
+            .when(self.recording && !self.follow, |t| {
+                t.child(
+                    button("log-newest", "Jump to Newest")
+                        .on_click(cx.listener(|this, _, _, cx| this.jump_to_newest(cx))),
+                )
+            })
+            .child(toolbar_divider(lt))
+            .child(
+                button("log-fit", "Whole Log")
+                    .when(whole, |b| b.disabled(true))
+                    .on_click(cx.listener(|this, _, _, cx| this.fit(cx))),
+            )
+    }
+
+    fn overview_strip(&self, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = lt.colors;
+        let log = self.extent();
+        let first = self.lanes.first().and_then(|l| l.first()).cloned();
+        let line = first.as_ref().map(|s| {
+            let col = self.data.column(&s.channel.name).unwrap_or(&[]);
+            let (lo, hi) = axis_range_of(self.range_of(&s.channel.name));
+            (trace(&self.data.time_s, col, log.0, log.1, 600), lo, hi)
+        });
+        let (win, recording, drawn) = (self.window, self.recording, self.overview.clone());
+        let caption = |s: &'static str| {
+            div()
+                .text_size(lt.text(text::SMALL))
+                .text_color(colors.faint)
+                .child(s)
+        };
+        h_flex()
+            .h(px(56.))
+            .flex_shrink_0()
+            .bg(colors.chrome)
+            .border_b_1()
+            .border_color(colors.border)
+            .child(
+                div()
+                    .w(px(AXIS_W))
+                    .h_full()
+                    .pt(px(8.))
+                    .pr(px(6.))
+                    .flex()
+                    .justify_end()
+                    .child(caption("Whole")),
+            )
+            .child(
+                div()
+                    .id("log-overview")
+                    .flex_1()
+                    .h_full()
+                    .py(px(8.))
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, e: &MouseDownEvent, _, cx| this.press_overview(e, cx)),
+                    )
+                    .child(
+                        canvas(
+                            move |bounds, _, _| drawn.set(Some(bounds)),
+                            move |b, _, window, _| {
+                                let x_of = |t: f64| {
+                                    b.origin.x
+                                        + b.size.width * (((t - log.0) / (log.1 - log.0)) as f32)
+                                };
+                                if let Some((points, lo, hi)) = &line {
+                                    let y_of = |v: f32| {
+                                        b.origin.y
+                                            + b.size.height
+                                                * (1.0 - ((v as f64 - lo) / (hi - lo)) as f32)
+                                                    .clamp(0.0, 1.0)
+                                    };
+                                    if points.len() > 1 {
+                                        let mut area = PathBuilder::fill();
+                                        area.move_to(point(x_of(points[0].0), b.bottom()));
+                                        for &(t, v) in points {
+                                            area.line_to(point(x_of(t), y_of(v)));
+                                        }
+                                        area.line_to(point(
+                                            x_of(points[points.len() - 1].0),
+                                            b.bottom(),
+                                        ));
+                                        area.close();
+                                        if let Ok(p) = area.build() {
+                                            window.paint_path(p, colors.accent_tint);
+                                        }
+                                        stroke(
+                                            window,
+                                            points.iter().map(|&(t, v)| point(x_of(t), y_of(v))),
+                                            1.0,
+                                            colors.muted,
+                                        );
+                                    }
+                                }
+                                // The window on screen.
+                                let (x0, x1) = (x_of(win.0.max(log.0)), x_of(win.1.min(log.1)));
+                                let frame = Bounds::from_corners(
+                                    point(x0, b.top()),
+                                    point(x1.max(x0 + px(2.)), b.bottom()),
+                                );
+                                window.paint_quad(quad(
+                                    frame,
+                                    px(4.),
+                                    colors.accent.opacity(0.08),
+                                    px(1.5),
+                                    colors.accent,
+                                    BorderStyle::Solid,
+                                ));
+                                if recording {
+                                    window.paint_quad(fill(
+                                        Bounds::from_corners(
+                                            point(b.right() - px(2.), b.top()),
+                                            b.bottom_right(),
+                                        ),
+                                        colors.danger,
+                                    ));
+                                }
+                            },
+                        )
+                        .size_full(),
+                    ),
+            )
+            .child(div().w(px(AXIS_W)))
+            .child(
+                h_flex()
+                    .w(px(ASIDE_W))
+                    .h_full()
+                    .px(px(16.))
+                    .border_l_1()
+                    .border_color(colors.border)
+                    .text_size(lt.text(text::SMALL))
+                    .text_color(colors.muted)
+                    .child(format!(
+                        "Showing {} of {}",
+                        clock(self.window.1 - self.window.0, false),
+                        clock(log.1 - log.0, false)
+                    )),
+            )
+    }
+
+    fn lane(&self, i: usize, lane: &[Shown], prefs: &UnitPrefs, lt: &Lt) -> impl IntoElement {
+        let colors = lt.colors;
+        let at = self.reading_at();
+        let (t0, t1) = self.window;
+        // A lane's axes: the first channel on the left; the second on the
+        // right when its range or unit differs, else sharing the left.
+        let axis = |s: &Shown| {
+            let conv = prefs.conversion(&s.channel.unit);
+            let (lo, hi) = self.range_of(&s.channel.name);
+            let (lo, hi) = match conv {
+                Some(c) => {
+                    let (a, b) = (c.apply(lo), c.apply(hi));
+                    (a.min(b), a.max(b))
+                }
+                None => (lo, hi),
+            };
+            axis_range(lo, hi)
+        };
+        let left = lane.first().map(axis).unwrap_or((0.0, 1.0));
+        let right = lane.get(1).map(axis);
+        let shares = |r: (f64, f64)| r == left;
+        let right_axis = right.filter(|r| !shares(*r));
+        let width_hint = self
+            .plot
+            .get()
+            .map_or(800, |b| f32::from(b.size.width) as usize);
+        let traces: Vec<(
+            Vec<(f64, f32)>,
+            Hsla,
+            (f64, f64),
+            Option<libretune_core::display_units::Conversion>,
+        )> = lane
+            .iter()
+            .enumerate()
+            .map(|(j, s)| {
+                let col = self.data.column(&s.channel.name).unwrap_or(&[]);
+                let range = if j == 1 { right.unwrap_or(left) } else { left };
+                (
+                    trace(&self.data.time_s, col, t0, t1, width_hint.max(1)),
+                    s.color,
+                    range,
+                    prefs.conversion(&s.channel.unit),
+                )
+            })
+            .collect();
+        let (_, ticks) = time_ticks(t0, t1, 8);
+        let (cursor, selection) = (self.cursor, self.selection);
+        let drawn = (i == 0).then(|| self.plot.clone());
+        let labels = |r: (f64, f64), color: Hsla, align_right: bool| {
+            let mid = (r.0 + r.1) / 2.0;
+            v_flex()
+                .w(px(AXIS_W))
+                .h_full()
+                .py(px(4.))
+                .px(px(6.))
+                .justify_between()
+                .text_size(lt.text(text::SMALL))
+                .font_family(text::NUM_FONT)
+                .text_color(color)
+                .when(align_right, |c| c.items_end())
+                .children([r.1, mid, r.0].map(|v| div().child(axis_label(v))))
+        };
+        let chips = h_flex()
+            .absolute()
+            .top(px(6.))
+            .left(px(8.))
+            .gap(px(6.))
+            .children(lane.iter().map(|s| {
+                let (value, unit) = crate::readouts::shown(
+                    self.value_at(&s.channel.name, at),
+                    &s.channel.unit,
+                    None,
+                    prefs,
+                );
+                h_flex()
+                    .h(px(22.))
+                    .px(px(8.))
+                    .gap(px(6.))
+                    .rounded(px(6.))
+                    .bg(colors.chrome)
+                    .border_1()
+                    .border_color(colors.border)
+                    .text_size(lt.text(text::SMALL))
+                    .text_color(colors.muted)
+                    .whitespace_nowrap()
+                    .child(div().w(px(10.)).h(px(3.)).rounded(px(2.)).bg(s.color))
+                    .child(s.channel.label.clone())
+                    .child(
+                        div()
+                            .font_family(text::NUM_FONT)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(colors.text)
+                            .child(value),
+                    )
+                    .child(unit)
+            }));
+        h_flex()
+            .flex_1()
+            .min_h(px(60.))
+            .w_full()
+            .border_b_1()
+            .border_color(colors.border)
+            .child(labels(left, colors.faint, true))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .h_full()
+                    .overflow_hidden()
+                    .bg(colors.panel)
+                    .child(
+                        canvas(
+                            move |bounds, _, _| {
+                                if let Some(d) = &drawn {
+                                    d.set(Some(bounds));
+                                }
+                            },
+                            move |b, _, window, _| {
+                                let x_of = |t: f64| {
+                                    b.origin.x + b.size.width * (((t - t0) / (t1 - t0)) as f32)
+                                };
+                                for f in [0.25f32, 0.5, 0.75] {
+                                    let y = b.origin.y + b.size.height * f;
+                                    window.paint_quad(fill(
+                                        Bounds::new(
+                                            point(b.origin.x, y),
+                                            size(b.size.width, px(1.)),
+                                        ),
+                                        colors.border,
+                                    ));
+                                }
+                                for &t in &ticks {
+                                    window.paint_quad(fill(
+                                        Bounds::new(
+                                            point(x_of(t), b.origin.y),
+                                            size(px(1.), b.size.height),
+                                        ),
+                                        colors.border,
+                                    ));
+                                }
+                                if let Some((s0, s1)) = selection {
+                                    let (a, z) = (x_of(s0), x_of(s1));
+                                    window.paint_quad(quad(
+                                        Bounds::from_corners(
+                                            point(a, b.top()),
+                                            point(z.max(a + px(1.)), b.bottom()),
+                                        ),
+                                        px(0.),
+                                        colors.accent_tint,
+                                        Edges {
+                                            left: px(1.),
+                                            right: px(1.),
+                                            top: px(0.),
+                                            bottom: px(0.),
+                                        },
+                                        colors.accent,
+                                        BorderStyle::Solid,
+                                    ));
+                                }
+                                for (points, color, (lo, hi), conv) in &traces {
+                                    let y_of = |v: f32| {
+                                        let v = conv.map_or(v as f64, |c| c.apply(v as f64));
+                                        b.origin.y
+                                            + b.size.height
+                                                * (1.0 - ((v - lo) / (hi - lo)) as f32)
+                                                    .clamp(-0.02, 1.02)
+                                    };
+                                    stroke(
+                                        window,
+                                        points.iter().map(|&(t, v)| point(x_of(t), y_of(v))),
+                                        1.5,
+                                        *color,
+                                    );
+                                }
+                                if let Some(c) = cursor {
+                                    if c >= t0 && c <= t1 {
+                                        window.paint_quad(fill(
+                                            Bounds::new(
+                                                point(x_of(c), b.origin.y),
+                                                size(px(1.5), b.size.height),
+                                            ),
+                                            colors.live_ring,
+                                        ));
+                                    }
+                                }
+                            },
+                        )
+                        .size_full(),
+                    )
+                    .child(chips),
+            )
+            .child(match (right_axis, lane.get(1)) {
+                (Some(r), Some(s)) => labels(r, s.color, false).into_any_element(),
+                _ => div().w(px(AXIS_W)).into_any_element(),
+            })
+    }
+
+    fn time_axis(&self, lt: &Lt) -> impl IntoElement {
+        let colors = lt.colors;
+        let (t0, t1) = self.window;
+        let (step, ticks) = time_ticks(t0, t1, 8);
+        let tenths = step < 1.0;
+        let at = |t: f64| relative(((t - t0) / (t1 - t0)) as f32);
+        h_flex()
+            .h(px(26.))
+            .flex_shrink_0()
+            .bg(colors.chrome)
+            .child(div().w(px(AXIS_W)))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .h_full()
+                    .text_size(lt.text(text::SMALL))
+                    .font_family(text::NUM_FONT)
+                    .text_color(colors.faint)
+                    .children(ticks.into_iter().map(|t| {
+                        div()
+                            .absolute()
+                            .top(px(6.))
+                            .left(at(t))
+                            .ml(px(-20.))
+                            .w(px(40.))
+                            .flex()
+                            .justify_center()
+                            .child(clock(t, tenths))
+                    }))
+                    .when_some(self.cursor.filter(|c| *c >= t0 && *c <= t1), |d, c| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(3.))
+                                .left(at(c))
+                                .ml(px(-30.))
+                                .w(px(60.))
+                                .flex()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .px(px(6.))
+                                        .py(px(1.))
+                                        .rounded(px(4.))
+                                        .bg(colors.text)
+                                        .text_color(colors.bg)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(clock(c, true)),
+                                ),
+                        )
+                    }),
+            )
+            .child(div().w(px(AXIS_W)))
+    }
+
+    fn aside(&self, prefs: &UnitPrefs, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = lt.colors;
+        let at = self.reading_at();
+        let section = |title: &'static str, right: Option<String>| {
+            h_flex()
+                .justify_between()
+                .px(px(16.))
+                .pt(px(14.))
+                .pb(px(6.))
+                .child(
+                    div()
+                        .text_size(lt.text(text::ROW))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .children(right.map(|r| {
+                    div()
+                        .text_size(lt.text(text::SMALL))
+                        .font_family(text::NUM_FONT)
+                        .text_color(colors.muted)
+                        .child(r)
+                }))
+        };
+        let shown: Vec<&Shown> = self.lanes.iter().flatten().chain(&self.extra).collect();
+        let lane_count = self.lanes.iter().flatten().count();
+        let readout = v_flex()
+            .px(px(16.))
+            .pb(px(8.))
+            .children(shown.iter().enumerate().map(|(i, s)| {
+                let (value, unit) = crate::readouts::shown(
+                    self.value_at(&s.channel.name, at),
+                    &s.channel.unit,
+                    None,
+                    prefs,
+                );
+                h_flex()
+                    .h(px(26.))
+                    .gap(px(8.))
+                    .text_size(lt.text(text::CONTROL))
+                    .child(
+                        div()
+                            .w(px(10.))
+                            .h(px(3.))
+                            .rounded(px(2.))
+                            .when(i < lane_count, |d| d.bg(s.color)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(colors.muted)
+                            .child(s.channel.label.clone()),
+                    )
+                    .child(
+                        div()
+                            .font_family(text::NUM_FONT)
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(value),
+                    )
+                    .child(
+                        div()
+                            .w(px(34.))
+                            .text_size(lt.text(text::SMALL))
+                            .text_color(colors.faint)
+                            .child(unit),
+                    )
+            }));
+        let selection =
+            self.selection.map(|(s0, s1)| {
+                let head = |s: &'static str| {
+                    div()
+                        .w(px(56.))
+                        .flex()
+                        .justify_end()
+                        .text_size(lt.text(text::SMALL))
+                        .text_color(colors.faint)
+                        .child(s)
+                };
+                let rows = self.lanes.iter().flatten().map(|s| {
+                    let col = self.data.column(&s.channel.name).unwrap_or(&[]);
+                    let sum = spread(&self.data.time_s, col, s0, s1);
+                    let cell = |v: Option<f64>| {
+                        let (text, _) = crate::readouts::shown(v, &s.channel.unit, None, prefs);
+                        div()
+                            .w(px(56.))
+                            .flex()
+                            .justify_end()
+                            .font_family(text::NUM_FONT)
+                            .child(text)
+                    };
+                    h_flex()
+                        .h(px(24.))
+                        .text_size(lt.text(text::CONTROL))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(colors.muted)
+                                .child(s.channel.label.clone()),
+                        )
+                        .child(cell(sum.map(|s| s.min)))
+                        .child(cell(sum.map(|s| s.mean)))
+                        .child(cell(sum.map(|s| s.max)))
+                });
+                v_flex()
+                    .px(px(16.))
+                    .child(
+                        h_flex()
+                            .h(px(22.))
+                            .child(div().flex_1())
+                            .child(head("min"))
+                            .child(head("mean"))
+                            .child(head("max")),
+                    )
+                    .children(rows)
+                    .child(
+                        h_flex()
+                            .gap(px(8.))
+                            .py(px(12.))
+                            .child(button("log-zoom-sel", "Zoom to Selection").on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    this.set_window((s0, s1.max(s0 + SHORTEST)), cx);
+                                }),
+                            ))
+                            .child(button("log-clear-sel", "Clear").on_click(cx.listener(
+                                |this, _, _, cx| {
+                                    this.selection = None;
+                                    cx.notify();
+                                },
+                            ))),
+                    )
+            });
+        let rule = || div().mx(px(16.)).border_t_1().border_color(colors.border);
+        v_flex()
+            .id("log-aside")
+            .w(px(ASIDE_W))
+            .flex_shrink_0()
+            .h_full()
+            .overflow_y_scroll()
+            .border_l_1()
+            .border_color(colors.border)
+            .bg(colors.panel)
+            .child(section(
+                if self.cursor.is_some() { "At the cursor" } else { "Newest" },
+                Some(clock(at, true)),
+            ))
+            .child(readout)
+            .child(rule())
+            .child(section(
+                "Selection",
+                self.selection
+                    .map(|(a, b)| format!("{}–{}", clock(a, true), clock(b, true))),
+            ))
+            .map(|c| match selection {
+                Some(s) => c.child(s),
+                None => c.child(
+                    div()
+                        .px(px(16.))
+                        .pb(px(12.))
+                        .text_size(lt.text(text::SMALL))
+                        .text_color(colors.muted)
+                        .line_height(relative(1.4))
+                        .child("Drag across the lanes to sum up a stretch: its lowest, average and highest values."),
+                ),
+            })
+    }
+}
+
+impl Focusable for Timeline {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for Timeline {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let lt = Lt::get(cx).clone();
+        let colors = lt.colors;
+        let prefs = Units::get(cx);
+        let page = v_flex()
+            .key_context("LogTimeline")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key))
+            .size_full()
+            .bg(colors.bg)
+            .child(self.toolbar(&lt, cx));
+        if let Some(e) = &self.error {
+            return page.child(
+                div()
+                    .p(px(20.))
+                    .child(note(format!("Couldn't open this log: {e}"), &lt)),
+            );
+        }
+        if !self.loaded {
+            return page.child(
+                div()
+                    .p(px(20.))
+                    .text_color(colors.muted)
+                    .child("Reading the log…"),
+            );
+        }
+        if self.lanes.is_empty() {
+            return page.child(div().p(px(20.)).child(note(
+                "None of the channels the timeline shows by default (RPM, MAP, AFR, advance, TPS) are in this log.",
+                &lt,
+            )));
+        }
+        let lanes: Vec<_> = self
+            .lanes
+            .iter()
+            .enumerate()
+            .map(|(i, l)| self.lane(i, l, &prefs, &lt).into_any_element())
+            .collect();
+        page.child(self.overview_strip(&lt, cx))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(
+                                v_flex()
+                                    .id("log-lanes")
+                                    .flex_1()
+                                    .min_h_0()
+                                    .cursor_crosshair()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                                            this.press_lanes(e, window, cx)
+                                        }),
+                                    )
+                                    .on_scroll(
+                                        cx.listener(|this, e: &ScrollEvent, _, cx| {
+                                            this.wheel(e, cx)
+                                        }),
+                                    )
+                                    .children(lanes),
+                            )
+                            .child(self.time_axis(&lt)),
+                    )
+                    .child(self.aside(&prefs, &lt, cx)),
+            )
+            // Drags carry on outside the strip they started in.
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.drag(e, cx)))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, e: &MouseUpEvent, _, cx| this.release(e, cx)),
+            )
+    }
+}
+
+/// The channels a timeline reads: its lanes', then the extra readouts.
+fn shown_names(lanes: &[Vec<Shown>], extra: &[Shown]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for s in lanes.iter().flatten().chain(extra) {
+        if !names.contains(&s.channel.name) {
+            names.push(s.channel.name.clone());
+        }
+    }
+    names
+}
+
+/// A channel's whole-log range as round axis ends.
+fn axis_range_of(r: (f64, f64)) -> (f64, f64) {
+    axis_range(r.0, r.1)
+}
+
+/// An axis end: "7000", "12.5", "0.25", without a needless ".0".
+fn axis_label(v: f64) -> String {
+    let rounded = (v * 100.0).round() / 100.0;
+    if rounded.fract() == 0.0 {
+        format!("{rounded:.0}")
+    } else if (rounded * 10.0).fract() == 0.0 {
+        format!("{rounded:.1}")
+    } else {
+        format!("{rounded:.2}")
+    }
+}
+
+/// A line through `points`.
+fn stroke(
+    window: &mut Window,
+    points: impl Iterator<Item = Point<Pixels>>,
+    width: f32,
+    color: Hsla,
+) {
+    let mut path = PathBuilder::stroke(px(width));
+    let mut any = false;
+    for (i, p) in points.enumerate() {
+        if i == 0 {
+            path.move_to(p);
+        } else {
+            path.line_to(p);
+            any = true;
+        }
+    }
+    if any {
+        if let Ok(p) = path.build() {
+            window.paint_path(p, color);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::axis_label;
+
+    #[test]
+    fn axis_ends_read_without_needless_decimals() {
+        assert_eq!(axis_label(7000.0), "7000");
+        assert_eq!(axis_label(12.5), "12.5");
+        assert_eq!(axis_label(0.25), "0.25");
+        assert_eq!(axis_label(-15.0), "-15");
+    }
+}

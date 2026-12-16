@@ -14,6 +14,7 @@ use libretune_backend::settings::RecordMode;
 
 use crate::assets::icon;
 use crate::bridge::BackendHandle;
+use crate::log_timeline::{Timeline, TimelineEvent};
 use crate::look::Lt;
 use crate::theme::text;
 use crate::ui::{
@@ -43,6 +44,8 @@ pub struct LogView {
     folder: Option<std::path::PathBuf>,
     recording: Option<Recording>,
     error: Option<String>,
+    /// The log on the timeline, if one is open (else the list of logs).
+    opened: Option<(Entity<Timeline>, Subscription)>,
 }
 
 impl LogView {
@@ -78,7 +81,118 @@ impl LogView {
             folder: None,
             recording: None,
             error: None,
+            opened: None,
         }
+    }
+
+    /// Shows a log on the timeline: one from the list, a file picked, or
+    /// the recording (followed as it grows).
+    pub fn open(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        let backend = self.backend.clone();
+        let timeline = cx.new(|cx| Timeline::new(backend, path, cx));
+        let sub = cx.subscribe(&timeline, |this, _, event, cx| match event {
+            TimelineEvent::Back => {
+                this.opened = None;
+                this.refresh_logs(cx);
+                cx.notify();
+            }
+        });
+        self.opened = Some((timeline, sub));
+        cx.notify();
+    }
+
+    /// Debug builds: `LIBRETUNE_DEBUG_LOG=latest` opens the newest log on
+    /// the timeline, `live` starts a recording and follows it.
+    #[cfg(debug_assertions)]
+    fn debug_open(&mut self, cx: &mut Context<Self>) {
+        match std::env::var("LIBRETUNE_DEBUG_LOG").as_deref() {
+            Ok("latest") => {
+                if let Some(log) = self.logs.first() {
+                    self.open(log.path.clone(), cx);
+                }
+            }
+            Ok("live") => self.toggle(cx),
+            _ => {}
+        }
+    }
+
+    /// Reads the list of logs again (after one is deleted, say).
+    fn refresh_logs(&self, cx: &mut Context<Self>) {
+        let read = self
+            .backend
+            .run(|b| async move { (b.recent_logs().await, b.log_folder().await) });
+        cx.spawn(async move |this, cx| {
+            if let Ok((logs, folder)) = read.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.logs = logs;
+                    this.folder = Some(folder);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Open a log file…: any log LibreTune reads, from anywhere.
+    fn pick_file(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Open".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                if libretune_core::datalog::LogFormat::from_extension(&path).is_some() {
+                    this.error = None;
+                    this.open(path, cx);
+                } else {
+                    this.error = Some(format!(
+                        "{} isn't a log LibreTune reads (.ltlog, .csv or .mlg).",
+                        path.display()
+                    ));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Asks, then deletes a log for good.
+    fn delete(&mut self, log: &LogFile, window: &mut Window, cx: &mut Context<Self>) {
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("Delete {}?", log.name),
+            Some("The log is deleted for good: it doesn't go to the Trash."),
+            &["Delete", "Cancel"],
+            cx,
+        );
+        let (backend, path) = (self.backend.clone(), log.path.clone());
+        cx.spawn(async move |this, cx| {
+            if answer.await != Ok(0) {
+                return;
+            }
+            let done = backend
+                .run(move |b| async move { b.delete_log(path).await })
+                .await;
+            let error = match done {
+                Ok(Ok(())) => None,
+                Ok(Err(e)) => Some(e.to_string()),
+                Err(e) => Some(e),
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.error = error;
+                this.refresh_logs(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Asks once a second whether a recording runs (and for how long), and
@@ -109,11 +223,16 @@ impl LogView {
                     None
                 };
                 first = false;
+                let opening = first;
                 let alive = this.update(cx, |this, cx| {
                     this.status = status;
                     if let Some((logs, folder)) = logs {
                         this.logs = logs;
                         this.folder = Some(folder);
+                    }
+                    if opening {
+                        #[cfg(debug_assertions)]
+                        this.debug_open(cx);
                     }
                     cx.notify();
                 });
@@ -139,14 +258,29 @@ impl LogView {
                 b.start_recording().await
             }
         });
+        let backend = self.backend.clone();
         cx.spawn(async move |this, cx| {
             let error = match done.await {
                 Ok(Ok(())) => None,
                 Ok(Err(e)) => Some(e.to_string()),
                 Err(e) => Some(e),
             };
+            // Started: the timeline follows the new recording.
+            let live = if !stop && error.is_none() {
+                backend
+                    .run(|b| async move { b.get_logging_status().await })
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .and_then(|s| s.stream_path)
+            } else {
+                None
+            };
             let _ = this.update(cx, |this, cx| {
                 this.error = error;
+                if let Some(path) = live {
+                    this.open(path.into(), cx);
+                }
                 cx.notify();
             });
         })
@@ -232,7 +366,7 @@ impl LogView {
             })
     }
 
-    fn recent(&self, lt: &Lt) -> impl IntoElement {
+    fn recent(&self, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = lt.colors;
         let now = SystemTime::now();
         let head = |s: &'static str| {
@@ -266,7 +400,7 @@ impl LogView {
                 )
                 .child(
                     div()
-                        .w(px(32.))
+                        .w(px(64.))
                         .flex_shrink_0()
                         .flex()
                         .justify_end()
@@ -322,11 +456,34 @@ impl LogView {
                     when.into_any_element(),
                     len.into_any_element(),
                     num(size_label(log.size_bytes)).into_any_element(),
-                    icon_path_button(("log-reveal", i), icon::FOLDER, "Show in Finder")
-                        .on_click(move |_, _, cx| cx.reveal_path(&path))
+                    h_flex()
+                        .child(
+                            icon_path_button(("log-reveal", i), icon::FOLDER, "Show in Finder")
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    cx.reveal_path(&path)
+                                }),
+                        )
+                        .when(!log.recording, |r| {
+                            let log = log.clone();
+                            r.child(
+                                icon_path_button(("log-delete", i), icon::DELETE, "Delete…")
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.delete(&log, window, cx)
+                                    })),
+                            )
+                        })
                         .into_any_element(),
                 )
+                .id(("log-row", i))
                 .h(px(52.))
+                .cursor_pointer()
+                .hover(|r| r.bg(colors.raised))
+                .on_click({
+                    let path = log.path.clone();
+                    cx.listener(move |this, _, _, cx| this.open(path.clone(), cx))
+                })
                 .when(i + 1 < self.logs.len(), |r| {
                     r.border_b_1().border_color(colors.border)
                 })
@@ -468,6 +625,9 @@ impl LogView {
 impl Render for LogView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lt = Lt::get(cx).clone();
+        if let Some((timeline, _)) = &self.opened {
+            return timeline.clone().into_any_element();
+        }
         let subtitle = match &self.status {
             Some(s) if s.is_recording => format!(
                 "Recording to {}.",
@@ -482,6 +642,9 @@ impl Render for LogView {
         v_flex()
             .id("log-page")
             .size_full()
+            .px(px(20.))
+            .py(px(18.))
+            .bg(lt.colors.bg)
             .items_center()
             .overflow_y_scrollbar()
             .child(
@@ -503,14 +666,17 @@ impl Render for LogView {
                                 .items_stretch()
                                 .gap(px(20.))
                                 .child(tile_slot().child(self.start_tile(&lt, cx)))
-                                .child(tile_slot().child(tile(
-                                    "log-open",
-                                    icon::OPEN,
-                                    "Open a log file…",
-                                    "A log from this app, or a CSV or MLG from elsewhere. Comes with the timeline.",
-                                    false,
-                                    &lt,
-                                ))),
+                                .child(tile_slot().child(
+                                    tile(
+                                        "log-open",
+                                        icon::OPEN,
+                                        "Open a log file…",
+                                        "A log from this app, or a CSV or MLG from elsewhere.",
+                                        true,
+                                        &lt,
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| this.pick_file(cx))),
+                                )),
                         )
                         .child(right_column().flex().child(tile(
                             "log-compare",
@@ -527,10 +693,11 @@ impl Render for LogView {
                 .child(
                     columns()
                         .items_start()
-                        .child(left_column().child(self.recent(&lt)))
+                        .child(left_column().child(self.recent(&lt, cx)))
                         .child(right_column().child(self.recording_panel(&lt, cx))),
                 ),
         )
+        .into_any_element()
     }
 }
 
