@@ -395,7 +395,7 @@ mod tests {
         // By group and name.
         let by_group = rows(&tree(), &index, &[], &tools, "fuel ve", icon_for);
         assert_eq!(by_group[0].title, "VE Table");
-        assert_eq!(by_group[0].marks, [0..2]);
+        assert_eq!(by_group[0].marks, vec![0..2]);
         // By INI name.
         assert_eq!(titles("afrtable1"), ["AFR Table"]);
         // Inside: after the named ones, saying what matched.

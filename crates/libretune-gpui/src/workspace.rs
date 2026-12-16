@@ -3,6 +3,9 @@
 
 #[cfg(debug_assertions)]
 mod debug;
+mod views;
+
+use views::TabViews;
 
 use gpui_kit::component::scroll::ScrollableElement as _;
 use std::cell::RefCell;
@@ -115,34 +118,14 @@ pub struct Workspace {
     nodes: Vec<Node>,
     /// The words inside each INI item (`Loaded::index`).
     search_index: HashMap<String, Vec<String>>,
-    /// The open table tabs' views, by table name: kept while a tab shows
-    /// the table (in any pane), so its selection and scroll survive.
-    /// One view per table tab, by table and copy ([`Tab::copy`]).
-    tables: HashMap<(String, u32), Entity<TableView>>,
-    /// Each table view's events: its undo/redo changed (the title bar).
-    table_events: HashMap<(String, u32), Subscription>,
     /// The table and curve tabs at the front of their panes, by kind,
     /// target and copy: one coming to the front reads its values again.
     in_front: HashSet<(Kind, String, u32)>,
-    /// The open curve tabs' views and their events, as for tables.
-    curve_views: HashMap<(String, u32), (Entity<CurveView>, Subscription)>,
-    /// A page for every open dialog tab (one built around a single table
-    /// shows that table instead).
-    dialog_views: HashMap<(String, u32), (Entity<DialogView>, Subscription)>,
-    /// A page for every open INI help topic.
-    help_views: HashMap<(String, u32), Entity<HelpView>>,
+    /// The views behind the open tables, curves, dialogs, help topics and
+    /// tools, kept while their tabs are open.
+    views: TabViews,
     /// The dashboard tab's view.
     dash: Entity<DashView>,
-    /// Tools › Calibrate Throttle Sensor, while its tab is open.
-    tps: Option<(Entity<TpsView>, Subscription)>,
-    /// Calibrate AFR Sensor (`std_ms2geno2`), while its tab is open.
-    afr_cal: Option<Entity<AfrCalView>>,
-    /// Calibrate Temperature Sensors (`std_ms2gentherm`), while its tab is open.
-    temp_cal: Option<Entity<TempCalView>>,
-    /// For each open dialog tab, the table it is built around, once the
-    /// backend has said (`None`: none). Until M3 draws dialogs, such a
-    /// dialog shows its table.
-    dialog_tables: HashMap<String, Option<String>>,
     /// The sidebar's current search result.
     found: menu_tree::Found,
     tree: Entity<TreeState>,
@@ -326,16 +309,8 @@ impl Workspace {
             error: None,
             nodes: Vec::new(),
             search_index: HashMap::new(),
-            tables: HashMap::new(),
-            table_events: HashMap::new(),
-            curve_views: HashMap::new(),
-            dialog_views: HashMap::new(),
-            help_views: HashMap::new(),
-            tps: None,
-            afr_cal: None,
-            temp_cal: None,
+            views: TabViews::default(),
             in_front: HashSet::new(),
-            dialog_tables: HashMap::new(),
             found: menu_tree::Found::default(),
             tree,
             filter,
@@ -476,7 +451,7 @@ impl Workspace {
                         dialog.update(cx, |d, cx| d.set_live(&self.values, cx));
                     }
                 }
-                if let Some((tps, _)) = &self.tps {
+                if let Some((tps, _)) = &self.views.tps {
                     tps.update(cx, |t, cx| t.set_live(&self.values, cx));
                 }
                 return;
@@ -1495,16 +1470,8 @@ impl Workspace {
         self.recent.clear();
         self.panes = Panes::default();
         self.sync_views(cx);
-        self.tables.clear();
-        self.table_events.clear();
-        self.curve_views.clear();
-        self.dialog_views.clear();
-        self.help_views.clear();
-        self.tps = None;
-        self.afr_cal = None;
-        self.temp_cal = None;
+        self.views.clear();
         self.in_front.clear();
-        self.dialog_tables.clear();
         self.tab_scroll.clear();
         self.tab_scrolled_to.clear();
         self.nodes.clear();
@@ -2135,433 +2102,6 @@ impl Workspace {
         self.panes = panes;
         self.project_key = Some(key);
         self.sync_views(cx);
-    }
-
-    /// A view for every open table tab, none for closed ones.
-    fn sync_views(&mut self, cx: &mut Context<Self>) {
-        let mut tables = HashSet::new();
-        let mut curves = HashSet::new();
-        let mut dialogs = HashSet::new();
-        let mut dialog_labels = HashMap::new();
-        let mut helps = HashMap::new();
-        let mut tps_open = false;
-        let mut afr_cal_open = false;
-        let mut temp_cal_open = false;
-        for tab in self
-            .panes
-            .order()
-            .into_iter()
-            .filter_map(|pane| self.panes.tabs(pane))
-            .flat_map(|tabs| tabs.all())
-        {
-            match &tab.content {
-                Content::Ini {
-                    kind: Kind::Table,
-                    target,
-                } => {
-                    tables.insert((target.clone(), tab.copy));
-                }
-                Content::Ini {
-                    kind: Kind::Curve,
-                    target,
-                } => {
-                    curves.insert((target.clone(), tab.copy));
-                }
-                Content::Ini {
-                    kind: Kind::Dialog,
-                    target,
-                } => {
-                    dialogs.insert((target.clone(), tab.copy));
-                    dialog_labels.insert((target.clone(), tab.copy), tab.title.clone());
-                }
-                Content::Ini {
-                    kind: Kind::Help,
-                    target,
-                } => {
-                    helps.insert((target.clone(), tab.copy), tab.title.clone());
-                }
-                Content::Tool { id } if id == "tps_calibration" => tps_open = true,
-                Content::Ini {
-                    kind: Kind::Builtin,
-                    target,
-                } if target == "std_ms2geno2" => afr_cal_open = true,
-                Content::Ini {
-                    kind: Kind::Builtin,
-                    target,
-                } if target == "std_ms2gentherm" => temp_cal_open = true,
-                _ => {}
-            }
-        }
-        // A closed Settings tab lets its view go (a whole-window one stays).
-        if self.settings_in_tab() && self.panes.find(&Content::Settings).is_none() {
-            self.settings = None;
-        }
-        if self.panes.find(&Content::NewTab).is_none() {
-            self.new_tab = None;
-        }
-        self.dialog_tables
-            .retain(|dialog, _| dialogs.iter().any(|(d, _)| d == dialog));
-        if !temp_cal_open {
-            self.temp_cal = None;
-        } else if self.temp_cal.is_none() {
-            let backend = self.backend.clone();
-            self.temp_cal = Some(cx.new(|cx| TempCalView::new(backend, cx)));
-        }
-        if !afr_cal_open {
-            self.afr_cal = None;
-        } else if self.afr_cal.is_none() {
-            let backend = self.backend.clone();
-            self.afr_cal = Some(cx.new(|cx| AfrCalView::new(backend, cx)));
-        }
-        if !tps_open {
-            self.tps = None;
-        } else if self.tps.is_none() {
-            let backend = self.backend.clone();
-            let view = cx.new(|cx| TpsView::new(backend, cx));
-            let events = cx.subscribe(&view, |this, _, event: &TpsEvent, cx| match event {
-                TpsEvent::Written => {
-                    this.unburned = true;
-                    this.reload_all(cx);
-                    cx.notify();
-                }
-            });
-            self.tps = Some((view, events));
-        }
-        self.help_views.retain(|key, _| helps.contains_key(key));
-        for (key, label) in helps {
-            if !self.help_views.contains_key(&key) {
-                let backend = self.backend.clone();
-                let target = key.0.clone();
-                let view = cx.new(|cx| HelpView::new(backend, target, label, cx));
-                self.help_views.insert(key, view);
-            }
-        }
-        self.dialog_views.retain(|key, _| dialogs.contains(key));
-        for key in &dialogs {
-            if !self.dialog_views.contains_key(key) {
-                let backend = self.backend.clone();
-                let label = dialog_labels
-                    .get(key)
-                    .cloned()
-                    .unwrap_or_else(|| key.0.clone());
-                let project = self.project_key.clone();
-                let view = cx.new(|cx| DialogView::new(backend, key.0.clone(), label, project, cx));
-                let from = key.clone();
-                let events =
-                    cx.subscribe(&view, move |this, _, event: &DialogEvent, cx| match event {
-                        DialogEvent::Written => {
-                            this.unburned = true;
-                            this.dialog_written(&from, cx);
-                        }
-                        DialogEvent::EmbedWritten(kind, name) => {
-                            this.unburned = true;
-                            // Every tab copy reads again (no tab is the writer).
-                            match kind {
-                                Kind::Table => {
-                                    for (key, view) in &this.tables {
-                                        if &key.0 == name {
-                                            view.update(cx, |v, cx| v.load(cx));
-                                        }
-                                    }
-                                }
-                                _ => {
-                                    for (key, (view, _)) in &this.curve_views {
-                                        if &key.0 == name {
-                                            view.update(cx, |v, cx| v.load(cx));
-                                        }
-                                    }
-                                }
-                            }
-                            this.embeds_written(*kind, name, Some(&from), cx);
-                            cx.notify();
-                        }
-                        DialogEvent::Open(kind, name, title) => {
-                            let title = if title.is_empty() {
-                                name.clone()
-                            } else {
-                                title.clone()
-                            };
-                            this.leave_settings_window(cx);
-                            this.panes.open(
-                                Content::Ini {
-                                    kind: *kind,
-                                    target: name.clone(),
-                                },
-                                title,
-                            );
-                            this.panes_changed(cx);
-                        }
-                    });
-                self.dialog_views.insert(key.clone(), (view, events));
-            }
-        }
-        for (dialog, copy) in dialogs.clone() {
-            match self.dialog_tables.get(&dialog) {
-                Some(Some(table)) => {
-                    tables.insert((table.clone(), copy));
-                }
-                Some(None) => {}
-                None => self.ask_dialog_table(dialog, cx),
-            }
-        }
-        self.curve_views.retain(|key, _| curves.contains(key));
-        for key in curves {
-            if !self.curve_views.contains_key(&key) {
-                let backend = self.backend.clone();
-                let view = cx.new(|cx| CurveView::new(backend, key.0.clone(), cx));
-                let from = key.clone();
-                let events =
-                    cx.subscribe(
-                        &view,
-                        move |this, emitter, event: &CurveEvent, cx| match event {
-                            CurveEvent::History => this.refresh_undo(cx),
-                            CurveEvent::Walk(back) => {
-                                let (back, curve) = (*back, emitter.downgrade());
-                                this.walk_tune(
-                                    if back { Step::Undo } else { Step::Redo },
-                                    move |r, cx| {
-                                        if r == Ok(false) {
-                                            let _ =
-                                                curve.update(cx, |c, cx| c.walk_local(back, cx));
-                                        }
-                                    },
-                                    cx,
-                                )
-                            }
-                            CurveEvent::Written => {
-                                this.unburned = true;
-                                this.curve_written(&from, cx);
-                                this.refresh_undo(cx);
-                            }
-                        },
-                    );
-                self.curve_views.insert(key, (view, events));
-            }
-        }
-        self.tables.retain(|key, _| tables.contains(key));
-        self.table_events.retain(|key, _| tables.contains(key));
-        for key in tables {
-            if !self.tables.contains_key(&key) {
-                let backend = self.backend.clone();
-                let project = self.project_key.clone();
-                let view = cx.new(|cx| TableView::new(backend, key.0.clone(), project, cx));
-                let from = key.clone();
-                let events =
-                    cx.subscribe(
-                        &view,
-                        move |this, emitter, event: &TableEvent, cx| match event {
-                            TableEvent::History => this.refresh_undo(cx),
-                            TableEvent::Walk(back) => {
-                                // Nothing in the tune's history (a tune it can't
-                                // see): the table's own steps.
-                                let (back, table) = (*back, emitter.downgrade());
-                                this.walk_tune(
-                                    if back { Step::Undo } else { Step::Redo },
-                                    move |r, cx| {
-                                        if r == Ok(false) {
-                                            let _ =
-                                                table.update(cx, |t, cx| t.walk_local(back, cx));
-                                        }
-                                    },
-                                    cx,
-                                )
-                            }
-                            TableEvent::Written => {
-                                this.unburned = true;
-                                this.table_written(&from, cx);
-                                this.refresh_undo(cx);
-                            }
-                        },
-                    );
-                self.table_events.insert(key.clone(), events);
-                self.tables.insert(key, view);
-            }
-        }
-    }
-
-    /// A copy of a table wrote new values: the other copies read them.
-    fn table_written(&mut self, from: &(String, u32), cx: &mut Context<Self>) {
-        for (key, view) in &self.tables {
-            if key.0 == from.0 && key != from {
-                view.update(cx, |view, cx| view.load(cx));
-            }
-        }
-        self.embeds_written(Kind::Table, &from.0, None, cx);
-    }
-
-    /// Dialog pages' copies of table or curve `name` read again, all but
-    /// the page `skip` (the one that wrote).
-    fn embeds_written(
-        &mut self,
-        kind: Kind,
-        name: &str,
-        skip: Option<&(String, u32)>,
-        cx: &mut Context<Self>,
-    ) {
-        for (key, (view, _)) in &self.dialog_views {
-            if Some(key) != skip {
-                view.update(cx, |v, cx| v.embed_written(kind, name, cx));
-            }
-        }
-    }
-
-    /// Tables and curves whose tab just came to the front read their values
-    /// again (something else may have changed them meanwhile). New views
-    /// read on their own.
-    fn reload_brought_forward(&mut self, cx: &mut Context<Self>) {
-        let now: HashSet<(Kind, String, u32)> = self
-            .panes
-            .order()
-            .into_iter()
-            .filter_map(|pane| self.panes.tabs(pane)?.active().cloned())
-            .filter_map(|tab| match tab.content {
-                Content::Ini { kind, target }
-                    if matches!(kind, Kind::Table | Kind::Curve | Kind::Dialog) =>
-                {
-                    Some((kind, target, tab.copy))
-                }
-                _ => None,
-            })
-            .collect();
-        for (kind, target, copy) in now.difference(&self.in_front) {
-            let key = (target.clone(), *copy);
-            match kind {
-                Kind::Table => {
-                    if let Some(view) = self.tables.get(&key) {
-                        view.update(cx, |v, cx| v.load(cx));
-                    }
-                }
-                Kind::Dialog => {
-                    if let Some((view, _)) = self.dialog_views.get(&key) {
-                        view.update(cx, |v, cx| v.load(cx));
-                    }
-                }
-                _ => {
-                    if let Some((view, _)) = self.curve_views.get(&key) {
-                        view.update(cx, |v, cx| v.load(cx));
-                    }
-                }
-            }
-        }
-        self.in_front = now;
-    }
-
-    /// The tune changed under every open table and curve: they read again.
-    fn reload_all(&mut self, cx: &mut Context<Self>) {
-        for view in self.tables.values() {
-            view.update(cx, |v, cx| v.load(cx));
-        }
-        for (view, _) in self.curve_views.values() {
-            view.update(cx, |v, cx| v.load(cx));
-        }
-        for (view, _) in self.dialog_views.values() {
-            view.update(cx, |v, cx| v.load(cx));
-        }
-        if let Some((view, _)) = &self.tps {
-            view.update(cx, |v, cx| v.load(cx));
-        }
-    }
-
-    /// A dialog wrote a constant: other dialogs read theirs again (their
-    /// conditions and values may follow it).
-    fn dialog_written(&mut self, from: &(String, u32), cx: &mut Context<Self>) {
-        for (key, (view, _)) in &self.dialog_views {
-            if key != from {
-                view.update(cx, |view, cx| view.load(cx));
-            }
-        }
-    }
-
-    /// A copy of a curve wrote new values: the other copies read them.
-    fn curve_written(&mut self, from: &(String, u32), cx: &mut Context<Self>) {
-        for (key, (view, _)) in &self.curve_views {
-            if key.0 == from.0 && key != from {
-                view.update(cx, |view, cx| view.load(cx));
-            }
-        }
-        self.embeds_written(Kind::Curve, &from.0, None, cx);
-    }
-
-    /// The dialog page `pane` shows, if any.
-    fn pane_dialog(&self, pane: PaneId) -> Option<Entity<DialogView>> {
-        let tab = self.panes.tabs(pane)?.active()?;
-        match &tab.content {
-            Content::Ini {
-                kind: Kind::Dialog,
-                target,
-            } => self
-                .dialog_views
-                .get(&(target.clone(), tab.copy))
-                .map(|(view, _)| view.clone()),
-            _ => None,
-        }
-    }
-
-    /// The curve `pane` shows, if any.
-    fn pane_curve(&self, pane: PaneId) -> Option<Entity<CurveView>> {
-        let tab = self.panes.tabs(pane)?.active()?;
-        match &tab.content {
-            Content::Ini {
-                kind: Kind::Curve,
-                target,
-            } => self
-                .curve_views
-                .get(&(target.clone(), tab.copy))
-                .map(|(view, _)| view.clone()),
-            _ => None,
-        }
-    }
-
-    /// The table each pane shows, if any.
-    fn visible_tables(&self) -> Vec<Entity<TableView>> {
-        self.panes
-            .order()
-            .into_iter()
-            .filter_map(|pane| self.pane_table(pane))
-            .collect()
-    }
-
-    /// The table `pane` shows, directly or as its dialog's.
-    fn pane_table(&self, pane: PaneId) -> Option<Entity<TableView>> {
-        let tab = self.panes.tabs(pane)?.active()?;
-        match &tab.content {
-            Content::Ini {
-                kind: Kind::Table,
-                target,
-            } => self.tables.get(&(target.clone(), tab.copy)).cloned(),
-            Content::Ini {
-                kind: Kind::Dialog,
-                target,
-            } => self.dialog_table_view(target, tab.copy),
-            _ => None,
-        }
-    }
-
-    /// The table view a dialog tab shows until M3, if it has one.
-    fn dialog_table_view(&self, dialog: &str, copy: u32) -> Option<Entity<TableView>> {
-        let table = self.dialog_tables.get(dialog)?.as_ref()?;
-        self.tables.get(&(table.clone(), copy)).cloned()
-    }
-
-    /// Ask which table `dialog` is built around, then show it.
-    fn ask_dialog_table(&mut self, dialog: String, cx: &mut Context<Self>) {
-        // Asked once: a failed answer counts as "none".
-        self.dialog_tables.insert(dialog.clone(), None);
-        let name = dialog.clone();
-        let ask = self
-            .backend
-            .run(|b| async move { b.get_table_only_dialog(name).await.ok().flatten() });
-        cx.spawn(async move |this, cx| {
-            let table = ask.await.ok().flatten();
-            let _ = this.update(cx, |this, cx| {
-                if table.is_some() && this.dialog_tables.contains_key(&dialog) {
-                    this.dialog_tables.insert(dialog, table);
-                    this.sync_views(cx);
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
     }
 
     /// Quit, Close Window or the close button (#425): ask first when the
@@ -3658,7 +3198,7 @@ impl Workspace {
     fn duplicable(&self, tab: &Tab) -> bool {
         tab.duplicable()
             || matches!(&tab.content, Content::Ini { kind: Kind::Dialog, target }
-                if matches!(self.dialog_tables.get(target), Some(Some(_))))
+                if matches!(self.views.dialog_tables.get(target), Some(Some(_))))
     }
 
     /// Do what a tab's menu (or its pin) asks.
@@ -3756,87 +3296,20 @@ impl Workspace {
                 ))
                 .child(note("⌘W closes this pane.", lt))
                 .into_any_element(),
-            Some(tab) => match tab.content {
-                Content::Dashboard => self.dash.clone().into_any_element(),
-                Content::Ini {
-                    kind: Kind::Table,
-                    ref target,
-                } if self.tables.contains_key(&(target.clone(), tab.copy)) => {
-                    // Redrawn only when the table itself changes, not at
-                    // the live data's rate: a 32x32 grid is a thousand
-                    // cells.
-                    self.tables[&(target.clone(), tab.copy)]
-                        .clone()
-                        .cached(StyleRefinement::default().size_full())
-                        .into_any_element()
-                }
-                Content::Ini {
-                    kind: Kind::Curve, ..
-                } if self.pane_curve(pane).is_some() => self
-                    .pane_curve(pane)
-                    .map(|view| {
-                        view.cached(StyleRefinement::default().size_full())
-                            .into_any_element()
-                    })
-                    .unwrap_or_else(|| div().into_any_element()),
-                Content::Ini {
-                    kind: Kind::Dialog,
-                    ref target,
-                } if self.dialog_table_view(target, tab.copy).is_some() => self
-                    .dialog_table_view(target, tab.copy)
-                    .map(|view| {
-                        view.cached(StyleRefinement::default().size_full())
-                            .into_any_element()
-                    })
-                    .unwrap_or_else(|| div().into_any_element()),
-                Content::Ini {
-                    kind: Kind::Dialog,
-                    ref target,
-                } if self.dialog_views.contains_key(&(target.clone(), tab.copy)) => self
-                    .dialog_views[&(target.clone(), tab.copy)]
-                    .0
-                    .clone()
-                    .cached(StyleRefinement::default().size_full())
-                    .into_any_element(),
-                Content::Ini {
-                    kind: Kind::Help,
-                    ref target,
-                } if self.help_views.contains_key(&(target.clone(), tab.copy)) => self.help_views
-                    [&(target.clone(), tab.copy)]
-                    .clone()
-                    .into_any_element(),
-                Content::Ini {
-                    kind: Kind::Builtin,
-                    ref target,
-                } if target == "std_ms2gentherm" && self.temp_cal.is_some() => self
-                    .temp_cal
-                    .clone()
-                    .map(|v| v.into_any_element())
-                    .unwrap_or_else(|| div().into_any_element()),
-                Content::Ini {
-                    kind: Kind::Builtin,
-                    ref target,
-                } if target == "std_ms2geno2" && self.afr_cal.is_some() => self
-                    .afr_cal
-                    .clone()
-                    .map(|v| v.into_any_element())
-                    .unwrap_or_else(|| div().into_any_element()),
-                Content::Ini { kind, target } => {
+            Some(tab) => match (self.tab_view(&tab), tab.content) {
+                (Some(view), _) => view,
+                (None, Content::Dashboard) => self.dash.clone().into_any_element(),
+                (None, Content::Ini { kind, target }) => {
                     placeholder(&tab.title, kind, &target, lt).into_any_element()
                 }
-                Content::Tool { ref id } if id == "tps_calibration" && self.tps.is_some() => self
-                    .tps
-                    .as_ref()
-                    .map(|(view, _)| view.clone().into_any_element())
-                    .unwrap_or_else(|| div().into_any_element()),
-                Content::Tool { id } => v_flex()
+                (None, Content::Tool { id }) => v_flex()
                     .gap(px(12.))
                     .max_w(px(640.))
                     .child(page_heading(tab.title.clone(), "Tool", lt))
                     .child(note(tool_arrives(&id), lt))
                     .into_any_element(),
                 // Drawn edge to edge above.
-                Content::Settings | Content::NewTab => div().into_any_element(),
+                (None, Content::Settings | Content::NewTab) => div().into_any_element(),
             },
         };
         v_flex()
@@ -4470,8 +3943,12 @@ impl Workspace {
 
     /// No table or curve has a write under way.
     fn settled(&self, cx: &App) -> bool {
-        self.tables.values().all(|t| t.read(cx).settled())
-            && self.curve_views.values().all(|(c, _)| c.read(cx).settled())
+        self.views.tables.values().all(|t| t.read(cx).settled())
+            && self
+                .views
+                .curves
+                .values()
+                .all(|(c, _)| c.read(cx).settled())
     }
 
     /// The focused pane's open table or curve.
@@ -4482,9 +3959,14 @@ impl Workspace {
         };
         let key = (target.clone(), tab.copy);
         match kind {
-            Kind::Table => self.tables.get(&key).map(|t| Editor::Table(t.clone())),
+            Kind::Table => self
+                .views
+                .tables
+                .get(&key)
+                .map(|t| Editor::Table(t.clone())),
             Kind::Curve => self
-                .curve_views
+                .views
+                .curves
                 .get(&key)
                 .map(|(c, _)| Editor::Curve(c.clone())),
             _ => None,
