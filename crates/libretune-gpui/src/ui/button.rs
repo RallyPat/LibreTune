@@ -61,6 +61,22 @@ pub fn tile(
     enabled: bool,
     lt: &crate::look::Lt,
 ) -> Stateful<Div> {
+    tile_card(id, icon_path, title, hint, enabled, !enabled, lt)
+}
+
+/// A [`tile`] that isn't one button (`.tile.static`): full strength but
+/// without the hover lift when `clickable` is false, so it can hold a
+/// button of its own ("Connect…" under a Start that can't start yet).
+/// `dim` greys it out.
+pub fn tile_card(
+    id: impl Into<ElementId>,
+    icon_path: &'static str,
+    title: impl Into<SharedString>,
+    hint: impl Into<SharedString>,
+    clickable: bool,
+    dim: bool,
+    lt: &crate::look::Lt,
+) -> Stateful<Div> {
     use crate::theme::text;
     use gpui_kit::component::v_flex;
     use gpui_kit::prelude::FluentBuilder as _;
@@ -75,11 +91,11 @@ pub fn tile(
         .border_1()
         .border_color(colors.border)
         .bg(colors.panel)
-        .when(enabled, |t| {
+        .when(clickable, |t| {
             t.cursor_pointer()
                 .hover(|s| s.border_color(colors.border_strong).bg(colors.raised))
         })
-        .when(!enabled, |t| t.opacity(0.5))
+        .when(dim, |t| t.opacity(0.5))
         .child(
             div()
                 .size(px(32.))

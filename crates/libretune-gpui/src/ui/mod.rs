@@ -9,7 +9,7 @@
 //!
 //! | File | Components | `lt.css` |
 //! |---|---|---|
-//! | `button.rs` | [`button()`], [`primary_button`], [`icon_button`], [`icon_path_button`], [`tile`] | `.btn.page`, `.btn.primary.page`, `.btn.ghost.icon.page`, `.tile` |
+//! | `button.rs` | [`button()`], [`primary_button`], [`icon_button`], [`icon_path_button`], [`tile`], [`tile_card`] | `.btn.page`, `.btn.primary.page`, `.btn.ghost.icon.page`, `.tile`, `.tile.static` |
 //! | `field.rs` | [`search_field`], [`number_field`], [`text_field`], [`segmented`], [`switch`], [`select_button`], [`slider_field`], [`choice_row`] | `.search`, `.field`, `.seg`, `.switch`, `.select`, `.slider`, `.choice` |
 //! | `layout.rs` | [`page_heading`], [`group_heading`], [`section_box`], [`divided`], [`list_row`], [`setting_row`], [`section_header`], [`field_row`], [`toolbar_row`], [`toolbar_divider`] | `h1`, `.group-h`, `.sec`, `.sec > .row`, `.lrow`, `.sec > header`, `.fr`, `.toolbar`, `.toolbar .vsep` |
 //! | `feedback.rs` | [`note`], [`tag`] ([`Tone`]), [`dot`], [`light`] | `.note`, `.tag.lg`, `.light` |

@@ -17,7 +17,7 @@ use crate::look::Lt;
 use crate::theme::text;
 use crate::ui::{
     choice_row, field_row, icon_path_button, menu_row, note, page_heading, section_box,
-    section_header, select_button, tile,
+    section_header, select_button, tile, tile_card,
 };
 use crate::workspace::Workspace;
 
@@ -186,6 +186,7 @@ impl LogView {
 
     fn start_tile(&self, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
         let rate = self.recording.map_or(20.0, |r| r.rate_hz);
+        let connected = self.connected(cx);
         let (path, title, hint, enabled) = match &self.status {
             Some(s) if s.is_recording => (
                 icon::STOP,
@@ -199,26 +200,34 @@ impl LogView {
                 true,
             ),
             _ => {
-                let connected = self.connected(cx);
-                let mut hint = format!(
-                    "Records every logged channel at {} Hz until you press Stop.",
-                    rate_label(rate)
-                );
-                if !connected {
-                    hint.push_str(" Connect first: the ECU is not connected.");
-                }
+                let hint = if connected {
+                    format!(
+                        "Records every logged channel at {} Hz until you press Stop.",
+                        rate_label(rate)
+                    )
+                } else {
+                    "Connect to the ECU to record what it sends.".to_string()
+                };
                 (icon::RECORD, "Start logging".to_string(), hint, connected)
             }
         };
-        let shortcut = crate::keys::Shown::now(cx).first("log.record");
-        tile("log-start", path, title, hint, enabled, lt)
-            .when_some(shortcut, |t, key| {
-                t.tooltip(move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(key.clone()).build(window, cx)
-                })
+        let tip = crate::keys::tip("Start or stop logging", "log.record", cx);
+        let workspace = self.workspace.clone();
+        tile_card("log-start", path, title, hint, enabled, false, lt)
+            .when(!enabled, |t| {
+                t.child(h_flex().child(
+                    crate::ui::primary_button("log-connect", "Connect…").on_click(
+                        move |_, _, cx| {
+                            let _ = workspace.update(cx, |w, cx| w.open_connect(cx));
+                        },
+                    ),
+                ))
             })
             .when(enabled, |t| {
-                t.on_click(cx.listener(|this, _, _, cx| this.toggle(cx)))
+                t.tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.toggle(cx)))
             })
     }
 
@@ -415,7 +424,13 @@ impl LogView {
                     .border_t_1()
                     .border_color(colors.border)
                     .py(px(6.))
-                    .child(field_row("Sample rate", rates_menu, false, false, lt)),
+                    .child(field_row(
+                        "Sample rate",
+                        div().w(px(110.)).child(rates_menu),
+                        true,
+                        false,
+                        lt,
+                    )),
             )
     }
 }
@@ -439,10 +454,37 @@ impl Render for LogView {
                 .max_w(px(1160.))
                 .gap(px(20.))
                 .child(page_heading("Log", subtitle, &lt))
+                // The tiles line up with the columns below: two over the
+                // logs, one over Recording.
                 .child(
                     h_flex()
-                        .gap(px(12.))
-                        .child(div().w(px(380.)).child(self.start_tile(&lt, cx))),
+                        .w_full()
+                        .items_stretch()
+                        .gap(px(20.))
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .items_stretch()
+                                .gap(px(20.))
+                                .child(div().flex_1().flex().child(self.start_tile(&lt, cx)))
+                                .child(div().flex_1().flex().child(tile(
+                                    "log-open",
+                                    icon::OPEN,
+                                    "Open a log file…",
+                                    "A log from this app, or a CSV or MLG from elsewhere. Comes with the timeline.",
+                                    false,
+                                    &lt,
+                                ))),
+                        )
+                        .child(div().w(px(360.)).flex_shrink_0().flex().child(tile(
+                            "log-compare",
+                            icon::COMPARE,
+                            "Compare two logs…",
+                            "Before and after a change, side by side. Comes later in this milestone.",
+                            false,
+                            &lt,
+                        ))),
                 )
                 .when_some(self.error.clone(), |p, e| {
                     p.child(note(format!("Couldn't start: {e}"), &lt))

@@ -3476,8 +3476,15 @@ impl Workspace {
                     (true, true) => colors.danger,
                     (true, false) => colors.danger.opacity(0.25),
                 };
+                // Clicking it opens the Log tab.
+                let tip = SharedString::from("Open the Log tab");
                 pill(color, logging_label(recording, ms), true, &lt)
                     .when(recording, |p| p.text_color(colors.text))
+                    .id("status-logging")
+                    .cursor_pointer()
+                    .hover(|s| s.bg(colors.raised))
+                    .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    .on_click(cx.listener(|this, _, _, cx| this.open_log(cx)))
             })
             .child(
                 div()

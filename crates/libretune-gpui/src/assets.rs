@@ -150,6 +150,8 @@ pub mod icon {
     pub const RECORD: &str = "icons/circle-dot.svg";
     /// Stop a recording (gpui-kit's set).
     pub const STOP: &str = "icons/square.svg";
+    /// Compare two logs.
+    pub const COMPARE: &str = "icons/diff.svg";
     pub const COLLAPSE_ALL: &str = "icons/chevrons-down-up.svg";
     pub const SIDEBAR_RIGHT: &str = "icons/panel-right.svg";
     pub const BACK: &str = "icons/arrow-left.svg";

@@ -314,5 +314,6 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
    a 32px --accent-tint square with a 16px --accent icon, the title 13px semibold, a --muted 12px hint; hover: --raised, --border-strong; disabled: 50% opacity */
 .tile{display:flex;flex-direction:column;gap:10px;flex:1 1 220px;padding:16px;border-radius:10px;border:1px solid var(--border);background:var(--panel);cursor:pointer}
 .tile:hover{background:var(--raised);border-color:var(--border-strong)}
+.tile.static{cursor:default} .tile.static:hover{background:var(--panel);border-color:var(--border)}
 .tile > .ic{width:32px;height:32px;display:grid;place-items:center;border-radius:8px;background:var(--accent-tint);color:var(--accent)}
 .tile b{font-size:13px;font-weight:600} .tile small{font-size:12px;color:var(--muted);line-height:1.4}
