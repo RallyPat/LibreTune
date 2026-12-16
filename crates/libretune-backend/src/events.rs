@@ -66,6 +66,9 @@ pub enum Event {
     KeyStateChanged(RpmState),
     /// Demo mode was switched on (`true`) or off (`false`).
     DemoChanged(bool),
+    /// A recording started (`true`) or stopped (`false`), by the user or by
+    /// the recording mode.
+    LoggingChanged(bool),
     /// The loaded definition was replaced wholesale (demo mode swapped in
     /// its own INI), so views built from it must be rebuilt.
     DefinitionChanged,
@@ -166,6 +169,7 @@ impl Event {
             Event::RealtimeError(_) => "realtime:error",
             Event::KeyStateChanged(_) => "realtime:key_state_changed",
             Event::DemoChanged(_) => "demo:changed",
+            Event::LoggingChanged(_) => "logging:changed",
             Event::DefinitionChanged => "definition:changed",
             Event::AfrDelayTestProgress(_) => "afr_delay_test:progress",
             Event::ToothLogRecords(_) => "tooth-log-records",
@@ -205,6 +209,7 @@ impl Event {
             Event::KeyStateChanged(RpmState::On) => Value::from("on"),
             Event::KeyStateChanged(RpmState::Off) => Value::from("off"),
             Event::DemoChanged(enabled) => Value::from(*enabled),
+            Event::LoggingChanged(recording) => Value::from(*recording),
             Event::DefinitionChanged => Value::Null,
             Event::AfrDelayTestProgress(progress) => to_value(progress),
             Event::ToothLogRecords(records) => to_value(records),
@@ -478,6 +483,7 @@ mod tests {
             ),
             (Event::DemoChanged(true), "demo:changed", json!(true)),
             (Event::DemoChanged(false), "demo:changed", json!(false)),
+            (Event::LoggingChanged(true), "logging:changed", json!(true)),
             (Event::DefinitionChanged, "definition:changed", json!(null)),
             (
                 Event::TuneLoaded(TuneSource::Ecu),

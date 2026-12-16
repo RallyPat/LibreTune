@@ -304,7 +304,16 @@ pub fn extract_ltlog_columns<P: AsRef<Path>>(
     Ok((schema, time_ms, cols))
 }
 
-fn footer_sample_count(path: &Path) -> Option<u64> {
+/// What a finished log's footer says: its sample count and length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LtlogFooter {
+    pub samples: u64,
+    pub duration: Duration,
+}
+
+/// A finished log's footer, read from its last 28 bytes. `None` for a log
+/// still being written, or one cut short (a crash), which has none.
+pub fn read_ltlog_footer<P: AsRef<Path>>(path: P) -> Option<LtlogFooter> {
     let mut f = File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
     if len < 28 {
@@ -320,7 +329,14 @@ fn footer_sample_count(path: &Path) -> Option<u64> {
     if crc32fast::hash(&buf[4..24]) != crc {
         return None;
     }
-    Some(u64::from_le_bytes(buf[4..12].try_into().ok()?))
+    Some(LtlogFooter {
+        samples: u64::from_le_bytes(buf[4..12].try_into().ok()?),
+        duration: Duration::from_micros(u64::from_le_bytes(buf[16..24].try_into().ok()?)),
+    })
+}
+
+fn footer_sample_count(path: &Path) -> Option<u64> {
+    read_ltlog_footer(path).map(|f| f.samples)
 }
 
 fn write_header<W: Write>(w: &mut W, schema: &LtlogSchema) -> io::Result<()> {
@@ -579,6 +595,29 @@ mod tests {
         assert_eq!(read.len(), 3);
         assert!((read[1].values[0] - 1200.0).abs() < 0.01);
         assert_eq!(read[2].timestamp, Duration::from_millis(40));
+    }
+
+    #[test]
+    fn a_finished_log_says_its_length_and_an_unfinished_one_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("run.ltlog");
+        let entries = vec![sample(0, vec![800.0]), sample(1500, vec![900.0])];
+        write_ltlog(&path, &schema(&["rpm"]), &entries).unwrap();
+        assert_eq!(
+            read_ltlog_footer(&path),
+            Some(LtlogFooter {
+                samples: 2,
+                duration: Duration::from_millis(1500),
+            })
+        );
+
+        // Still being written: blocks, no footer yet.
+        let open = dir.path().join("open.ltlog");
+        let mut w = LtlogWriter::create(&open, &schema(&["rpm"])).unwrap();
+        w.push(&sample(0, vec![800.0])).unwrap();
+        w.flush_pending().unwrap();
+        assert_eq!(read_ltlog_footer(&open), None);
+        assert_eq!(read_ltlog_footer(dir.path().join("missing.ltlog")), None);
     }
 
     #[test]

@@ -837,12 +837,14 @@ impl Backend {
                                 .copied()
                                 .unwrap_or(0.0);
 
-                            let mut tracker = app_state.rpm_state_tracker.lock().await;
-
-                            if let Some(new_state) =
-                                tracker.update(rpm, rpm_key_on_threshold, rpm_key_off_timeout)
-                            {
+                            let changed = app_state.rpm_state_tracker.lock().await.update(
+                                rpm,
+                                rpm_key_on_threshold,
+                                rpm_key_off_timeout,
+                            );
+                            if let Some(new_state) = changed {
                                 app_state.host.emit(Event::KeyStateChanged(new_state));
+                                app_state.record_on_key_state(new_state).await;
                             }
                         }
 
@@ -1060,14 +1062,18 @@ impl Backend {
                                     .copied()
                                     .unwrap_or(0.0);
 
-                                if let Ok(mut tracker) = app_state.rpm_state_tracker.try_lock() {
-                                    if let Some(new_state) = tracker.update(
-                                        rpm,
-                                        rpm_key_on_threshold,
-                                        rpm_key_off_timeout,
-                                    ) {
-                                        app_state.host.emit(Event::KeyStateChanged(new_state));
-                                    }
+                                let changed = app_state.rpm_state_tracker.try_lock().ok().and_then(
+                                    |mut tracker| {
+                                        tracker.update(
+                                            rpm,
+                                            rpm_key_on_threshold,
+                                            rpm_key_off_timeout,
+                                        )
+                                    },
+                                );
+                                if let Some(new_state) = changed {
+                                    app_state.host.emit(Event::KeyStateChanged(new_state));
+                                    app_state.record_on_key_state(new_state).await;
                                 }
                             }
 
@@ -1115,6 +1121,8 @@ impl Backend {
         });
 
         *task_guard = Some(handle);
+        drop(task_guard);
+        self.record_on_stream_start().await;
         Ok(())
     }
 

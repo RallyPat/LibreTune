@@ -151,6 +151,13 @@ pub struct Settings {
     pub key_on_threshold_rpm: f64, // RPM threshold to detect key-on (default 100)
     #[serde(default = "default_key_off_timeout")]
     pub key_off_timeout_sec: u32, // Seconds of zero RPM to detect key-off (default 2)
+    /// How a recording starts (the Log page): with Start, when the engine
+    /// runs, or the whole time an ECU is connected.
+    #[serde(default)]
+    pub record_mode: RecordMode,
+    /// Samples a second a recording keeps (1-100).
+    #[serde(default = "default_log_sample_rate")]
+    pub log_sample_rate_hz: f64,
 
     // Alert rules settings
     #[serde(default = "default_true")]
@@ -256,6 +263,36 @@ fn default_key_on_rpm() -> f64 {
 
 fn default_key_off_timeout() -> u32 {
     2
+}
+
+fn default_log_sample_rate() -> f64 {
+    20.0
+}
+
+/// How a recording starts. `auto_record_enabled` (key on/off) was saved by
+/// the Tauri app but never acted on; this replaces it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RecordMode {
+    /// Start and Stop are the user's; each recording is one log.
+    #[default]
+    Button,
+    /// Starts when the engine turns over (above `key_on_threshold_rpm`) and
+    /// stops `key_off_timeout_sec` after it stops.
+    Engine,
+    /// Starts when the realtime stream starts and stops on disconnect.
+    Connected,
+}
+
+impl RecordMode {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "button" => Some(Self::Button),
+            "engine" => Some(Self::Engine),
+            "connected" => Some(Self::Connected),
+            _ => None,
+        }
+    }
 }
 
 fn default_alert_large_change_abs() -> f64 {
@@ -425,6 +462,8 @@ fn default_settings() -> Settings {
         auto_record_enabled: default_false(),
         key_on_threshold_rpm: default_key_on_rpm(),
         key_off_timeout_sec: default_key_off_timeout(),
+        record_mode: RecordMode::default(),
+        log_sample_rate_hz: default_log_sample_rate(),
         alert_large_change_enabled: default_true(),
         alert_large_change_abs: default_alert_large_change_abs(),
         alert_large_change_percent: default_alert_large_change_percent(),
@@ -827,6 +866,13 @@ fn apply_setting(settings: &mut Settings, key: &str, value: &str) -> Result<(), 
         "key_off_timeout_sec" => {
             settings.key_off_timeout_sec = value.parse().map_err(|_| "Invalid number value")?
         }
+        "record_mode" => {
+            settings.record_mode = RecordMode::parse(value).ok_or("Invalid recording mode")?
+        }
+        "log_sample_rate_hz" => {
+            let rate: f64 = value.parse().map_err(|_| "Invalid number value")?;
+            settings.log_sample_rate_hz = rate.clamp(1.0, 100.0)
+        }
         _ => return Err(format!("Unknown setting: {}", key)),
     }
     Ok(())
@@ -1132,6 +1178,8 @@ mod command_tests {
             ("auto_record_enabled", "true", json!(true)),
             ("key_on_threshold_rpm", "250", json!(250.0)),
             ("key_off_timeout_sec", "5", json!(5)),
+            ("record_mode", "engine", json!("engine")),
+            ("log_sample_rate_hz", "50", json!(50.0)),
         ]
     }
 

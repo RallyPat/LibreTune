@@ -37,6 +37,50 @@ pub struct LoadedLogFile {
     pub sample_count: u64,
 }
 
+/// One log in the project's `datalogs/` folder.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LogFile {
+    pub path: PathBuf,
+    pub name: String,
+    pub modified: std::time::SystemTime,
+    pub size_bytes: u64,
+    /// From a finished `.ltlog`'s footer; `None` for other formats, a log
+    /// being recorded, or one cut short.
+    pub length: Option<std::time::Duration>,
+    pub recording: bool,
+}
+
+/// The readable logs in `dir`, newest first.
+pub fn log_files(dir: &std::path::Path, recording: Option<&std::path::Path>) -> Vec<LogFile> {
+    use libretune_core::datalog::LogFormat;
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<LogFile> = entries
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            let format = LogFormat::from_extension(&path)?;
+            let meta = e.metadata().ok()?;
+            let is_recording = recording == Some(path.as_path());
+            let length = (format == LogFormat::Ltlog && !is_recording)
+                .then(|| libretune_core::datalog::ltlog::read_ltlog_footer(&path))
+                .flatten()
+                .map(|f| f.duration);
+            Some(LogFile {
+                name: path.file_name()?.to_string_lossy().to_string(),
+                modified: meta.modified().unwrap_or(std::time::UNIX_EPOCH),
+                size_bytes: meta.len(),
+                length,
+                recording: is_recording,
+                path,
+            })
+        })
+        .collect();
+    files.sort_by(|a, b| b.modified.cmp(&a.modified).then(a.name.cmp(&b.name)));
+    files
+}
+
 // --- AI assistant read-tool support ---------------------------------------
 //
 // Helpers for the agent's `query_datalog` tool: list the project's saved
@@ -189,15 +233,89 @@ impl Backend {
         // sample it can't hand to the logger while the lock is busy (D10).
         crate::state::LOGGER_SAMPLES_DROPPED.store(0, std::sync::atomic::Ordering::Relaxed);
         crate::state::LOGGER_RECORDING.store(true, std::sync::atomic::Ordering::Relaxed);
+        drop(logger);
+        self.host.emit(crate::events::Event::LoggingChanged(true));
 
         Ok(())
     }
 
     pub async fn stop_logging(&self) -> BackendResult<()> {
         let mut logger = self.data_logger.lock().await;
+        let was = logger.is_recording();
         logger.stop();
         crate::state::LOGGER_RECORDING.store(false, std::sync::atomic::Ordering::Relaxed);
+        drop(logger);
+        if was {
+            self.host.emit(crate::events::Event::LoggingChanged(false));
+        }
         Ok(())
+    }
+
+    /// Start a recording at the sample rate in the settings (the Log page's
+    /// Start, and the recording modes). Does nothing if one is running.
+    pub async fn start_recording(&self) -> BackendResult<()> {
+        if self.data_logger.lock().await.is_recording() {
+            return Ok(());
+        }
+        let rate = self.load_settings().log_sample_rate_hz;
+        self.start_logging(Some(rate)).await
+    }
+
+    /// The engine was keyed on or off: in the "when the engine runs" mode,
+    /// that starts or stops the recording.
+    pub async fn record_on_key_state(&self, state: crate::state::RpmState) {
+        if self.load_settings().record_mode != crate::settings::RecordMode::Engine {
+            return;
+        }
+        let done = match state {
+            crate::state::RpmState::On => self.start_recording().await,
+            crate::state::RpmState::Off => self.stop_logging().await,
+        };
+        if let Err(e) = done {
+            tracing::warn!("automatic recording ({state:?}): {e}");
+        }
+    }
+
+    /// The realtime stream started: in the "whole time I'm connected" mode,
+    /// that starts a recording.
+    pub async fn record_on_stream_start(&self) {
+        if self.load_settings().record_mode != crate::settings::RecordMode::Connected {
+            return;
+        }
+        if let Err(e) = self.start_recording().await {
+            tracing::warn!("automatic recording (connected): {e}");
+        }
+    }
+
+    /// The ECU went away: a recording the mode started ends with it (one
+    /// started with Start keeps going until Stop).
+    pub async fn record_on_disconnect(&self) {
+        if self.load_settings().record_mode == crate::settings::RecordMode::Button {
+            return;
+        }
+        let _ = self.stop_logging().await;
+    }
+
+    /// The project's logs (`datalogs/`), newest first, with their length
+    /// when the file says it. The one being recorded is marked.
+    pub async fn recent_logs(&self) -> Vec<LogFile> {
+        let Some(dir) = self
+            .current_project
+            .lock()
+            .await
+            .as_ref()
+            .map(|p| p.path.join("datalogs"))
+        else {
+            return Vec::new();
+        };
+        let recording = {
+            let logger = self.data_logger.lock().await;
+            logger
+                .is_recording()
+                .then(|| logger.log_path().map(|p| p.to_path_buf()))
+                .flatten()
+        };
+        log_files(&dir, recording.as_deref())
     }
 
     pub async fn get_logging_status(&self) -> BackendResult<LoggingStatus> {
@@ -448,6 +566,112 @@ mod tests {
             feed_data_logger(session, &data).await;
             tokio::time::sleep(Duration::from_millis(8)).await;
         }
+    }
+
+    fn logging_events(host: &crate::testing::RecordingHost) -> Vec<bool> {
+        host.events()
+            .into_iter()
+            .filter_map(|e| match e {
+                crate::events::Event::LoggingChanged(on) => Some(on),
+                _ => None,
+            })
+            .collect()
+    }
+
+    async fn recording(session: &Backend) -> bool {
+        session.get_logging_status().await.unwrap().is_recording
+    }
+
+    #[tokio::test]
+    async fn the_recording_mode_decides_what_starts_and_stops_a_recording() {
+        use crate::state::RpmState;
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, host, _dir) = session_with_project(AUTOTUNE_INI).await;
+
+        // With Start and Stop (the default), the engine and the ECU leave a
+        // recording alone.
+        session.record_on_key_state(RpmState::On).await;
+        session.record_on_stream_start().await;
+        assert!(!recording(&session).await);
+        session.start_recording().await.unwrap();
+        session.record_on_disconnect().await;
+        assert!(
+            recording(&session).await,
+            "Start is the user's: only Stop ends it"
+        );
+        session.stop_logging().await.unwrap();
+
+        // When the engine runs.
+        session
+            .update_setting("record_mode".into(), "engine".into())
+            .await
+            .unwrap();
+        session.record_on_stream_start().await;
+        assert!(!recording(&session).await);
+        session.record_on_key_state(RpmState::On).await;
+        assert!(recording(&session).await);
+        session.record_on_key_state(RpmState::Off).await;
+        assert!(!recording(&session).await);
+
+        // The whole time an ECU is connected.
+        session
+            .update_setting("record_mode".into(), "connected".into())
+            .await
+            .unwrap();
+        session.record_on_stream_start().await;
+        assert!(recording(&session).await);
+        session.record_on_key_state(RpmState::Off).await;
+        assert!(
+            recording(&session).await,
+            "the engine stopping doesn't end it"
+        );
+        session.record_on_disconnect().await;
+        assert!(!recording(&session).await);
+
+        assert_eq!(
+            logging_events(&host),
+            [true, false, true, false, true, false]
+        );
+    }
+
+    #[tokio::test]
+    async fn recent_logs_are_newest_first_with_their_length() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, _dir) = session_with_project(AUTOTUNE_INI).await;
+        assert!(session.recent_logs().await.is_empty());
+
+        session.start_logging(Some(200.0)).await.unwrap();
+        record(&session, &DRIVE).await;
+        let during = session.recent_logs().await;
+        assert_eq!(during.len(), 1);
+        assert!(during[0].recording);
+        assert_eq!(during[0].length, None, "no footer while it's written");
+        session.stop_logging().await.unwrap();
+
+        // A log from another tool, newer, and a file that is not a log.
+        let datalogs = during[0].path.parent().unwrap().to_path_buf();
+        std::fs::write(datalogs.join("other.csv"), "Time,RPM\n0,900\n").unwrap();
+        std::fs::write(datalogs.join("notes.txt"), "not a log").unwrap();
+        let later = std::time::SystemTime::now() + Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(datalogs.join("other.csv"))
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+
+        let logs = session.recent_logs().await;
+        let names: Vec<&str> = logs.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        assert_eq!(names[0], "other.csv");
+        assert!(names[1].ends_with(".ltlog"));
+        assert!(!logs[1].recording);
+        let length = logs[1].length.expect("a finished log says its length");
+        assert!(
+            length > Duration::ZERO && length < Duration::from_secs(5),
+            "{length:?}"
+        );
+        assert_eq!(logs[0].length, None);
     }
 
     const DRIVE: [(f64, f64, f64); 3] = [

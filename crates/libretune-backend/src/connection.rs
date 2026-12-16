@@ -76,6 +76,7 @@ impl Backend {
             self.mark_history(libretune_core::tune::history::Mark::Disconnected)
                 .await;
         }
+        self.record_on_disconnect().await;
         done
     }
 
