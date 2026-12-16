@@ -48,6 +48,9 @@ pub const ACCENTS: [(&str, Option<&str>); 7] = [
     ("Violet", Some("#9a7cf0")),
 ];
 
+/// A setting's control, and anything shown below its row.
+type Control = (AnyElement, Option<AnyElement>);
+
 pub struct SettingsView {
     focus: FocusHandle,
     section: Section,
@@ -362,9 +365,50 @@ impl SettingsView {
             )
             .into_any_element();
         };
-        let look = lt.look.clone();
-        let prefs = Units::get(cx);
-        let (control, extra): (AnyElement, Option<AnyElement>) = match setting {
+        let library = matches!(setting, Setting::Definitions | Setting::IncludeFolders);
+        if library && self.definitions.is_none() {
+            return div().into_any_element();
+        }
+        let (control, extra) = match setting {
+            Setting::StatusBar | Setting::Shortcuts | Setting::Sidebar => {
+                self.layout_control(setting, lt, cx)
+            }
+            Setting::Mode
+            | Setting::Theme
+            | Setting::Accent
+            | Setting::Palette
+            | Setting::Density
+            | Setting::TextSize => self.look_control(setting, lt),
+            Setting::UnitPreset
+            | Setting::Temperature
+            | Setting::Pressure
+            | Setting::Mixture
+            | Setting::Speed
+            | Setting::Fuel => self.units_control(setting, lt, cx),
+            Setting::YAxis
+            | Setting::LiveColor
+            | Setting::TrailColor
+            | Setting::TrailFade
+            | Setting::LargeChange
+            | Setting::LargeAbs
+            | Setting::LargePercent => self.tables_control(setting, lt, cx),
+            Setting::DashSync | Setting::DashRate => self.dash_control(setting, lt, cx),
+            Setting::Port
+            | Setting::Traffic
+            | Setting::OpenLast
+            | Setting::Demo
+            | Setting::AutoConnect
+            | Setting::PacketMode => self.connection_control(setting, lt, cx),
+            Setting::Definitions | Setting::IncludeFolders | Setting::IniTemperature => {
+                self.definitions_control(setting, lt, cx)
+            }
+        };
+        setting_row(lt, topic.title, topic.hint, control, extra).into_any_element()
+    }
+
+    /// The window: the status bar, the sidebar and the shortcuts.
+    fn layout_control(&self, setting: Setting, lt: &Lt, cx: &mut Context<Self>) -> Control {
+        match setting {
             Setting::StatusBar => {
                 let workspace = self.workspace.clone();
                 (
@@ -404,6 +448,100 @@ impl SettingsView {
                     Some(self.shortcuts_editor(lt, cx).into_any_element()),
                 )
             }
+            Setting::Sidebar => {
+                let side = self
+                    .workspace
+                    .upgrade()
+                    .map_or(Side::Left, |w| w.read(cx).sidebar_side());
+                let workspace = self.workspace.clone();
+                let me = cx.entity().downgrade();
+                (
+                    segmented(
+                        "sidebar-side",
+                        vec![("Left", Side::Left), ("Right", Side::Right)],
+                        side,
+                        lt,
+                        move |side, cx| {
+                            let _ = workspace.update(cx, |w, cx| w.set_sidebar_side(side, cx));
+                            let _ = me.update(cx, |_, cx| cx.notify());
+                        },
+                    )
+                    .into_any_element(),
+                    None,
+                )
+            }
+            _ => unreachable!("{setting:?} is not shown by layout_control"),
+        }
+    }
+
+    /// How it looks: mode, theme, colours, density and text size.
+    fn look_control(&self, setting: Setting, lt: &Lt) -> Control {
+        let look = lt.look.clone();
+        match setting {
+            Setting::Mode => (
+                segmented(
+                    "mode",
+                    vec![
+                        ("Night", Mode::Night),
+                        ("Day", Mode::Day),
+                        ("Match system", Mode::System),
+                    ],
+                    look.mode,
+                    lt,
+                    |m, cx| look::change(cx, |l| l.mode = m),
+                )
+                .into_any_element(),
+                Some(theme_cards(lt).into_any_element()),
+            ),
+            Setting::Theme => (
+                segmented(
+                    "variant",
+                    vec![("Graphite", Variant::Graphite), ("Ink", Variant::Ink)],
+                    look.variant,
+                    lt,
+                    |v, cx| look::change(cx, |l| l.variant = v),
+                )
+                .into_any_element(),
+                None,
+            ),
+            Setting::Accent => (accent_picker(lt).into_any_element(), None),
+            Setting::Palette => (
+                div().into_any_element(),
+                Some(palette(lt).into_any_element()),
+            ),
+            Setting::Density => (
+                segmented(
+                    "density",
+                    vec![
+                        ("Comfortable", Density::Comfortable),
+                        ("Compact", Density::Compact),
+                    ],
+                    look.density,
+                    lt,
+                    |d, cx| look::change(cx, |l| l.density = d),
+                )
+                .into_any_element(),
+                None,
+            ),
+            Setting::TextSize => (
+                segmented(
+                    "text-size",
+                    TextSize::ALL.iter().map(|t| (t.label(), *t)).collect(),
+                    look.text_size,
+                    lt,
+                    |t, cx| look::change(cx, |l| l.text_size = t),
+                )
+                .into_any_element(),
+                None,
+            ),
+            _ => unreachable!("{setting:?} is not shown by look_control"),
+        }
+    }
+
+    /// The units values show in.
+    fn units_control(&self, setting: Setting, lt: &Lt, cx: &mut Context<Self>) -> Control {
+        let prefs = Units::get(cx);
+        match setting {
             Setting::UnitPreset => (
                 segmented(
                     "unit-preset",
@@ -498,62 +636,13 @@ impl SettingsView {
                         .into_any_element(),
                 ),
             ),
-            Setting::Mode => (
-                segmented(
-                    "mode",
-                    vec![
-                        ("Night", Mode::Night),
-                        ("Day", Mode::Day),
-                        ("Match system", Mode::System),
-                    ],
-                    look.mode,
-                    lt,
-                    |m, cx| look::change(cx, |l| l.mode = m),
-                )
-                .into_any_element(),
-                Some(theme_cards(lt).into_any_element()),
-            ),
-            Setting::Theme => (
-                segmented(
-                    "variant",
-                    vec![("Graphite", Variant::Graphite), ("Ink", Variant::Ink)],
-                    look.variant,
-                    lt,
-                    |v, cx| look::change(cx, |l| l.variant = v),
-                )
-                .into_any_element(),
-                None,
-            ),
-            Setting::Accent => (accent_picker(lt).into_any_element(), None),
-            Setting::Palette => (
-                div().into_any_element(),
-                Some(palette(lt).into_any_element()),
-            ),
-            Setting::Density => (
-                segmented(
-                    "density",
-                    vec![
-                        ("Comfortable", Density::Comfortable),
-                        ("Compact", Density::Compact),
-                    ],
-                    look.density,
-                    lt,
-                    |d, cx| look::change(cx, |l| l.density = d),
-                )
-                .into_any_element(),
-                None,
-            ),
-            Setting::TextSize => (
-                segmented(
-                    "text-size",
-                    TextSize::ALL.iter().map(|t| (t.label(), *t)).collect(),
-                    look.text_size,
-                    lt,
-                    |t, cx| look::change(cx, |l| l.text_size = t),
-                )
-                .into_any_element(),
-                None,
-            ),
+            _ => unreachable!("{setting:?} is not shown by units_control"),
+        }
+    }
+
+    /// Table editing: axes, the live cursor and its trail, large-change warnings.
+    fn tables_control(&self, setting: Setting, lt: &Lt, cx: &mut Context<Self>) -> Control {
+        match setting {
             Setting::YAxis => {
                 let backend = self.backend(cx);
                 (
@@ -579,7 +668,7 @@ impl SettingsView {
                 )
             }
             Setting::LiveColor | Setting::TrailColor => {
-                let live = topic.setting == Some(Setting::LiveColor);
+                let live = setting == Setting::LiveColor;
                 let prefs = TablePrefs::get(cx);
                 let (now, own) = if live {
                     (prefs.cursor, lt.colors.live_ring)
@@ -624,6 +713,78 @@ impl SettingsView {
                     None,
                 )
             }
+            Setting::LargeChange => {
+                let backend = self.backend(cx);
+                (
+                    segmented(
+                        "large-change",
+                        vec![("Off", false), ("On", true)],
+                        TablePrefs::get(cx).alert,
+                        lt,
+                        move |on, cx| {
+                            if let Some(b) = &backend {
+                                table_prefs::change(
+                                    b,
+                                    "alert_large_change_enabled",
+                                    on.to_string(),
+                                    cx,
+                                    |p| p.alert = on,
+                                );
+                            }
+                        },
+                    )
+                    .into_any_element(),
+                    None,
+                )
+            }
+            Setting::LargeAbs | Setting::LargePercent => {
+                let backend = self.backend(cx);
+                let abs = setting == Setting::LargeAbs;
+                let prefs = TablePrefs::get(cx);
+                let (choices, now): (&[(&'static str, f64)], f64) = if abs {
+                    (&table_prefs::ALERT_ABS, prefs.alert_abs)
+                } else {
+                    (&table_prefs::ALERT_PERCENT, prefs.alert_percent)
+                };
+                let picked = choices
+                    .iter()
+                    .map(|(_, v)| *v)
+                    .min_by(|a, b| (a - now).abs().total_cmp(&(b - now).abs()))
+                    .unwrap_or(now);
+                (
+                    segmented(
+                        if abs { "large-abs" } else { "large-percent" },
+                        choices.iter().map(|(l, v)| (*l, Fade(*v))).collect(),
+                        Fade(picked),
+                        lt,
+                        move |Fade(v), cx| {
+                            if let Some(b) = &backend {
+                                let key = if abs {
+                                    "alert_large_change_abs"
+                                } else {
+                                    "alert_large_change_percent"
+                                };
+                                table_prefs::change(b, key, v.to_string(), cx, |p| {
+                                    if abs {
+                                        p.alert_abs = v
+                                    } else {
+                                        p.alert_percent = v
+                                    }
+                                });
+                            }
+                        },
+                    )
+                    .into_any_element(),
+                    None,
+                )
+            }
+            _ => unreachable!("{setting:?} is not shown by tables_control"),
+        }
+    }
+
+    /// Dashboards.
+    fn dash_control(&self, setting: Setting, lt: &Lt, cx: &mut Context<Self>) -> Control {
+        match setting {
             Setting::DashSync => {
                 let backend = self.backend(cx);
                 (
@@ -685,123 +846,13 @@ impl SettingsView {
                     None,
                 )
             }
-            Setting::LargeChange => {
-                let backend = self.backend(cx);
-                (
-                    segmented(
-                        "large-change",
-                        vec![("Off", false), ("On", true)],
-                        TablePrefs::get(cx).alert,
-                        lt,
-                        move |on, cx| {
-                            if let Some(b) = &backend {
-                                table_prefs::change(
-                                    b,
-                                    "alert_large_change_enabled",
-                                    on.to_string(),
-                                    cx,
-                                    |p| p.alert = on,
-                                );
-                            }
-                        },
-                    )
-                    .into_any_element(),
-                    None,
-                )
-            }
-            Setting::LargeAbs | Setting::LargePercent => {
-                let backend = self.backend(cx);
-                let abs = topic.setting == Some(Setting::LargeAbs);
-                let prefs = TablePrefs::get(cx);
-                let (choices, now): (&[(&'static str, f64)], f64) = if abs {
-                    (&table_prefs::ALERT_ABS, prefs.alert_abs)
-                } else {
-                    (&table_prefs::ALERT_PERCENT, prefs.alert_percent)
-                };
-                let picked = choices
-                    .iter()
-                    .map(|(_, v)| *v)
-                    .min_by(|a, b| (a - now).abs().total_cmp(&(b - now).abs()))
-                    .unwrap_or(now);
-                (
-                    segmented(
-                        if abs { "large-abs" } else { "large-percent" },
-                        choices.iter().map(|(l, v)| (*l, Fade(*v))).collect(),
-                        Fade(picked),
-                        lt,
-                        move |Fade(v), cx| {
-                            if let Some(b) = &backend {
-                                let key = if abs {
-                                    "alert_large_change_abs"
-                                } else {
-                                    "alert_large_change_percent"
-                                };
-                                table_prefs::change(b, key, v.to_string(), cx, |p| {
-                                    if abs {
-                                        p.alert_abs = v
-                                    } else {
-                                        p.alert_percent = v
-                                    }
-                                });
-                            }
-                        },
-                    )
-                    .into_any_element(),
-                    None,
-                )
-            }
-            Setting::Definitions => {
-                let Some(d) = self.definitions.clone() else {
-                    return div().into_any_element();
-                };
-                let busy = d.read(cx).working();
-                let (online, import) = (d.clone(), d.clone());
-                let list = d.update(cx, |d, cx| d.library(lt, cx));
-                (
-                    h_flex()
-                        .gap(px(8.))
-                        .child(
-                            button("ini-online", "Search Online…")
-                                .tooltip("Definitions the firmware projects publish")
-                                .on_click(move |_, _, cx| {
-                                    online.update(cx, |d, cx| d.search_online(cx))
-                                }),
-                        )
-                        .child(
-                            button("ini-import", "Import INI File…")
-                                .disabled(busy)
-                                .on_click(move |_, _, cx| import.update(cx, |d, cx| d.import(cx))),
-                        )
-                        .into_any_element(),
-                    Some(list),
-                )
-            }
-            Setting::IncludeFolders => {
-                let Some(d) = self.definitions.clone() else {
-                    return div().into_any_element();
-                };
-                let (look, add) = (d.clone(), d.clone());
-                let list = d.update(cx, |d, cx| d.include_folders(lt, cx));
-                (
-                    h_flex()
-                        .gap(px(8.))
-                        .child(
-                            button("include-look", "Look for Folders")
-                                .tooltip(
-                                    "Include folders of other tuning software on this computer",
-                                )
-                                .on_click(move |_, _, cx| {
-                                    look.update(cx, |d, cx| d.look_for_folders(cx))
-                                }),
-                        )
-                        .child(
-                            button("include-add-folder", "Add Folder…")
-                                .on_click(move |_, _, cx| add.update(cx, |d, cx| d.add_folder(cx))),
-                        )
-                        .into_any_element(),
-                    Some(list),
-                )
-            }
+            _ => unreachable!("{setting:?} is not shown by dash_control"),
+        }
+    }
+
+    /// Connecting and starting up.
+    fn connection_control(&self, setting: Setting, lt: &Lt, cx: &mut Context<Self>) -> Control {
+        match setting {
             Setting::Port => {
                 let link = self
                     .workspace
@@ -996,6 +1047,67 @@ impl SettingsView {
                     None,
                 )
             }
+            _ => unreachable!("{setting:?} is not shown by connection_control"),
+        }
+    }
+
+    /// ECU definitions (INI files).
+    fn definitions_control(&self, setting: Setting, lt: &Lt, cx: &mut Context<Self>) -> Control {
+        match setting {
+            Setting::Definitions => {
+                // topic_row shows no row without the library.
+                let Some(d) = self.definitions.clone() else {
+                    return (div().into_any_element(), None);
+                };
+                let busy = d.read(cx).working();
+                let (online, import) = (d.clone(), d.clone());
+                let list = d.update(cx, |d, cx| d.library(lt, cx));
+                (
+                    h_flex()
+                        .gap(px(8.))
+                        .child(
+                            button("ini-online", "Search Online…")
+                                .tooltip("Definitions the firmware projects publish")
+                                .on_click(move |_, _, cx| {
+                                    online.update(cx, |d, cx| d.search_online(cx))
+                                }),
+                        )
+                        .child(
+                            button("ini-import", "Import INI File…")
+                                .disabled(busy)
+                                .on_click(move |_, _, cx| import.update(cx, |d, cx| d.import(cx))),
+                        )
+                        .into_any_element(),
+                    Some(list),
+                )
+            }
+            Setting::IncludeFolders => {
+                // topic_row shows no row without the library.
+                let Some(d) = self.definitions.clone() else {
+                    return (div().into_any_element(), None);
+                };
+                let (look, add) = (d.clone(), d.clone());
+                let list = d.update(cx, |d, cx| d.include_folders(lt, cx));
+                (
+                    h_flex()
+                        .gap(px(8.))
+                        .child(
+                            button("include-look", "Look for Folders")
+                                .tooltip(
+                                    "Include folders of other tuning software on this computer",
+                                )
+                                .on_click(move |_, _, cx| {
+                                    look.update(cx, |d, cx| d.look_for_folders(cx))
+                                }),
+                        )
+                        .child(
+                            button("include-add-folder", "Add Folder…")
+                                .on_click(move |_, _, cx| add.update(cx, |d, cx| d.add_folder(cx))),
+                        )
+                        .into_any_element(),
+                    Some(list),
+                )
+            }
             Setting::IniTemperature => {
                 let status = self.workspace.upgrade().map(|w| {
                     let w = w.read(cx);
@@ -1031,30 +1143,8 @@ impl SettingsView {
                 };
                 (control, None)
             }
-            Setting::Sidebar => {
-                let side = self
-                    .workspace
-                    .upgrade()
-                    .map_or(Side::Left, |w| w.read(cx).sidebar_side());
-                let workspace = self.workspace.clone();
-                let me = cx.entity().downgrade();
-                (
-                    segmented(
-                        "sidebar-side",
-                        vec![("Left", Side::Left), ("Right", Side::Right)],
-                        side,
-                        lt,
-                        move |side, cx| {
-                            let _ = workspace.update(cx, |w, cx| w.set_sidebar_side(side, cx));
-                            let _ = me.update(cx, |_, cx| cx.notify());
-                        },
-                    )
-                    .into_any_element(),
-                    None,
-                )
-            }
-        };
-        setting_row(lt, topic.title, topic.hint, control, extra).into_any_element()
+            _ => unreachable!("{setting:?} is not shown by definitions_control"),
+        }
     }
 }
 
