@@ -743,7 +743,7 @@ impl Workspace {
     }
 
     /// File › New Project… (⌘N): the wizard for the ECU that's plugged in,
-    /// which can hand over to [`Workspace::new_project_offline`].
+    /// which opens New Project without an ECU itself when asked.
     pub fn new_project(&mut self, cx: &mut Context<Self>) {
         let this = cx.entity().downgrade();
         let backend = self.backend.clone();
@@ -766,7 +766,9 @@ impl Workspace {
         .detach();
     }
 
-    /// New Project without an ECU: the definition first.
+    /// New Project without an ECU: the definition first. (Debug hooks; the
+    /// wizard opens it itself.)
+    #[cfg(debug_assertions)]
     pub fn new_project_offline(&mut self, cx: &mut Context<Self>) {
         let this = cx.entity().downgrade();
         let backend = self.backend.clone();

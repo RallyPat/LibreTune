@@ -6,7 +6,7 @@
 //! time given to [`toast_for`].
 
 use gpui_kit::component::scroll::ScrollableElement as _;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
@@ -97,11 +97,13 @@ pub fn toast_with_action(
 }
 
 /// Shows a toast that stays for `stay` (for messages that need reading).
+/// Only the debug hooks use it so far.
+#[cfg(debug_assertions)]
 pub fn toast_for(
     window: AnyWindowHandle,
     kind: Kind,
     message: impl Into<SharedString>,
-    stay: Duration,
+    stay: std::time::Duration,
     cx: &mut App,
 ) {
     struct Timed;
@@ -281,7 +283,7 @@ mod tests {
 
     #[test]
     fn the_bug_report_has_the_error_and_where_it_happened() {
-        let at = UNIX_EPOCH + Duration::from_secs(951_782_400);
+        let at = UNIX_EPOCH + std::time::Duration::from_secs(951_782_400);
         let report = bug_report(
             "Could not start",
             "The port is busy",
