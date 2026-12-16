@@ -5,6 +5,7 @@
 use std::time::{Duration, SystemTime};
 
 use gpui_kit::component::menu::DropdownMenu as _;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -245,10 +246,32 @@ impl LogView {
                 .w_full()
                 .gap(px(12.))
                 .px(px(16.))
-                .child(div().flex_1().min_w_0().child(when))
-                .child(div().w(px(80.)).flex().justify_end().child(len))
-                .child(div().w(px(80.)).flex().justify_end().child(size))
-                .child(div().w(px(36.)).flex().justify_end().child(end))
+                .whitespace_nowrap()
+                .child(div().flex_1().min_w_0().overflow_hidden().child(when))
+                .child(
+                    div()
+                        .w(px(64.))
+                        .flex_shrink_0()
+                        .flex()
+                        .justify_end()
+                        .child(len),
+                )
+                .child(
+                    div()
+                        .w(px(64.))
+                        .flex_shrink_0()
+                        .flex()
+                        .justify_end()
+                        .child(size),
+                )
+                .child(
+                    div()
+                        .w(px(32.))
+                        .flex_shrink_0()
+                        .flex()
+                        .justify_end()
+                        .child(end),
+                )
         };
         let mut rows = vec![cols(
             head("When").into_any_element(),
@@ -448,27 +471,32 @@ impl Render for LogView {
             ),
             _ => "Not logging. Each recording is saved as a log of its own.".to_string(),
         };
-        div().size_full().flex().justify_center().child(
+        // Scrolls when the columns stack in a narrow pane.
+        v_flex()
+            .id("log-page")
+            .size_full()
+            .items_center()
+            .overflow_y_scrollbar()
+            .child(
             v_flex()
                 .w_full()
                 .max_w(px(1160.))
                 .gap(px(20.))
+                .pb(px(24.))
                 .child(page_heading("Log", subtitle, &lt))
-                // The tiles line up with the columns below: two over the
-                // logs, one over Recording.
+                // The tiles line up with the columns below (two over the
+                // logs, one over Recording); narrower, everything wraps.
                 .child(
-                    h_flex()
-                        .w_full()
+                    columns()
                         .items_stretch()
-                        .gap(px(20.))
                         .child(
-                            h_flex()
-                                .flex_1()
-                                .min_w_0()
+                            left_column()
+                                .flex()
+                                .flex_wrap()
                                 .items_stretch()
                                 .gap(px(20.))
-                                .child(div().flex_1().flex().child(self.start_tile(&lt, cx)))
-                                .child(div().flex_1().flex().child(tile(
+                                .child(tile_slot().child(self.start_tile(&lt, cx)))
+                                .child(tile_slot().child(tile(
                                     "log-open",
                                     icon::OPEN,
                                     "Open a log file…",
@@ -477,7 +505,7 @@ impl Render for LogView {
                                     &lt,
                                 ))),
                         )
-                        .child(div().w(px(360.)).flex_shrink_0().flex().child(tile(
+                        .child(right_column().flex().child(tile(
                             "log-compare",
                             icon::COMPARE,
                             "Compare two logs…",
@@ -490,20 +518,50 @@ impl Render for LogView {
                     p.child(note(format!("Couldn't start: {e}"), &lt))
                 })
                 .child(
-                    h_flex()
-                        .w_full()
+                    columns()
                         .items_start()
-                        .gap(px(20.))
-                        .child(div().flex_1().min_w_0().child(self.recent(&lt)))
-                        .child(
-                            div()
-                                .w(px(360.))
-                                .flex_shrink_0()
-                                .child(self.recording_panel(&lt, cx)),
-                        ),
+                        .child(left_column().child(self.recent(&lt)))
+                        .child(right_column().child(self.recording_panel(&lt, cx))),
                 ),
         )
     }
+}
+
+/// The page's two columns, side by side when there's room for both and
+/// one above the other when not. Both rows use the same ones, so the
+/// tiles line up with the panels below.
+fn columns() -> Div {
+    h_flex().w_full().flex_wrap().gap(px(20.))
+}
+
+/// The logs' column: takes three quarters of the room to spare.
+fn left_column() -> Div {
+    div()
+        .flex_grow(3.)
+        .flex_shrink(1.)
+        .flex_basis(px(460.))
+        .min_w_0()
+}
+
+/// Recording's column. Alone on its line it takes the whole width (a grow
+/// under 1 would only take that share of it).
+fn right_column() -> Div {
+    div()
+        .flex_grow(1.)
+        .flex_shrink(1.)
+        .flex_basis(px(340.))
+        .min_w_0()
+}
+
+/// A start tile's place in the left column: two side by side, or one
+/// per line when narrow.
+fn tile_slot() -> Div {
+    div()
+        .flex()
+        .flex_grow(1.)
+        .flex_shrink(1.)
+        .flex_basis(px(220.))
+        .min_w_0()
 }
 
 /// "20", "2.5": a rate without a trailing ".0".

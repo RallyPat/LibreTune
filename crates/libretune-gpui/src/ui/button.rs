@@ -83,8 +83,10 @@ pub fn tile_card(
     let colors = lt.colors;
     v_flex()
         .id(id)
-        .w(px(220.))
+        .flex_basis(px(220.))
         .flex_grow(1.)
+        .flex_shrink(1.)
+        .min_w_0()
         .gap(px(10.))
         .p(px(16.))
         .rounded(px(10.))
