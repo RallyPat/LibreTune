@@ -10,7 +10,6 @@ export const SUPPORTED_LANGUAGES = [
   { code: 'en', label: 'English' },
   { code: 'pt-BR', label: 'Português (Brasil)' },
   { code: 'hu-HU', label: 'Magyar' },
-  { code: 'zh-CN', label: '简体中文' },
 ] as const;
 
 export type SupportedLanguageCode = (typeof SUPPORTED_LANGUAGES)[number]['code'];
