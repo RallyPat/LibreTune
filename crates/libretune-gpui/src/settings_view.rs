@@ -1213,61 +1213,53 @@ impl SettingsView {
                 .join(", ");
             appear(
                 "keys-clash",
-                h_flex()
-                    .flex_wrap()
-                    .gap(px(10.))
-                    .px(px(14.))
-                    .py(px(10.))
-                    .rounded(px(8.))
-                    .bg(colors.warn_tint)
-                    .child(div().flex_1().min_w(px(240.)).child(format!(
+                crate::ui::warn_note(
+                    format!(
                         "{} is already used by {names}. Use it for “{}” instead?",
                         keys::display(&pressed, os),
                         label_of(id)
-                    )))
-                    .child(
-                        Button::new("clash-take")
-                            .primary()
-                            .label("Use it here")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                keys::take(id, pressed.clone(), cx);
-                                this.clash = None;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("clash-cancel")
-                            .ghost()
-                            .label("Cancel")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.clash = None;
-                                cx.notify();
-                            })),
                     ),
+                    lt,
+                )
+                .child(
+                    Button::new("clash-take")
+                        .primary()
+                        .label("Use it here")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            keys::take(id, pressed.clone(), cx);
+                            this.clash = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("clash-cancel")
+                        .ghost()
+                        .label("Cancel")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.clash = None;
+                            cx.notify();
+                        })),
+                ),
             )
         });
         // Clashes can only come from a settings file edited by hand.
         let clashes = hotkeys::conflicts(&custom);
         let clashes_note = (!clashes.is_empty()).then(|| {
-            div()
-                .px(px(14.))
-                .py(px(10.))
-                .rounded(px(8.))
-                .bg(colors.warn_tint)
-                .child(
-                    clashes
-                        .iter()
-                        .map(|c| {
-                            let names: Vec<_> = c.ids.iter().map(|id| label_of(id)).collect();
-                            format!(
-                                "{} is used by both {}: only one of them works.",
-                                keys::display(&c.keys, os),
-                                names.join(" and ")
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                )
+            crate::ui::warn_note(
+                clashes
+                    .iter()
+                    .map(|c| {
+                        let names: Vec<_> = c.ids.iter().map(|id| label_of(id)).collect();
+                        format!(
+                            "{} is used by both {}: only one of them works.",
+                            keys::display(&c.keys, os),
+                            names.join(" and ")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                lt,
+            )
         });
 
         let groups: Vec<_> = Group::ALL

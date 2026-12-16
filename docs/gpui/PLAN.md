@@ -139,9 +139,11 @@ TCP stands in for an ECU.
   4. Events found in a log (pulls, knock, fuel cut, rev limiter); Compare
      two logs.
   5. Diagnostics loggers: tooth, composite, trigger scope, CAN monitor.
-  Not done yet from the mockup: per-channel picking, the 2 GB limit for
-  the connected mode (it would delete old logs: needs a decision), and
-  the key-on/off thresholds in Settings.
+  Decided 2026-12-17: logs are never deleted for you (the Tauri app never
+  did either; the mockup's "oldest deleted past 2 GB" is dropped). The
+  Log page shows the folder's size and warns past 2 GB. Deleting from the
+  list, and a Keep pin, come with step 2. Not done yet from the mockup:
+  per-channel picking, and the key-on/off thresholds in Settings.
 
 ## Look
 

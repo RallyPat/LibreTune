@@ -1,5 +1,6 @@
 //! Small signals: notes, tags, status dots.
 
+use gpui_kit::component::h_flex;
 use gpui_kit::*;
 
 use crate::look::Lt;
@@ -21,6 +22,22 @@ pub fn note(body: impl Into<SharedString>, lt: &Lt) -> impl IntoElement {
         .text_color(lt.colors.muted)
         .line_height(relative(1.5))
         .child(body.into())
+}
+
+/// A note that asks for attention (`.note.warn`): the warn tint, full
+/// strength text, and room after it for buttons, which wrap under the text
+/// in a narrow pane.
+pub fn warn_note(body: impl Into<SharedString>, lt: &Lt) -> Div {
+    h_flex()
+        .flex_wrap()
+        .gap(px(10.))
+        .px(px(14.))
+        .py(px(10.))
+        .rounded(px(8.))
+        .bg(lt.colors.warn_tint)
+        .text_size(lt.text(text::CONTROL))
+        .line_height(relative(1.5))
+        .child(div().flex_1().min_w(px(240.)).child(body.into()))
 }
 
 /// A tag's colour (`.tag`, `.tag.accent`, `.tag.warn`, `.tag.danger`).

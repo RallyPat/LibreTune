@@ -9,7 +9,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use libretune_backend::data_logging::{LogFile, LoggingStatus};
+use libretune_backend::data_logging::{LogFile, LoggingStatus, LOG_FOLDER_WARN_BYTES};
 use libretune_backend::settings::RecordMode;
 
 use crate::assets::icon;
@@ -333,26 +333,33 @@ impl LogView {
                 .into_any_element(),
             );
         }
-        let count = (!self.logs.is_empty()).then_some(self.logs.len());
+        let total: u64 = self.logs.iter().map(|l| l.size_bytes).sum();
         let folder = self.folder.clone();
+        let warning = (total > LOG_FOLDER_WARN_BYTES).then(|| {
+            // Show Folder is just above, in the header.
+            crate::ui::warn_note(
+                format!(
+                    "Logs use {}. Delete old ones in the folder, or pick a lower sample rate.",
+                    size_label(total)
+                ),
+                lt,
+            )
+            .mx(px(16.))
+            .my(px(12.))
+        });
         section_box(lt)
             .child(
-                section_header(
-                    match count {
-                        Some(n) => format!("Recent logs · {n}"),
-                        None => "Recent logs".to_string(),
-                    },
-                    lt,
-                )
-                .justify_between()
-                .when_some(folder, |h, folder| {
-                    h.child(
-                        crate::ui::button("log-folder", "Show Folder")
-                            .tooltip(SharedString::from(folder.display().to_string()))
-                            .on_click(move |_, _, cx| cx.open_with_system(&folder)),
-                    )
-                }),
+                section_header(recent_title(self.logs.len(), total), lt)
+                    .justify_between()
+                    .when_some(folder, |h, folder| {
+                        h.child(
+                            crate::ui::button("log-folder", "Show Folder")
+                                .tooltip(SharedString::from(folder.display().to_string()))
+                                .on_click(move |_, _, cx| cx.open_with_system(&folder)),
+                        )
+                    }),
             )
+            .children(warning)
             .map(|b| {
                 if self.logs.is_empty() {
                     b.child(
@@ -527,6 +534,14 @@ impl Render for LogView {
     }
 }
 
+/// "Recent logs · 12 · 340 MB": how many logs and the room they take.
+fn recent_title(count: usize, bytes: u64) -> String {
+    match count {
+        0 => "Recent logs".to_string(),
+        n => format!("Recent logs · {n} · {}", size_label(bytes)),
+    }
+}
+
 /// The page's two columns, side by side when there's room for both and
 /// one above the other when not. Both rows use the same ones, so the
 /// tiles line up with the panels below.
@@ -623,7 +638,7 @@ fn size_label(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{length_label, rate_label, size_label, when_label};
+    use super::{length_label, rate_label, recent_title, size_label, when_label};
     use chrono::{Local, TimeZone};
     use std::time::{Duration, SystemTime};
 
@@ -651,5 +666,11 @@ mod tests {
 
         assert_eq!(rate_label(20.0), "20");
         assert_eq!(rate_label(2.5), "2.5");
+    }
+
+    #[test]
+    fn the_logs_header_says_how_many_and_how_much_room() {
+        assert_eq!(recent_title(0, 0), "Recent logs");
+        assert_eq!(recent_title(12, 340_000_000), "Recent logs · 12 · 340 MB");
     }
 }

@@ -135,6 +135,7 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .note{display:flex;gap:10px;padding:10px 14px;border-radius:var(--r-lg);background:var(--raised);font-size:12.5px;color:var(--muted);line-height:1.5}
 .note > svg{flex-shrink:0;margin-top:2px;color:var(--faint)}
 .note b{color:var(--text)}
+.note.warn{flex-wrap:wrap;align-items:center;background:var(--warn-tint);color:var(--text)}
 .note.warn{background:var(--warn-tint)} .note.warn > svg{color:var(--warn)}
 .note.danger{background:var(--danger-tint)} .note.danger > svg{color:var(--danger)}
 .note.accent{background:var(--accent-tint)} .note.accent > svg{color:var(--accent)}

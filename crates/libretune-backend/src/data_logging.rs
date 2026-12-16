@@ -37,6 +37,10 @@ pub struct LoadedLogFile {
     pub sample_count: u64,
 }
 
+/// Past this much, the Log page says the logs folder is getting big. Logs
+/// are never deleted for you: the one worth keeping is often an old one.
+pub const LOG_FOLDER_WARN_BYTES: u64 = 2_000_000_000;
+
 /// One log in the project's `datalogs/` folder.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LogFile {
