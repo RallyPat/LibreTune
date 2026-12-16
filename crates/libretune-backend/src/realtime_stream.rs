@@ -141,6 +141,15 @@ const REALTIME_CHANNEL_ALIASES: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// The ECU channel names a canonical name ("rpm", "afr", …) stands for, in
+/// the order they are tried; empty for a name that isn't canonical.
+pub fn channel_candidates(canonical: &str) -> &'static [&'static str] {
+    REALTIME_CHANNEL_ALIASES
+        .iter()
+        .find(|(alias, _)| *alias == canonical)
+        .map_or(&[], |(_, candidates)| candidates)
+}
+
 /// Map ECU-specific output channel names to the canonical names used by default
 /// dashboards. Also applies derived aliases (e.g. totalFuelCorrection → correction %).
 pub fn apply_channel_aliases(data: &mut HashMap<String, f64>) {

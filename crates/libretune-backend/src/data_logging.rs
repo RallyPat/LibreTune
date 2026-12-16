@@ -54,6 +54,126 @@ pub struct LogFile {
     pub recording: bool,
 }
 
+/// A log opened for viewing: its channels, and whether it is the one being
+/// recorded (it grows; follow it with [`Backend::live_columns`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenedLog {
+    pub path: PathBuf,
+    pub channels: Vec<libretune_core::datalog::view::LogChannel>,
+    pub recording: bool,
+}
+
+/// The samples a recording added since a viewer last asked.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LiveColumns {
+    /// The new samples (maybe none yet).
+    More(libretune_core::datalog::view::LogColumns),
+    /// The viewer fell behind the live tail: read the file again.
+    Behind,
+    /// This log isn't being recorded any more: read it once more, whole.
+    Finished,
+}
+
+/// A channel the timeline shows, found in a log by its role.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShownChannel {
+    /// What it is called on screen: "RPM", "AFR target".
+    pub label: String,
+    /// Its name in the log.
+    pub name: String,
+    /// Its unit: the log's, or for an alias the unit of the channel it
+    /// stands for.
+    pub unit: String,
+}
+
+/// The timeline's default lanes (engine speed and load, mixture, spark,
+/// throttle and fuel) and the extra values read out at the cursor. Each
+/// role takes the first channel the log has: its canonical name, then the
+/// ECU names it stands for. Lanes with nothing found are left out.
+pub fn default_timeline(
+    channels: &[libretune_core::datalog::view::LogChannel],
+) -> (Vec<Vec<ShownChannel>>, Vec<ShownChannel>) {
+    let find = |role: &str, label: &str| -> Option<ShownChannel> {
+        let candidates = crate::realtime_stream::channel_candidates(role);
+        let found = std::iter::once(role)
+            .chain(candidates.iter().copied())
+            .find_map(|n| channels.iter().find(|c| c.name == n))?;
+        let unit = if found.unit.is_empty() {
+            candidates
+                .iter()
+                .find_map(|n| channels.iter().find(|c| c.name == *n && !c.unit.is_empty()))
+                .map(|c| c.unit.clone())
+                .unwrap_or_default()
+        } else {
+            found.unit.clone()
+        };
+        Some(ShownChannel {
+            label: label.to_string(),
+            name: found.name.clone(),
+            unit,
+        })
+    };
+    let lane = |roles: &[(&str, &str)]| -> Vec<ShownChannel> {
+        let mut lane: Vec<ShownChannel> = Vec::new();
+        for (role, label) in roles {
+            if let Some(c) = find(role, label) {
+                if !lane.iter().any(|l| l.name == c.name) {
+                    lane.push(c);
+                }
+            }
+            if lane.len() == 2 {
+                break;
+            }
+        }
+        lane
+    };
+    let lanes: Vec<Vec<ShownChannel>> = [
+        lane(&[("rpm", "RPM"), ("map", "MAP")]),
+        lane(&[
+            ("afr", "AFR"),
+            ("lambda", "Lambda"),
+            ("afrTarget", "AFR target"),
+        ]),
+        lane(&[("advance", "Advance")]),
+        lane(&[("tps", "TPS"), ("pulseWidth", "Pulse width")]),
+    ]
+    .into_iter()
+    .filter(|l| !l.is_empty())
+    .collect();
+    let extra = [
+        ("coolant", "Coolant"),
+        ("iat", "Intake air"),
+        ("ve", "VE"),
+        ("dutyCycle", "Injector duty"),
+        ("battery", "Battery"),
+    ]
+    .iter()
+    .filter_map(|(role, label)| find(role, label))
+    .collect();
+    (lanes, extra)
+}
+
+/// Whether a log may be deleted from the Log page: one in the logs folder,
+/// in a format the page lists, and not the one being recorded.
+pub fn may_delete_log(
+    path: &std::path::Path,
+    folder: &std::path::Path,
+    recording: Option<&std::path::Path>,
+) -> Result<(), String> {
+    if recording == Some(path) {
+        return Err("This log is being recorded. Stop logging first.".into());
+    }
+    if path.parent() != Some(folder)
+        || libretune_core::datalog::LogFormat::from_extension(path).is_none()
+    {
+        return Err(format!(
+            "Only logs in {} are deleted from here.",
+            folder.display()
+        ));
+    }
+    Ok(())
+}
+
 /// The readable logs in `dir`, newest first.
 pub fn log_files(dir: &std::path::Path, recording: Option<&std::path::Path>) -> Vec<LogFile> {
     use libretune_core::datalog::LogFormat;
@@ -315,6 +435,99 @@ impl Backend {
                 .flatten()
         };
         log_files(&dir, recording.as_deref())
+    }
+
+    /// The log being recorded, if any.
+    async fn recording_path(&self) -> Option<PathBuf> {
+        let logger = self.data_logger.lock().await;
+        logger
+            .is_recording()
+            .then(|| logger.log_path().map(|p| p.to_path_buf()))
+            .flatten()
+    }
+
+    /// Opens a log for viewing: its channels (with units an `.ltlog` keeps).
+    pub async fn open_log(&self, path: PathBuf) -> BackendResult<OpenedLog> {
+        let recording = self.recording_path().await.as_deref() == Some(path.as_path());
+        if recording {
+            // The header is written when recording starts; flush so the
+            // file has it whatever the writer buffered.
+            let _ = self.data_logger.lock().await.flush_stream();
+        }
+        let channels = libretune_core::datalog::view::read_log_channels(&path)
+            .map_err(|e| format!("Couldn't read {}: {e}", path.display()))?;
+        Ok(OpenedLog {
+            path,
+            channels,
+            recording,
+        })
+    }
+
+    /// The named channels of a log, read from the file. For the log being
+    /// recorded, everything recorded so far: its length is where
+    /// [`Self::live_columns`] goes on from.
+    pub async fn log_columns(
+        &self,
+        path: PathBuf,
+        names: Vec<String>,
+    ) -> BackendResult<libretune_core::datalog::view::LogColumns> {
+        if self.recording_path().await.as_deref() == Some(path.as_path()) {
+            let _ = self.data_logger.lock().await.flush_stream();
+        }
+        let read = tokio::task::spawn_blocking(move || {
+            libretune_core::datalog::view::read_log_columns(&path, &names)
+                .map_err(|e| format!("Couldn't read {}: {e}", path.display()))
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        Ok(read?)
+    }
+
+    /// The samples recorded into `path` from session index `since` on.
+    pub async fn live_columns(
+        &self,
+        path: PathBuf,
+        since: usize,
+        names: Vec<String>,
+    ) -> LiveColumns {
+        let logger = self.data_logger.lock().await;
+        if !logger.is_recording() || logger.log_path() != Some(path.as_path()) {
+            return LiveColumns::Finished;
+        }
+        if since < logger.tail_start() {
+            return LiveColumns::Behind;
+        }
+        let picked: Vec<(String, usize)> = names
+            .into_iter()
+            .filter_map(|n| {
+                let i = logger.channels().iter().position(|c| *c == n)?;
+                Some((n, i))
+            })
+            .collect();
+        let mut out = libretune_core::datalog::view::LogColumns {
+            time_s: Vec::new(),
+            columns: picked
+                .iter()
+                .map(|(n, _)| (n.clone(), Vec::new()))
+                .collect(),
+        };
+        for entry in logger.live_window(since, usize::MAX) {
+            out.time_s.push(entry.timestamp.as_secs_f64());
+            for ((_, col), (_, i)) in out.columns.iter_mut().zip(&picked) {
+                col.push(entry.values.get(*i).copied().unwrap_or(f64::NAN) as f32);
+            }
+        }
+        LiveColumns::More(out)
+    }
+
+    /// Deletes a log in the logs folder, for good (see [`may_delete_log`]).
+    pub async fn delete_log(&self, path: PathBuf) -> BackendResult<()> {
+        let folder = self.log_folder().await;
+        let recording = self.recording_path().await;
+        may_delete_log(&path, &folder, recording.as_deref())?;
+        std::fs::remove_file(&path)
+            .map_err(|e| format!("Couldn't delete {}: {e}", path.display()))?;
+        Ok(())
     }
 
     pub async fn get_logging_status(&self) -> BackendResult<LoggingStatus> {
@@ -803,6 +1016,133 @@ mod tests {
             .err()
             .unwrap();
         assert!(err.starts_with("could not read log 'missing.csv'"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_recording_is_read_then_followed_and_then_finished() {
+        use super::LiveColumns;
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, _dir) = stream_session().await;
+        session.start_logging(Some(200.0)).await.unwrap();
+        record(&session, &DRIVE[..2]).await;
+        let path = std::path::PathBuf::from(
+            session
+                .get_logging_status()
+                .await
+                .unwrap()
+                .stream_path
+                .unwrap(),
+        );
+
+        let opened = session.open_log(path.clone()).await.unwrap();
+        assert!(opened.recording);
+        assert!(opened.channels.iter().any(|c| c.name == "rpm"));
+        let names = vec!["rpm".to_string(), "map".into(), "nope".into()];
+        let read = session
+            .log_columns(path.clone(), names.clone())
+            .await
+            .unwrap();
+        assert_eq!(read.column("rpm").unwrap(), [900.0, 2500.0]);
+        assert_eq!(read.column("map").unwrap(), [35.0, 60.0]);
+        assert!(read.column("nope").is_none());
+
+        // Followed from where the file left off.
+        let since = read.time_s.len();
+        assert_eq!(
+            session
+                .live_columns(path.clone(), since, names.clone())
+                .await,
+            LiveColumns::More(libretune_core::datalog::view::LogColumns {
+                time_s: vec![],
+                columns: vec![("rpm".into(), vec![]), ("map".into(), vec![])],
+            })
+        );
+        record(&session, &DRIVE[2..]).await;
+        let LiveColumns::More(more) = session
+            .live_columns(path.clone(), since, names.clone())
+            .await
+        else {
+            panic!("still recording");
+        };
+        assert_eq!(more.column("map").unwrap(), [95.0]);
+        assert!(more.time_s[0] > read.time_s[1]);
+
+        // Deleting refuses the log being recorded.
+        assert!(session.delete_log(path.clone()).await.is_err());
+
+        session.stop_logging().await.unwrap();
+        assert_eq!(
+            session
+                .live_columns(path.clone(), since, names.clone())
+                .await,
+            LiveColumns::Finished
+        );
+        let whole = session.log_columns(path.clone(), names).await.unwrap();
+        assert_eq!(whole.column("rpm").unwrap(), [900.0, 2500.0, 4000.0]);
+        assert!(!session.open_log(path.clone()).await.unwrap().recording);
+
+        session.delete_log(path.clone()).await.unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn the_timeline_finds_its_channels_by_role_whatever_the_ecu_calls_them() {
+        use libretune_core::datalog::view::LogChannel;
+        let ch = |name: &str, unit: &str| LogChannel {
+            name: name.into(),
+            unit: unit.into(),
+        };
+        // A recording: canonical aliases (no unit) beside the ECU's names.
+        let rec = [
+            ch("RPMValue", "rpm"),
+            ch("rpm", ""),
+            ch("MAPValue", "kPa"),
+            ch("map", ""),
+            ch("AFRValue", "AFR"),
+            ch("afr", ""),
+            ch("TPSValue", "%"),
+            ch("coolant", "C"),
+        ];
+        let (lanes, extra) = super::default_timeline(&rec);
+        let shown: Vec<Vec<(&str, &str, &str)>> = lanes
+            .iter()
+            .map(|l| {
+                l.iter()
+                    .map(|c| (c.label.as_str(), c.name.as_str(), c.unit.as_str()))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            vec![
+                vec![("RPM", "rpm", "rpm"), ("MAP", "map", "kPa")],
+                vec![("AFR", "afr", "AFR")],
+                vec![("TPS", "TPSValue", "%")],
+            ],
+            "no advance in this log: its lane is left out"
+        );
+        assert_eq!(extra[0].label, "Coolant");
+
+        // A log from elsewhere, with only the ECU's own names.
+        let csv = [ch("engineSpeed", ""), ch("lambda", ""), ch("targetAFR", "")];
+        let (lanes, _) = super::default_timeline(&csv);
+        assert_eq!(lanes[0][0].name, "engineSpeed");
+        let mix: Vec<_> = lanes[1].iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(mix, ["Lambda", "AFR target"]);
+    }
+
+    #[test]
+    fn only_logs_in_the_folder_and_not_recording_are_deleted() {
+        use super::may_delete_log;
+        use std::path::Path;
+        let folder = Path::new("logs");
+        let log = folder.join("a.ltlog");
+        assert!(may_delete_log(&log, folder, None).is_ok());
+        assert!(may_delete_log(&folder.join("b.csv"), folder, Some(&log)).is_ok());
+        assert!(may_delete_log(&log, folder, Some(&log)).is_err());
+        assert!(may_delete_log(&folder.join("tune.msq"), folder, None).is_err());
+        assert!(may_delete_log(&Path::new("elsewhere").join("a.ltlog"), folder, None).is_err());
+        assert!(may_delete_log(&folder.join("sub").join("a.ltlog"), folder, None).is_err());
     }
 
     #[tokio::test]

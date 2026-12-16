@@ -9,6 +9,7 @@ pub mod ltlog;
 pub mod mlg;
 mod playback;
 mod recorder;
+pub mod view;
 
 pub use format::LogFormat;
 pub use playback::LogPlayer;

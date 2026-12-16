@@ -276,6 +276,12 @@ impl DataLogger {
         self.tail.iter()
     }
 
+    /// The session index of the oldest sample still in the live tail: a
+    /// viewer that needs one before it reads the file instead.
+    pub fn tail_start(&self) -> usize {
+        (self.rows_written as usize).saturating_sub(self.tail.len())
+    }
+
     /// Slice of the live tail using absolute session indices.
     pub fn live_window(&self, start_index: usize, count: usize) -> impl Iterator<Item = &LogEntry> {
         let total = self.rows_written as usize;
