@@ -15,7 +15,7 @@ pub fn bar_button(
     id: impl Into<ElementId>,
     icon: &'static str,
     label: Option<&'static str>,
-    tooltip: &'static str,
+    tooltip: impl Into<SharedString>,
     enabled: bool,
     lt: &Lt,
 ) -> Stateful<Div> {
@@ -36,7 +36,10 @@ pub fn bar_button(
                 .text_color(colors.muted),
         )
         .children(label)
-        .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
+        .tooltip({
+            let tooltip = tooltip.into();
+            move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)
+        })
         .when(enabled, |b| {
             b.cursor_pointer().hover(|s| s.bg(colors.raised))
         })

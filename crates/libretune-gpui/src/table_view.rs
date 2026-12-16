@@ -43,8 +43,8 @@ use crate::theme::text;
 use crate::ui::{
     button, grid_cell, grid_corner, grid_editor, grid_frame, grid_head, grid_row, grid_trail,
     menu_heading, menu_row_keyed, note, number_field, page_heading, primary_button, segmented,
-    surface_info, surface_marks, table_surface, tool_button, CellLook, Picked, SurfaceLook,
-    CELL_MAX_W, CELL_MIN_W, HEAD_W,
+    surface_info, surface_marks, table_surface, tool_button, toolbar_divider, toolbar_row,
+    CellLook, Picked, SurfaceLook, CELL_MAX_W, CELL_MIN_W, HEAD_W,
 };
 use crate::units::Units;
 use gpui_kit::component::tooltip::Tooltip;
@@ -952,13 +952,8 @@ impl TableView {
         let Some(data) = &view.data else {
             return popup;
         };
-        let custom = crate::keys::custom(cx);
-        let os = cx.platform_info().os;
-        let key = |id: &str| {
-            hotkeys::find(id)
-                .and_then(|s| hotkeys::keys(s, &custom).into_iter().next())
-                .map(|k| crate::keys::display(&k, os))
-        };
+        let shown = crate::keys::Shown::now(cx);
+        let key = |id: &str| shown.first(id);
         let z = Shown::new(&data.z_format, &Units::get(cx));
         let (col, row) = view.selection.focus;
         let heading = match data.z_values.get(row).and_then(|r| r.get(col)) {
@@ -2399,18 +2394,6 @@ impl TableView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
-        // As tall with the amount open as with the buttons, so the grid
-        // stays put. On a narrow pane the buttons wrap to a second line,
-        // which pushes the grid down rather than hiding under it.
-        let row = || {
-            div()
-                .min_h(px(34.))
-                .flex_shrink_0()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(8.))
-        };
         if let Some(adjust) = &self.adjust {
             let this = cx.entity().downgrade();
             let kind = adjust.kind;
@@ -2420,7 +2403,7 @@ impl TableView {
             };
             let count = self.selection.count();
             let focused = adjust.input.read(cx).focus_handle(cx).is_focused(window);
-            return row()
+            return toolbar_row()
                 .child(segmented(
                     "table-adjust",
                     vec![("Multiply", AdjustKind::Multiply), ("Add", AdjustKind::Add)],
@@ -2457,17 +2440,8 @@ impl TableView {
                 )
                 .into_any_element();
         }
-        let custom = crate::keys::custom(cx);
-        let os = cx.platform_info().os;
-        let tip = |label: &str, id: &str| -> SharedString {
-            let key = hotkeys::find(id)
-                .and_then(|s| hotkeys::keys(s, &custom).into_iter().next())
-                .map(|k| crate::keys::display(&k, os));
-            match key {
-                Some(key) => format!("{label}   {key}").into(),
-                None => label.to_string().into(),
-            }
-        };
+        let shown = crate::keys::Shown::now(cx);
+        let tip = |label: &str, id: &str| shown.tip(label, id);
         let off = !self.selected;
         let op = |id: &'static str,
                   icon: &'static str,
@@ -2485,7 +2459,7 @@ impl TableView {
                 ))
                 .on_click(cx.listener(move |this, _, window, cx| this.operate(op, window, cx)))
         };
-        row()
+        toolbar_row()
             .child(
                 tool_button("table-set-equal", "icons/equal.svg", "Set Equal")
                     .disabled(off)
@@ -2511,7 +2485,7 @@ impl TableView {
                         this.open_adjust(AdjustKind::Add, window, cx)
                     })),
             )
-            .child(div().w(px(1.)).h(px(20.)).mx(px(4.)).bg(lt.colors.border))
+            .child(toolbar_divider(lt))
             .child(op(
                 "table-interpolate",
                 "icons/scan.svg",

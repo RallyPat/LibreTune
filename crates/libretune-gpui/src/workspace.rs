@@ -77,12 +77,6 @@ const STREAM_INTERVAL_MS: u64 = 50;
 const TITLE_BAR_HEIGHT: f32 = 52.0;
 const TREE_INDENT: f32 = 20.0;
 
-const SIDEBAR_TOOLTIP: &str = if cfg!(target_os = "macos") {
-    "Show or hide the sidebar (⌘\\ or ⌃⌘S)"
-} else {
-    "Show or hide the sidebar (Ctrl+\\)"
-};
-
 /// Where macOS draws the traffic lights in the 52 px title bar.
 pub fn traffic_lights() -> Point<Pixels> {
     point(px(16.), px((TITLE_BAR_HEIGHT - 16.) / 2.))
@@ -2412,7 +2406,7 @@ impl Workspace {
                             Side::Right => icon::SIDEBAR_RIGHT,
                         },
                         None,
-                        SIDEBAR_TOOLTIP,
+                        crate::keys::tip("Show or hide the sidebar", "view.toggle_sidebar", cx),
                         open,
                         &lt,
                     )
@@ -3095,7 +3089,10 @@ impl Workspace {
                             .text_color(colors.faint)
                             .hover(|s| s.bg(colors.raised).text_color(colors.text))
                             .child(Icon::empty().path(icon::CLOSE).size(px(13.)))
-                            .tooltip(|window, cx| Tooltip::new("Close (⌘W)").build(window, cx))
+                            .tooltip({
+                                let tip = crate::keys::tip("Close", "tabs.close", cx);
+                                move |window, cx| Tooltip::new(tip.clone()).build(window, cx)
+                            })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 if this.panes.close(pane, i) {
@@ -3154,7 +3151,7 @@ impl Workspace {
                             crate::ui::icon_path_button(
                                 ("new-tab", pane as usize),
                                 icon::ADD,
-                                "New Tab (⌘T)",
+                                crate::keys::tip("New Tab", "tabs.new", cx),
                             )
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {

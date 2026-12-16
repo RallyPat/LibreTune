@@ -12,7 +12,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, Global, KeyBinding, KeyBindingContextPredicate, Keystroke, OperatingSystem, Unbind,
+    App, Global, KeyBinding, KeyBindingContextPredicate, Keystroke, OperatingSystem, SharedString,
+    Unbind,
 };
 use libretune_core::hotkeys::{self, Scope, Shortcut, SHORTCUTS};
 
@@ -169,6 +170,56 @@ pub fn refresh_menus(cx: &mut App) {
         .set_app_menus(menus(os, &tools).into_iter().map(|m| m.owned()).collect());
 }
 
+/// The shortcuts' keys as they are now (the user's own, else the
+/// defaults), read once for a view's tooltips and menu rows.
+pub struct Shown {
+    custom: HashMap<String, String>,
+    os: OperatingSystem,
+}
+
+impl Shown {
+    pub fn now(cx: &App) -> Self {
+        Self {
+            custom: custom(cx),
+            os: cx.platform_info().os,
+        }
+    }
+
+    /// Shortcut `id`'s keys, as this platform shows them.
+    fn all(&self, id: &str) -> Vec<String> {
+        hotkeys::find(id)
+            .map(|s| hotkeys::keys(s, &self.custom))
+            .unwrap_or_default()
+            .iter()
+            .map(|k| display(k, self.os))
+            .collect()
+    }
+
+    /// Shortcut `id`'s first key, for a menu row's key column.
+    pub fn first(&self, id: &str) -> Option<String> {
+        self.all(id).into_iter().next()
+    }
+
+    /// A tooltip that names a shortcut's keys: "Close (⌘W)", "Show or hide
+    /// the sidebar (⌘\\ or ⌃⌘S)"; just the label when it has none.
+    pub fn tip(&self, label: &str, id: &str) -> SharedString {
+        tip_text(label, &self.all(id)).into()
+    }
+}
+
+/// [`Shown::tip`], for one tooltip.
+pub fn tip(label: &str, id: &str, cx: &App) -> SharedString {
+    Shown::now(cx).tip(label, id)
+}
+
+fn tip_text(label: &str, keys: &[String]) -> String {
+    if keys.is_empty() {
+        label.to_string()
+    } else {
+        format!("{label} ({})", keys.join(" or "))
+    }
+}
+
 /// Keys as this platform shows them: "⌘⇧S" on macOS, "Ctrl+Shift+S"
 /// elsewhere.
 pub fn display(keys: &str, os: OperatingSystem) -> String {
@@ -259,6 +310,13 @@ pub fn in_group(group: hotkeys::Group) -> impl Iterator<Item = &'static Shortcut
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tooltip_names_every_key_or_none() {
+        let keys = ["⌘\\".to_string(), "⌃⌘S".to_string()];
+        assert_eq!(tip_text("Sidebar", &keys), "Sidebar (⌘\\ or ⌃⌘S)");
+        assert_eq!(tip_text("Add", &[]), "Add");
+    }
 
     #[test]
     fn pressed_keys_are_kept_platform_neutral_and_shown_natively() {

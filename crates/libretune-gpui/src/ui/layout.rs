@@ -7,6 +7,25 @@ use gpui_kit::*;
 use crate::look::Lt;
 use crate::theme::text;
 
+/// A toolbar above a table or curve: buttons 8 px apart, as tall with an
+/// amount field open as with the buttons, so what's below stays put. On a
+/// narrow pane they wrap to a second line, pushing it down rather than
+/// hiding under it.
+pub fn toolbar_row() -> Div {
+    div()
+        .min_h(px(34.))
+        .flex_shrink_0()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.))
+}
+
+/// A thin upright line between groups of toolbar buttons.
+pub fn toolbar_divider(lt: &Lt) -> Div {
+    div().w(px(1.)).h(px(20.)).mx(px(4.)).bg(lt.colors.border)
+}
+
 /// A page's heading (`h1` 20 px) and one-line subtitle (12.5 px, muted).
 pub fn page_heading(
     title: impl Into<SharedString>,

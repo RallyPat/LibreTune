@@ -35,7 +35,7 @@ pub fn primary_button(id: impl Into<ElementId>, label: impl Into<SharedString>) 
 pub fn icon_path_button(
     id: impl Into<ElementId>,
     path: &'static str,
-    tooltip: &'static str,
+    tooltip: impl Into<SharedString>,
 ) -> Button {
     Button::new(id)
         .ghost()

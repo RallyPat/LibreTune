@@ -38,7 +38,8 @@ use crate::table_view::{axis_title, pressed, Shown};
 use crate::theme::text;
 use crate::ui::{
     button, curve_plot, grid_cell, grid_editor, grid_frame, grid_head, grid_row, menu_heading,
-    menu_row_keyed, note, page_heading, tool_button, CellLook, PlotData, CELL_MIN_W, HEAD_W,
+    menu_row_keyed, note, page_heading, tool_button, toolbar_divider, toolbar_row, CellLook,
+    PlotData, CELL_MIN_W, HEAD_W,
 };
 use crate::units::Units;
 use gpui_kit::component::Disableable as _;
@@ -948,27 +949,10 @@ impl CurveView {
     }
 
     fn toolbar(&self, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
-        let custom = crate::keys::custom(cx);
-        let os = cx.platform_info().os;
-        let tip = |label: &str, id: &str| {
-            let key = hotkeys::find(id)
-                .and_then(|s| hotkeys::keys(s, &custom).first().cloned())
-                .map(|k| crate::keys::display(&k, os));
-            match key {
-                Some(key) => format!("{label} ({key})"),
-                None => label.to_string(),
-            }
-        };
+        let shown = crate::keys::Shown::now(cx);
+        let tip = |label: &str, id: &str| shown.tip(label, id);
         let off = !self.selected;
-        // Wraps on a narrow pane, pushing the curve down.
-        div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .flex_shrink_0()
-            .items_center()
-            .gap(px(8.))
-            .min_h(px(34.))
+        toolbar_row()
             .child(
                 tool_button("curve-equal", "icons/equal.svg", "Set Equal")
                     .disabled(off)
@@ -978,7 +962,7 @@ impl CurveView {
                     ))
                     .on_click(cx.listener(|this, _, window, cx| this.set_equal(window, cx))),
             )
-            .child(div().w(px(1.)).h(px(20.)).bg(lt.colors.border))
+            .child(toolbar_divider(lt))
             .child(
                 tool_button("curve-interpolate", "icons/scan.svg", "Interpolate")
                     .disabled(off)
@@ -1049,13 +1033,8 @@ impl CurveView {
             return popup;
         };
         let picked = view.read(cx).selection.count();
-        let custom = crate::keys::custom(cx);
-        let os = cx.platform_info().os;
-        let key = |id: &str| {
-            hotkeys::find(id)
-                .and_then(|s| hotkeys::keys(s, &custom).into_iter().next())
-                .map(|k| crate::keys::display(&k, os))
-        };
+        let shown = crate::keys::Shown::now(cx);
+        let key = |id: &str| shown.first(id);
         let item =
             |label: &'static str,
              id: Option<&str>,
