@@ -1,0 +1,336 @@
+//! Debug builds only: the `LIBRETUNE_DEBUG_*` hooks that open things,
+//! connect and create projects at start, for screenshots and hand tests
+//! without synthetic clicks. A release build has none of this.
+
+use super::*;
+
+impl Workspace {
+    /// New Project without an ECU: the definition first. (Debug hooks; the
+    /// wizard opens it itself.)
+    fn new_project_offline(&mut self, cx: &mut Context<Self>) {
+        let this = cx.entity().downgrade();
+        let backend = self.backend.clone();
+        let handle = self.window;
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                crate::new_project::open(backend, this, window, cx);
+            });
+        });
+    }
+
+    /// Debug: `LIBRETUNE_DEBUG_NEW_PROJECT=1` opens New Project on the
+    /// welcome screen; `LIBRETUNE_DEBUG_CREATE=<name>,<ini file>` imports the
+    /// INI, makes a project with it and opens it (once per run), printing
+    /// `[project]` lines.
+    pub(super) fn debug_welcome(&mut self, cx: &mut Context<Self>) {
+        static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        match std::env::var("LIBRETUNE_DEBUG_NEW_PROJECT").as_deref() {
+            Ok("offline") => self.new_project_offline(cx),
+            Ok(_) => self.new_project(cx),
+            Err(_) => {}
+        }
+        if let Ok(folder) = std::env::var("LIBRETUNE_DEBUG_IMPORT_TS") {
+            let (this, backend) = (cx.entity().downgrade(), self.backend.clone());
+            cx.defer(move |cx| crate::ts_import::preview(backend, this, folder, cx));
+        }
+        let Some((name, ini)) = std::env::var("LIBRETUNE_DEBUG_CREATE").ok().and_then(|v| {
+            v.split_once(',')
+                .map(|(n, i)| (n.to_string(), i.to_string()))
+        }) else {
+            return;
+        };
+        let made = self.backend.run(move |b| async move {
+            let entry = b.import_ini(ini).await?;
+            b.create_project(name, entry.id, None).await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = made.await.and_then(|r| r.map_err(String::from));
+            eprintln!("[project] create {:?}", result.as_ref().map(|p| &p.path));
+            if let Ok(info) = result {
+                let _ = this.update(cx, |this, cx| this.open(Opening::Project(info.path), cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Debug: `LIBRETUNE_DEBUG_CONNECT=dialog` opens the Connect dialog once a
+    /// project is open; `LIBRETUNE_DEBUG_CONNECT=tcp:<host>:<port>` connects
+    /// there (`…,disconnect:<seconds>` disconnects that long after). Prints
+    /// `[connect]` lines.
+    pub(super) fn debug_connect(&mut self, cx: &mut Context<Self>) {
+        let Ok(how) = std::env::var("LIBRETUNE_DEBUG_CONNECT") else {
+            return;
+        };
+        if self.project.is_none() {
+            return;
+        }
+        if how == "dialog" {
+            self.open_connect(cx);
+            return;
+        }
+        let mut parts = how.split(',');
+        let Some(addr) = parts.next().and_then(|a| a.strip_prefix("tcp:")) else {
+            return;
+        };
+        let Some((host, port)) = addr.rsplit_once(':') else {
+            return;
+        };
+        let later = parts
+            .find_map(|p| p.strip_prefix("disconnect:"))
+            .and_then(|s| s.parse::<u64>().ok());
+        let req = ConnectRequest {
+            via: Via::Tcp,
+            port: String::new(),
+            baud: 115_200,
+            host: host.to_string(),
+            tcp_port: port.parse().unwrap_or(29000),
+            timeout_ms: 2000,
+            packet_mode: "Auto".into(),
+        };
+        self.connect(req, None, Box::new(|r, _| eprintln!("[connect] {r:?}")), cx);
+        if let Some(secs) = later {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_secs(secs))
+                    .await;
+                let _ = this.update(cx, |this, cx| this.disconnect(cx));
+            })
+            .detach();
+        }
+    }
+
+    /// Debug builds: `LIBRETUNE_DEBUG_OPEN="Trigger,Settings:Units"` opens
+    /// those at start (sidebar labels, or Settings at a section),
+    /// for screenshots.
+    pub(super) fn debug_open(&mut self, cx: &mut Context<Self>) {
+        // LIBRETUNE_DEBUG_TOAST=1: one toast of each kind, a long one, and
+        // the error dialog.
+        if std::env::var_os("LIBRETUNE_DEBUG_TOAST").is_some() {
+            let w = self.window;
+            notify::toast(w, Toast::Info, "Opened the demo tune", cx);
+            notify::toast(w, Toast::Success, "Burned to the ECU", cx);
+            notify::toast(w, Toast::Warning, "VE Table changed by more than 10 %", cx);
+            notify::toast_for(
+                w,
+                Toast::Error,
+                "Couldn't write to the ECU: the connection was lost (stays 10 s)",
+                Duration::from_secs(10),
+                cx,
+            );
+            notify::error_dialog(
+                w,
+                "Could not open the project",
+                "The tune file couldn't be read.",
+                Some("tune.msq: line 12: expected </page>, found end of file".into()),
+                cx,
+            );
+        }
+        // LIBRETUNE_DEBUG_SEARCH="fuel": start with that in the sidebar search.
+        if let Ok(query) = std::env::var("LIBRETUNE_DEBUG_SEARCH") {
+            let filter = self.filter.clone();
+            let handle = self.window;
+            let this = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    filter.update(cx, |input, cx| input.set_value(query, window, cx))
+                });
+                // Setting the text from code sends no Change event.
+                let _ = this.update(cx, |w, cx| w.refresh_tree(cx));
+            });
+        }
+        // LIBRETUNE_DEBUG_CHECKPOINT=<name>: add one, 3 s in.
+        if let Ok(name) = std::env::var("LIBRETUNE_DEBUG_CHECKPOINT") {
+            let backend = self.backend.clone();
+            cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                let added = backend
+                    .run(|b| async move { b.add_checkpoint(name).await })
+                    .await;
+                eprintln!("[checkpoint] {added:?}");
+            })
+            .detach();
+        }
+        // LIBRETUNE_DEBUG_LOAD_TUNE=<file>: load it as Load Tune would.
+        if let Ok(path) = std::env::var("LIBRETUNE_DEBUG_LOAD_TUNE") {
+            let done = crate::tune_files::debug_load(&self.backend, path.clone());
+            cx.spawn(async move |this, cx| {
+                let result = done.await;
+                eprintln!("[load-tune] {result:?}");
+                if result.is_ok() {
+                    let _ = this.update(cx, |w, cx| w.tune_file_loaded(&path, cx));
+                }
+            })
+            .detach();
+        }
+        let Ok(list) = std::env::var("LIBRETUNE_DEBUG_OPEN") else {
+            return;
+        };
+        for label in list.split(',').map(str::trim) {
+            // "NewTab" or "NewTab:ve": a new tab, with that in its search.
+            if let Some(rest) = label.strip_prefix("NewTab") {
+                let query = rest.trim_start_matches(':').to_string();
+                self.open_new_tab(cx);
+                let this = cx.entity().downgrade();
+                let handle = self.window;
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        let view = this.upgrade().and_then(|w| w.read(cx).new_tab.clone());
+                        if let Some(view) = view {
+                            view.update(cx, |v, cx| v.debug_search(&query, window, cx));
+                        }
+                    });
+                });
+                continue;
+            }
+            if label == "LoadTune" {
+                self.load_tune(cx);
+                continue;
+            }
+            if label == "BaseMap" {
+                self.open_tool("base_map", cx);
+                continue;
+            }
+            if label == "Checkpoint" {
+                self.add_checkpoint(cx);
+                continue;
+            }
+            if label == "History" {
+                // After the start-up edits (LIBRETUNE_DEBUG_TABLE_OP) and a
+                // checkpoint (LIBRETUNE_DEBUG_CHECKPOINT) are in.
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_secs(4)).await;
+                    let _ = this.update(cx, |w, cx| w.show_history(cx));
+                })
+                .detach();
+                continue;
+            }
+            if label == "NewProject" {
+                self.new_project_offline(cx);
+                continue;
+            }
+            if label == "Audit" {
+                let backend = self.backend.clone();
+                let window = self.window;
+                cx.spawn(async move |_, cx| {
+                    // The audit is kept a moment after the project opens.
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    let issues = backend.run(|b| async move { b.load_audit().await });
+                    if let Ok(issues) = issues.await {
+                        let _ = window.update(cx, |_, window, cx| {
+                            crate::tune_files::show_audit(issues, window, cx)
+                        });
+                    }
+                })
+                .detach();
+                continue;
+            }
+            if label == "Sidebar" || label == "Folders" {
+                // Toggles the sidebar, or opens/closes every folder, once
+                // the window has settled (with LIBRETUNE_DEBUG_SLOW_MOTION,
+                // to see it move).
+                let folders = label == "Folders";
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_secs(2)).await;
+                    let _ = this.update(cx, |w, cx| {
+                        if folders {
+                            w.toggle_expand_all(cx)
+                        } else {
+                            w.toggle_sidebar(cx)
+                        }
+                    });
+                })
+                .detach();
+            } else if let Some(name) = label.strip_prefix("Table:") {
+                // Any table by its INI name, menu entry or not.
+                self.panes.open(
+                    Content::Ini {
+                        kind: Kind::Table,
+                        target: name.to_string(),
+                    },
+                    name,
+                );
+                self.panes_changed(cx);
+            } else if let Some(name) = label.strip_prefix("Curve:") {
+                self.panes.open(
+                    Content::Ini {
+                        kind: Kind::Curve,
+                        target: name.to_string(),
+                    },
+                    name,
+                );
+                self.panes_changed(cx);
+            } else if let Some(name) = label.strip_prefix("Std:") {
+                self.leave_settings_window(cx);
+                self.panes.open(
+                    Content::Ini {
+                        kind: Kind::Builtin,
+                        target: name.to_string(),
+                    },
+                    name,
+                );
+                self.panes_changed(cx);
+            } else if let Some(name) = label.strip_prefix("Help:") {
+                self.panes.open(
+                    Content::Ini {
+                        kind: Kind::Help,
+                        target: name.to_string(),
+                    },
+                    name,
+                );
+                self.panes_changed(cx);
+            } else if let Some(name) = label.strip_prefix("Dialog:") {
+                self.panes.open(
+                    Content::Ini {
+                        kind: Kind::Dialog,
+                        target: name.to_string(),
+                    },
+                    name,
+                );
+                self.panes_changed(cx);
+            } else if label == "Burn" {
+                // "Burn": burn once the connection is up.
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_secs(3)).await;
+                    let _ = this.update(cx, |this, cx| this.burn(cx));
+                })
+                .detach();
+            } else if let Some(op) = label.strip_prefix("Tab:") {
+                // A tab menu's command on the focused pane's tab:
+                // "Tab:duplicate@2", pin, unpin, left, right, pane, close,
+                // others.
+                let (name, index) = op.split_once('@').unwrap_or((op, "0"));
+                let command = match name {
+                    "duplicate" => Some(TabCommand::Duplicate),
+                    "pin" => Some(TabCommand::Pin(true)),
+                    "unpin" => Some(TabCommand::Pin(false)),
+                    "left" => Some(TabCommand::Shift(false)),
+                    "right" => Some(TabCommand::Shift(true)),
+                    "pane" => Some(TabCommand::NewPane),
+                    "close" => Some(TabCommand::Close),
+                    "others" => Some(TabCommand::CloseOthers),
+                    _ => None,
+                };
+                if let (Some(command), Ok(index)) = (command, index.parse()) {
+                    let pane = self.panes.focused();
+                    self.tab_command(pane, index, command, cx);
+                }
+            } else if let Some(id) = label.strip_prefix("Tool:") {
+                let tool = libretune_core::tools_menu::all()
+                    .into_iter()
+                    .find(|t| t.id == id);
+                if let Some(tool) = tool {
+                    self.open_tool(tool.id, cx);
+                }
+            } else if let Some(rest) = label.strip_prefix("Settings") {
+                let wanted = rest.trim_start_matches(':').trim();
+                let section = Section::ALL.into_iter().find(|s| s.label() == wanted);
+                self.open_settings_at(section, cx);
+            } else if let Some(path) = menu_tree::path_to_label(&self.nodes, label) {
+                self.open_node(path.last().expect("a path ends at the node"), cx);
+            }
+        }
+    }
+}
