@@ -12,6 +12,23 @@ const EXTRA: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/equal.svg"),
     ),
     ("icons/x.svg", include_bytes!("../assets/icons/x.svg")),
+    (
+        "icons/grid-3x3.svg",
+        include_bytes!("../assets/icons/grid-3x3.svg"),
+    ),
+    (
+        "icons/chart-scatter.svg",
+        include_bytes!("../assets/icons/chart-scatter.svg"),
+    ),
+    (
+        "icons/sigma.svg",
+        include_bytes!("../assets/icons/sigma.svg"),
+    ),
+    (
+        "icons/monitor.svg",
+        include_bytes!("../assets/icons/monitor.svg"),
+    ),
+    ("icons/wifi.svg", include_bytes!("../assets/icons/wifi.svg")),
     ("icons/diff.svg", include_bytes!("../assets/icons/diff.svg")),
     ("icons/scan.svg", include_bytes!("../assets/icons/scan.svg")),
     (
@@ -187,6 +204,18 @@ pub mod icon {
     pub const DEMO: &str = "icons/circle-play.svg";
     pub const IMPORT: &str = "icons/folder-input.svg";
     pub const REFRESH: &str = "icons/refresh-cw.svg";
+    // Switches between views and modes (gpui-kit's set).
+    pub const LENS_TABLE: &str = "icons/grid-3x3.svg";
+    pub const LENS_SCATTER: &str = "icons/chart-scatter.svg";
+    pub const LENS_STATS: &str = "icons/sigma.svg";
+    pub const GRID: &str = "icons/grid-3x3.svg";
+    pub const SURFACE: &str = "icons/move-3d.svg";
+    pub const NIGHT: &str = "icons/moon.svg";
+    pub const DAY: &str = "icons/sun.svg";
+    pub const SYSTEM: &str = "icons/monitor.svg";
+    pub const USB: &str = "icons/usb.svg";
+    pub const WIFI: &str = "icons/wifi.svg";
+    pub const MULTIPLY: &str = "icons/x.svg";
 }
 
 /// The design's fonts (`lt.css`: Inter for text, IBM Plex Mono for numbers),

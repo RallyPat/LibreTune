@@ -388,6 +388,7 @@ impl Render for ConnectForm {
                     });
                 },
             )
+            .icons(&[icon::USB, icon::WIFI])
         };
         let mut rows: Vec<AnyElement> =
             vec![field_row("Connect over", via, true, false, &lt).into_any_element()];

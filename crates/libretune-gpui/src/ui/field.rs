@@ -143,6 +143,17 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
         colors: lt.colors,
         size: lt.text(text::CONTROL),
         on_pick: Rc::new(on_pick),
+        icons: Vec::new(),
+    }
+}
+
+impl<T: Copy + PartialEq + 'static> Segmented<T> {
+    /// An icon before each choice's label, in the choices' order: for
+    /// switches between views or modes (Grid | 3D), not for units or
+    /// Off | On, where the words say it better.
+    pub fn icons(mut self, icons: &[&'static str]) -> Self {
+        self.icons = icons.to_vec();
+        self
     }
 }
 
@@ -154,6 +165,7 @@ pub struct Segmented<T: Copy + PartialEq + 'static> {
     colors: Colors,
     size: Pixels,
     on_pick: OnPick<T>,
+    icons: Vec<&'static str>,
 }
 
 type OnPick<T> = Rc<dyn Fn(T, &mut App)>;
@@ -171,6 +183,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Segmented<T> {
             colors,
             size,
             on_pick,
+            icons,
         } = self;
         let picked = choices.iter().position(|(_, v)| *v == current);
         let slide = sliding(id, Axis::Horizontal, picked, choices.len(), window, cx);
@@ -190,6 +203,13 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Segmented<T> {
         let segments = choices.into_iter().enumerate().map(|(i, (label, value))| {
             let on = picked == Some(i);
             let pick = on_pick.clone();
+            // The icon takes the label's colour, fading with it.
+            let label = h_flex()
+                .gap(px(6.))
+                .when_some(icons.get(i).copied(), |l, path| {
+                    l.child(Icon::empty().path(path).size(px(14.)))
+                })
+                .child(label);
             let segment = h_flex()
                 .id((id, i))
                 .h(px(SEGMENT_H))

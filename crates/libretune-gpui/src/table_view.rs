@@ -2408,20 +2408,23 @@ impl TableView {
             let count = self.selection.count();
             let focused = adjust.input.read(cx).focus_handle(cx).is_focused(window);
             return toolbar_row()
-                .child(segmented(
-                    "table-adjust",
-                    vec![("Multiply", AdjustKind::Multiply), ("Add", AdjustKind::Add)],
-                    kind,
-                    lt,
-                    move |kind, cx| {
-                        let _ = this.update(cx, |this, cx| {
-                            if let Some(adjust) = &mut this.adjust {
-                                adjust.kind = kind;
-                                cx.notify();
-                            }
-                        });
-                    },
-                ))
+                .child(
+                    segmented(
+                        "table-adjust",
+                        vec![("Multiply", AdjustKind::Multiply), ("Add", AdjustKind::Add)],
+                        kind,
+                        lt,
+                        move |kind, cx| {
+                            let _ = this.update(cx, |this, cx| {
+                                if let Some(adjust) = &mut this.adjust {
+                                    adjust.kind = kind;
+                                    cx.notify();
+                                }
+                            });
+                        },
+                    )
+                    .icons(&[crate::assets::icon::MULTIPLY, crate::assets::icon::ADD]),
+                )
                 .child(number_field(&adjust.input, units, focused, lt).w(px(140.)))
                 .child(
                     div()
@@ -2888,7 +2891,8 @@ impl Render for TableView {
             move |mode, cx| {
                 let _ = this.update(cx, |this, cx| this.set_mode(mode, cx));
             },
-        );
+        )
+        .icons(&[crate::assets::icon::GRID, crate::assets::icon::SURFACE]);
         let body = match self.mode {
             Mode::Grid => self.grid(&data, &prefs, &lt, cx).into_any_element(),
             Mode::Surface => self.surface_view(&data, &prefs, &lt, cx).into_any_element(),

@@ -1111,6 +1111,12 @@ impl Timeline {
                         let _ = this.update(cx, |t, cx| t.set_lens(lens, cx));
                     },
                 )
+                .icons(&[
+                    icon::LOG,
+                    icon::LENS_TABLE,
+                    icon::LENS_SCATTER,
+                    icon::LENS_STATS,
+                ])
             })
             .when(self.recording, |t| {
                 t.child(crate::ui::tag("Recording", crate::ui::Tone::Danger, lt))

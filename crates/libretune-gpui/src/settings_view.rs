@@ -493,6 +493,7 @@ impl SettingsView {
                     lt,
                     |m, cx| look::change(cx, |l| l.mode = m),
                 )
+                .icons(&[icon::NIGHT, icon::DAY, icon::SYSTEM])
                 .into_any_element(),
                 Some(theme_cards(lt).into_any_element()),
             ),
