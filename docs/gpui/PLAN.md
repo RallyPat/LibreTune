@@ -138,8 +138,13 @@ TCP stands in for an ECU.
      min/mean/max, zoom (wheel, +/−, Zoom to Selection) and scroll, the
      whole-log overview (drag the window to move it, its grips to resize). Lanes start from the channels' roles (rpm/map,
      AFR/lambda, advance, TPS/pulse width), leaving out the ones that never
-     moved; a lane chip changes or removes its channel, "+" adds one (four
-     at most), Add Lane makes a new one, all from a searchable list.
+     moved. A side panel with two tabs: Values (the cursor's readout, a
+     selection's min/mean/max) and Channels (the lanes with what's in
+     them, and every channel of the log, searchable; pointing at one shows
+     its lane numbers to put it there, + for a new lane). It resizes by
+     its edge and hides from the bar's panel button; its state carries to
+     the next log for the session. A lane chip still changes or removes
+     its channel from a quick list.
      Deleting a log from the list (permanently, after asking). Esc goes
      back to the list (after clearing a selection). A Log tab duplicates
      (its menu's Duplicate) into a copy showing the same log, so two logs

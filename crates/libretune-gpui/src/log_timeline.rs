@@ -16,8 +16,9 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::popover::{Popover, PopoverState};
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::Icon;
-use gpui_kit::component::{h_flex, v_flex, Disableable as _};
+use gpui_kit::component::{h_flex, v_flex, Disableable as _, Selectable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use libretune_backend::data_logging::{
@@ -38,11 +39,13 @@ use crate::units::Units;
 
 /// The left and right value axes' width.
 const AXIS_W: f32 = 48.0;
-/// The values column on the right: this share of the timeline's width,
-/// between these (narrower in a half-width pane, for the plot's sake).
-const ASIDE_SHARE: f32 = 0.3;
-const ASIDE_MIN: f32 = 220.0;
-const ASIDE_MAX: f32 = 320.0;
+/// The side panel's width: at first, and the narrowest and widest a drag
+/// makes it (and never more than half the timeline).
+const PANEL_W: f32 = 300.0;
+const PANEL_MIN: f32 = 240.0;
+const PANEL_MAX: f32 = 560.0;
+/// The overview strip's height, which the panel's tab row matches.
+const STRIP_H: f32 = 56.0;
 /// How long a live window is when the recording starts following.
 const LIVE_SPAN: f64 = 30.0;
 /// The shortest stretch zoomed into, in seconds.
@@ -65,6 +68,36 @@ type LaneTrace = (
     (f64, f64),
     Option<libretune_core::display_units::Conversion>,
 );
+
+/// The side panel's tabs.
+#[derive(Clone, Copy, PartialEq)]
+enum PanelTab {
+    /// The values at the cursor, and a selection summed up.
+    Values,
+    /// Every channel of the log, to put in the lanes.
+    Channels,
+}
+
+/// The side panel as last left (open, width, tab): a log opened next
+/// starts that way. Kept for the session.
+#[derive(Clone, Copy)]
+struct PanelState {
+    open: bool,
+    width: f32,
+    tab: PanelTab,
+}
+
+impl Default for PanelState {
+    fn default() -> Self {
+        Self {
+            open: true,
+            width: PANEL_W,
+            tab: PanelTab::Values,
+        }
+    }
+}
+
+impl Global for PanelState {}
 
 /// Where a channel picked in the picker goes.
 #[derive(Clone, Copy, PartialEq)]
@@ -93,6 +126,9 @@ enum Press {
     /// On a grip of the overview's window: that end (its start when
     /// `start`) follows the pointer.
     Grip { start: bool },
+    /// On the side panel's edge: its width follows the pointer, from this
+    /// width at this x.
+    Panel { x: Pixels, width: f32 },
 }
 
 /// The width a grip on the overview's window takes clicks in.
@@ -136,6 +172,8 @@ pub struct Timeline {
     focus: FocusHandle,
     /// Whether it took the keyboard once opened (so Esc works at once).
     focused: bool,
+    /// The side panel.
+    panel: PanelState,
     loaded: bool,
     error: Option<String>,
     /// Debug builds: a picker shown open, for screenshots.
@@ -168,6 +206,7 @@ impl Timeline {
             overview: Rc::default(),
             focus: cx.focus_handle(),
             focused: false,
+            panel: cx.try_global::<PanelState>().copied().unwrap_or_default(),
             loaded: false,
             error: None,
             #[cfg(debug_assertions)]
@@ -282,6 +321,8 @@ impl Timeline {
                 }
                 Some(("cursor", v)) => self.cursor = v.parse().ok(),
                 Some(("select", v)) => self.selection = pair(v),
+                Some(("panel", "channels")) => self.panel.tab = PanelTab::Channels,
+                Some(("panel", "closed")) => self.panel.open = false,
                 // "pick=1.0": lane 1's first chip's picker, open.
                 Some(("pick", v)) => {
                     self.debug_pick = v
@@ -586,6 +627,28 @@ impl Timeline {
         self.press = Some(Press::Overview { grab });
     }
 
+    /// The side panel changed: kept for the next log too.
+    fn set_panel(&mut self, panel: PanelState, cx: &mut Context<Self>) {
+        self.panel = panel;
+        cx.set_global(panel);
+        cx.notify();
+    }
+
+    /// The Channels tab, open, with its search box focused (a lane's +).
+    fn show_channels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_panel(
+            PanelState {
+                open: true,
+                tab: PanelTab::Channels,
+                ..self.panel
+            },
+            cx,
+        );
+        if let Some(search) = &self.search {
+            search.update(cx, |s, cx| s.focus(window, cx));
+        }
+    }
+
     fn press_grip(&mut self, start: bool) {
         self.press = Some(Press::Grip { start });
     }
@@ -615,6 +678,16 @@ impl Timeline {
                     let span = self.window.1 - self.window.0;
                     self.set_window((at - grab, at - grab + span), cx);
                 }
+            }
+            Some(Press::Panel { x, width }) => {
+                let w = (width + f32::from(x - e.position.x)).clamp(PANEL_MIN, PANEL_MAX);
+                self.set_panel(
+                    PanelState {
+                        width: w,
+                        ..self.panel
+                    },
+                    cx,
+                );
             }
             Some(Press::Grip { start }) => {
                 if let Some(at) = self.overview_time(e.position.x) {
@@ -759,10 +832,18 @@ impl Timeline {
                             .text_size(lt.text(text::SMALL))
                             .text_color(colors.muted)
                             .font_family(text::NUM_FONT)
-                            .child(if self.recording {
-                                format!("Recording · {}", clock(log.1, false))
-                            } else {
-                                clock(log.1 - log.0, false)
+                            .child({
+                                let length = if self.recording {
+                                    format!("Recording · {}", clock(log.1, false))
+                                } else {
+                                    clock(log.1 - log.0, false)
+                                };
+                                if whole {
+                                    length
+                                } else {
+                                    let shown = clock(self.window.1 - self.window.0, false);
+                                    format!("{length} · showing {shown}")
+                                }
                             }),
                     ),
             )
@@ -783,21 +864,26 @@ impl Timeline {
                 )
             })
             .child(
-                self.picker(
-                    ElementId::from("new-lane-pick"),
-                    Slot::NewLane,
-                    Button::new("log-add-lane")
-                        .label("Add Lane")
-                        .icon(Icon::empty().path(icon::ADD)),
-                    lt,
-                    cx,
-                ),
-            )
-            .child(toolbar_divider(lt))
-            .child(
                 button("log-fit", "Whole Log")
                     .when(whole, |b| b.disabled(true))
                     .on_click(cx.listener(|this, _, _, cx| this.fit(cx))),
+            )
+            .child(toolbar_divider(lt))
+            .child(
+                icon_path_button(
+                    "log-panel",
+                    icon::SIDEBAR_RIGHT,
+                    if self.panel.open {
+                        "Hide the side panel"
+                    } else {
+                        "Show the side panel"
+                    },
+                )
+                .selected(self.panel.open)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let open = !this.panel.open;
+                    this.set_panel(PanelState { open, ..this.panel }, cx);
+                })),
             )
     }
 
@@ -864,7 +950,7 @@ impl Timeline {
                 .child(s)
         };
         h_flex()
-            .h(px(56.))
+            .h(px(STRIP_H))
             .flex_shrink_0()
             .bg(colors.chrome)
             .border_b_1()
@@ -959,27 +1045,6 @@ impl Timeline {
                     .child(self.grip(false, lt, cx)),
             )
             .child(div().w(px(AXIS_W)))
-            .child(
-                h_flex()
-                    .w(relative(ASIDE_SHARE))
-                    .min_w(px(ASIDE_MIN))
-                    .max_w(px(ASIDE_MAX))
-                    .flex_shrink_0()
-                    .h_full()
-                    .px(px(16.))
-                    .border_l_1()
-                    .border_color(colors.border)
-                    .text_size(lt.text(text::SMALL))
-                    .text_color(colors.muted)
-                    .child({
-                        let (shown, whole) = (self.window.1 - self.window.0, log.1 - log.0);
-                        if shown >= whole - 1e-6 {
-                            "Showing the whole log".to_string()
-                        } else {
-                            format!("Showing {} of {}", clock(shown, false), clock(whole, false))
-                        }
-                    }),
-            )
     }
 
     fn lane(
@@ -1056,8 +1121,17 @@ impl Timeline {
             .top(px(6.))
             .left(px(8.))
             .gap(px(6.))
+            .items_center()
             // The chips take their own clicks, not the lane's cursor.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            // The lane's number, as the Channels tab's buttons name it.
+            .child(
+                div()
+                    .text_size(lt.text(text::SMALL))
+                    .font_family(text::NUM_FONT)
+                    .text_color(colors.faint)
+                    .child((i + 1).to_string()),
+            )
             .children(lane.iter().enumerate().map(|(j, s)| {
                 let (value, unit) = crate::readouts::shown(
                     self.value_at(&s.channel.name, at),
@@ -1100,19 +1174,17 @@ impl Timeline {
                 .into_any_element()
             }))
             .when(lane.len() < LANE_MOST, |c| {
-                let add = Button::new(("lane-add", i))
-                    .ghost()
-                    .h(px(22.))
-                    .px(px(6.))
-                    .icon(Icon::empty().path(icon::ADD))
-                    .tooltip("Add a channel to this lane");
-                c.child(self.picker(
-                    ElementId::from(("lane-add-pick", i)),
-                    Slot::Add(i),
-                    add,
-                    lt,
-                    cx,
-                ))
+                c.child(
+                    Button::new(("lane-add", i))
+                        .ghost()
+                        .h(px(22.))
+                        .px(px(6.))
+                        .icon(Icon::empty().path(icon::ADD))
+                        .tooltip("Add channels: the side panel's Channels tab")
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.show_channels(window, cx)),
+                        ),
+                )
             });
         h_flex()
             .flex_1()
@@ -1271,7 +1343,9 @@ impl Timeline {
             .child(div().w(px(AXIS_W)))
     }
 
-    fn aside(&self, prefs: &UnitPrefs, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The Values tab: the shown channels at the cursor (or the newest),
+    /// and a selection's lowest, average and highest.
+    fn values_tab(&self, prefs: &UnitPrefs, lt: &Lt, cx: &mut Context<Self>) -> Div {
         let colors = lt.colors;
         let at = self.reading_at();
         let section = |title: &'static str, right: Option<String>| {
@@ -1407,17 +1481,6 @@ impl Timeline {
             });
         let rule = || div().mx(px(16.)).border_t_1().border_color(colors.border);
         v_flex()
-            .id("log-aside")
-            .w(relative(ASIDE_SHARE))
-                    .min_w(px(ASIDE_MIN))
-                    .max_w(px(ASIDE_MAX))
-                    .flex_shrink_0()
-            .flex_shrink_0()
-            .h_full()
-            .overflow_y_scroll()
-            .border_l_1()
-            .border_color(colors.border)
-            .bg(colors.panel)
             .child(section(
                 if self.cursor.is_some() { "At the cursor" } else { "Newest" },
                 Some(clock(at, true)),
@@ -1440,6 +1503,298 @@ impl Timeline {
                         .line_height(relative(1.4))
                         .child("Drag across the lanes to sum up a stretch: its lowest, average and highest values."),
                 ),
+            })
+    }
+}
+
+impl Timeline {
+    /// The side panel: its tabs beside the overview, the tab's page, and
+    /// an edge that drags to resize it.
+    fn panel(&self, prefs: &UnitPrefs, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = lt.colors;
+        let this = cx.entity().downgrade();
+        let tabs = crate::ui::segmented(
+            "log-panel-tabs",
+            vec![
+                ("Values", PanelTab::Values),
+                ("Channels", PanelTab::Channels),
+            ],
+            self.panel.tab,
+            lt,
+            move |tab, cx| {
+                let _ = this.update(cx, |t, cx| t.set_panel(PanelState { tab, ..t.panel }, cx));
+            },
+        );
+        let page = match self.panel.tab {
+            PanelTab::Values => self.values_tab(prefs, lt, cx),
+            PanelTab::Channels => self.channels_tab(lt, cx),
+        };
+        div()
+            .relative()
+            .w(px(self.panel.width))
+            .max_w(relative(0.5))
+            .flex_shrink_0()
+            .h_full()
+            .border_l_1()
+            .border_color(colors.border)
+            .bg(colors.panel)
+            .child(
+                // Laid over the panel, so its list's length never sizes
+                // the panel (and the lanes beside it): the list scrolls.
+                v_flex()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .child(
+                        h_flex()
+                            .h(px(STRIP_H))
+                            .flex_shrink_0()
+                            .px(px(16.))
+                            .border_b_1()
+                            .border_color(colors.border)
+                            .child(tabs),
+                    )
+                    .child(
+                        div()
+                            .id("log-panel-page")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(page),
+                    ),
+            )
+            .child(
+                // The edge: drag to resize.
+                div()
+                    .id("log-panel-edge")
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(5.))
+                    .cursor(CursorStyle::ResizeLeftRight)
+                    .hover(|s| s.bg(colors.accent.opacity(0.4)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.press = Some(Press::Panel {
+                                x: e.position.x,
+                                width: this.panel.width,
+                            });
+                        }),
+                    ),
+            )
+    }
+
+    /// The Channels tab: the lanes and what's in them, then every channel
+    /// of the log (narrowed by the search), each with buttons to put it in
+    /// a lane or a new one.
+    fn channels_tab(&self, lt: &Lt, cx: &mut Context<Self>) -> Div {
+        let colors = lt.colors;
+        let query = self
+            .search
+            .as_ref()
+            .map_or_else(String::new, |s| s.read(cx).value().to_string());
+        let all = matching_channels(&self.channels, &query);
+        let count = all.len();
+        let heading = |title: String| {
+            div()
+                .px(px(16.))
+                .pt(px(14.))
+                .pb(px(6.))
+                .text_size(lt.text(text::ROW))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title)
+        };
+        let swatch = |color: Option<Hsla>| {
+            div()
+                .flex_shrink_0()
+                .w(px(10.))
+                .h(px(3.))
+                .rounded(px(2.))
+                .when_some(color, |d, c| d.bg(c))
+        };
+        // Each lane, with a remove button per channel.
+        let lanes = self.lanes.iter().enumerate().map(|(i, lane)| {
+            v_flex()
+                .px(px(16.))
+                .pb(px(6.))
+                .child(
+                    div()
+                        .h(px(22.))
+                        .text_size(lt.text(text::SMALL))
+                        .text_color(colors.faint)
+                        .child(format!("Lane {}", i + 1)),
+                )
+                .children(lane.iter().enumerate().map(|(j, s)| {
+                    h_flex()
+                        .h(px(26.))
+                        .gap(px(8.))
+                        .text_size(lt.text(text::CONTROL))
+                        .child(swatch(Some(s.color)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(s.channel.label.clone()),
+                        )
+                        .child(
+                            icon_path_button(
+                                ElementId::from(("lane-remove", i * 16 + j)),
+                                icon::CLOSE,
+                                "Take it out of the lane",
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| this.remove(i, j, cx))),
+                        )
+                }))
+        });
+        // A channel's colour if it is in a lane.
+        let color_of = |name: &str| {
+            self.lanes
+                .iter()
+                .flatten()
+                .find(|s| s.channel.name == name)
+                .map(|s| s.color)
+        };
+        let lane_button = |id: ElementId, label: String, tip: String, enabled: bool| {
+            div()
+                .id(id)
+                .flex_shrink_0()
+                .min_w(px(22.))
+                .h(px(22.))
+                .px(px(4.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(colors.border)
+                .text_size(lt.text(text::SMALL))
+                .font_family(text::NUM_FONT)
+                .when(enabled, |b| {
+                    b.cursor_pointer()
+                        .text_color(colors.text)
+                        .hover(|s| s.bg(colors.accent_tint).border_color(colors.accent))
+                })
+                .when(!enabled, |b| b.text_color(colors.faint).opacity(0.5))
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .child(label)
+        };
+        let rows = all.into_iter().take(PICK_LISTED).enumerate().map(|(r, c)| {
+            let in_lane: Vec<bool> = self
+                .lanes
+                .iter()
+                .map(|l| l.iter().any(|s| s.channel.name == c.name))
+                .collect();
+            h_flex()
+                .id(("channel-row", r))
+                .group("channel-row")
+                .h(px(28.))
+                .px(px(16.))
+                .gap(px(8.))
+                .hover(|s| s.bg(colors.raised))
+                .text_size(lt.text(text::CONTROL))
+                .child(swatch(color_of(&c.name)))
+                .child(div().flex_1().min_w_0().truncate().child(c.name.clone()))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(lt.text(text::SMALL))
+                        .text_color(colors.faint)
+                        .child(c.unit.clone()),
+                )
+                .child(
+                    h_flex()
+                        .gap(px(4.))
+                        .invisible()
+                        .group_hover("channel-row", |s| s.visible())
+                        .children(self.lanes.iter().enumerate().map(|(i, lane)| {
+                            let enabled = !in_lane[i] && lane.len() < LANE_MOST;
+                            let tip = if in_lane[i] {
+                                format!("Already in lane {}", i + 1)
+                            } else if lane.len() >= LANE_MOST {
+                                format!("Lane {} is full", i + 1)
+                            } else {
+                                format!("Add to lane {}", i + 1)
+                            };
+                            let channel = c.clone();
+                            lane_button(
+                                ElementId::from(("to-lane", r * 64 + i)),
+                                (i + 1).to_string(),
+                                tip,
+                                enabled,
+                            )
+                            .when(enabled, |b| {
+                                b.on_click(cx.listener(move |this, _, _, cx| {
+                                    this.place(Slot::Add(i), &channel, cx)
+                                }))
+                            })
+                        }))
+                        .child({
+                            let channel = c.clone();
+                            lane_button(
+                                ElementId::from(("to-new-lane", r)),
+                                "+".into(),
+                                "Put it in a new lane".into(),
+                                true,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| this.place(Slot::NewLane, &channel, cx),
+                            ))
+                        }),
+                )
+        });
+        v_flex()
+            .pb(px(12.))
+            .children(self.search.as_ref().map(|s| {
+                div()
+                    .px(px(16.))
+                    .pt(px(14.))
+                    .child(crate::ui::search_field(s, lt))
+            }))
+            .child(heading("Lanes".into()))
+            .children(lanes)
+            .child(
+                div()
+                    .mx(px(16.))
+                    .mt(px(6.))
+                    .border_t_1()
+                    .border_color(colors.border),
+            )
+            .child(heading(format!("All channels · {count}")))
+            .child(
+                div()
+                    .px(px(16.))
+                    .pb(px(6.))
+                    .text_size(lt.text(text::SMALL))
+                    .text_color(colors.muted)
+                    .child("Point at a channel: its numbers put it in that lane, + in a new one."),
+            )
+            .children(rows)
+            .when(count > PICK_LISTED, |c| {
+                c.child(
+                    div()
+                        .px(px(16.))
+                        .pt(px(6.))
+                        .text_size(lt.text(text::SMALL))
+                        .text_color(colors.faint)
+                        .child(format!(
+                            "{} more: type to narrow them down.",
+                            count - PICK_LISTED
+                        )),
+                )
+            })
+            .when(count == 0, |c| {
+                c.child(
+                    div()
+                        .px(px(16.))
+                        .text_color(colors.muted)
+                        .child("No channel in this log matches."),
+                )
             })
     }
 }
@@ -1500,46 +1855,48 @@ impl Render for Timeline {
             .enumerate()
             .map(|(i, l)| self.lane(i, l, &prefs, &lt, cx).into_any_element())
             .collect();
-        page.child(self.overview_strip(&lt, cx))
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .child(
-                                v_flex()
-                                    .id("log-lanes")
-                                    .flex_1()
-                                    .min_h_0()
-                                    .cursor_crosshair()
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, e: &MouseDownEvent, window, cx| {
-                                            this.press_lanes(e, window, cx)
-                                        }),
-                                    )
-                                    .on_scroll(
-                                        cx.listener(|this, e: &ScrollEvent, _, cx| {
-                                            this.wheel(e, cx)
-                                        }),
-                                    )
-                                    .children(lanes),
-                            )
-                            .child(self.time_axis(&lt)),
-                    )
-                    .child(self.aside(&prefs, &lt, cx)),
-            )
-            // Drags carry on outside the strip they started in.
-            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.drag(e, cx)))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, e: &MouseUpEvent, _, cx| this.release(e, cx)),
-            )
+        // The overview, lanes and time axis on the left, the panel the
+        // whole height beside them.
+        page.child(
+            h_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .child(self.overview_strip(&lt, cx))
+                        .child(
+                            v_flex()
+                                .id("log-lanes")
+                                .flex_1()
+                                .min_h_0()
+                                .cursor_crosshair()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                                        this.press_lanes(e, window, cx)
+                                    }),
+                                )
+                                .on_scroll(
+                                    cx.listener(|this, e: &ScrollEvent, _, cx| this.wheel(e, cx)),
+                                )
+                                .children(lanes),
+                        )
+                        .child(self.time_axis(&lt)),
+                )
+                .when(self.panel.open, |row| {
+                    row.child(self.panel(&prefs, &lt, cx))
+                }),
+        )
+        // Drags carry on outside the strip they started in.
+        .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.drag(e, cx)))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, e: &MouseUpEvent, _, cx| this.release(e, cx)),
+        )
     }
 }
 
