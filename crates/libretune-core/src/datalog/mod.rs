@@ -5,6 +5,7 @@
 pub mod analysis;
 pub mod dyno;
 pub mod format;
+pub mod lens;
 pub mod ltlog;
 pub mod mlg;
 mod playback;

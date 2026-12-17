@@ -162,14 +162,20 @@ impl LogView {
         cx.notify();
     }
 
-    /// The timeline's lanes and panel, kept for the next log opened.
+    /// The timeline's lanes and panel, the lens, its filter and sort,
+    /// kept for the next log opened.
     fn keep_left(&mut self, timeline: &Entity<Timeline>, cx: &App) {
         let now = timeline.read(cx).state(cx);
+        let left = std::mem::take(&mut self.left);
         self.left = LogTab {
             path: None,
             window: None,
-            lanes: now.lanes.or(self.left.lanes.take()),
-            panel: now.panel.or(self.left.panel),
+            lanes: now.lanes.or(left.lanes),
+            panel: now.panel.or(left.panel),
+            lens: now.lens.or(left.lens),
+            filter: now.filter.or(left.filter),
+            stats_sort: now.stats_sort.or(left.stats_sort),
+            stats_flat: now.stats_flat.or(left.stats_flat),
         };
     }
 

@@ -15,7 +15,7 @@ use libretune_core::demo::DemoSimulator;
 
 /// Canonical dashboard channel names → ECU-specific output channel names.
 /// Only inserts when the canonical name is absent from `data`.
-const REALTIME_CHANNEL_ALIASES: &[(&str, &[&str])] = &[
+pub(crate) const REALTIME_CHANNEL_ALIASES: &[(&str, &[&str])] = &[
     (
         "rpm",
         &["RPMValue", "rpm", "RPM", "engineSpeed", "rpmSensor"],

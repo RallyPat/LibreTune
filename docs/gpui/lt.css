@@ -124,6 +124,11 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .dot.live{background:var(--ok);box-shadow:0 0 0 3px var(--ok-tint)}
 .chip{display:inline-flex;align-items:center;gap:7px;height:26px;padding:0 11px;border:1px solid var(--border);border-radius:var(--r-full);font-size:12px;color:var(--faint);white-space:nowrap;box-sizing:border-box}
 .chip.on{color:var(--text);background:var(--accent-tint);border-color:transparent}
+.chip.page{height:30px;padding:0 12px;font-size:13px;border-color:var(--border-strong);color:var(--muted)} .chip.page.on{color:var(--text)} .chip.page .d{font:11px var(--mono);color:var(--faint)}
+/* Data tables (a log's Stats): headings sort, numbers right-aligned in mono */
+.dt th{height:32px;padding:0 10px;font-size:12px;font-weight:500;color:var(--muted);text-align:left;cursor:pointer} .dt th.num{text-align:right} .dt th.sorted{color:var(--text)}
+.dt td{height:34px;padding:0 10px;border-top:1px solid var(--border)} .dt td.num{text-align:right;font:12.5px var(--mono)}
+.spread{height:20px;display:flex;align-items:flex-end;gap:1px} .spread > i{flex:1;background:var(--accent);opacity:.7}
 .chip.warn{color:var(--text);border-color:var(--warn)} .chip.danger{color:var(--text);border-color:var(--danger);background:var(--danger-tint)}
 .tag{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:5px;font-size:11px;font-weight:500;white-space:nowrap;background:var(--raised);color:var(--muted)}
 .tag.accent{background:var(--accent-tint);color:var(--accent)} .tag.warn{background:var(--warn-tint);color:var(--warn)}

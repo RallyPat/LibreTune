@@ -29,6 +29,14 @@ pub struct LogTab {
     /// The stretch on screen (seconds from the log's start).
     pub window: Option<(f64, f64)>,
     pub panel: Option<SavedPanel>,
+    /// The lens shown ("timeline", "table", "scatter", "stats").
+    pub lens: Option<String>,
+    /// The filter bar's conditions and expression.
+    pub filter: Option<libretune_backend::log_lens::FilterChoice>,
+    /// The Stats lens's sort: its column, and whether smallest first.
+    pub stats_sort: Option<(String, bool)>,
+    /// The Stats lens lists the channels that never change too.
+    pub stats_flat: Option<bool>,
 }
 
 /// A channel in a lane.
@@ -142,6 +150,14 @@ mod tests {
                     width: 360.0,
                     channels: true,
                 }),
+                lens: Some("stats".into()),
+                filter: Some(libretune_backend::log_lens::FilterChoice {
+                    warm: true,
+                    expr: "rpm > 2000".into(),
+                    ..Default::default()
+                }),
+                stats_sort: Some(("mean".into(), false)),
+                stats_flat: Some(true),
             },
         );
         tabs.tabs.insert(0, LogTab::default());

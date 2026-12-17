@@ -31,12 +31,16 @@ use libretune_core::datalog::view::{
 use libretune_core::display_units::UnitPrefs;
 
 use crate::log_tabs::{lanes_for, LogTab, SavedChannel, SavedPanel};
+use libretune_backend::log_lens::{filter_offer, FilterChoice, FilterOffer};
+
+mod filter;
+mod stats;
 
 use crate::assets::icon;
 use crate::bridge::BackendHandle;
 use crate::look::Lt;
 use crate::theme::text;
-use crate::ui::{button, icon_path_button, note, toolbar_divider};
+use crate::ui::{button, icon_path_button, note, segmented, toolbar_divider};
 use crate::units::Units;
 
 /// The left and right value axes' width.
@@ -54,6 +58,37 @@ const LIVE_SPAN: f64 = 30.0;
 const SHORTEST: f64 = 0.5;
 /// How often a recording is asked for its new samples.
 const LIVE_POLL: Duration = Duration::from_millis(100);
+
+/// The ways a log is looked at (PLAN "Logging: one Log tab, four lenses").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lens {
+    Timeline,
+    Table,
+    Scatter,
+    Stats,
+}
+
+impl Lens {
+    const ALL: [(&'static str, Lens); 4] = [
+        ("Timeline", Lens::Timeline),
+        ("Table", Lens::Table),
+        ("Scatter", Lens::Scatter),
+        ("Stats", Lens::Stats),
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Lens::Timeline => "timeline",
+            Lens::Table => "table",
+            Lens::Scatter => "scatter",
+            Lens::Stats => "stats",
+        }
+    }
+
+    fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.iter().map(|(_, l)| *l).find(|l| l.name() == name)
+    }
+}
 
 /// One channel on the timeline: what it is, and its colour.
 #[derive(Clone)]
@@ -207,6 +242,26 @@ pub struct Timeline {
     restore: Option<LogTab>,
     loaded: bool,
     error: Option<String>,
+    /// The lens shown, and the filter bar the other lenses share.
+    lens: Lens,
+    filter: FilterChoice,
+    /// What the filter's conditions read in this log.
+    offer: FilterOffer,
+    filter_input: Option<Entity<InputState>>,
+    /// Typing in the filter, counted: the last keystroke sorts the samples.
+    typing: u64,
+    /// Every channel, read once a lens needs it; which samples pass.
+    all: Option<std::sync::Arc<LogColumns>>,
+    reading_all: bool,
+    pass: Option<std::sync::Arc<Vec<bool>>>,
+    filter_gen: u64,
+    filter_error: Option<String>,
+    lens_error: Option<String>,
+    stats: Option<Entity<stats::StatsLens>>,
+    /// The Stats sort to start with (until its lens is made), and whether
+    /// it lists the channels that never change.
+    stats_sort: (stats::Col, bool),
+    stats_flat: bool,
     /// Debug builds: a picker shown open, for screenshots.
     #[cfg(debug_assertions)]
     debug_pick: Option<Slot>,
@@ -250,6 +305,31 @@ impl Timeline {
                 .map(PanelState::from)
                 .or_else(|| cx.try_global::<PanelState>().copied())
                 .unwrap_or_default(),
+            lens: restore
+                .as_ref()
+                .and_then(|r| r.lens.as_deref())
+                .and_then(Lens::from_name)
+                .unwrap_or(Lens::Timeline),
+            filter: restore
+                .as_ref()
+                .and_then(|r| r.filter.clone())
+                .unwrap_or_default(),
+            offer: FilterOffer::default(),
+            filter_input: None,
+            typing: 0,
+            all: None,
+            reading_all: false,
+            pass: None,
+            filter_gen: 0,
+            filter_error: None,
+            lens_error: None,
+            stats: None,
+            stats_sort: restore
+                .as_ref()
+                .and_then(|r| r.stats_sort.as_ref())
+                .and_then(|(c, up)| Some((stats::Col::from_name(c)?, *up)))
+                .unwrap_or((stats::Col::Name, true)),
+            stats_flat: restore.as_ref().and_then(|r| r.stats_flat).unwrap_or(false),
             restore,
             loaded: false,
             error: None,
@@ -360,6 +440,7 @@ impl Timeline {
             let extra: Vec<Shown> = extra.into_iter().map(&mut paint).collect();
             let alive = this.update(cx, |this, cx| {
                 this.recording = opened.recording;
+                this.offer = filter_offer(&opened.channels);
                 this.channels = opened.channels;
                 this.lanes = lanes;
                 this.extra = extra;
@@ -376,9 +457,12 @@ impl Timeline {
                         .map_or(log, |w| keep_inside(w, log))
                 };
                 this.loaded = true;
-                cx.emit(TimelineEvent::Changed);
                 #[cfg(debug_assertions)]
                 this.debug_view();
+                if this.lens != Lens::Timeline {
+                    this.read_all(cx);
+                }
+                cx.emit(TimelineEvent::Changed);
                 cx.notify();
             });
             if alive.is_ok() && opened.recording {
@@ -412,6 +496,18 @@ impl Timeline {
                 Some(("select", v)) => self.selection = pair(v),
                 Some(("panel", "channels")) => self.panel.tab = PanelTab::Channels,
                 Some(("panel", "closed")) => self.panel.open = false,
+                // "lens=stats"; "filter=steady+warm+fuel".
+                Some(("lens", v)) => self.lens = Lens::from_name(v).unwrap_or(self.lens),
+                Some(("filter", v)) => {
+                    for c in v.split('+') {
+                        match c {
+                            "steady" => self.filter.steady = true,
+                            "warm" => self.filter.warm = true,
+                            "fuel" => self.filter.no_fuel_cut = true,
+                            _ => {}
+                        }
+                    }
+                }
                 // "pick=1.0": lane 1's first chip's picker, open.
                 Some(("pick", v)) => {
                     self.debug_pick = v
@@ -533,6 +629,20 @@ impl Timeline {
             lanes: self.loaded.then_some(lanes),
             window: self.loaded.then_some(self.window),
             panel: Some(self.panel.into()),
+            lens: Some(self.lens.name().to_string()),
+            filter: Some(self.filter.clone()),
+            stats_sort: Some({
+                let (col, up) = self
+                    .stats
+                    .as_ref()
+                    .map_or(self.stats_sort, |s| s.read(cx).sort);
+                (col.name().to_string(), up)
+            }),
+            stats_flat: Some(
+                self.stats
+                    .as_ref()
+                    .map_or(self.stats_flat, |s| s.read(cx).show_flat),
+            ),
         }
     }
 
@@ -974,6 +1084,18 @@ impl Timeline {
                             }),
                     ),
             )
+            .child({
+                let this = cx.entity().downgrade();
+                segmented(
+                    "log-lens",
+                    Lens::ALL.to_vec(),
+                    self.lens,
+                    lt,
+                    move |lens, cx| {
+                        let _ = this.update(cx, |t, cx| t.set_lens(lens, cx));
+                    },
+                )
+            })
             .when(self.recording, |t| {
                 t.child(crate::ui::tag("Recording", crate::ui::Tone::Danger, lt))
                     .child(
@@ -984,6 +1106,17 @@ impl Timeline {
                     )
             })
             .child(div().flex_1())
+            .when(self.lens == Lens::Timeline, |t| {
+                t.child(self.timeline_tools(lt, cx))
+            })
+    }
+
+    /// The bar's buttons for the timeline: newest, whole log, the panel.
+    fn timeline_tools(&self, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
+        let log = self.extent();
+        let whole = (self.window.1 - self.window.0) >= (log.1 - log.0) - 1e-6;
+        h_flex()
+            .gap(px(10.))
             .when(self.recording && !self.follow, |t| {
                 t.child(
                     button("log-newest", "Jump to Newest")
@@ -1012,6 +1145,55 @@ impl Timeline {
                     this.set_panel(PanelState { open, ..this.panel }, cx);
                 })),
             )
+    }
+
+    /// A lens other than the timeline: the filter bar over it.
+    fn lens_page(&mut self, lt: &Lt, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.filter_input(window, cx);
+        if self.lens == Lens::Stats && self.stats.is_none() {
+            let (sort, flat) = (self.stats_sort, self.stats_flat);
+            let view = cx.new(|cx| stats::StatsLens::new(sort, flat, window, cx));
+            cx.subscribe(&view, |_, _, _: &stats::StatsChanged, cx| {
+                cx.emit(TimelineEvent::Changed)
+            })
+            .detach();
+            if let (Some(all), Some(pass)) = (self.all.clone(), self.pass.clone()) {
+                let channels = self.channels.clone();
+                view.update(cx, |s, cx| s.set(all, pass, channels, cx));
+            }
+            self.stats = Some(view);
+        }
+        let colors = lt.colors;
+        let body: AnyElement = if let Some(e) = &self.lens_error {
+            div()
+                .p(px(20.))
+                .child(note(format!("Couldn't read the log: {e}"), lt))
+                .into_any_element()
+        } else if self.all.is_none() {
+            div()
+                .p(px(20.))
+                .text_color(colors.muted)
+                .child("Reading every channel…")
+                .into_any_element()
+        } else {
+            match (self.lens, &self.stats) {
+                (Lens::Stats, Some(stats)) => stats.clone().into_any_element(),
+                _ => div()
+                    .p(px(20.))
+                    .child(note(
+                        "This lens is still being built: it comes later in this step.",
+                        lt,
+                    ))
+                    .into_any_element(),
+            }
+        };
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(self.filter_bar(lt, cx))
+            .child(div().flex_1().min_h_0().w_full().child(body))
+            .into_any_element()
     }
 
     /// A grip on one end of the overview's window (its start when
@@ -1979,6 +2161,9 @@ impl Render for Timeline {
                     .text_color(colors.muted)
                     .child("Reading the log…"),
             );
+        }
+        if self.lens != Lens::Timeline {
+            return page.child(self.lens_page(&lt, window, cx));
         }
         if self.lanes.is_empty() {
             return page.child(div().p(px(20.)).child(note(
