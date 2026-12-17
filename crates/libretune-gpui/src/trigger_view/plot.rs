@@ -488,7 +488,9 @@ impl TriggerView {
                             },
                         )
                         .size_full(),
-                    ),
+                    )
+                    .child(self.grip(true, shot, lt, cx))
+                    .child(self.grip(false, shot, lt, cx)),
             )
             .child(
                 h_flex()
@@ -608,6 +610,34 @@ impl TriggerView {
         }
     }
 
+    /// A grip on one end of the strip's window: dragged, it moves that end.
+    fn grip(&self, start: bool, shot: &Shot, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
+        let whole = shot.capture.extent();
+        let at = if start { shot.window.0 } else { shot.window.1 };
+        let share = ((at - whole.0) / (whole.1 - whole.0).max(f64::EPSILON)) as f32;
+        crate::ui::window_grip(
+            if start {
+                "trigger-grip-start"
+            } else {
+                "trigger-grip-end"
+            },
+            if start {
+                "trigger-grip-start"
+            } else {
+                "trigger-grip-end"
+            },
+            share,
+            lt,
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.press = Some(Press::Grip { start });
+            }),
+        )
+    }
+
     // ---- moving about ------------------------------------------------------
 
     pub(super) fn set_window(&mut self, w: (f64, f64), cx: &mut Context<Self>) {
@@ -691,13 +721,7 @@ impl TriggerView {
         };
         let (win, whole) = (shot.window, shot.capture.extent());
         let span = win.1 - win.0;
-        // The shortest window: a 2000th of the capture (edges at high
-        // speed are microseconds apart), or a handful of samples.
-        let shortest = if shot.capture.timed {
-            ((whole.1 - whole.0) / 2000.0).clamp(0.001, 0.5)
-        } else {
-            20.0
-        };
+        let shortest = shortest(&shot.capture);
         let next = if e.modifiers.shift || dx.abs() > dy.abs() {
             let by = if dx.abs() > dy.abs() { dx } else { dy };
             pan_window(win, -f64::from(by / width) * span, whole)
@@ -745,6 +769,21 @@ impl TriggerView {
         }
         let grab = match press {
             Press::Overview { grab } => grab,
+            Press::Grip { start } => {
+                let (Some(at), Some(shot)) = (self.overview_x(e.position.x), self.shot()) else {
+                    return;
+                };
+                let whole = shot.capture.extent();
+                let w = libretune_core::datalog::view::resize_window(
+                    shot.window,
+                    start,
+                    at,
+                    whole,
+                    shortest(&shot.capture),
+                );
+                self.set_window(w, cx);
+                return;
+            }
             Press::Lanes { x, window } => {
                 // The capture moves with the pointer.
                 let width = self.plot.get().map_or(800.0, |b| f32::from(b.size.width));
@@ -760,6 +799,17 @@ impl TriggerView {
         };
         let span = shot.window.1 - shot.window.0;
         self.set_window((at - grab, at - grab + span), cx);
+    }
+}
+
+/// The shortest window: a 2000th of the capture (edges at high speed are
+/// microseconds apart), or a handful of samples.
+fn shortest(c: &Capture) -> f64 {
+    let whole = c.extent();
+    if c.timed {
+        ((whole.1 - whole.0) / 2000.0).clamp(0.001, 0.5)
+    } else {
+        20.0_f64.min(whole.1 - whole.0)
     }
 }
 

@@ -185,3 +185,41 @@ pub fn curve_plot(data: PlotData, drawn: Rc<Cell<Option<Bounds<Pixels>>>>, lt: &
         )
         .child(x_labels)
 }
+
+/// The width a [`window_grip`] takes hold in.
+pub const GRIP_W: f32 = 12.0;
+
+/// A grip on one end of an overview's window (`.grip`): an accent pill,
+/// ringed in the strip's colour so it reads over the frame's edge, at
+/// `share` of the strip's width. The view adds what a press does.
+pub fn window_grip(
+    id: impl Into<gpui_kit::ElementId>,
+    group: &'static str,
+    share: f32,
+    lt: &Lt,
+) -> gpui_kit::Stateful<Div> {
+    let colors = lt.colors;
+    div()
+        .id(id)
+        .absolute()
+        .top(px(8.))
+        .bottom(px(8.))
+        .left(relative(share.clamp(0.0, 1.0)))
+        .ml(px(-GRIP_W / 2.0))
+        .w(px(GRIP_W))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor(gpui_kit::CursorStyle::ResizeLeftRight)
+        .group(group)
+        .child(
+            div()
+                .w(px(8.))
+                .h(px(26.))
+                .rounded(px(4.))
+                .bg(colors.accent)
+                .border_1()
+                .border_color(colors.chrome)
+                .group_hover(group, |s| s.h(px(32.))),
+        )
+}

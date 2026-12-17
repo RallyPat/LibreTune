@@ -204,9 +204,6 @@ enum Press {
     Panel { x: Pixels, width: f32 },
 }
 
-/// The width a grip on the overview's window takes clicks in.
-const GRIP_W: f32 = 12.0;
-
 pub enum TimelineEvent {
     /// Back to the list of logs.
     Back,
@@ -1371,47 +1368,26 @@ impl Timeline {
     /// A grip on one end of the overview's window (its start when
     /// `start`): dragged, it moves that end.
     fn grip(&self, start: bool, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = lt.colors;
         let log = self.extent();
         let at = if start { self.window.0 } else { self.window.1 };
-        let share = ((at - log.0) / (log.1 - log.0).max(f64::EPSILON)).clamp(0.0, 1.0) as f32;
-        let group = if start { "grip-start" } else { "grip-end" };
-        div()
-            .id(if start {
+        let share = ((at - log.0) / (log.1 - log.0).max(f64::EPSILON)) as f32;
+        crate::ui::window_grip(
+            if start {
                 "overview-grip-start"
             } else {
                 "overview-grip-end"
-            })
-            .absolute()
-            .top(px(8.))
-            .bottom(px(8.))
-            .left(relative(share))
-            .ml(px(-GRIP_W / 2.0))
-            .w(px(GRIP_W))
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor(CursorStyle::ResizeLeftRight)
-            .group(group)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    this.press_grip(start);
-                }),
-            )
-            .child(
-                // The pill: accent, ringed in the strip's colour so it reads
-                // over the frame's edge.
-                div()
-                    .w(px(8.))
-                    .h(px(26.))
-                    .rounded(px(4.))
-                    .bg(colors.accent)
-                    .border_1()
-                    .border_color(colors.chrome)
-                    .group_hover(group, |s| s.h(px(32.))),
-            )
+            },
+            if start { "grip-start" } else { "grip-end" },
+            share,
+            lt,
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.press_grip(start);
+            }),
+        )
     }
 
     fn overview_strip(&self, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {

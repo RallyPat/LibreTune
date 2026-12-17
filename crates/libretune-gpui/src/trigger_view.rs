@@ -152,6 +152,8 @@ struct Running {
 enum Press {
     /// The window in the strip, held `grab` from its start.
     Overview { grab: f64 },
+    /// One end of the window (its start when `start`), by its grip.
+    Grip { start: bool },
     /// The lanes, dragged sideways from `x` with the window as it was.
     Lanes { x: Pixels, window: (f64, f64) },
 }
@@ -432,6 +434,8 @@ impl TriggerView {
         cx: &mut Context<Self>,
     ) {
         self.ticker = None;
+        #[cfg(debug_assertions)]
+        eprintln!("[trigger] capture ended: {result:?}");
         let Some(running) = self.running.take() else {
             return;
         };
@@ -461,16 +465,13 @@ impl TriggerView {
                 };
                 if let Some(logger) = &logger {
                     shot.lay_out(logger, wheel);
-                    shot.window = shot.capture.extent();
-                    if shot.capture.tooth_us.len() > 400 {
-                        // A tooth log: three revolutions or so to start with.
-                        let (a, b) = shot.window;
-                        let per_ms = (b - a) / shot.capture.tooth_us.len() as f64;
-                        shot.window = (a, a + per_ms * 110.0);
-                    }
+                    shot.window = first_window(&shot.capture);
                 }
                 if shot.records.is_empty() {
                     this.shots.remove(&name);
+                    if let Ok(status) = &result {
+                        this.problem = Some(nothing_captured(status));
+                    }
                     cx.notify();
                     return;
                 }
@@ -562,7 +563,7 @@ impl TriggerView {
                 shot.lay_out(&def, wheel);
                 shot.window = window
                     .map(|w| libretune_core::datalog::view::keep_inside(w, shot.capture.extent()))
-                    .unwrap_or_else(|| shot.capture.extent());
+                    .unwrap_or_else(|| first_window(&shot.capture));
                 shot.path = Some(path);
                 this.shots.insert(logger, shot);
                 cx.notify();
@@ -699,7 +700,9 @@ impl TriggerView {
             _ => Kind::Tooth,
         };
         let mut running = false;
+        let mut press = false;
         for p in parts {
+            press |= p == "capture";
             if let Some(rpm) = p.strip_prefix("refuse=") {
                 self.limit = Some(1500.0);
                 self.debug_rpm = rpm.parse().ok();
@@ -711,6 +714,15 @@ impl TriggerView {
             eprintln!("[trigger] this definition has no {kind:?} logger");
             return;
         };
+        if press {
+            // As if Capture were pressed, 3 s in (the link is up by then).
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                let _ = this.update(cx, |this, cx| this.capture(cx));
+            })
+            .detach();
+            return;
+        }
         if self.debug_rpm.is_some() {
             return;
         }
@@ -1025,6 +1037,43 @@ pub(crate) fn group(v: f64) -> String {
     }
 }
 
+/// What a capture first shows: a few revolutions, not seconds of them
+/// drawn into a solid block. About three revolutions of teeth, two of
+/// composite edges (160), or 600 scope samples.
+fn first_window(c: &Capture) -> (f64, f64) {
+    let whole = c.extent();
+    let records = if !c.tooth_us.is_empty() {
+        110
+    } else if c.timed {
+        160
+    } else {
+        600
+    };
+    match c.x.get(records) {
+        Some(&end) if c.x.len() > records * 2 => (whole.0, end),
+        _ => whole,
+    }
+}
+
+/// A capture that came back empty, said for the page.
+fn nothing_captured(status: &libretune_backend::tooth_logger::CaptureStatus) -> String {
+    let reads = match status.reads {
+        0 => "The ECU was never read".to_string(),
+        1 => "The one read came back empty".to_string(),
+        n => format!("All {n} reads came back empty"),
+    };
+    let why = status
+        .note
+        .as_deref()
+        .filter(|n| !n.starts_with("stopped at the"))
+        .map(|n| format!(" ({n})"))
+        .unwrap_or_default();
+    format!(
+        "Nothing was captured. {reads}{why}. The logger records only while the \
+         crank turns: crank the engine or let it idle, then capture again."
+    )
+}
+
 /// The backend's refusal, said for the page.
 fn friendly(e: &str) -> String {
     if e.starts_with("Refusing to start the tooth logger") {
@@ -1040,7 +1089,27 @@ fn friendly(e: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{group, parse_wheel, wheel_text, SavedShot, SavedTrigger, Wheel};
+    use super::{group, nothing_captured, parse_wheel, wheel_text, SavedShot, SavedTrigger, Wheel};
+    use libretune_backend::tooth_logger::CaptureStatus;
+
+    #[test]
+    fn an_empty_capture_says_why() {
+        let status = |reads, note: &str| CaptureStatus {
+            logger: "tooth".into(),
+            records: 0,
+            reads,
+            empty_reads: reads,
+            running: false,
+            note: Some(note.into()),
+        };
+        let said = nothing_captured(&status(41, "stopped at the 10s limit"));
+        assert!(said.starts_with("Nothing was captured. All 41 reads came back empty. The logger"));
+        let said = nothing_captured(&status(3, "read failed after 3 reads: timeout"));
+        assert!(
+            said.contains("empty (read failed after 3 reads: timeout). "),
+            "{said}"
+        );
+    }
 
     #[test]
     fn a_wheel_is_typed_as_teeth_minus_missing() {
