@@ -186,8 +186,11 @@ TCP stands in for an ECU.
      values ("This", "Compared"). Kept with the Log tab; a log since
      deleted is dropped.
   5. Diagnostics loggers: tooth, composite, trigger scope, CAN monitor.
-     Built, waiting for the hand test (mockups `DiagTooth`, `DiagComposite`,
-     `DiagScope`, `DiagCan` on the canvas). One Trigger tab
+     Built (mockups `DiagTooth`, `DiagComposite`, `DiagScope`, `DiagCan`
+     on the canvas); the composite logger hand-tested 2026-12-17, the
+     tooth logger, scope and CAN monitor waiting for the hand test. The
+     demo's simulator turns a 36-1 wheel for the composite logger and
+     scope. One Trigger tab
      (`trigger_view.rs`): Tools › Tooth Logger, Composite Logger and
      Trigger Scope all open it, a switch picks among the loggers the INI
      declares. Capture for 1–600 s; each capture is saved as CSV under the
