@@ -5,7 +5,6 @@
 use std::time::{Duration, SystemTime};
 
 use gpui_kit::component::menu::DropdownMenu as _;
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -50,6 +49,8 @@ pub struct LogView {
     /// How the tab was last left, for the next log it opens: its lanes
     /// and side panel (the stretch on screen is a log's own).
     left: LogTab,
+    /// The list's scroll offset, kept with the app's state.
+    scroll: crate::view_state::KeptScroll,
 }
 
 /// Something about the tab worth saving changed.
@@ -92,7 +93,21 @@ impl LogView {
             error: None,
             opened: None,
             left: LogTab::default(),
+            scroll: Default::default(),
         }
+    }
+
+    /// The list's scroll, to save (the open log is saved with the Log
+    /// tabs).
+    pub fn view_state(&self) -> crate::view_state::ViewState {
+        crate::view_state::ViewState {
+            scroll: self.scroll.saved(),
+            ..Default::default()
+        }
+    }
+
+    pub fn restore_view(&mut self, state: crate::view_state::ViewState) {
+        self.scroll.restore(state.scroll);
     }
 
     /// Back to how the tab was left: its log (if the file is still there)
@@ -680,7 +695,7 @@ impl LogView {
 }
 
 impl Render for LogView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lt = Lt::get(cx).clone();
         if let Some((timeline, _)) = &self.opened {
             return timeline.clone().into_any_element();
@@ -696,14 +711,12 @@ impl Render for LogView {
             _ => "Not logging. Each recording is saved as a log of its own.".to_string(),
         };
         // Scrolls when the columns stack in a narrow pane.
-        v_flex()
-            .id("log-page")
-            .size_full()
+        self.scroll.apply(window);
+        let page = v_flex()
+            .w_full()
             .px(px(20.))
             .py(px(18.))
-            .bg(lt.colors.bg)
             .items_center()
-            .overflow_y_scrollbar()
             .child(
             v_flex()
                 .w_full()
@@ -753,8 +766,11 @@ impl Render for LogView {
                         .child(left_column().child(self.recent(&lt, cx)))
                         .child(right_column().child(self.recording_panel(&lt, cx))),
                 ),
-        )
-        .into_any_element()
+        );
+        crate::view_state::scroll_y("log-page", &self.scroll, page)
+            .size_full()
+            .bg(lt.colors.bg)
+            .into_any_element()
     }
 }
 

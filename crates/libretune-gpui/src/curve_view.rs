@@ -14,7 +14,6 @@
 //! the operations are `table_grid`'s, the curve's Y values being a table of
 //! one row.
 
-use gpui_kit::component::scroll::ScrollableElement as _;
 use std::cell::Cell as StdCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -61,6 +60,8 @@ const X: usize = 0;
 const Y: usize = 1;
 
 pub struct CurveView {
+    /// Its scroll offset, kept with the app's state.
+    scroll: crate::view_state::KeptScroll,
     /// Drawn inside a dialog page: no heading of its own.
     in_dialog: bool,
     backend: BackendHandle,
@@ -132,6 +133,7 @@ impl CurveView {
 
     pub fn new(backend: BackendHandle, target: String, cx: &mut Context<Self>) -> Self {
         let mut view = Self {
+            scroll: Default::default(),
             in_dialog: false,
             backend,
             target,
@@ -1172,11 +1174,9 @@ impl Focusable for CurveView {
 impl Render for CurveView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The plot keeps its height, so a short pane scrolls to the values.
-        div()
-            .id("curve-scroll")
-            .size_full()
-            .overflow_y_scrollbar()
-            .child(self.page(window, cx))
+        self.scroll.apply(window);
+        let page = self.page(window, cx);
+        crate::view_state::scroll_y("curve-scroll", &self.scroll, page).size_full()
     }
 }
 
@@ -1260,5 +1260,20 @@ impl CurveView {
         })
         .child(self.status(&data, &lt, cx))
         .into_any_element()
+    }
+}
+
+impl CurveView {
+    /// How it is now, to save (PLAN "The app reopens as it was left").
+    pub fn view_state(&self) -> crate::view_state::ViewState {
+        crate::view_state::ViewState {
+            scroll: self.scroll.saved(),
+            ..Default::default()
+        }
+    }
+
+    /// Back to how it was left.
+    pub fn restore_view(&mut self, state: crate::view_state::ViewState) {
+        self.scroll.restore(state.scroll);
     }
 }

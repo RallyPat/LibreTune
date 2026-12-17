@@ -1,6 +1,5 @@
 //! An INI help topic in a tab: its text, and its web help when it has one.
 
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -12,6 +11,8 @@ use crate::theme::text;
 use crate::ui::{button, page_heading};
 
 pub struct HelpView {
+    /// Its scroll offset, kept with the app's state.
+    scroll: crate::view_state::KeptScroll,
     backend: BackendHandle,
     target: String,
     label: String,
@@ -26,6 +27,7 @@ impl HelpView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self {
+            scroll: Default::default(),
             backend,
             target,
             label,
@@ -52,7 +54,8 @@ impl HelpView {
 }
 
 impl Render for HelpView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.scroll.apply(window);
         let lt = Lt::get(cx).clone();
         let (title, body): (String, AnyElement) = match &self.page {
             None => (self.label.clone(), div().into_any_element()),
@@ -108,14 +111,12 @@ impl Render for HelpView {
                 )
             }
         };
-        v_flex()
-            .id("help-page")
-            .size_full()
+        crate::view_state::scroll_y(
+            "help-page",
+            &self.scroll,
             // A wide pane centres the column; tables, curves and the
             // dashboard keep the full width.
-            .items_center()
-            .overflow_y_scrollbar()
-            .child(
+            v_flex().w_full().items_center().child(
                 v_flex()
                     .w_full()
                     .max_w(px(720.))
@@ -123,6 +124,23 @@ impl Render for HelpView {
                     .pb(px(24.))
                     .child(page_heading(title, "Help from the ECU definition", &lt))
                     .child(body),
-            )
+            ),
+        )
+        .size_full()
+    }
+}
+
+impl HelpView {
+    /// How it is now, to save (PLAN "The app reopens as it was left").
+    pub fn view_state(&self) -> crate::view_state::ViewState {
+        crate::view_state::ViewState {
+            scroll: self.scroll.saved(),
+            ..Default::default()
+        }
+    }
+
+    /// Back to how it was left.
+    pub fn restore_view(&mut self, state: crate::view_state::ViewState) {
+        self.scroll.restore(state.scroll);
     }
 }

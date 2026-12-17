@@ -46,6 +46,7 @@ mod tune_diff;
 mod tune_files;
 mod ui;
 mod units;
+mod view_state;
 mod welcome;
 mod workspace;
 

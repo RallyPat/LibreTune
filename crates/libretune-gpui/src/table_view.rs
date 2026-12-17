@@ -129,6 +129,8 @@ pub struct TableView {
     dragging: bool,
     /// The values' scroll position, which the headers follow.
     scroll: ScrollHandle,
+    /// The same, kept with the app's state.
+    kept_scroll: crate::view_state::KeptScroll,
     /// How wide the page was last drawn, to share out over the columns.
     page_w: f32,
     focus: FocusHandle,
@@ -244,6 +246,7 @@ impl TableView {
         project_key: Option<String>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let scroll = ScrollHandle::new();
         let mut view = Self {
             in_dialog: false,
             backend,
@@ -275,7 +278,8 @@ impl TableView {
             generation: 0,
             last_step: None,
             dragging: false,
-            scroll: ScrollHandle::new(),
+            scroll: scroll.clone(),
+            kept_scroll: crate::view_state::KeptScroll::on(scroll),
             page_w: 0.0,
             focus: cx.focus_handle(),
             edit: None,
@@ -2638,6 +2642,9 @@ impl Focusable for TableView {
 
 impl Render for TableView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.data.is_some() {
+            self.kept_scroll.apply(window);
+        }
         // Clicking elsewhere (the focus leaving the table and its editor)
         // leaves nothing selected; typing commits on its own blur.
         if self._focus_out.is_none() {
@@ -3001,6 +3008,50 @@ pub(crate) fn pressed(spec: &str, keys: &Keystroke) -> bool {
         && m.alt == alt
         && m.control == control
         && m.platform == platform
+}
+
+impl TableView {
+    /// How it is now, to save: grid or surface, the surface's angle, the
+    /// selection and the scroll (PLAN "The app reopens as it was left").
+    pub fn view_state(&self) -> crate::view_state::ViewState {
+        let Camera { yaw, pitch, zoom } = self.camera;
+        crate::view_state::ViewState {
+            scroll: self.kept_scroll.saved(),
+            surface: Some(self.mode == Mode::Surface),
+            camera: Some((yaw, pitch, zoom)),
+            selection: self.selected.then(|| crate::view_state::SavedSelection {
+                anchor: self.selection.anchor,
+                focus: self.selection.focus,
+                kept: self.selection.kept.clone(),
+            }),
+            ..Default::default()
+        }
+    }
+
+    /// Back to how it was left; the selection is fitted to the table once
+    /// it is read.
+    pub fn restore_view(&mut self, state: crate::view_state::ViewState) {
+        if let Some(surface) = state.surface {
+            self.mode = if surface { Mode::Surface } else { Mode::Grid };
+        }
+        if let Some((yaw, pitch, zoom)) = state.camera {
+            if yaw.is_finite() && pitch.is_finite() && zoom.is_finite() && zoom > 0.0 {
+                self.camera = Camera { yaw, pitch, zoom };
+            }
+        }
+        match state.selection {
+            Some(s) => {
+                self.selection = Selection {
+                    anchor: s.anchor,
+                    focus: s.focus,
+                    kept: s.kept,
+                };
+                self.selected = true;
+            }
+            None => self.selected = false,
+        }
+        self.kept_scroll.restore(state.scroll);
+    }
 }
 
 #[cfg(test)]

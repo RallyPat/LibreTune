@@ -105,6 +105,7 @@ impl Workspace {
         if self.panes.find(&Content::NewTab).is_none() {
             self.new_tab = None;
         }
+        self.make_window_views(cx);
         self.sync_tools(&wanted, cx);
         self.sync_helps(&wanted.helps, cx);
         self.sync_dialogs(&wanted.dialogs, cx);
@@ -157,12 +158,14 @@ impl Workspace {
                 }
             });
             let left = saved.tabs.remove(&copy);
+            let list = self.saved_view(&view_key("log", "", copy));
             let (backend, me) = (backend.clone(), cx.entity().downgrade());
             let view = cx.new(|cx| {
                 let mut view = crate::log_view::LogView::new(backend, me, cx);
                 if let Some(left) = left {
                     view.restore(left, cx);
                 }
+                view.restore_view(list.unwrap_or_default());
                 view
             });
             let watch = cx.subscribe(&view, |this, _, _: &crate::log_view::LogViewChanged, cx| {
@@ -187,12 +190,70 @@ impl Workspace {
         }
     }
 
+    /// A Settings or new tab in a layout brought back has no view yet:
+    /// make it, as it was left (both need the window, which this update
+    /// may not have).
+    fn make_window_views(&mut self, cx: &mut Context<Self>) {
+        let settings = self.settings.is_none()
+            && !self.settings_coming
+            && self.panes.find(&Content::Settings).is_some();
+        let new_tab = self.new_tab.is_none()
+            && !self.new_tab_coming
+            && self.panes.find(&Content::NewTab).is_some();
+        if !settings && !new_tab {
+            return;
+        }
+        self.settings_coming |= settings;
+        self.new_tab_coming |= new_tab;
+        let saved = self.saved_view("settings").unwrap_or_default();
+        let this = cx.entity().downgrade();
+        let handle = self.window;
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                let settings = settings.then(|| {
+                    let workspace = this.clone();
+                    cx.new(|cx| {
+                        let mut view =
+                            SettingsView::new(Section::Appearance, workspace, window, cx);
+                        view.restore_view(saved, cx);
+                        view
+                    })
+                });
+                let new_tab = new_tab.then(|| {
+                    let workspace = this.clone();
+                    cx.new(|cx| NewTabView::new(workspace, window, cx))
+                });
+                let _ = this.update(cx, |w, cx| {
+                    if let Some(view) = settings {
+                        w.settings_coming = false;
+                        // Still open (it may have closed meanwhile).
+                        if w.settings.is_none() && w.panes.find(&Content::Settings).is_some() {
+                            w.settings = Some(view);
+                        }
+                    }
+                    if let Some(view) = new_tab {
+                        w.new_tab_coming = false;
+                        if w.new_tab.is_none() && w.panes.find(&Content::NewTab).is_some() {
+                            w.new_tab = Some(view);
+                        }
+                    }
+                    cx.notify();
+                });
+            });
+        });
+    }
+
     fn sync_helps(&mut self, wanted: &HashMap<(String, u32), String>, cx: &mut Context<Self>) {
         self.views.helps.retain(|key, _| wanted.contains_key(key));
         for (key, label) in wanted {
             if !self.views.helps.contains_key(key) {
                 let (backend, target, label) = (self.backend.clone(), key.0.clone(), label.clone());
-                let view = cx.new(|cx| HelpView::new(backend, target, label, cx));
+                let saved = self.saved_view(&view_key("help", &key.0, key.1));
+                let view = cx.new(|cx| {
+                    let mut view = HelpView::new(backend, target, label, cx);
+                    view.restore_view(saved.unwrap_or_default());
+                    view
+                });
                 self.views.helps.insert(key.clone(), view);
             }
         }
@@ -206,7 +267,12 @@ impl Workspace {
             }
             let (backend, project) = (self.backend.clone(), self.project_key.clone());
             let (target, label) = (key.0.clone(), label.clone());
-            let view = cx.new(|cx| DialogView::new(backend, target, label, project, cx));
+            let saved = self.saved_view(&view_key("dialog", &key.0, key.1));
+            let view = cx.new(|cx| {
+                let mut view = DialogView::new(backend, target, label, project, cx);
+                view.restore_view(saved.unwrap_or_default());
+                view
+            });
             let from = key.clone();
             let events = cx.subscribe(&view, move |this, _, event: &DialogEvent, cx| {
                 this.on_dialog_event(&from, event, cx)
@@ -274,7 +340,12 @@ impl Workspace {
                 continue;
             }
             let backend = self.backend.clone();
-            let view = cx.new(|cx| CurveView::new(backend, key.0.clone(), cx));
+            let saved = self.saved_view(&view_key("curve", &key.0, key.1));
+            let view = cx.new(|cx| {
+                let mut view = CurveView::new(backend, key.0.clone(), cx);
+                view.restore_view(saved.unwrap_or_default());
+                view
+            });
             let from = key.clone();
             let events = cx.subscribe(&view, move |this, emitter, event: &CurveEvent, cx| {
                 this.on_curve_event(&from, emitter, event, cx)
@@ -322,7 +393,14 @@ impl Workspace {
                 continue;
             }
             let (backend, project) = (self.backend.clone(), self.project_key.clone());
-            let view = cx.new(|cx| TableView::new(backend, key.0.clone(), project, cx));
+            let saved = self.saved_view(&view_key("table", &key.0, key.1));
+            let view = cx.new(|cx| {
+                let mut view = TableView::new(backend, key.0.clone(), project, cx);
+                if let Some(saved) = saved {
+                    view.restore_view(saved);
+                }
+                view
+            });
             let from = key.clone();
             let events = cx.subscribe(&view, move |this, emitter, event: &TableEvent, cx| {
                 this.on_table_event(&from, emitter, event, cx)

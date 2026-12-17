@@ -626,26 +626,10 @@ impl Panes {
             .unwrap_or_default()
     }
 
-    /// A saved layout, without its Settings and new tabs (neither is
-    /// restored on launch), and repaired.
+    /// A saved layout, repaired (PLAN "The app reopens as it was left":
+    /// Settings and new tabs come back too, one of each).
     fn parse(json: &str) -> Option<Self> {
-        fn drop_gone(value: &mut serde_json::Value) {
-            match value {
-                serde_json::Value::Object(map) => {
-                    if let Some(serde_json::Value::Array(tabs)) = map.get_mut("tabs") {
-                        tabs.retain(|tab| {
-                            tab["content"] != "Settings" && tab["content"] != "NewTab"
-                        });
-                    }
-                    map.values_mut().for_each(drop_gone);
-                }
-                serde_json::Value::Array(items) => items.iter_mut().for_each(drop_gone),
-                _ => {}
-            }
-        }
-        let mut value: serde_json::Value = serde_json::from_str(json).ok()?;
-        drop_gone(&mut value);
-        serde_json::from_value(value).ok().map(Self::repair)
+        serde_json::from_str(json).ok().map(Self::repair)
     }
 
     pub fn save(&self, app_data: &Path, project_key: &str) -> std::io::Result<()> {
@@ -859,19 +843,26 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_settings_tab_is_dropped_not_the_whole_layout() {
+    fn a_layout_with_settings_in_every_pane_keeps_one() {
         let mut panes = with_tabs(&["VE", "AFR"]);
         panes.split((0, 2), 0, Edge::Right);
         let mut json: serde_json::Value = serde_json::to_value(&panes).unwrap();
-        // Settings isn't restored on launch: put an active one in each
-        // pane, as an old layout file could have.
+        // An active Settings tab in each pane, as a hand-edited file could
+        // have.
         for tabs in json["panes"].as_object_mut().unwrap().values_mut() {
             let list = tabs["tabs"].as_array_mut().unwrap();
             list.push(serde_json::json!({ "content": "Settings", "title": "Settings" }));
             tabs["active"] = serde_json::json!(list.len() - 1);
         }
         let loaded = Panes::parse(&json.to_string()).expect("still loads");
-        assert_eq!(shape(&loaded), shape(&panes));
+        let settings = loaded
+            .order()
+            .into_iter()
+            .flat_map(|p| loaded.tabs(p).unwrap().all().to_vec())
+            .filter(|t| t.content == Content::Settings)
+            .count();
+        assert_eq!(settings, 1);
+        assert!(loaded.find(&ini("VE")).is_some() && loaded.find(&ini("AFR")).is_some());
     }
 
     #[test]
@@ -895,7 +886,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_opens_once_and_a_saved_one_is_not_restored() {
+    fn settings_opens_once_and_comes_back_with_the_layout() {
         let mut panes = with_tabs(&["VE"]);
         let before = shape(&panes);
         panes.open(Content::Settings, "Settings");
@@ -905,8 +896,9 @@ mod tests {
         assert_eq!(panes.active_content(), Some(&Content::Settings));
         let json = serde_json::to_string(&panes).unwrap();
         let loaded = Panes::parse(&json).expect("loads");
-        assert!(loaded.find(&Content::Settings).is_none());
+        assert!(loaded.find(&Content::Settings).is_some());
         assert!(loaded.find(&ini("AFR")).is_some());
+        assert_eq!(shape(&loaded), shape(&panes));
         assert_ne!(shape(&loaded), before);
     }
 

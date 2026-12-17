@@ -312,13 +312,15 @@ the sidebar (width, shown, side); per project the panes (tabs, order,
 active tab, splits, focus), the open sidebar folders, and each Log tab
 (`log_tabs.rs`: its log, lanes with their colours, the stretch on screen,
 the side panel; the lanes also carry to the next log opened in the tab,
-and Duplicate copies all of it). A window whose display is gone opens
-centred.
-
-Not saved yet (to do, by the rule): scroll positions (tables, dialogs,
-help, Settings, the sidebar), a table's Grid | 3D mode, its 3D angle and
-zoom, and its selection, and whether Settings or a new tab was open (left
-out on purpose before the rule; to reconsider).
+and Duplicate copies all of it), Settings and new tabs, and what is inside
+each view (`view_state.rs`, `view_state/<project>.json`, keyed by the
+view's kind, target and copy): scroll positions (tables, curves, dialogs,
+help, Settings, the sidebar, the log list), a table's Grid | 3D mode, its
+3D angle and zoom and its selection, Settings' section, and the same for
+the tables and curves inside a dialog. Views are asked every two seconds
+and on quit; the file is written only when something changed. A scroll
+offset waits for its content to load before it is put back. A window
+whose display is gone opens centred.
 
 Left out on purpose: a log's cursor and selection (quick to put back, and
 a stale one misleads), a half-typed search.
@@ -331,7 +333,8 @@ search box on the left (`Appearance.dc.html`), the page on the right;
 search finds settings across all sections, including those still to come.
 Every section is listed from the start; one not built yet says which
 milestone brings it. The sections and the search are `settings_model.rs`,
-tested. Layouts saved with a Settings tab load without it.
+tested. A Settings tab comes back with the layout, at the section it was
+left on (since 2026-12-17; it used to be dropped).
 
 ### Autosave and history (2026-12-11)
 

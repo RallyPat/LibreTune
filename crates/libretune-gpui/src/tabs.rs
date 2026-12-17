@@ -14,11 +14,11 @@ pub enum Content {
     Ini { kind: Kind, target: String },
     /// A tool from the Tools menu, by its id in `libretune_core::tools_menu`.
     Tool { id: String },
-    /// The app's and the project's settings. One at most, and not restored
-    /// on launch: somewhere to visit, not to keep open.
+    /// The app's and the project's settings. One at most; comes back on
+    /// launch, at the section it was left on.
     Settings,
     /// An empty tab (⌘T, or + in the tab strip): a search for something to
-    /// open in it. One per pane, and not restored on launch.
+    /// open in it. One per pane; comes back on launch (its search empty).
     NewTab,
     /// Data logging (M6): recording, and the project's logs. Duplicated,
     /// each copy opens its own log.

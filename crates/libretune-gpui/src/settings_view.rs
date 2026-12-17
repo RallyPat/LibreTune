@@ -52,6 +52,8 @@ pub const ACCENTS: [(&str, Option<&str>); 7] = [
 type Control = (AnyElement, Option<AnyElement>);
 
 pub struct SettingsView {
+    /// The page's scroll offset, kept with the app's state.
+    scroll: crate::view_state::KeptScroll,
     focus: FocusHandle,
     section: Section,
     search: Entity<InputState>,
@@ -149,6 +151,7 @@ impl SettingsView {
             .detach();
         }
         Self {
+            scroll: Default::default(),
             focus,
             section,
             search,
@@ -1609,6 +1612,7 @@ impl Focusable for SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.scroll.apply(window);
         let lt = Lt::get(cx).clone();
         let colors = lt.colors;
         let query = self.query(cx);
@@ -1634,24 +1638,23 @@ impl Render for SettingsView {
             .bg(colors.bg)
             .child(nav)
             .child(
-                div()
-                    .id("settings-page")
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .overflow_y_scrollbar()
+                crate::view_state::scroll_y(
+                    "settings-page",
+                    &self.scroll,
                     // The page column, centred in the space beside the list.
-                    .child(
-                        div().w_full().flex().justify_center().child(
-                            div()
-                                .w_full()
-                                .max_w(px(820.))
-                                .px(px(32.))
-                                .py(px(22.))
-                                // A new section's page fades in.
-                                .child(appear(page_key, div().child(page))),
-                        ),
+                    div().w_full().flex().justify_center().child(
+                        div()
+                            .w_full()
+                            .max_w(px(820.))
+                            .px(px(32.))
+                            .py(px(22.))
+                            // A new section's page fades in.
+                            .child(appear(page_key, div().child(page))),
                     ),
+                )
+                .flex_1()
+                .min_w_0()
+                .h_full(),
             )
     }
 }
@@ -2042,6 +2045,29 @@ fn rate(bps: f64) -> String {
         format!("{:.0} B/s", bps.max(0.0))
     } else {
         format!("{:.1} KB/s", bps / 1000.0)
+    }
+}
+
+impl SettingsView {
+    /// How it is now, to save: its section and scroll (PLAN "The app
+    /// reopens as it was left").
+    pub fn view_state(&self) -> crate::view_state::ViewState {
+        crate::view_state::ViewState {
+            scroll: self.scroll.saved(),
+            section: Some(self.section.label().to_string()),
+            ..Default::default()
+        }
+    }
+
+    /// Back to how it was left.
+    pub fn restore_view(&mut self, state: crate::view_state::ViewState, cx: &mut Context<Self>) {
+        if let Some(section) = state
+            .section
+            .and_then(|l| Section::ALL.into_iter().find(|s| s.label() == l))
+        {
+            self.show(section, cx);
+        }
+        self.scroll.restore(state.scroll);
     }
 }
 

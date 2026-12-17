@@ -96,6 +96,13 @@ pub struct Workspace {
     new_tab: Option<Entity<NewTabView>>,
     /// A save of the Log tabs is on its way (`log_tabs_changed`).
     log_tabs_pending: bool,
+    /// How the project's views were left (read when it opens), and what
+    /// was written last (to write only what changed).
+    view_states: crate::view_state::ViewStates,
+    view_states_written: String,
+    /// A Settings or new-tab view being made (they need the window).
+    settings_coming: bool,
+    new_tab_coming: bool,
     /// What was opened lately in this project, newest first, for a new tab.
     recent: Vec<(Content, String)>,
     status: Option<ConnectionStatus>,
@@ -126,6 +133,8 @@ pub struct Workspace {
     /// The sidebar's current search result.
     found: menu_tree::Found,
     tree: Entity<TreeState>,
+    /// The sidebar tree's scroll offset, kept (its list's handle).
+    sidebar_scroll: crate::view_state::KeptScroll,
     filter: Entity<InputState>,
     /// Folders open (the default) or closed, for the expand/collapse-all button.
     /// What the app is busy with ("Initializing LibreTune…"), and since
@@ -263,6 +272,9 @@ impl Workspace {
         cx.observe_window_bounds(window, |this, window, cx| this.window_moved(window, cx))
             .detach();
         let tree = cx.new(|cx| TreeState::new(cx));
+        let sidebar_scroll = crate::view_state::KeptScroll::on(
+            tree.read(cx).scroll_handle().0.borrow().base_handle.clone(),
+        );
         cx.subscribe(&tree, |this, _, event: &TreeEvent, cx| {
             this.folder_toggled(event, cx)
         })
@@ -272,6 +284,7 @@ impl Workspace {
         Self::poll_logging(backend.clone(), cx);
         Self::poll_ports(backend.clone(), cx);
         Self::keep_online_listing_fresh(backend.clone(), cx);
+        Self::keep_view_states_saved(cx);
         Self::autosave(backend.clone(), cx);
         crate::table_prefs::load(&backend, cx);
         Self::start(backend.clone(), layout.demo, cx);
@@ -320,6 +333,11 @@ impl Workspace {
             tree_run: 0,
             layout_save: None,
             panes: Panes::default(),
+            sidebar_scroll,
+            view_states: Default::default(),
+            view_states_written: String::new(),
+            settings_coming: false,
+            new_tab_coming: false,
             log_tabs_pending: false,
             project_key: None,
             project: None,
@@ -1284,6 +1302,87 @@ impl Workspace {
         .detach();
     }
 
+    /// Every two seconds, save how the views are, if it changed (scroll
+    /// offsets change without telling anyone): a crash loses at most that.
+    fn keep_view_states_saved(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            if this
+                .update(cx, |this, cx| this.save_view_states(cx))
+                .is_err()
+            {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    /// How an open view was left, by its key (see `view_key`).
+    pub(super) fn saved_view(&self, key: &str) -> Option<crate::view_state::ViewState> {
+        self.view_states.views.get(key).cloned()
+    }
+
+    /// Saves how every open view is, when it changed since the last save.
+    fn save_view_states(&mut self, cx: &mut Context<Self>) {
+        let (Some(key), Some(AppData(dir))) = (&self.project_key, cx.try_global::<AppData>())
+        else {
+            return;
+        };
+        let now = self.view_states_now(cx);
+        let json = serde_json::to_string(&now).unwrap_or_default();
+        if json == self.view_states_written {
+            return;
+        }
+        match now.save(dir, key) {
+            Ok(()) => {
+                self.view_states_written = json;
+                self.view_states = now;
+            }
+            Err(e) => eprintln!("[view-state] couldn't save: {e}"),
+        }
+    }
+
+    fn sidebar_view_state(&self, _cx: &App) -> crate::view_state::ViewState {
+        crate::view_state::ViewState {
+            scroll: self.sidebar_scroll.saved(),
+            ..Default::default()
+        }
+    }
+
+    /// Every open view's state, by its key.
+    fn view_states_now(&self, cx: &App) -> crate::view_state::ViewStates {
+        use crate::view_state::ViewStates;
+        let mut states = ViewStates::default();
+        let mut put = |key: String, state: crate::view_state::ViewState| {
+            if state != Default::default() {
+                states.views.insert(key, state);
+            }
+        };
+        for ((target, copy), view) in &self.views.tables {
+            put(view_key("table", target, *copy), view.read(cx).view_state());
+        }
+        for ((target, copy), (view, _)) in &self.views.curves {
+            put(view_key("curve", target, *copy), view.read(cx).view_state());
+        }
+        for ((target, copy), (view, _)) in &self.views.dialogs {
+            put(
+                view_key("dialog", target, *copy),
+                view.read(cx).view_state(cx),
+            );
+        }
+        for ((target, copy), view) in &self.views.helps {
+            put(view_key("help", target, *copy), view.read(cx).view_state());
+        }
+        for (copy, view) in &self.views.logs {
+            put(view_key("log", "", *copy), view.read(cx).view_state());
+        }
+        if let Some(view) = &self.settings {
+            put("settings".into(), view.read(cx).view_state());
+        }
+        put("sidebar".into(), self.sidebar_view_state(cx));
+        states
+    }
+
     /// Every 30 minutes, refresh the online INI listing if it's older than
     /// a day (the backend decides), so Search for INI Online opens at once.
     fn keep_online_listing_fresh(backend: BackendHandle, cx: &mut Context<Self>) {
@@ -1462,7 +1561,11 @@ impl Workspace {
     /// the sidebar's tree, the live values. Its pane layout is already
     /// saved.
     fn clear_session(&mut self, cx: &mut Context<Self>) {
+        // How its views and Log tabs were left, saved before they go.
+        self.save_view_states(cx);
+        self.save_log_tabs(cx);
         self.project_key = None;
+        self.view_states = Default::default();
         self.project = None;
         self.settings = None;
         self.recent.clear();
@@ -2220,6 +2323,14 @@ impl Workspace {
             .try_global::<AppData>()
             .map(|AppData(dir)| Panes::load(dir, &key))
             .unwrap_or_default();
+        // How its views were left, for them to come back so.
+        self.view_states = cx
+            .try_global::<AppData>()
+            .map(|AppData(dir)| crate::view_state::ViewStates::load(dir, &key))
+            .unwrap_or_default();
+        self.view_states_written = serde_json::to_string(&self.view_states).unwrap_or_default();
+        self.sidebar_scroll
+            .restore(self.saved_view("sidebar").and_then(|s| s.scroll));
         let nodes = &self.nodes;
         panes.retain_retitle(|tab| match &tab.content {
             Content::Ini { target, .. } => menu_tree::find_target(nodes, target)
@@ -2308,8 +2419,10 @@ impl Workspace {
                     this.leave_confirmed = true;
                     // A window move still waiting to be saved.
                     this.save_layout(cx);
-                    // And how the Log tabs were left, without waiting.
+                    // And how the Log tabs and views were left, without
+                    // waiting.
                     this.save_log_tabs(cx);
+                    this.save_view_states(cx);
                     cx.quit();
                 }
             });
@@ -3622,7 +3735,9 @@ impl Workspace {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The sidebar's scroll as it was left, once its tree is long enough.
+        self.sidebar_scroll.apply(window);
         let lt = Lt::get(cx).clone();
         let title_bar = self.regions.title.clone().cached(
             StyleRefinement::default()
@@ -5409,4 +5524,10 @@ impl Regions {
             self.status.update(cx, |_, cx| cx.notify());
         }
     }
+}
+
+/// A view's key in the saved view states: its kind, INI target and tab
+/// copy ("table:veTable1Tbl#0").
+pub(crate) fn view_key(kind: &str, target: &str, copy: u32) -> String {
+    format!("{kind}:{target}#{copy}")
 }

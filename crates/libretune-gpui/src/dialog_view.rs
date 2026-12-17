@@ -7,7 +7,6 @@
 //! whose conditions changed follow. West / East panels sit side by side, as
 //! do all of a panel's panels when the INI asks for `xAxis`.
 
-use gpui_kit::component::scroll::ScrollableElement as _;
 use std::collections::HashMap;
 
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -50,6 +49,8 @@ pub enum DialogEvent {
 impl EventEmitter<DialogEvent> for DialogView {}
 
 pub struct DialogView {
+    /// Its scroll offset, kept with the app's state.
+    scroll: crate::view_state::KeptScroll,
     backend: BackendHandle,
     target: String,
     /// What the menu calls it: the heading when the INI gives no title.
@@ -88,6 +89,8 @@ pub struct DialogView {
     project_key: Option<String>,
     /// Tables and curves drawn in the page, by name.
     tables: HashMap<String, (Entity<TableView>, Subscription)>,
+    /// How its tables and curves were left, for them to take when made.
+    parts: std::collections::BTreeMap<String, crate::view_state::ViewState>,
     curves: HashMap<String, (Entity<CurveView>, Subscription)>,
     #[cfg(debug_assertions)]
     debug_ask: Option<String>,
@@ -102,8 +105,10 @@ impl DialogView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self {
+            scroll: Default::default(),
             project_key,
             tables: HashMap::new(),
+            parts: Default::default(),
             curves: HashMap::new(),
             backend,
             target,
@@ -347,7 +352,14 @@ impl DialogView {
                 continue;
             }
             let (backend, project) = (self.backend.clone(), self.project_key.clone());
-            let view = cx.new(|cx| TableView::new(backend, name.clone(), project, cx).in_dialog());
+            let saved = self.parts.remove(&format!("table:{name}"));
+            let view = cx.new(|cx| {
+                let mut view = TableView::new(backend, name.clone(), project, cx).in_dialog();
+                if let Some(saved) = saved {
+                    view.restore_view(saved);
+                }
+                view
+            });
             let from = name.clone();
             let sub = cx.subscribe(&view, move |_, _, event: &TableEvent, cx| {
                 if matches!(event, TableEvent::Written) {
@@ -362,7 +374,12 @@ impl DialogView {
                 continue;
             }
             let backend = self.backend.clone();
-            let view = cx.new(|cx| CurveView::new(backend, name.clone(), cx).in_dialog());
+            let saved = self.parts.remove(&format!("curve:{name}"));
+            let view = cx.new(|cx| {
+                let mut view = CurveView::new(backend, name.clone(), cx).in_dialog();
+                view.restore_view(saved.unwrap_or_default());
+                view
+            });
             let from = name.clone();
             let sub = cx.subscribe(&view, move |_, _, event: &CurveEvent, cx| {
                 if matches!(event, CurveEvent::Written) {
@@ -1489,6 +1506,7 @@ fn texts(page: &DialogPage, cx: &App) -> HashMap<String, String> {
 impl Render for DialogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.prepare(window, cx);
+        self.scroll.apply(window);
         #[cfg(debug_assertions)]
         if let Some(command) = self.debug_ask.take() {
             self.ask_to_send(command.clone(), command, window, cx);
@@ -1515,13 +1533,11 @@ impl Render for DialogView {
             .clone()
             .map(|p| (p, lt.colors.danger))
             .or_else(|| self.notice.clone().map(|n| (n, lt.colors.muted)));
-        v_flex()
-            .id("dialog-page")
-            .size_full()
+        let column = v_flex()
+            .w_full()
             // A wide pane centres the column; tables, curves and the
             // dashboard keep the full width.
             .items_center()
-            .overflow_y_scrollbar()
             .child(
                 v_flex()
                     .w_full()
@@ -1566,7 +1582,36 @@ impl Render for DialogView {
                             .text_color(color)
                             .child(m)
                     })),
-            )
+            );
+        crate::view_state::scroll_y("dialog-page", &self.scroll, column)
+            .size_full()
             .into_any_element()
+    }
+}
+
+impl DialogView {
+    /// How it is now, to save, with the tables and curves on it (PLAN
+    /// "The app reopens as it was left").
+    pub fn view_state(&self, cx: &App) -> crate::view_state::ViewState {
+        let mut parts = std::collections::BTreeMap::new();
+        for (name, (view, _)) in &self.tables {
+            parts.insert(format!("table:{name}"), view.read(cx).view_state());
+        }
+        for (name, (view, _)) in &self.curves {
+            parts.insert(format!("curve:{name}"), view.read(cx).view_state());
+        }
+        parts.retain(|_, s| *s != Default::default());
+        crate::view_state::ViewState {
+            scroll: self.scroll.saved(),
+            parts,
+            ..Default::default()
+        }
+    }
+
+    /// Back to how it was left; its tables and curves take theirs when
+    /// they are made.
+    pub fn restore_view(&mut self, state: crate::view_state::ViewState) {
+        self.scroll.restore(state.scroll);
+        self.parts = state.parts;
     }
 }
