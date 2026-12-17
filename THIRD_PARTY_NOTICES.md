@@ -1,6 +1,6 @@
 # Third-party notices
 
-LibreTune is licensed under the GPL-2.0 (see `LICENSE`). The components
+LibreTune is licensed under the GPL-3.0-or-later (see `LICENSE`). The components
 below are included under their own licenses, reproduced here as those
 licenses require.
 

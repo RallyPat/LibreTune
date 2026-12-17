@@ -11,8 +11,9 @@
 #   reference/rusefi/                    rusEFI firmware (GPL-3.0)
 #   reference/fome/                      FOME firmware (GPL-3.0)
 #
-# These are references for behaviour and data formats only. LibreTune is
-# GPL-2.0-only, so rusEFI/FOME (GPL-3.0) code must never be copied into it.
+# These are references for behaviour and data formats only. Never copy
+# code from them: they are separate projects with their own copyright
+# holders (Speeduino GPL-2.0, rusEFI/FOME GPL-3.0).
 # See .github/skills/firmware-reference/SKILL.md.
 set -euo pipefail
 

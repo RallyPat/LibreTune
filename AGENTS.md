@@ -243,8 +243,10 @@ output channels, protocol) must be checked against the real firmware. Follow
   (https://github.com/FOME-Tech/fome-fw) checkouts into the gitignored `reference/`.
 - `scripts/ini-corpus-diff.sh` shows what a parser change does to every real INI
   (constants, output channels, gauges, tables, curves) against `origin/main`.
-- **Licensing:** LibreTune is GPL-2.0-only. rusEFI and FOME are GPL-3.0, so read
-  them for behaviour and formats only and never copy their code. Speeduino is GPL-2.0.
+- **Licensing:** LibreTune is GPL-3.0-or-later (relicensed from GPL-2.0-only in
+  Dec 2026 so Apache-2.0-only dependencies such as GPUI can be used). Reference
+  firmware remains reference-only regardless: rusEFI and FOME are GPL-3.0, and
+  Speeduino is GPL-2.0, so never copy their code into this repo.
 - A legally installed free/registered copy of TS may be used **black-box only**,
   within its licence (UI, debug log, plain-text files, its bundled MegaSquirt INIs
   in place). Never decompile or decode it, and never copy its files into the repo.

@@ -54,7 +54,7 @@ export function AboutDialog({ isOpen, onClose }: DialogProps) {
         </div>
 
         <p className="dialog-license">
-          Licensed under GPL-2.0
+          Licensed under GPL-3.0-or-later
         </p>
       </Dialog.Body>
 
