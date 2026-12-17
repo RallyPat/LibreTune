@@ -217,9 +217,10 @@ TCP stands in for an ECU.
   with whether the engine runs now (not in Settings: they belong to that
   choice); a log opens with the lanes it was left with; playing goes at
   0.25×–4×; `.msl`/`.log` text logs open; the Compare tile opens the newest
-  log over the one before (built 2026-12-17, waiting for the hand test).
-  Left in M6: the output channel status panel, and a graph setup file to
-  share.
+  log over the one before (built and hand-tested 2026-12-17).
+  Left in M6: the output channel status panel. A graph setup file to
+  share is dropped (decided 2026-12-17): each log keeps its lanes and the
+  Log tabs come back as left.
 
 ## Look
 
