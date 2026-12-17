@@ -187,8 +187,9 @@ TCP stands in for an ECU.
      deleted is dropped.
   5. Diagnostics loggers: tooth, composite, trigger scope, CAN monitor.
      Built (mockups `DiagTooth`, `DiagComposite`, `DiagScope`, `DiagCan`
-     on the canvas); the composite logger hand-tested 2026-12-17, the
-     tooth logger, scope and CAN monitor waiting for the hand test. The
+     on the canvas); the composite logger and scope hand-tested
+     2026-12-17, the tooth logger and CAN monitor accepted then (the CAN
+     monitor to be checked on an SLCAN adapter). The
      demo's simulator turns a 36-1 wheel for the composite logger and
      scope. One Trigger tab
      (`trigger_view.rs`): Tools › Tooth Logger, Composite Logger and
