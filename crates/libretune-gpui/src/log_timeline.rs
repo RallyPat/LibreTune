@@ -12,13 +12,20 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::popover::{Popover, PopoverState};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::Icon;
 use gpui_kit::component::{h_flex, v_flex, Disableable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use libretune_backend::data_logging::{default_timeline, LiveColumns, ShownChannel};
+use libretune_backend::data_logging::{
+    default_timeline, without_dead_channels, LiveColumns, ShownChannel,
+};
 use libretune_core::datalog::view::{
-    axis_range, clock, keep_inside, pan_window, sample_at, spread, time_ticks, trace, zoom_window,
-    LogColumns,
+    axis_range, clock, keep_inside, matching_channels, pan_window, sample_at, spread, time_ticks,
+    trace, zoom_window, LogChannel, LogColumns,
 };
 use libretune_core::display_units::UnitPrefs;
 
@@ -26,7 +33,7 @@ use crate::assets::icon;
 use crate::bridge::BackendHandle;
 use crate::look::Lt;
 use crate::theme::text;
-use crate::ui::{button, icon_path_button, note, toolbar_divider, toolbar_row};
+use crate::ui::{button, icon_path_button, note, toolbar_divider};
 use crate::units::Units;
 
 /// The left and right value axes' width.
@@ -46,6 +53,31 @@ struct Shown {
     channel: ShownChannel,
     color: Hsla,
 }
+
+/// A lane's channel ready to draw: its points, colour, axis range and
+/// unit conversion.
+type LaneTrace = (
+    Vec<(f64, f32)>,
+    Hsla,
+    (f64, f64),
+    Option<libretune_core::display_units::Conversion>,
+);
+
+/// Where a channel picked in the picker goes.
+#[derive(Clone, Copy, PartialEq)]
+enum Slot {
+    /// In place of a lane's channel (lane, index).
+    Replace(usize, usize),
+    /// At the end of a lane.
+    Add(usize),
+    /// In a lane of its own, under the others.
+    NewLane,
+}
+
+/// The most channels a lane takes.
+const LANE_MOST: usize = 4;
+/// The most channels the picker lists; typing narrows the rest.
+const PICK_LISTED: usize = 200;
 
 /// What a press on the timeline started.
 #[derive(Clone, Copy)]
@@ -70,6 +102,11 @@ pub struct Timeline {
     /// Still being recorded: followed as it grows.
     recording: bool,
     lanes: Vec<Vec<Shown>>,
+    /// Every channel the log has, for the picker.
+    channels: Vec<LogChannel>,
+    /// The picker's search box (made on the first render: it needs the
+    /// window).
+    search: Option<Entity<InputState>>,
     /// Read out at the cursor, not drawn.
     extra: Vec<Shown>,
     data: LogColumns,
@@ -89,6 +126,9 @@ pub struct Timeline {
     focus: FocusHandle,
     loaded: bool,
     error: Option<String>,
+    /// Debug builds: a picker shown open, for screenshots.
+    #[cfg(debug_assertions)]
+    debug_pick: Option<Slot>,
 }
 
 impl Timeline {
@@ -102,6 +142,8 @@ impl Timeline {
             name,
             recording: false,
             lanes: Vec::new(),
+            channels: Vec::new(),
+            search: None,
             extra: Vec::new(),
             data: LogColumns::default(),
             ranges: Vec::new(),
@@ -115,6 +157,8 @@ impl Timeline {
             focus: cx.focus_handle(),
             loaded: false,
             error: None,
+            #[cfg(debug_assertions)]
+            debug_pick: None,
         };
         this.load(cx);
         this
@@ -137,6 +181,32 @@ impl Timeline {
                 Err(e) => return Self::failed(&this, e, cx),
             };
             let (lanes, extra) = default_timeline(&opened.channels);
+            let names: Vec<String> = {
+                let mut names: Vec<String> = Vec::new();
+                for c in lanes.iter().flatten().chain(&extra) {
+                    if !names.contains(&c.name) {
+                        names.push(c.name.clone());
+                    }
+                }
+                names
+            };
+            let read = {
+                let path = path.clone();
+                let names = names.clone();
+                backend
+                    .run(move |b| async move { b.log_columns(path, names).await })
+                    .await
+            };
+            let data = match read {
+                Ok(Ok(d)) => d,
+                Ok(Err(e)) => return Self::failed(&this, e.to_string(), cx),
+                Err(e) => return Self::failed(&this, e, cx),
+            };
+            let (lanes, extra) = if opened.recording {
+                (lanes, extra)
+            } else {
+                without_dead_channels(lanes, extra, &data)
+            };
             let Ok(series) = this.read_with(cx, |_, cx| Lt::get(cx).colors.series) else {
                 return;
             };
@@ -151,39 +221,63 @@ impl Timeline {
                 .map(|l| l.into_iter().map(&mut paint).collect())
                 .collect();
             let extra: Vec<Shown> = extra.into_iter().map(&mut paint).collect();
-            let names = shown_names(&lanes, &extra);
-            let read = {
-                let path = path.clone();
-                let names = names.clone();
-                backend
-                    .run(move |b| async move { b.log_columns(path, names).await })
-                    .await
-            };
-            let data = match read {
-                Ok(Ok(d)) => d,
-                Ok(Err(e)) => return Self::failed(&this, e.to_string(), cx),
-                Err(e) => return Self::failed(&this, e, cx),
-            };
             let alive = this.update(cx, |this, cx| {
                 this.recording = opened.recording;
+                this.channels = opened.channels;
                 this.lanes = lanes;
                 this.extra = extra;
                 this.set_data(data);
                 let log = this.extent();
                 this.window = if opened.recording {
                     this.follow = true;
-                    (log.1 - LIVE_SPAN, log.1)
+                    // From the start until the recording outgrows it.
+                    keep_inside((log.1 - LIVE_SPAN, log.1), log)
                 } else {
                     log
                 };
                 this.loaded = true;
+                #[cfg(debug_assertions)]
+                this.debug_view();
                 cx.notify();
             });
             if alive.is_ok() && opened.recording {
-                Self::follow_recording(this, backend, path, names, cx).await;
+                Self::follow_recording(this, backend, path, cx).await;
             }
         })
         .detach();
+    }
+
+    /// Debug builds: `LIBRETUNE_DEBUG_TIMELINE="zoom=2-8,cursor=5,select=3-4.5,pick=0.0"`
+    /// shows that window, cursor and selection (seconds), and a lane
+    /// chip's picker open, for screenshots.
+    #[cfg(debug_assertions)]
+    fn debug_view(&mut self) {
+        let Ok(spec) = std::env::var("LIBRETUNE_DEBUG_TIMELINE") else {
+            return;
+        };
+        let pair = |v: &str| {
+            let (a, b) = v.split_once('-')?;
+            Some((a.parse::<f64>().ok()?, b.parse::<f64>().ok()?))
+        };
+        for part in spec.split(',') {
+            match part.split_once('=') {
+                Some(("zoom", v)) => {
+                    if let Some(w) = pair(v) {
+                        self.window = keep_inside(w, self.extent());
+                        self.follow = false;
+                    }
+                }
+                Some(("cursor", v)) => self.cursor = v.parse().ok(),
+                Some(("select", v)) => self.selection = pair(v),
+                // "pick=1.0": lane 1's first chip's picker, open.
+                Some(("pick", v)) => {
+                    self.debug_pick = v
+                        .split_once('.')
+                        .and_then(|(a, b)| Some(Slot::Replace(a.parse().ok()?, b.parse().ok()?)))
+                }
+                _ => {}
+            }
+        }
     }
 
     fn failed(this: &WeakEntity<Self>, error: String, cx: &mut AsyncApp) {
@@ -200,12 +294,14 @@ impl Timeline {
         this: WeakEntity<Self>,
         backend: BackendHandle,
         path: PathBuf,
-        names: Vec<String>,
         cx: &mut AsyncApp,
     ) {
         loop {
             cx.background_executor().timer(LIVE_POLL).await;
-            let Ok(since) = this.read_with(cx, |this, _| this.data.time_s.len()) else {
+            // The channels shown can change while it records.
+            let Ok((since, names)) =
+                this.read_with(cx, |this, _| (this.data.time_s.len(), this.names()))
+            else {
                 return;
             };
             let live = {
@@ -263,6 +359,107 @@ impl Timeline {
         }
     }
 
+    /// The channels read: the lanes', then the extra readouts.
+    fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for s in self.lanes.iter().flatten().chain(&self.extra) {
+            if !names.contains(&s.channel.name) {
+                names.push(s.channel.name.clone());
+            }
+        }
+        names
+    }
+
+    /// Puts a picked channel where the picker was opened, then reads the
+    /// columns again (all of them: a recording's stay the same length).
+    fn place(&mut self, slot: Slot, channel: &LogChannel, cx: &mut Context<Self>) {
+        let series = Lt::get(cx).colors.series;
+        let used: Vec<Hsla> = self.lanes.iter().flatten().map(|s| s.color).collect();
+        // The first series colour not in a lane yet.
+        let color = series
+            .iter()
+            .copied()
+            .find(|c| !used.contains(c))
+            .unwrap_or(series[used.len() % series.len()]);
+        let shown = Shown {
+            channel: ShownChannel {
+                label: channel.name.clone(),
+                name: channel.name.clone(),
+                unit: channel.unit.clone(),
+            },
+            color,
+        };
+        match slot {
+            Slot::Replace(lane, j) => {
+                if let Some(s) = self.lanes.get_mut(lane).and_then(|l| l.get_mut(j)) {
+                    *s = Shown {
+                        color: s.color,
+                        ..shown
+                    };
+                }
+            }
+            Slot::Add(lane) => {
+                if let Some(l) = self.lanes.get_mut(lane) {
+                    l.push(shown);
+                }
+            }
+            Slot::NewLane => self.lanes.push(vec![shown]),
+        }
+        self.reread(cx);
+        cx.notify();
+    }
+
+    fn remove(&mut self, lane: usize, j: usize, cx: &mut Context<Self>) {
+        if let Some(l) = self.lanes.get_mut(lane) {
+            if j < l.len() {
+                l.remove(j);
+            }
+            if l.is_empty() {
+                self.lanes.remove(lane);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Reads the shown channels' columns from the file again.
+    fn reread(&self, cx: &mut Context<Self>) {
+        let (path, names) = (self.path.clone(), self.names());
+        let read = self
+            .backend
+            .run(move |b| async move { b.log_columns(path, names).await });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(data)) = read.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.set_data(data);
+                    this.keep_following();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// A picker of the log's channels, opened by `trigger`, putting the
+    /// one picked at `slot`.
+    fn picker(
+        &self,
+        id: ElementId,
+        slot: Slot,
+        trigger: Button,
+        lt: &Lt,
+        cx: &mut Context<Self>,
+    ) -> Popover {
+        let this = cx.entity().downgrade();
+        let search = self.search.clone();
+        let lt = lt.clone();
+        let popover = Popover::new(id).anchor(Anchor::TopLeft);
+        #[cfg(debug_assertions)]
+        let popover = popover.when(self.debug_pick == Some(slot), |p| p.open(true));
+        popover
+            .trigger(trigger)
+            .content(move |_, _, cx| picker_rows(&this, search.as_ref(), slot, &lt, cx))
+    }
+
     fn set_data(&mut self, data: LogColumns) {
         self.ranges = data
             .columns
@@ -292,8 +489,8 @@ impl Timeline {
     fn keep_following(&mut self) {
         if self.follow {
             let span = self.window.1 - self.window.0;
-            let end = self.extent().1;
-            self.window = (end - span, end);
+            let log = self.extent();
+            self.window = keep_inside((log.1 - span, log.1), log);
         }
     }
 
@@ -303,7 +500,25 @@ impl Timeline {
         // Scrolled away from the newest, it stops following; back at the
         // end of a recording, it follows again.
         self.follow = self.recording && self.window.1 >= log.1 - 1e-6;
+        // A window longer than a young recording starts at its start.
+        if self.recording && self.window.1 - self.window.0 > log.1 - log.0 {
+            self.follow = true;
+        }
         cx.notify();
+    }
+
+    /// Stops the recording; the timeline reads the finished log once more.
+    fn stop(&mut self, cx: &mut Context<Self>) {
+        let done = self.backend.run(|b| async move { b.stop_logging().await });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Err(e)) = done.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.error = Some(e.to_string());
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     fn fit(&mut self, cx: &mut Context<Self>) {
@@ -477,7 +692,15 @@ impl Timeline {
         let colors = lt.colors;
         let log = self.extent();
         let whole = (self.window.1 - self.window.0) >= (log.1 - log.0) - 1e-6;
-        toolbar_row()
+        // The log's bar (`.logbar`): what is open, and what to do with it.
+        h_flex()
+            .h(px(48.))
+            .flex_shrink_0()
+            .px(px(12.))
+            .gap(px(10.))
+            .bg(colors.panel)
+            .border_b_1()
+            .border_color(colors.border)
             .child(
                 icon_path_button("log-back", icon::BACK, "All logs")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(TimelineEvent::Back))),
@@ -506,6 +729,12 @@ impl Timeline {
             )
             .when(self.recording, |t| {
                 t.child(crate::ui::tag("Recording", crate::ui::Tone::Danger, lt))
+                    .child(
+                        Button::new("log-stop")
+                            .danger()
+                            .label("Stop")
+                            .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
+                    )
             })
             .child(div().flex_1())
             .when(self.recording && !self.follow, |t| {
@@ -514,6 +743,17 @@ impl Timeline {
                         .on_click(cx.listener(|this, _, _, cx| this.jump_to_newest(cx))),
                 )
             })
+            .child(
+                self.picker(
+                    ElementId::from("new-lane-pick"),
+                    Slot::NewLane,
+                    Button::new("log-add-lane")
+                        .label("Add Lane")
+                        .icon(Icon::empty().path(icon::ADD)),
+                    lt,
+                    cx,
+                ),
+            )
             .child(toolbar_divider(lt))
             .child(
                 button("log-fit", "Whole Log")
@@ -640,15 +880,25 @@ impl Timeline {
                     .border_color(colors.border)
                     .text_size(lt.text(text::SMALL))
                     .text_color(colors.muted)
-                    .child(format!(
-                        "Showing {} of {}",
-                        clock(self.window.1 - self.window.0, false),
-                        clock(log.1 - log.0, false)
-                    )),
+                    .child({
+                        let (shown, whole) = (self.window.1 - self.window.0, log.1 - log.0);
+                        if shown >= whole - 1e-6 {
+                            "Showing the whole log".to_string()
+                        } else {
+                            format!("Showing {} of {}", clock(shown, false), clock(whole, false))
+                        }
+                    }),
             )
     }
 
-    fn lane(&self, i: usize, lane: &[Shown], prefs: &UnitPrefs, lt: &Lt) -> impl IntoElement {
+    fn lane(
+        &self,
+        i: usize,
+        lane: &[Shown],
+        prefs: &UnitPrefs,
+        lt: &Lt,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let colors = lt.colors;
         let at = self.reading_at();
         let (t0, t1) = self.window;
@@ -674,17 +924,17 @@ impl Timeline {
             .plot
             .get()
             .map_or(800, |b| f32::from(b.size.width) as usize);
-        let traces: Vec<(
-            Vec<(f64, f32)>,
-            Hsla,
-            (f64, f64),
-            Option<libretune_core::display_units::Conversion>,
-        )> = lane
+        let traces: Vec<LaneTrace> = lane
             .iter()
             .enumerate()
             .map(|(j, s)| {
                 let col = self.data.column(&s.channel.name).unwrap_or(&[]);
-                let range = if j == 1 { right.unwrap_or(left) } else { left };
+                // Past the second, a channel is drawn on its own scale (no labels).
+                let range = match j {
+                    0 => left,
+                    1 => right.unwrap_or(left),
+                    _ => axis(s),
+                };
                 (
                     trace(&self.data.time_s, col, t0, t1, width_hint.max(1)),
                     s.color,
@@ -715,35 +965,64 @@ impl Timeline {
             .top(px(6.))
             .left(px(8.))
             .gap(px(6.))
-            .children(lane.iter().map(|s| {
+            // The chips take their own clicks, not the lane's cursor.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .children(lane.iter().enumerate().map(|(j, s)| {
                 let (value, unit) = crate::readouts::shown(
                     self.value_at(&s.channel.name, at),
                     &s.channel.unit,
                     None,
                     prefs,
                 );
-                h_flex()
+                let chip = Button::new(("lane-chip", i * 16 + j))
                     .h(px(22.))
                     .px(px(8.))
-                    .gap(px(6.))
                     .rounded(px(6.))
                     .bg(colors.chrome)
                     .border_1()
                     .border_color(colors.border)
-                    .text_size(lt.text(text::SMALL))
-                    .text_color(colors.muted)
-                    .whitespace_nowrap()
-                    .child(div().w(px(10.)).h(px(3.)).rounded(px(2.)).bg(s.color))
-                    .child(s.channel.label.clone())
+                    .tooltip("Change or remove this channel")
                     .child(
-                        div()
-                            .font_family(text::NUM_FONT)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(colors.text)
-                            .child(value),
-                    )
-                    .child(unit)
-            }));
+                        h_flex()
+                            .gap(px(6.))
+                            .text_size(lt.text(text::SMALL))
+                            .text_color(colors.muted)
+                            .whitespace_nowrap()
+                            .child(div().w(px(10.)).h(px(3.)).rounded(px(2.)).bg(s.color))
+                            .child(s.channel.label.clone())
+                            .child(
+                                div()
+                                    .font_family(text::NUM_FONT)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(colors.text)
+                                    .child(value),
+                            )
+                            .child(unit),
+                    );
+                self.picker(
+                    ElementId::from(("lane-pick", i * 16 + j)),
+                    Slot::Replace(i, j),
+                    chip,
+                    lt,
+                    cx,
+                )
+                .into_any_element()
+            }))
+            .when(lane.len() < LANE_MOST, |c| {
+                let add = Button::new(("lane-add", i))
+                    .ghost()
+                    .h(px(22.))
+                    .px(px(6.))
+                    .icon(Icon::empty().path(icon::ADD))
+                    .tooltip("Add a channel to this lane");
+                c.child(self.picker(
+                    ElementId::from(("lane-add-pick", i)),
+                    Slot::Add(i),
+                    add,
+                    lt,
+                    cx,
+                ))
+            });
         h_flex()
             .flex_1()
             .min_h(px(60.))
@@ -1078,7 +1357,14 @@ impl Focusable for Timeline {
 }
 
 impl Render for Timeline {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.search.is_none() {
+            let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find a channel"));
+            // Typing re-lists the picker (it renders from this view).
+            cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify())
+                .detach();
+            self.search = Some(search);
+        }
         let lt = Lt::get(cx).clone();
         let colors = lt.colors;
         let prefs = Units::get(cx);
@@ -1114,7 +1400,7 @@ impl Render for Timeline {
             .lanes
             .iter()
             .enumerate()
-            .map(|(i, l)| self.lane(i, l, &prefs, &lt).into_any_element())
+            .map(|(i, l)| self.lane(i, l, &prefs, &lt, cx).into_any_element())
             .collect();
         page.child(self.overview_strip(&lt, cx))
             .child(
@@ -1159,15 +1445,115 @@ impl Render for Timeline {
     }
 }
 
-/// The channels a timeline reads: its lanes', then the extra readouts.
-fn shown_names(lanes: &[Vec<Shown>], extra: &[Shown]) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    for s in lanes.iter().flatten().chain(extra) {
-        if !names.contains(&s.channel.name) {
-            names.push(s.channel.name.clone());
-        }
+/// The picker's rows: the search box, "Remove" for a channel already in a
+/// lane, then the log's channels matching what's typed.
+fn picker_rows(
+    timeline: &WeakEntity<Timeline>,
+    search: Option<&Entity<InputState>>,
+    slot: Slot,
+    lt: &Lt,
+    cx: &mut Context<PopoverState>,
+) -> AnyElement {
+    let colors = lt.colors;
+    let Some(t) = timeline.upgrade() else {
+        return div().into_any_element();
+    };
+    let query = search.map_or_else(String::new, |s| s.read(cx).value().to_string());
+    let (matches, count, current) = {
+        let t = t.read(cx);
+        let all = matching_channels(&t.channels, &query);
+        let count = all.len();
+        let listed: Vec<LogChannel> = all.into_iter().take(PICK_LISTED).cloned().collect();
+        let current = match slot {
+            Slot::Replace(lane, j) => t
+                .lanes
+                .get(lane)
+                .and_then(|l| l.get(j))
+                .map(|s| s.channel.name.clone()),
+            _ => None,
+        };
+        (listed, count, current)
+    };
+    let popover = cx.entity();
+    let row = |id: ElementId| {
+        h_flex()
+            .id(id)
+            .h(px(28.))
+            .px(px(8.))
+            .gap(px(8.))
+            .rounded(px(5.))
+            .cursor_pointer()
+            .hover(|s| s.bg(colors.raised))
+    };
+    v_flex()
+        .w(px(300.))
+        .gap(px(6.))
+        .text_size(lt.text(text::CONTROL))
+        .children(search.map(|s| crate::ui::search_field(s, lt)))
+        .when_some(slot_lane_channel(slot), |c, (lane, j)| {
+            let (t, popover) = (timeline.clone(), popover.clone());
+            c.child(
+                row(ElementId::from("pick-remove"))
+                    .text_color(colors.danger)
+                    .child("Remove from this lane")
+                    .on_click(move |_, window, cx| {
+                        let _ = t.update(cx, |t, cx| t.remove(lane, j, cx));
+                        popover.update(cx, |p, cx| p.dismiss(window, cx));
+                    }),
+            )
+        })
+        .child(
+            v_flex()
+                .id("pick-rows")
+                .max_h(px(320.))
+                .overflow_y_scrollbar()
+                .children(matches.into_iter().enumerate().map(|(i, c)| {
+                    let (t, popover) = (timeline.clone(), popover.clone());
+                    let is_current = current.as_deref() == Some(c.name.as_str());
+                    row(ElementId::from(("pick-row", i)))
+                        .when(is_current, |r| r.bg(colors.accent_tint))
+                        .child(div().flex_1().min_w_0().truncate().child(c.name.clone()))
+                        .child(
+                            div()
+                                .text_size(lt.text(text::SMALL))
+                                .text_color(colors.faint)
+                                .child(c.unit.clone()),
+                        )
+                        .on_click(move |_, window, cx| {
+                            let _ = t.update(cx, |t, cx| t.place(slot, &c, cx));
+                            popover.update(cx, |p, cx| p.dismiss(window, cx));
+                        })
+                })),
+        )
+        .when(count > PICK_LISTED, |c| {
+            c.child(
+                div()
+                    .px(px(8.))
+                    .text_size(lt.text(text::SMALL))
+                    .text_color(colors.faint)
+                    .child(format!(
+                        "{} more: type to narrow them down.",
+                        count - PICK_LISTED
+                    )),
+            )
+        })
+        .when(count == 0, |c| {
+            c.child(
+                div()
+                    .px(px(8.))
+                    .text_color(colors.muted)
+                    .child("No channel in this log matches."),
+            )
+        })
+        .into_any_element()
+}
+
+/// The lane and index a slot replaces, if it does.
+fn slot_lane_channel(slot: Slot) -> Option<(usize, usize)> {
+    match slot {
+        Slot::Replace(lane, j) => Some((lane, j)),
+        _ => None,
     }
-    names
 }
 
 /// A channel's whole-log range as round axis ends.

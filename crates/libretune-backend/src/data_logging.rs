@@ -153,6 +153,27 @@ pub fn default_timeline(
     (lanes, extra)
 }
 
+/// A finished log's timeline without the channels that never moved off
+/// zero (a wideband not wired up, a value the ECU doesn't fill in): they'd
+/// spend a lane on a flat line. Lanes left with nothing go too. Not for a
+/// recording: before the engine starts, everything reads zero.
+pub fn without_dead_channels(
+    lanes: Vec<Vec<ShownChannel>>,
+    extra: Vec<ShownChannel>,
+    data: &libretune_core::datalog::view::LogColumns,
+) -> (Vec<Vec<ShownChannel>>, Vec<ShownChannel>) {
+    let alive = |c: &ShownChannel| {
+        data.column(&c.name)
+            .is_some_and(|v| v.iter().any(|x| !x.is_nan() && *x != 0.0))
+    };
+    let lanes = lanes
+        .into_iter()
+        .map(|l| l.into_iter().filter(alive).collect::<Vec<_>>())
+        .filter(|l| !l.is_empty())
+        .collect();
+    (lanes, extra.into_iter().filter(alive).collect())
+}
+
 /// Whether a log may be deleted from the Log page: one in the logs folder,
 /// in a format the page lists, and not the one being recorded.
 pub fn may_delete_log(
@@ -1129,6 +1150,38 @@ mod tests {
         assert_eq!(lanes[0][0].name, "engineSpeed");
         let mix: Vec<_> = lanes[1].iter().map(|c| c.label.as_str()).collect();
         assert_eq!(mix, ["Lambda", "AFR target"]);
+    }
+
+    #[test]
+    fn a_finished_log_leaves_out_channels_that_never_moved() {
+        use libretune_core::datalog::view::LogColumns;
+        let ch = |name: &str| super::ShownChannel {
+            label: name.into(),
+            name: name.into(),
+            unit: String::new(),
+        };
+        let data = LogColumns {
+            time_s: vec![0.0, 1.0],
+            columns: vec![
+                ("rpm".into(), vec![800.0, 900.0]),
+                ("afr".into(), vec![0.0, 0.0]),
+                ("lambda".into(), vec![f32::NAN, 1.02]),
+                ("advance".into(), vec![0.0, 0.0]),
+            ],
+        };
+        let lanes = vec![
+            vec![ch("rpm")],
+            vec![ch("afr"), ch("lambda")],
+            vec![ch("advance")],
+            vec![ch("missing")],
+        ];
+        let (lanes, extra) = super::without_dead_channels(lanes, vec![ch("afr"), ch("rpm")], &data);
+        let names: Vec<Vec<&str>> = lanes
+            .iter()
+            .map(|l| l.iter().map(|c| c.name.as_str()).collect())
+            .collect();
+        assert_eq!(names, vec![vec!["rpm"], vec!["lambda"]]);
+        assert_eq!(extra.len(), 1);
     }
 
     #[test]

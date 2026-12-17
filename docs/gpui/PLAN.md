@@ -132,8 +132,15 @@ TCP stands in for an ECU.
      rate; the logs in the datalogs folder, newest first, with length and
      size (a log cut short by a crash gets its length from its samples);
      quitting finishes a recording.
-  2. Timeline lens: lanes in real units, live while recording and for an
-     opened log; cursor readouts, zoom and scroll, the whole-log overview.
+  2. Timeline lens (built, waiting for the hand test): lanes in real
+     units, live while recording (follows the newest samples, Stop in the
+     bar) and for an opened log; cursor readouts, a dragged selection's
+     min/mean/max, zoom (wheel, +/−, Zoom to Selection) and scroll, the
+     whole-log overview. Lanes start from the channels' roles (rpm/map,
+     AFR/lambda, advance, TPS/pulse width), leaving out the ones that never
+     moved; a lane chip changes or removes its channel, "+" adds one (four
+     at most), Add Lane makes a new one, all from a searchable list.
+     Deleting a log from the list (permanently, after asking).
   3. Table, Scatter and Stats lenses, the filter bar; the log cursor on
      open tables.
   4. Events found in a log (pulls, knock, fuel cut, rev limiter); Compare
@@ -142,8 +149,9 @@ TCP stands in for an ECU.
   Decided 2026-12-17: logs are never deleted for you (the Tauri app never
   did either; the mockup's "oldest deleted past 2 GB" is dropped). The
   Log page shows the folder's size and warns past 2 GB. Deleting from the
-  list, and a Keep pin, come with step 2. Not done yet from the mockup:
-  per-channel picking, and the key-on/off thresholds in Settings.
+  list is done; the Keep pin is dropped (nothing deletes on its own). Not
+  done yet from the mockup: the key-on/off thresholds in Settings, and
+  remembering a log's lanes between openings.
 
 ## Look
 

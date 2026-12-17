@@ -71,6 +71,20 @@ pub fn read_log_channels<P: AsRef<Path>>(path: P) -> io::Result<Vec<LogChannel>>
         .collect())
 }
 
+/// A log's channels matching every word of `query` (in the name or the
+/// unit, case ignored), in the log's order. The time column is left out:
+/// every channel is drawn against it.
+pub fn matching_channels<'a>(all: &'a [LogChannel], query: &str) -> Vec<&'a LogChannel> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    all.iter()
+        .filter(|c| !c.name.eq_ignore_ascii_case("time"))
+        .filter(|c| {
+            let text = format!("{} {}", c.name, c.unit).to_lowercase();
+            words.iter().all(|w| text.contains(w.as_str()))
+        })
+        .collect()
+}
+
 /// The named channels of a log, in one pass. An `.ltlog` is streamed (one
 /// block in memory at a time), so a long log costs only the columns asked
 /// for; CSV and MLG are read whole.
@@ -378,6 +392,31 @@ mod tests {
         });
         assert_eq!(cols.column("rpm").unwrap().last(), Some(&1200.0));
         assert_eq!(cols.columns.len(), 2);
+    }
+
+    #[test]
+    fn channels_are_found_by_every_word_typed() {
+        let ch = |n: &str, u: &str| LogChannel {
+            name: n.into(),
+            unit: u.into(),
+        };
+        let all = [
+            ch("Time", "s"),
+            ch("coolant", "C"),
+            ch("CLTValue", "C"),
+            ch("egt1", "C"),
+            ch("rpm", "rpm"),
+        ];
+        let names = |q: &str| -> Vec<String> {
+            matching_channels(&all, q)
+                .into_iter()
+                .map(|c| c.name.clone())
+                .collect()
+        };
+        assert_eq!(names("clt"), ["CLTValue"]);
+        assert_eq!(names("  "), ["coolant", "CLTValue", "egt1", "rpm"]);
+        assert_eq!(names("c e"), ["CLTValue", "egt1"]);
+        assert!(names("boost").is_empty());
     }
 
     #[test]

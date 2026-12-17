@@ -222,8 +222,8 @@ impl LogView {
                 } else {
                     None
                 };
-                first = false;
                 let opening = first;
+                first = false;
                 let alive = this.update(cx, |this, cx| {
                     this.status = status;
                     if let Some((logs, folder)) = logs {
