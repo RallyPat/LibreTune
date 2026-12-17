@@ -484,7 +484,7 @@ fn clock(ms: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{bytes_rate, clock, fractions, how_read, step, Second};
+    use super::{bytes_rate, clock, fractions, how_read, step};
 
     #[test]
     fn the_read_mode_is_said_plainly() {
