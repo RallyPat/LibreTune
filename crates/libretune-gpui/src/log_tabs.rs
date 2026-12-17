@@ -44,6 +44,8 @@ pub struct LogTab {
     /// A cell's visits marked on the timeline: the cell, the visits (start
     /// and end, seconds) and the one shown.
     pub visits: Option<Visits>,
+    /// The log compared with, and where they line up.
+    pub compare: Option<crate::log_timeline::SavedCompare>,
 }
 
 /// A channel in a lane.
@@ -191,6 +193,10 @@ mod tests {
                     ..Default::default()
                 }),
                 visits: Some(("cell".into(), vec![(1.0, 2.5)], 0)),
+                compare: Some(crate::log_timeline::SavedCompare {
+                    path: PathBuf::from("logs").join("b.ltlog"),
+                    line_up: crate::log_timeline::LineUp::FirstPull,
+                }),
             },
         );
         tabs.tabs.insert(0, LogTab::default());

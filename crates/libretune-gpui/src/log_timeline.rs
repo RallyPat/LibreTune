@@ -33,6 +33,10 @@ use libretune_core::display_units::UnitPrefs;
 use crate::log_tabs::{lanes_for, LogTab, SavedChannel, SavedPanel};
 use libretune_backend::log_lens::{filter_offer, FilterChoice, FilterOffer};
 
+mod compare;
+#[cfg(test)]
+pub use compare::LineUp;
+pub use compare::SavedCompare;
 mod events;
 mod filter;
 mod pick;
@@ -286,6 +290,11 @@ pub struct Timeline {
     events: Rc<Vec<libretune_core::datalog::events::LogEvent>>,
     event_at: Option<usize>,
     events_read: Option<std::time::Instant>,
+    /// The log compared with (`compare`), the folder's other logs for
+    /// its list, and one kept from last time waiting for that list.
+    compare: Option<compare::Compare>,
+    other_logs: Rc<Vec<libretune_backend::data_logging::LogFile>>,
+    compare_wanted: Option<compare::SavedCompare>,
     /// The Scatter channels to start with (until its lens is made).
     scatter_pick: Option<(String, String, Option<String>)>,
     /// Debug builds: a picker shown open, for screenshots.
@@ -366,6 +375,9 @@ impl Timeline {
             events: Rc::default(),
             event_at: None,
             events_read: None,
+            compare: None,
+            other_logs: Rc::default(),
+            compare_wanted: restore.as_ref().and_then(|r| r.compare.clone()),
             restore,
             loaded: false,
             error: None,
@@ -494,6 +506,7 @@ impl Timeline {
                 };
                 this.loaded = true;
                 this.read_events(cx);
+                this.read_other_logs(cx);
                 #[cfg(debug_assertions)]
                 this.debug_view(cx);
                 if this.lens != Lens::Timeline {
@@ -531,6 +544,22 @@ impl Timeline {
                     }
                 }
                 Some(("cursor", v)) => self.cursor = v.parse().ok(),
+                // "compare=NAME" (a log in the same folder), "+pull" to
+                // line up at the first pulls.
+                Some(("compare", v)) => {
+                    let (name, pull) = match v.strip_suffix("+pull") {
+                        Some(n) => (n, true),
+                        None => (v, false),
+                    };
+                    self.compare_wanted = self.path.parent().map(|d| SavedCompare {
+                        path: d.join(name),
+                        line_up: if pull {
+                            compare::LineUp::FirstPull
+                        } else {
+                            compare::LineUp::Start
+                        },
+                    });
+                }
                 None if part == "play" => cx
                     .spawn(async move |this, cx| {
                         cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -720,6 +749,10 @@ impl Timeline {
                 None => self.table_pick.clone(),
             },
             visits: self.visits.clone(),
+            compare: match &self.compare {
+                Some(c) => Some(c.saved()),
+                None => self.compare_wanted.clone(),
+            },
         }
     }
 
@@ -798,6 +831,7 @@ impl Timeline {
                 let _ = this.update(cx, |this, cx| {
                     this.set_data(data);
                     this.keep_following();
+                    this.reread_compare(cx);
                     cx.notify();
                 });
             }
@@ -1214,6 +1248,7 @@ impl Timeline {
                         .on_click(cx.listener(|this, _, _, cx| this.jump_to_newest(cx))),
                 )
             })
+            .when(!self.recording, |t| t.child(self.compare_button(lt, cx)))
             .child(
                 icon_path_button(
                     "log-play",
@@ -1572,6 +1607,20 @@ impl Timeline {
                 )
             })
             .collect();
+        // The compared log's, faint under them.
+        let theirs: Vec<LaneTrace> = lane
+            .iter()
+            .zip(&traces)
+            .filter_map(|(s, (_, color, range, conv))| {
+                let (time, col) = self.compare_column(&s.channel.name)?;
+                Some((
+                    trace(&time, col, t0, t1, width_hint.max(1)),
+                    color.opacity(0.4),
+                    *range,
+                    *conv,
+                ))
+            })
+            .collect();
         let (_, ticks) = time_ticks(t0, t1, self.most_ticks());
         let (cursor, selection) = (self.cursor, self.selection);
         let visits = self.visit_spans();
@@ -1738,7 +1787,8 @@ impl Timeline {
                                         BorderStyle::Solid,
                                     ));
                                 }
-                                for (points, color, (lo, hi), conv) in &traces {
+                                for (points, color, (lo, hi), conv) in theirs.iter().chain(&traces)
+                                {
                                     let y_of = |v: f32| {
                                         let v = conv.map_or(v as f64, |c| c.apply(v as f64));
                                         b.origin.y
@@ -1868,49 +1918,89 @@ impl Timeline {
         };
         let shown: Vec<&Shown> = self.lanes.iter().flatten().chain(&self.extra).collect();
         let lane_count = self.lanes.iter().flatten().count();
-        let readout = v_flex()
-            .px(px(16.))
-            .pb(px(8.))
-            .children(shown.iter().enumerate().map(|(i, s)| {
-                let (value, unit) = crate::readouts::shown(
-                    self.value_at(&s.channel.name, at),
-                    &s.channel.unit,
-                    None,
-                    prefs,
-                );
-                h_flex()
-                    .h(px(26.))
-                    .gap(px(8.))
-                    .text_size(lt.text(text::CONTROL))
-                    .child(
-                        div()
-                            .w(px(10.))
-                            .h(px(3.))
-                            .rounded(px(2.))
-                            .when(i < lane_count, |d| d.bg(s.color)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(colors.muted)
-                            .child(s.channel.label.clone()),
-                    )
-                    .child(
-                        div()
-                            .font_family(text::NUM_FONT)
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(value),
-                    )
-                    .child(
-                        div()
-                            .w(px(34.))
-                            .text_size(lt.text(text::SMALL))
-                            .text_color(colors.faint)
-                            .child(unit),
-                    )
-            }));
+        // Comparing: which column is which log.
+        let heads = self.compare.as_ref().map(|_| {
+            let head = |s: &'static str| {
+                div()
+                    .w(px(60.))
+                    .flex()
+                    .justify_end()
+                    .text_size(lt.text(text::SMALL))
+                    .text_color(colors.faint)
+                    .child(s)
+            };
+            h_flex()
+                .h(px(20.))
+                .gap(px(8.))
+                .child(div().flex_1())
+                .child(head("This"))
+                .child(head("Compared"))
+                .child(div().w(px(34.)))
+        });
+        let readout =
+            v_flex()
+                .px(px(16.))
+                .pb(px(8.))
+                .children(heads)
+                .children(shown.iter().enumerate().map(|(i, s)| {
+                    let (value, unit) = crate::readouts::shown(
+                        self.value_at(&s.channel.name, at),
+                        &s.channel.unit,
+                        None,
+                        prefs,
+                    );
+                    let theirs = self.compare.as_ref().map(|_| {
+                        crate::readouts::shown(
+                            self.compare_value_at(&s.channel.name, at),
+                            &s.channel.unit,
+                            None,
+                            prefs,
+                        )
+                        .0
+                    });
+                    h_flex()
+                        .h(px(26.))
+                        .gap(px(8.))
+                        .text_size(lt.text(text::CONTROL))
+                        .child(
+                            div()
+                                .w(px(10.))
+                                .h(px(3.))
+                                .rounded(px(2.))
+                                .when(i < lane_count, |d| d.bg(s.color)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(colors.muted)
+                                .child(s.channel.label.clone()),
+                        )
+                        .child(
+                            div()
+                                .font_family(text::NUM_FONT)
+                                .font_weight(FontWeight::MEDIUM)
+                                .when(theirs.is_some(), |d| d.w(px(60.)).flex().justify_end())
+                                .child(value),
+                        )
+                        .children(theirs.map(|v| {
+                            div()
+                                .w(px(60.))
+                                .flex()
+                                .justify_end()
+                                .font_family(text::NUM_FONT)
+                                .text_color(colors.muted)
+                                .child(v)
+                        }))
+                        .child(
+                            div()
+                                .w(px(34.))
+                                .text_size(lt.text(text::SMALL))
+                                .text_color(colors.faint)
+                                .child(unit),
+                        )
+                }));
         let selection =
             self.selection.map(|(s0, s1)| {
                 let head = |s: &'static str| {
@@ -2358,6 +2448,19 @@ impl Render for Timeline {
         // A cell's visits and the log's events: their own row, so a
         // narrow pane keeps the bar.
         let (visits, events) = (self.visits_chip(&lt, cx), self.events_bar(&lt, cx));
+        let comparing = self.compare_row(&lt, cx);
+        let page = page.when(comparing.is_some(), |page| {
+            page.child(
+                h_flex()
+                    .flex_shrink_0()
+                    .min_h(px(42.))
+                    .px(px(12.))
+                    .py(px(6.))
+                    .border_b_1()
+                    .border_color(colors.border)
+                    .children(comparing),
+            )
+        });
         let page = page.when(visits.is_some() || events.is_some(), |page| {
             page.child(
                 h_flex()

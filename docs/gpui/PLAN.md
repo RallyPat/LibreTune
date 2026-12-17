@@ -179,6 +179,12 @@ TCP stands in for an ECU.
      their colours and stepped through from a row under the log's bar
      (‹ ›, or a kind's chip for its next one); going to one selects it so
      the panel sums it up. Found again every 5 s while recording.
+     Compare (built, waiting for the hand test): the bar's Compare… lists
+     the folder's other logs; the picked one is drawn faintly under this
+     one in the same colours, its channels found by name or role, lined
+     up at the starts or at both logs' first pulls; the panel shows both
+     values ("This", "Compared"). Kept with the Log tab; a log since
+     deleted is dropped.
   5. Diagnostics loggers: tooth, composite, trigger scope, CAN monitor.
   Decided 2026-12-17: logs are never deleted for you (the Tauri app never
   did either; the mockup's "oldest deleted past 2 GB" is dropped). The

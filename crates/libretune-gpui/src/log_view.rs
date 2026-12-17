@@ -179,6 +179,7 @@ impl LogView {
             scatter: now.scatter.or(left.scatter),
             table: now.table.or(left.table),
             visits: None,
+            compare: None,
         };
     }
 
