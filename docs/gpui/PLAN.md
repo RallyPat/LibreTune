@@ -171,7 +171,14 @@ TCP stands in for an ECU.
      lambda delay is a fixed number until AutoTune's settings come to GPUI
      (M7).
   4. Events found in a log (pulls, knock, fuel cut, rev limiter); Compare
-     two logs.
+     two logs. Events (built, waiting for the hand test): core
+     `datalog::events` finds them (throttle ≥ 90 % for 1 s, knock retard
+     or a rising knock count, the fuel-cut flag for 0.3 s, the limiter flag
+     or RPM within 50 of the tune's hard limit), the backend's
+     `log_events` picks the channels; they're marked on the overview in
+     their colours and stepped through from a row under the log's bar
+     (‹ ›, or a kind's chip for its next one); going to one selects it so
+     the panel sums it up. Found again every 5 s while recording.
   5. Diagnostics loggers: tooth, composite, trigger scope, CAN monitor.
   Decided 2026-12-17: logs are never deleted for you (the Tauri app never
   did either; the mockup's "oldest deleted past 2 GB" is dropped). The

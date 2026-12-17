@@ -33,6 +33,7 @@ use libretune_core::display_units::UnitPrefs;
 use crate::log_tabs::{lanes_for, LogTab, SavedChannel, SavedPanel};
 use libretune_backend::log_lens::{filter_offer, FilterChoice, FilterOffer};
 
+mod events;
 mod filter;
 mod pick;
 mod play;
@@ -280,6 +281,11 @@ pub struct Timeline {
     published: Option<f64>,
     /// Moving the cursor through the log (`play`); dropping it pauses.
     playing: Option<Task<()>>,
+    /// The events found in the log (`events`), the one gone to last, and
+    /// when they were last looked for.
+    events: Rc<Vec<libretune_core::datalog::events::LogEvent>>,
+    event_at: Option<usize>,
+    events_read: Option<std::time::Instant>,
     /// The Scatter channels to start with (until its lens is made).
     scatter_pick: Option<(String, String, Option<String>)>,
     /// Debug builds: a picker shown open, for screenshots.
@@ -357,6 +363,9 @@ impl Timeline {
             visits: restore.as_ref().and_then(|r| r.visits.clone()),
             published: None,
             playing: None,
+            events: Rc::default(),
+            event_at: None,
+            events_read: None,
             restore,
             loaded: false,
             error: None,
@@ -484,6 +493,7 @@ impl Timeline {
                         .map_or(log, |w| keep_inside(w, log))
                 };
                 this.loaded = true;
+                this.read_events(cx);
                 #[cfg(debug_assertions)]
                 this.debug_view(cx);
                 if this.lens != Lens::Timeline {
@@ -608,6 +618,7 @@ impl Timeline {
                             data.append(more);
                             this.set_data(data);
                             this.keep_following();
+                            this.read_events_live(cx);
                             cx.notify();
                         });
                         if alive.is_err() {
@@ -637,6 +648,7 @@ impl Timeline {
                         if let Ok(Ok(data)) = read {
                             this.set_data(data);
                             this.keep_following();
+                            this.read_events(cx);
                         }
                         cx.notify();
                         !this.recording
@@ -1378,6 +1390,11 @@ impl Timeline {
         });
         let (win, recording, drawn) = (self.window, self.recording, self.overview.clone());
         let visits = self.visit_spans();
+        let events: Vec<_> = self
+            .events
+            .iter()
+            .map(|e| (events::event_color(e.kind, &colors), e.start, e.end))
+            .collect();
         let caption = |s: &'static str| {
             div()
                 .text_size(lt.text(text::SMALL))
@@ -1457,6 +1474,17 @@ impl Timeline {
                                             point(z.max(a + px(2.)), b.bottom()),
                                         ),
                                         colors.warn.opacity(0.5),
+                                    ));
+                                }
+                                // Events: a bar each in the strip's top margin.
+                                for &(color, s0, s1) in &events {
+                                    let (a, z) = (x_of(s0), x_of(s1));
+                                    window.paint_quad(fill(
+                                        Bounds::from_corners(
+                                            point(a, b.top() - px(7.)),
+                                            point(z.max(a + px(3.)), b.top() - px(2.)),
+                                        ),
+                                        color,
                                     ));
                                 }
                                 // The window on screen.
@@ -2327,16 +2355,23 @@ impl Render for Timeline {
         if self.lens != Lens::Timeline {
             return page.child(self.lens_page(&lt, window, cx));
         }
-        // A cell's visits: their own row, so a narrow pane keeps the bar.
-        let page = page.children(self.visits_chip(&lt, cx).map(|chip| {
-            h_flex()
-                .flex_shrink_0()
-                .px(px(12.))
-                .py(px(6.))
-                .border_b_1()
-                .border_color(colors.border)
-                .child(chip)
-        }));
+        // A cell's visits and the log's events: their own row, so a
+        // narrow pane keeps the bar.
+        let (visits, events) = (self.visits_chip(&lt, cx), self.events_bar(&lt, cx));
+        let page = page.when(visits.is_some() || events.is_some(), |page| {
+            page.child(
+                h_flex()
+                    .flex_shrink_0()
+                    .min_h(px(42.))
+                    .px(px(12.))
+                    .py(px(6.))
+                    .gap(px(12.))
+                    .border_b_1()
+                    .border_color(colors.border)
+                    .children(visits)
+                    .children(events.map(|e| div().flex_1().min_w_0().child(e))),
+            )
+        });
         if self.lanes.is_empty() {
             return page.child(div().p(px(20.)).child(note(
                 "None of the channels the timeline shows by default (RPM, MAP, AFR, advance, TPS) are in this log.",

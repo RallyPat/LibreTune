@@ -180,6 +180,109 @@ impl Backend {
     }
 }
 
+/// Timing taken out for knock, as ECUs log it (rusEFI-family logs
+/// prefix it `m_`).
+const KNOCK_RETARDS: &[&str] = &["knockRetard", "m_knockRetard", "knock_retard"];
+/// A running count of knock events.
+const KNOCK_COUNTS: &[&str] = &["knockCount", "m_knockCount", "knock_count"];
+/// Flags set at the (hard) rev limiter.
+const REV_LIMIT_FLAGS: &[&str] = &["hardLimitOn", "revLimitActive", "revLimiterActive"];
+/// The tune's hard rev limit, when no flag is logged.
+const HARD_LIMITS: &[&str] = &["rpmHardLimit", "HardRevLim", "hardRevLimit"];
+
+/// Which log channel each kind of event is read from.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EventChannels {
+    pub tps: Option<String>,
+    pub knock_retard: Option<String>,
+    pub knock_count: Option<String>,
+    pub fuel_cut: Option<String>,
+    pub rev_limit: Option<String>,
+    pub rpm: Option<String>,
+}
+
+impl EventChannels {
+    pub fn of(channels: &[LogChannel]) -> Self {
+        let named = |names: &[&str]| {
+            names
+                .iter()
+                .find_map(|n| channels.iter().find(|c| c.name == *n))
+                .map(|c| c.name.clone())
+        };
+        Self {
+            tps: log_channel_for(channels, "tps").map(|c| c.name.clone()),
+            knock_retard: named(KNOCK_RETARDS),
+            knock_count: named(KNOCK_COUNTS),
+            fuel_cut: named(FUEL_CUT_FLAGS),
+            rev_limit: named(REV_LIMIT_FLAGS),
+            rpm: log_channel_for(channels, "rpm").map(|c| c.name.clone()),
+        }
+    }
+
+    fn names(&self) -> Vec<String> {
+        [
+            &self.tps,
+            &self.knock_retard,
+            &self.knock_count,
+            &self.fuel_cut,
+            &self.rev_limit,
+            &self.rpm,
+        ]
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect()
+    }
+}
+
+/// The events in a log's columns; `hard_limit` (rpm) marks the limiter
+/// when no flag is logged.
+pub fn events_in(
+    log: &libretune_core::datalog::view::LogColumns,
+    ch: &EventChannels,
+    hard_limit: Option<f64>,
+) -> Vec<libretune_core::datalog::events::LogEvent> {
+    use libretune_core::datalog::events::{find_events, EventSources};
+    let col = |n: &Option<String>| n.as_deref().and_then(|n| log.column(n));
+    find_events(&EventSources {
+        time: &log.time_s,
+        tps: col(&ch.tps),
+        knock_retard: col(&ch.knock_retard),
+        knock_count: col(&ch.knock_count),
+        fuel_cut: col(&ch.fuel_cut),
+        rev_limit: col(&ch.rev_limit),
+        rpm_limit: col(&ch.rpm).zip(hard_limit),
+    })
+}
+
+impl Backend {
+    /// The events in the log at `path`, from its channels `channels`
+    /// (as `open_log` listed them). The rev limiter without a flag is
+    /// read against the loaded tune's hard limit, as it is now.
+    pub async fn log_events(
+        &self,
+        path: std::path::PathBuf,
+        channels: Vec<LogChannel>,
+    ) -> BackendResult<Vec<libretune_core::datalog::events::LogEvent>> {
+        let ch = EventChannels::of(&channels);
+        let mut hard_limit = None;
+        if ch.rev_limit.is_none() && ch.rpm.is_some() {
+            for name in HARD_LIMITS {
+                if let Ok(v) = self.get_constant_value(name.to_string()).await {
+                    hard_limit = Some(v).filter(|v| *v > 0.0);
+                    break;
+                }
+            }
+        }
+        let names = ch.names();
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let log = self.log_columns(path, names).await?;
+        Ok(events_in(&log, &ch, hard_limit))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,5 +376,47 @@ mod tests {
         let bare = filter_offer(&channels(&[("rpm", "")]));
         assert_eq!(bare, FilterOffer::default());
         assert_eq!(bare.filter(&choice), LogFilter::default());
+    }
+
+    #[test]
+    fn events_are_read_from_the_channels_a_log_has() {
+        use libretune_core::datalog::events::EventKind;
+        use libretune_core::datalog::view::LogColumns;
+        let ch = |name: &str| LogChannel {
+            name: name.into(),
+            unit: String::new(),
+        };
+        let channels = vec![
+            ch("TPS"),
+            ch("RPMValue"),
+            ch("m_knockRetard"),
+            ch("dfcoActive"),
+        ];
+        let found = EventChannels::of(&channels);
+        assert_eq!(found.tps.as_deref(), Some("TPS"));
+        assert_eq!(found.knock_retard.as_deref(), Some("m_knockRetard"));
+        assert_eq!(found.fuel_cut.as_deref(), Some("dfcoActive"));
+        assert_eq!(found.rev_limit, None);
+        let time: Vec<f64> = (0..30).map(|i| i as f64 * 0.1).collect();
+        let log = LogColumns {
+            time_s: time,
+            columns: vec![
+                (
+                    "TPS".into(),
+                    (0..30).map(|i| if i >= 10 { 100.0 } else { 0.0 }).collect(),
+                ),
+                (
+                    "RPMValue".into(),
+                    (0..30)
+                        .map(|i| if i >= 25 { 7000.0 } else { 3000.0 })
+                        .collect(),
+                ),
+            ],
+        };
+        let kinds: Vec<_> = events_in(&log, &found, Some(7000.0))
+            .iter()
+            .map(|e| e.kind)
+            .collect();
+        assert_eq!(kinds, vec![EventKind::Pull, EventKind::RevLimit]);
     }
 }
