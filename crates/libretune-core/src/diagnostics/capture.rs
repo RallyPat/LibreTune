@@ -110,13 +110,18 @@ impl Capture {
                 // The clock is the field's width: past its top it starts
                 // at 0 again (a 32-bit µs clock every 71.6 minutes).
                 let top = to_us(Some(2f64.powi(f.bit_count as i32) * f.scale), &f.units) / 1000.0;
+                // Only a drop from near the top to near 0 is the clock
+                // starting again; any other drop is records out of order.
+                let near = top / 16.0;
                 let mut add = 0.0;
-                for i in 1..raw.len() {
-                    if raw[i] + add < raw[i - 1] - top / 2.0 {
+                let mut last = raw.first().copied().unwrap_or(0.0);
+                for t in raw.iter_mut().skip(1) {
+                    if last > top - near && *t < near {
                         add += top;
                         wrapped += 1;
                     }
-                    raw[i] += add;
+                    last = *t;
+                    *t += add;
                 }
                 out_of_order = raw.windows(2).filter(|w| w[1] < w[0]).count();
                 let mut order: Vec<usize> = (0..raw.len()).collect();
@@ -151,6 +156,41 @@ impl Capture {
             out_of_order,
             wrapped,
         }
+    }
+
+    /// Rising edges of the on/off lane `name` in equal slices of the
+    /// capture, at each slice's middle: where the signal is fast, slow or
+    /// missing, whatever its length. At most `most` slices, and fewer for
+    /// a few edges (four or so a slice, eight slices at least), so a short
+    /// capture doesn't break into spikes. Empty for a lane that isn't
+    /// there or isn't on/off.
+    pub fn edges_per_slice(&self, name: &str, most: usize) -> Vec<(f64, f64)> {
+        let Some(lane) = self.lane(name).filter(|l| l.flag) else {
+            return Vec::new();
+        };
+        let rising: Vec<f64> = lane
+            .values
+            .windows(2)
+            .enumerate()
+            .filter(|(_, w)| w[0] < 0.5 && w[1] >= 0.5)
+            .map(|(i, _)| self.x[i + 1])
+            .collect();
+        let slices = (rising.len() / 4).clamp(8, most.max(8)).min(most);
+        if slices == 0 {
+            return Vec::new();
+        }
+        let (a, b) = self.extent();
+        let width = (b - a) / slices as f64;
+        let mut counts = vec![0u32; slices];
+        for x in rising {
+            let at = ((x - a) / width) as usize;
+            counts[at.min(slices - 1)] += 1;
+        }
+        counts
+            .into_iter()
+            .enumerate()
+            .map(|(i, n)| (a + width * (i as f64 + 0.5), f64::from(n)))
+            .collect()
     }
 
     /// The first and last x (in order, so the lowest and highest); a
@@ -461,10 +501,43 @@ loggerDef = triggerScope, "Trigger Oscilloscope", csv
         );
         assert_eq!((c.out_of_order, c.wrapped), (0, 1));
         assert!((c.x[2] - 2.5).abs() < 1e-6, "{:?}", c.x);
+        // A big drop that doesn't start near the top is out of order, not
+        // a wrap: the capture stays as long as its times say.
+        let c = Capture::of(
+            &l[1],
+            &[at(2_600_000.0, 1.0), at(770_000.0, 0.0), at(770_001.0, 1.0)],
+        );
+        assert_eq!((c.out_of_order, c.wrapped), (1, 0));
+        assert_eq!(c.extent(), (0.0, 1_830_000.0));
         // One record only: still some room to draw it in.
         let c = Capture::of(&l[1], &[at(3.0, 1.0)]);
         let (a, b) = c.extent();
         assert!(a < 0.0 && b > 0.0);
+    }
+
+    #[test]
+    fn edges_are_counted_in_slices_of_the_capture() {
+        let l = loggers();
+        let at = |ms: f64, pri: f64| rec(&[("priLevel", pri), ("refTime", ms)]);
+        // Rising at 1, 3 and 9 over 0..10: two in the first half, one in
+        // the second.
+        let c = Capture::of(
+            &l[1],
+            &[
+                at(0.0, 0.0),
+                at(1.0, 1.0),
+                at(2.0, 0.0),
+                at(3.0, 1.0),
+                at(8.0, 0.0),
+                at(9.0, 1.0),
+                at(10.0, 0.0),
+            ],
+        );
+        assert_eq!(c.edges_per_slice("priLevel", 2), [(2.5, 2.0), (7.5, 1.0)]);
+        // Three edges: eight slices, not the 240 asked for.
+        assert_eq!(c.edges_per_slice("priLevel", 240).len(), 8);
+        assert!(c.edges_per_slice("nothing", 2).is_empty());
+        assert!(c.edges_per_slice("priLevel", 0).is_empty());
     }
 
     #[test]

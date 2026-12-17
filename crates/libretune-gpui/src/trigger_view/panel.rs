@@ -208,10 +208,12 @@ impl TriggerView {
                 Some(t) => check(Mark::Good, format!("Sync found at {t:.1} ms"), lt),
                 None => check(Mark::Bad, "Sync never found".into(), lt),
             });
-            out = out.child(match sum.sync_lost {
-                0 => check(Mark::Good, "Sync never lost after".into(), lt),
-                n => check(Mark::Bad, format!("Sync lost {n} times"), lt),
-            });
+            out = match (sum.sync_at_ms, sum.sync_lost) {
+                (None, 0) => out,
+                (Some(_), 0) => out.child(check(Mark::Good, "Sync never lost after".into(), lt)),
+                (_, 1) => out.child(check(Mark::Bad, "Sync lost once".into(), lt)),
+                (_, n) => out.child(check(Mark::Bad, format!("Sync lost {n} times"), lt)),
+            };
         }
         if c.lane("secLevel").is_some() && sum.primary_per_secondary.is_none() {
             out = out.child(check(Mark::Warn, "No cam pulses seen".into(), lt));
@@ -297,10 +299,13 @@ fn order_checks(c: &Capture, lt: &Lt) -> Vec<Div> {
     if c.out_of_order > 0 {
         out.push(check(
             Mark::Warn,
-            format!(
-                "{} records came before earlier ones: drawn in time order",
-                group(c.out_of_order as f64)
-            ),
+            match c.out_of_order {
+                1 => "1 record came before earlier ones: drawn in time order".into(),
+                n => format!(
+                    "{} records came before earlier ones: drawn in time order",
+                    group(n as f64)
+                ),
+            },
             lt,
         ));
     }
@@ -375,13 +380,14 @@ fn check(tone: Mark, text: String, lt: &Lt) -> Div {
         Mark::Plain => colors.faint,
     };
     h_flex()
+        .w_full()
         .px(px(16.))
         .py(px(4.))
         .gap(px(10.))
         .items_start()
         .text_size(lt.text(text::ROW))
         .child(div().pt(px(6.)).child(crate::ui::dot(color)))
-        .child(div().flex_1().child(text))
+        .child(div().flex_1().min_w_0().child(text))
 }
 
 /// Where the capture is kept.

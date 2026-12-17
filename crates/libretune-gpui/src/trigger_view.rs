@@ -687,7 +687,8 @@ impl TriggerView {
 
     /// Debug builds: `LIBRETUNE_DEBUG_TRIGGER=tooth|composite|scope` shows a
     /// made-up capture of that kind, for screenshots; `,refuse=3210` has
-    /// the link refuse a capture at that rpm, `,running` shows one running.
+    /// the link refuse a capture at that rpm, `,running` shows one running,
+    /// `,jumbled` a short one read out of order, `,capture` presses Capture.
     #[cfg(debug_assertions)]
     fn debug_capture(&mut self, cx: &mut Context<Self>) {
         let Ok(spec) = std::env::var("LIBRETUNE_DEBUG_TRIGGER") else {
@@ -701,7 +702,9 @@ impl TriggerView {
         };
         let mut running = false;
         let mut press = false;
+        let mut jumbled = false;
         for p in parts {
+            jumbled |= p == "jumbled";
             press |= p == "capture";
             if let Some(rpm) = p.strip_prefix("refuse=") {
                 self.limit = Some(1500.0);
@@ -726,7 +729,12 @@ impl TriggerView {
         if self.debug_rpm.is_some() {
             return;
         }
-        let records = debug::records(&logger, kind);
+        let mut records = debug::records(&logger, kind);
+        if jumbled {
+            // A short capture whose second buffer came back first.
+            records.truncate(36);
+            records.rotate_left(18);
+        }
         let wheel = self.wheel_now(cx).or(Some(Wheel {
             teeth: 36,
             missing: 1,
@@ -739,6 +747,9 @@ impl TriggerView {
             Kind::Composite => (whole.0, whole.0 + 160.0),
             Kind::Scope => (whole.0, whole.0 + 600.0),
         };
+        if jumbled {
+            shot.window = whole;
+        }
         if running {
             shot.follow = true;
             self.running = Some(Running {

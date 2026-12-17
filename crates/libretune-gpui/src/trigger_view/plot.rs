@@ -356,21 +356,17 @@ impl TriggerView {
                 trace(&xs, &rpm, whole.0, whole.1, 600)
             }
             _ => match c.lanes.first() {
-                // On/off levels: the time between rising edges, so the
-                // strip shows the speed and the gaps.
+                // On/off levels: rising edges in each slice, so the strip
+                // shows the speed and the gaps over any capture's length.
                 Some(l) if l.flag => {
-                    let rising: Vec<f64> = l
-                        .values
-                        .windows(2)
-                        .enumerate()
-                        .filter(|(_, w)| w[0] < 0.5 && w[1] >= 0.5)
-                        .map(|(i, _)| c.x[i + 1])
-                        .collect();
-                    let (xs, gaps): (Vec<f64>, Vec<f32>) = rising
-                        .windows(2)
-                        .map(|w| (w[1], (w[1] - w[0]) as f32))
-                        .unzip();
-                    trace(&xs, &gaps, whole.0, whole.1, 600)
+                    // Each slice as a flat step across its width, so the
+                    // strip runs end to end.
+                    let slices = c.edges_per_slice(&l.name, 240);
+                    let half = (whole.1 - whole.0) / slices.len().max(1) as f64 / 2.0;
+                    slices
+                        .into_iter()
+                        .flat_map(|(x, n)| [(x - half, n as f32), (x + half, n as f32)])
+                        .collect()
                 }
                 Some(l) => {
                     let v: Vec<f32> = l.values.iter().map(|&v| v as f32).collect();
@@ -384,6 +380,9 @@ impl TriggerView {
             .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| {
                 (lo.min(p.1), hi.max(p.1))
             });
+        // Counts rise from 0.
+        let counted = kind != Kind::Tooth && c.lanes.first().is_some_and(|l| l.flag);
+        let lo = if counted { 0.0 } else { lo };
         let (lo, hi) = if lo.is_finite() && hi > lo {
             let pad = (hi - lo) * 0.1;
             (lo - pad, hi + pad)
