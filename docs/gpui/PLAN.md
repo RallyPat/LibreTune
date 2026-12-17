@@ -140,7 +140,10 @@ TCP stands in for an ECU.
      AFR/lambda, advance, TPS/pulse width), leaving out the ones that never
      moved; a lane chip changes or removes its channel, "+" adds one (four
      at most), Add Lane makes a new one, all from a searchable list.
-     Deleting a log from the list (permanently, after asking).
+     Deleting a log from the list (permanently, after asking). Esc goes
+     back to the list (after clearing a selection). A Log tab duplicates
+     (its menu's Duplicate) into a copy showing the same log, so two logs
+     sit side by side in panes; the values column narrows with the pane.
   3. Table, Scatter and Stats lenses, the filter bar; the log cursor on
      open tables.
   4. Events found in a log (pulls, knock, fuel cut, rev limiter); Compare

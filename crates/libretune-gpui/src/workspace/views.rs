@@ -23,8 +23,8 @@ pub(super) struct TabViews {
     pub(super) afr_cal: Option<Entity<AfrCalView>>,
     /// Calibrate Temperature Sensors (`std_ms2gentherm`), while its tab is open.
     pub(super) temp_cal: Option<Entity<TempCalView>>,
-    /// The Log tab's page, while it is open.
-    pub(super) log: Option<Entity<crate::log_view::LogView>>,
+    /// Each Log tab's page, by its copy number, while it is open.
+    pub(super) logs: HashMap<u32, Entity<crate::log_view::LogView>>,
     /// For each open dialog tab, the table it is built around, once the
     /// backend has said (`None`: none).
     pub(super) dialog_tables: HashMap<String, Option<String>>,
@@ -48,7 +48,8 @@ pub(super) struct Wanted {
     pub(super) tps: bool,
     pub(super) afr_cal: bool,
     pub(super) temp_cal: bool,
-    pub(super) log: bool,
+    /// The Log tabs' copy numbers.
+    pub(super) logs: HashSet<u32>,
 }
 
 impl Wanted {
@@ -75,7 +76,9 @@ impl Wanted {
                     _ => {}
                 },
                 Content::Tool { id } if id == "tps_calibration" => wanted.tps = true,
-                Content::Log => wanted.log = true,
+                Content::Log => {
+                    wanted.logs.insert(tab.copy);
+                }
                 _ => {}
             }
         }
@@ -135,11 +138,12 @@ impl Workspace {
             let backend = backend.clone();
             self.views.afr_cal = Some(cx.new(|cx| AfrCalView::new(backend, cx)));
         }
-        if !wanted.log {
-            self.views.log = None;
-        } else if self.views.log.is_none() {
-            let (backend, me) = (backend.clone(), cx.entity().downgrade());
-            self.views.log = Some(cx.new(|cx| crate::log_view::LogView::new(backend, me, cx)));
+        self.views.logs.retain(|copy, _| wanted.logs.contains(copy));
+        for &copy in &wanted.logs {
+            self.views.logs.entry(copy).or_insert_with(|| {
+                let (backend, me) = (backend.clone(), cx.entity().downgrade());
+                cx.new(|cx| crate::log_view::LogView::new(backend, me, cx))
+            });
         }
         if !wanted.tps {
             self.views.tps = None;
@@ -509,7 +513,11 @@ impl Workspace {
                 }
                 _ => None,
             },
-            Content::Log => self.views.log.clone().map(|v| v.into_any_element()),
+            Content::Log => self
+                .views
+                .logs
+                .get(&tab.copy)
+                .map(|v| v.clone().into_any_element()),
             Content::Tool { id } if id == "tps_calibration" => self
                 .views
                 .tps
@@ -609,6 +617,10 @@ mod tests {
             Tab::new(Content::Dashboard, "Dashboard"),
             Tab::new(Content::Settings, "Settings"),
             Tab::new(Content::Log, "Log"),
+            Tab {
+                copy: 2,
+                ..Tab::new(Content::Log, "Log")
+            },
         ];
         let wanted = Wanted::of(&tabs);
         let key = |t: &str, c| (t.to_string(), c);
@@ -625,7 +637,8 @@ mod tests {
             wanted.helps,
             [(key("veHelp", 0), "About VE".to_string())].into()
         );
-        assert!(wanted.afr_cal && wanted.tps && !wanted.temp_cal && wanted.log);
+        assert!(wanted.afr_cal && wanted.tps && !wanted.temp_cal);
+        assert_eq!(wanted.logs, [0, 2].into());
         assert_eq!(Wanted::of(&[]), Wanted::default());
     }
 }

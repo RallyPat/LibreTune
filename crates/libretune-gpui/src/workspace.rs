@@ -1561,10 +1561,31 @@ impl Workspace {
         self.panes_changed(cx);
     }
 
+    /// The Log tab to act in: the focused pane's, if it shows one, else the
+    /// first.
+    fn log_view_in_front(&self) -> Option<Entity<crate::log_view::LogView>> {
+        let front = self
+            .panes
+            .focused_tabs()
+            .active()
+            .filter(|t| t.content == Content::Log)
+            .map(|t| t.copy);
+        front
+            .and_then(|c| self.views.logs.get(&c))
+            .or_else(|| {
+                self.views
+                    .logs
+                    .iter()
+                    .min_by_key(|(c, _)| **c)
+                    .map(|(_, v)| v)
+            })
+            .cloned()
+    }
+
     /// Start or stop a recording (⌘L, ECU › Start/Stop Logging), whether
     /// or not the Log tab is open.
     fn toggle_logging(&mut self, cx: &mut Context<Self>) {
-        if let Some(view) = self.views.log.clone() {
+        if let Some(view) = self.log_view_in_front() {
             view.update(cx, |v, cx| v.toggle(cx));
             return;
         }
@@ -3267,7 +3288,25 @@ impl Workspace {
                     .tabs(pane)
                     .and_then(|t| t.all().get(index))
                     .is_some_and(|t| self.duplicable(t));
-                ok && self.panes.duplicate(pane, index)
+                // A duplicated Log opens the log its source shows.
+                let log = self
+                    .panes
+                    .tabs(pane)
+                    .and_then(|t| t.all().get(index))
+                    .filter(|t| t.content == Content::Log)
+                    .and_then(|t| self.views.logs.get(&t.copy))
+                    .and_then(|v| v.read(cx).opened_path(cx));
+                let done = ok && self.panes.duplicate(pane, index);
+                if done {
+                    if let Some(path) = log {
+                        self.panes_changed(cx);
+                        if let Some(view) = self.log_view_in_front() {
+                            view.update(cx, |v, cx| v.open(path, cx));
+                        }
+                        return;
+                    }
+                }
+                done
             }
             TabCommand::Pin(pinned) => {
                 self.panes.set_pinned(pane, index, pinned);
@@ -3315,8 +3354,8 @@ impl Workspace {
             };
         }
         // The Log tab lays itself out: its page, or a log edge to edge.
-        if tab.as_ref().is_some_and(|t| t.content == Content::Log) {
-            return match &self.views.log {
+        if let Some(t) = tab.as_ref().filter(|t| t.content == Content::Log) {
+            return match self.views.logs.get(&t.copy) {
                 Some(view) => view.clone().into_any_element(),
                 None => div().size_full().bg(lt.colors.bg).into_any_element(),
             };

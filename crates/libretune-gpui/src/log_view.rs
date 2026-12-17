@@ -87,6 +87,11 @@ impl LogView {
 
     /// Shows a log on the timeline: one from the list, a file picked, or
     /// the recording (followed as it grows).
+    /// The log shown, if one is open.
+    pub fn opened_path(&self, cx: &App) -> Option<std::path::PathBuf> {
+        self.opened.as_ref().map(|(t, _)| t.read(cx).path.clone())
+    }
+
     pub fn open(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
         let backend = self.backend.clone();
         let timeline = cx.new(|cx| Timeline::new(backend, path, cx));

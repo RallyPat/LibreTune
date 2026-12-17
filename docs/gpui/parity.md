@@ -92,9 +92,9 @@ The GPUI migration is done when every box in this file is ticked
 - [ ] Connect / Disconnect toggle (opens the ECU Connection dialog; shows active when connected)
 - [x] Connection info: Rx/Tx bytes/s and runtime packet mode — `components/layout/ConnectionMetrics.tsx` *(GPUI: in Settings › Connection (Traffic, Runtime packet mode), not the status bar)*
 - [x] Realtime (goes to the Dashboard; INI has a front page or gauges)
-- [ ] Start/Stop logging (`start_logging` at 10 Hz / `stop_logging`; INI has datalog or output channels)
+- [x] Start/Stop logging (`start_logging` at 10 Hz / `stop_logging`; INI has datalog or output channels) *(changed: the title bar's Log opens the Log tab, where recording starts and stops; ⌘L and ECU › Start/Stop Logging toggle it from anywhere; the status bar's logging pill opens the tab; hand-tested 2026-12-17)*
 - [ ] Settings
-- [ ] Overflow "more" menu when the toolbar is too narrow
+- [x] Overflow "more" menu when the toolbar is too narrow *(changed: the title bar's items wrap instead of hiding in a menu; hand-tested 2026-12-17)*
 
 ### Sidebar (INI menu tree) — `components/tuner-ui/Sidebar.tsx`, `utils/buildSidebarItems.ts`
 - [x] Tree from INI menus: submenus are folders; table, dialog, std and help items are leaves
@@ -468,8 +468,8 @@ dropped.
 ### Data logging tab — `components/tuner-ui/DataLogView.tsx`
 - [ ] Live / Playback badge, loaded file name, load errors
 - [ ] Chart mode: Graph Log (stacked panes) or Overlay
-- [ ] Sample rate 1 / 5 / 10 / 20 / 50 / 100 Hz
-- [ ] Record / Stop, appending until Clear; recording keeps going with the tab closed (`start_logging`, `stop_logging`, `get_logging_status`)
+- [x] Sample rate 1 / 5 / 10 / 20 / 50 / 100 Hz *(GPUI: on the Log page; hand-tested 2026-12-17)*
+- [x] Record / Stop, appending until Clear; recording keeps going with the tab closed (`start_logging`, `stop_logging`, `get_logging_status`) *(changed: each recording is its own `.ltlog` in the datalogs folder, listed newest first with length and size, so there is no Clear; it keeps going with the tab closed and quitting finishes it; hand-tested 2026-12-17)*
 - [ ] Auto-record on key on/off with key state shown
 - [ ] Clear; Save as `.ltlog` (timestamped name); Load (`.ltlog`, `.mlg` via backend; `.csv`, `.msl`, `.log` parsed) — `utils/parseLogFile.ts`
 - [ ] Export / Import graph setup JSON (tabs, scales, sample rate)
@@ -600,7 +600,7 @@ dropped.
 - [ ] Dyno: import CSV/TXT/TSV, HP / Torque / Both, peak markers, run list with remove, compare A vs B (difference curves, average change) (`load_dyno_run`, `compare_dyno_runs`) — `components/tuner-ui/DynoOverlay.tsx`
 
 ### 3D table view — `components/tables/TableEditor3D.tsx`, `components/tables/3d/SceneComponents.tsx`
-- [ ] Toggle from the table editor; Back to 2D *(GPUI: Grid | 3D switch in the table's heading; built, waiting for the hand test)*
+- [x] Toggle from the table editor; Back to 2D *(GPUI: Grid | 3D switch in the table's heading; built, hand-tested 2026-12-17)*
 - [ ] Surface with heatmap colours, normalized axes; Wireframe and Show Cells toggles; fullscreen *(GPUI: drawn in 2D (core `table_surface` projects, farthest first, shaded by the light), heat hues of the theme; bins spaced by value; no wireframe/cells toggles or fullscreen yet)*
 - [ ] Rotate, zoom, pan (damped); click a face selects the cell (also in 2D) *(GPUI: drag turns and tilts, scroll zooms, double-click resets; it starts facing as the grid reads (the grid's top row at the back, or at the front with "zero at the bottom"); no pan or picking yet)*
 - [ ] Selected-cell outline, live-cell marker, 3D trail *(GPUI: selected values as dots; the value being edited marked like TS's, with a value tag and a drop line, and its bins, value and value when opened in the corner; arrows move it, `<` `>` step it, typing sets it; live point with a drop line to the floor (moves at most 10×/s); no trail yet)*
@@ -627,13 +627,13 @@ dropped.
   - [ ] ⌘K opens it (taking ⌘K over from the sidebar search); typing ranks matches, recently used first
   - [ ] Running a command runs it; going to a field opens its dialog or table, scrolls to it and flashes it
   - [ ] The sidebar search moves onto the same index
-- [ ] Drag/split panes (#424) — built ahead of M9 (`panes.rs`), waiting for the hand test
-  - [ ] Drop a tab on a pane's edge to split it (side by side or top and bottom), in the middle to move it there; the target half is previewed while dragging
-  - [ ] Reorder by drag within a pane and move between panes; a pane left without tabs closes (not the last)
-  - [ ] Dividers drag to resize (15–85 %), double-click for half and half
-  - [ ] Keyboard and View › Panes: Split Right ⌥⌘\\, Split Down ⌥⌘-, Focus Next/Previous Pane ⌥⌘→/←, Move Tab to Next/Previous Pane ⇧⌥⌘→/←, Merge All Panes
-  - [ ] Opening an item already open in another pane focuses it there; new items open in the focused pane
-  - [ ] Layout saved per project (`panes/<project>.json`) and restored without items the INI no longer has
+- [x] Drag/split panes (#424) — built ahead of M9 (`panes.rs`), hand-tested 2026-12-17
+  - [x] Drop a tab on a pane's edge to split it (side by side or top and bottom), in the middle to move it there; the target half is previewed while dragging
+  - [x] Reorder by drag within a pane and move between panes; a pane left without tabs closes (not the last)
+  - [x] Dividers drag to resize (15–85 %), double-click for half and half
+  - [x] Keyboard and View › Panes: Split Right ⌥⌘\\, Split Down ⌥⌘-, Focus Next/Previous Pane ⌥⌘→/←, Move Tab to Next/Previous Pane ⇧⌥⌘→/←, Merge All Panes
+  - [x] Opening an item already open in another pane focuses it there; new items open in the focused pane
+  - [x] Layout saved per project (`panes/<project>.json`) and restored without items the INI no longer has
 - [ ] Pop a tab out into its own window (React: ↗ button or double-click a tab) — `hooks/useTabPopout.ts`, `PopOutWindow.tsx`
   - [ ] Pop-out header: Dock (returns the tab to the main window) and close; window title; loading/error states
   - [ ] All tab types can pop out *(React: console, loggers, port editor, datalog viewer show "Unsupported content type")*
@@ -642,10 +642,10 @@ dropped.
   - [ ] The Dashboard pops out without being duplicated *(React: duplicated)*
   - [ ] Window position and size remembered (`tauri-plugin-window-state`)
 - [ ] AI assistant pop-out (460×720) with Dock, sharing the docked panel's chat *(React: separate, history-less AgentDock)* — `components/agent/AgentDock.tsx`
-- [ ] Quit prompt (#425; React has none) — built ahead of M9 (`leaving.rs`), waiting for the hand test
-  - [ ] ⌘W closes the focused pane's tab (then the empty pane), never the window; Window › Close Window is ⇧⌘W
-  - [ ] Quit, Close Window and the close button ask when the tune isn't burned: Burn and Quit / Quit Without Burning / Cancel (Quit Anyway / Cancel with no ECU); a failed burn stays
-  - [ ] The same check on Close Project (M5)
+- [x] Quit prompt (#425; React has none) — built ahead of M9 (`leaving.rs`), hand-tested 2026-12-17
+  - [x] ⌘W closes the focused pane's tab (then the empty pane), never the window; Window › Close Window is ⇧⌘W
+  - [x] Quit, Close Window and the close button ask when the tune isn't burned: Burn and Quit / Quit Without Burning / Cancel (Quit Anyway / Cancel with no ECU); a failed burn stays
+  - [x] The same check on Close Project (M5)
 
 ## Decide: port or drop
 

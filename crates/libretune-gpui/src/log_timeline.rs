@@ -38,8 +38,11 @@ use crate::units::Units;
 
 /// The left and right value axes' width.
 const AXIS_W: f32 = 48.0;
-/// The values column on the right.
-const ASIDE_W: f32 = 320.0;
+/// The values column on the right: this share of the timeline's width,
+/// between these (narrower in a half-width pane, for the plot's sake).
+const ASIDE_SHARE: f32 = 0.3;
+const ASIDE_MIN: f32 = 220.0;
+const ASIDE_MAX: f32 = 320.0;
 /// How long a live window is when the recording starts following.
 const LIVE_SPAN: f64 = 30.0;
 /// The shortest stretch zoomed into, in seconds.
@@ -131,6 +134,8 @@ pub struct Timeline {
     plot: Rc<Cell<Option<Bounds<Pixels>>>>,
     overview: Rc<Cell<Option<Bounds<Pixels>>>>,
     focus: FocusHandle,
+    /// Whether it took the keyboard once opened (so Esc works at once).
+    focused: bool,
     loaded: bool,
     error: Option<String>,
     /// Debug builds: a picker shown open, for screenshots.
@@ -162,6 +167,7 @@ impl Timeline {
             plot: Rc::default(),
             overview: Rc::default(),
             focus: cx.focus_handle(),
+            focused: false,
             loaded: false,
             error: None,
             #[cfg(debug_assertions)]
@@ -690,10 +696,12 @@ impl Timeline {
             "=" | "+" => self.zoom(around, 0.5, cx),
             "-" => self.zoom(around, 2.0, cx),
             "0" => self.fit(cx),
-            "escape" => {
+            // A selection goes first; then back to the list.
+            "escape" if self.selection.is_some() => {
                 self.selection = None;
                 cx.notify();
             }
+            "escape" => cx.emit(TimelineEvent::Back),
             _ => return,
         }
         cx.stop_propagation();
@@ -953,7 +961,10 @@ impl Timeline {
             .child(div().w(px(AXIS_W)))
             .child(
                 h_flex()
-                    .w(px(ASIDE_W))
+                    .w(relative(ASIDE_SHARE))
+                    .min_w(px(ASIDE_MIN))
+                    .max_w(px(ASIDE_MAX))
+                    .flex_shrink_0()
                     .h_full()
                     .px(px(16.))
                     .border_l_1()
@@ -1397,7 +1408,10 @@ impl Timeline {
         let rule = || div().mx(px(16.)).border_t_1().border_color(colors.border);
         v_flex()
             .id("log-aside")
-            .w(px(ASIDE_W))
+            .w(relative(ASIDE_SHARE))
+                    .min_w(px(ASIDE_MIN))
+                    .max_w(px(ASIDE_MAX))
+                    .flex_shrink_0()
             .flex_shrink_0()
             .h_full()
             .overflow_y_scroll()
@@ -1438,6 +1452,10 @@ impl Focusable for Timeline {
 
 impl Render for Timeline {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.focused {
+            self.focused = true;
+            window.focus(&self.focus, cx);
+        }
         if self.search.is_none() {
             let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find a channel"));
             // Typing re-lists the picker (it renders from this view).

@@ -20,7 +20,8 @@ pub enum Content {
     /// An empty tab (⌘T, or + in the tab strip): a search for something to
     /// open in it. One per pane, and not restored on launch.
     NewTab,
-    /// Data logging (M6): recording, and the project's logs. One at most.
+    /// Data logging (M6): recording, and the project's logs. Duplicated,
+    /// each copy opens its own log.
     Log,
 }
 
@@ -53,14 +54,14 @@ impl Tab {
     }
 
     /// Whether a second copy is any use: a table, to see it twice (grid
-    /// and 3D, or two parts of it).
+    /// and 3D, or two parts of it), or the Log, for two logs side by side.
     pub fn duplicable(&self) -> bool {
         matches!(
             self.content,
             Content::Ini {
                 kind: crate::menu_tree::Kind::Table,
                 ..
-            }
+            } | Content::Log
         )
     }
 
@@ -569,6 +570,14 @@ mod tests {
         assert_eq!(tabs.active().unwrap().title, "B");
         assert!(!tabs.can_close_others(2), "nothing left to close");
         assert!(!tabs.close_others(2));
+    }
+
+    #[test]
+    fn tables_and_the_log_can_be_duplicated_and_nothing_else() {
+        assert!(crate::tabs::Tab::new(Content::Log, "Log").duplicable());
+        for content in [Content::Dashboard, Content::Settings, Content::NewTab] {
+            assert!(!crate::tabs::Tab::new(content, "x").duplicable());
+        }
     }
 
     #[test]
