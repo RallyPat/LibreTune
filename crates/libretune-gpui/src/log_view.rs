@@ -34,6 +34,11 @@ struct Recording {
 
 /// The sample rates offered, in Hz.
 const RATES: [f64; 6] = [1.0, 5.0, 10.0, 20.0, 50.0, 100.0];
+/// The engine counts as running above this many rpm (settings allow
+/// 50–500).
+const KEY_ON_RPM: [f64; 5] = [50.0, 100.0, 200.0, 300.0, 500.0];
+/// And as stopped after this many seconds below it (1–10).
+const KEY_OFF_S: [u32; 5] = [1, 2, 3, 5, 10];
 
 pub struct LogView {
     backend: BackendHandle,
@@ -43,6 +48,8 @@ pub struct LogView {
     /// Where recordings go (`Backend::log_folder`).
     folder: Option<std::path::PathBuf>,
     recording: Option<Recording>,
+    /// Whether the engine counts as running (above the key-on rpm).
+    engine_on: bool,
     error: Option<String>,
     /// The log on the timeline, if one is open (else the list of logs).
     opened: Option<(Entity<Timeline>, Subscription)>,
@@ -90,6 +97,7 @@ impl LogView {
             logs: Vec::new(),
             folder: None,
             recording: None,
+            engine_on: false,
             error: None,
             opened: None,
             left: LogTab::default(),
@@ -139,6 +147,28 @@ impl LogView {
     pub fn open(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
         let left = self.left.clone();
         self.show(path, Some(left), cx);
+    }
+
+    /// The two newest finished logs: the newest, then the one before.
+    fn last_two(&self) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+        let mut done = self.logs.iter().filter(|l| !l.recording);
+        Some((done.next()?.path.clone(), done.next()?.path.clone()))
+    }
+
+    /// Opens the newest log compared with the one before it, lined up at
+    /// their starts.
+    fn compare_last_two(&mut self, cx: &mut Context<Self>) {
+        let Some((newest, before)) = self.last_two() else {
+            return;
+        };
+        let tab = LogTab {
+            compare: Some(crate::log_timeline::SavedCompare {
+                path: before,
+                line_up: Default::default(),
+            }),
+            ..self.left.clone()
+        };
+        self.show(newest, Some(tab), cx);
     }
 
     fn show(&mut self, path: std::path::PathBuf, restore: Option<LogTab>, cx: &mut Context<Self>) {
@@ -194,6 +224,7 @@ impl LogView {
                 }
             }
             Ok("live") => self.toggle(cx),
+            Ok("compare") => self.compare_last_two(cx),
             _ => {}
         }
     }
@@ -286,11 +317,12 @@ impl LogView {
                 if !first {
                     cx.background_executor().timer(Duration::from_secs(1)).await;
                 }
-                let status = backend
-                    .run(|b| async move { b.get_logging_status().await })
+                let (status, engine_on) = backend
+                    .run(|b| async move {
+                        (b.get_logging_status().await.ok(), b.engine_running().await)
+                    })
                     .await
-                    .ok()
-                    .and_then(Result::ok);
+                    .unwrap_or((None, false));
                 let was = this
                     .read_with(cx, |this, _| this.status.as_ref().map(|s| s.is_recording))
                     .ok();
@@ -308,6 +340,7 @@ impl LogView {
                 first = false;
                 let alive = this.update(cx, |this, cx| {
                     this.status = status;
+                    this.engine_on = engine_on;
                     if let Some((logs, folder)) = logs {
                         this.logs = logs;
                         this.folder = Some(folder);
@@ -384,6 +417,12 @@ impl LogView {
         if old.map(|o| o.rate_hz) != Some(recording.rate_hz) {
             changes.push(("log_sample_rate_hz", recording.rate_hz.to_string()));
         }
+        if old.map(|o| o.key_on_rpm) != Some(recording.key_on_rpm) {
+            changes.push(("key_on_threshold_rpm", recording.key_on_rpm.to_string()));
+        }
+        if old.map(|o| o.key_off_s) != Some(recording.key_off_s) {
+            changes.push(("key_off_timeout_sec", recording.key_off_s.to_string()));
+        }
         for (key, value) in changes {
             let saved = self
                 .backend
@@ -417,7 +456,13 @@ impl LogView {
                 true,
             ),
             _ => {
-                let hint = if connected {
+                let engine = self.recording.filter(|r| r.mode == RecordMode::Engine);
+                let hint = if let (true, Some(r)) = (connected, engine) {
+                    format!(
+                        "Starts on its own when the engine runs above {} rpm, or now if you press it.",
+                        r.key_on_rpm.round()
+                    )
+                } else if connected {
                     format!(
                         "Records every logged channel at {} Hz until you press Stop.",
                         rate_label(rate)
@@ -677,7 +722,7 @@ impl LogView {
                     .child("Start recording"),
             )
             .children(choices.into_iter().map(|(mode, title, hint)| {
-                choice_row(
+                let row = choice_row(
                     SharedString::from(format!("log-mode-{title}")),
                     rec.mode == mode,
                     title,
@@ -686,7 +731,12 @@ impl LogView {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.set_recording(Recording { mode, ..rec }, cx)
-                }))
+                }));
+                v_flex()
+                    .child(row)
+                    .when(mode == RecordMode::Engine && rec.mode == mode, |b| {
+                        b.child(self.engine_limits(rec, lt, cx))
+                    })
             }))
             .child(
                 div()
@@ -700,6 +750,88 @@ impl LogView {
                         false,
                         lt,
                     )),
+            )
+    }
+}
+
+impl LogView {
+    /// Under "When the engine runs": when the engine counts as running and
+    /// as stopped, and whether it is running now.
+    fn engine_limits(&self, rec: Recording, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = lt.colors;
+        let me = cx.entity().downgrade();
+        let pick = |id: &'static str, label: String, items: Vec<(String, Recording)>| {
+            let me = me.clone();
+            let lt = lt.clone();
+            div()
+                .w(px(110.))
+                .child(select_button(id, label).dropdown_menu(move |popup, _, _| {
+                    items.iter().fold(popup, |popup, (label, r)| {
+                        let (me, r) = (me.clone(), *r);
+                        popup.item(menu_row(label.clone(), &lt).on_click(move |_, _, cx| {
+                            let _ = me.update(cx, |this, cx| this.set_recording(r, cx));
+                        }))
+                    })
+                }))
+        };
+        let on = pick(
+            "log-key-on",
+            format!("{} rpm", rec.key_on_rpm.round()),
+            KEY_ON_RPM
+                .iter()
+                .map(|&v| {
+                    (
+                        format!("{v} rpm"),
+                        Recording {
+                            key_on_rpm: v,
+                            ..rec
+                        },
+                    )
+                })
+                .collect(),
+        );
+        let off = pick(
+            "log-key-off",
+            format!("{} s", rec.key_off_s),
+            KEY_OFF_S
+                .iter()
+                .map(|&v| {
+                    (
+                        format!("{v} s"),
+                        Recording {
+                            key_off_s: v,
+                            ..rec
+                        },
+                    )
+                })
+                .collect(),
+        );
+        let (dot, state) = match (self.connected(cx), self.engine_on) {
+            (false, _) => (colors.faint, "Not connected".to_string()),
+            (true, true) => (colors.ok, "The engine is running".to_string()),
+            (true, false) => (
+                colors.faint,
+                format!(
+                    "The engine is stopped (under {} rpm)",
+                    rec.key_on_rpm.round()
+                ),
+            ),
+        };
+        // In line with the choice's text, past its radio.
+        v_flex()
+            .pl(px(28.))
+            .pb(px(6.))
+            .child(field_row("Running above", on, true, false, lt))
+            .child(field_row("Stopped after", off, true, false, lt))
+            .child(
+                h_flex()
+                    .px(px(16.))
+                    .pt(px(4.))
+                    .gap(px(8.))
+                    .text_size(lt.text(text::SMALL))
+                    .text_color(colors.muted)
+                    .child(crate::ui::dot(dot))
+                    .child(state),
             )
     }
 }
@@ -758,14 +890,24 @@ impl Render for LogView {
                                     .on_click(cx.listener(|this, _, _, cx| this.pick_file(cx))),
                                 )),
                         )
-                        .child(right_column().flex().child(tile(
-                            "log-compare",
-                            icon::COMPARE,
-                            "Compare two logs…",
-                            "Before and after a change, side by side. Comes later in this milestone.",
-                            false,
-                            &lt,
-                        ))),
+                        .child(right_column().flex().child({
+                            let pair = self.last_two().is_some();
+                            tile(
+                                "log-compare",
+                                icon::COMPARE,
+                                "Compare two logs…",
+                                if pair {
+                                    "The newest over the one before it. Compare… in its bar picks another."
+                                } else {
+                                    "Before and after a change, one over the other. Needs two logs."
+                                },
+                                pair,
+                                &lt,
+                            )
+                            .when(pair, |t| {
+                                t.on_click(cx.listener(|this, _, _, cx| this.compare_last_two(cx)))
+                            })
+                        })),
                 )
                 .when_some(self.error.clone(), |p, e| {
                     p.child(note(format!("Couldn't start: {e}"), &lt))

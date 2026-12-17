@@ -1251,4 +1251,34 @@ mod tests {
         assert!(current.path.is_none());
         assert!(current.tail.is_empty());
     }
+
+    #[tokio::test]
+    async fn the_key_on_limits_apply_as_soon_as_they_change() {
+        use crate::state::RpmState;
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, host, _dir) = session_with_project(AUTOTUNE_INI).await;
+        session
+            .update_setting("key_on_threshold_rpm".into(), "300".into())
+            .await
+            .unwrap();
+        {
+            let mut tracker = session.rpm_state_tracker.lock().await;
+            assert_eq!(tracker.step(250.0), None, "below the new 300 rpm");
+            assert_eq!(tracker.step(320.0), Some(RpmState::On));
+        }
+        session
+            .update_settings(vec![("key_off_timeout_sec".into(), "7".into())])
+            .await
+            .unwrap();
+        assert_eq!(session.rpm_state_tracker.lock().await.off_after_s, 7);
+        assert!(session.engine_running().await);
+
+        // Disconnecting: the engine counts as off, and says so.
+        session.disconnect_ecu().await.unwrap();
+        assert!(!session.engine_running().await);
+        assert!(host
+            .events()
+            .iter()
+            .any(|e| matches!(e, crate::events::Event::KeyStateChanged(RpmState::Off))));
+    }
 }

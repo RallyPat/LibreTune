@@ -77,6 +77,9 @@ impl Backend {
                 .await;
         }
         self.record_on_disconnect().await;
+        if let Some(off) = self.rpm_state_tracker.lock().await.reset() {
+            self.host.emit(crate::events::Event::KeyStateChanged(off));
+        }
         done
     }
 

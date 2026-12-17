@@ -37,6 +37,10 @@ pub type ConnectionFactory = dyn Fn(ConnectionConfig, Option<ProtocolSettings>, 
 pub struct RpmStateTracker {
     pub current_state: RpmState,
     pub pending_off_start: Option<std::time::Instant>,
+    /// The engine is on at this rpm and above (`key_on_threshold_rpm`).
+    pub on_rpm: f64,
+    /// And off after this many seconds below it (`key_off_timeout_sec`).
+    pub off_after_s: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,7 +60,23 @@ impl RpmStateTracker {
         Self {
             current_state: RpmState::Off,
             pending_off_start: None,
+            on_rpm: 100.0,
+            off_after_s: 2,
         }
+    }
+
+    /// [`Self::update`] with the tracker's own limits, which follow the
+    /// settings as they change.
+    pub fn step(&mut self, rpm: f64) -> Option<RpmState> {
+        self.update(rpm, self.on_rpm, self.off_after_s)
+    }
+
+    /// The link went away: the engine counts as off until it's seen again.
+    /// `Some(Off)` when it was on.
+    pub fn reset(&mut self) -> Option<RpmState> {
+        self.pending_off_start = None;
+        let was = std::mem::replace(&mut self.current_state, RpmState::Off);
+        (was == RpmState::On).then_some(RpmState::Off)
     }
 
     /// Update RPM and check for state transitions.

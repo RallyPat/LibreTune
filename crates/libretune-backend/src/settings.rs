@@ -373,6 +373,20 @@ pub fn with_settings_at<R>(settings_path: &Path, f: impl FnOnce(&mut Settings) -
 }
 
 impl crate::Backend {
+    /// Give the key-on/off tracker the saved limits, so a change applies
+    /// at once rather than at the next connect.
+    pub async fn refresh_key_limits(&self) {
+        let s = self.load_settings();
+        let mut tracker = self.rpm_state_tracker.lock().await;
+        tracker.on_rpm = s.key_on_threshold_rpm;
+        tracker.off_after_s = s.key_off_timeout_sec;
+    }
+
+    /// Whether the engine counts as running now (above the key-on rpm).
+    pub async fn engine_running(&self) -> bool {
+        self.rpm_state_tracker.lock().await.current_state == crate::state::RpmState::On
+    }
+
     /// The settings as saved now.
     pub fn load_settings(&self) -> Settings {
         load_settings_from(&self.settings_path())
@@ -888,6 +902,9 @@ impl crate::Backend {
     /// Update a single setting.
     pub async fn update_setting(&self, key: String, value: String) -> crate::BackendResult<()> {
         self.with_settings(|settings| apply_setting(settings, &key, &value))?;
+        if key.starts_with("key_o") {
+            self.refresh_key_limits().await;
+        }
         self.host
             .emit(crate::events::Event::SettingsChanged(key.clone()));
         Ok(())
@@ -912,6 +929,9 @@ impl crate::Backend {
             }
             errors
         });
+        if updates.iter().any(|(k, _)| k.starts_with("key_o")) {
+            self.refresh_key_limits().await;
+        }
         // Notify listeners that settings changed (one event rather than N).
         self.host
             .emit(crate::events::Event::SettingsChanged("__batch__".into()));

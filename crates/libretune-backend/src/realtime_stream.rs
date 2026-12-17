@@ -700,10 +700,9 @@ impl Backend {
                 crate::string_context::numeric_context_from_tune_def(tune.as_ref(), def.as_ref())
             };
 
-            // Cache app settings once — load_settings() reads from disk and must not run every tick.
-            let rpm_settings = app_state.load_settings();
-            let rpm_key_on_threshold = rpm_settings.key_on_threshold_rpm;
-            let rpm_key_off_timeout = rpm_settings.key_off_timeout_sec;
+            // The key-on/off limits, from the settings (kept up to date by
+            // `update_setting` after this).
+            app_state.refresh_key_limits().await;
 
             // Determine transfer mode once and initialize stream stats
             {
@@ -846,11 +845,7 @@ impl Backend {
                                 .copied()
                                 .unwrap_or(0.0);
 
-                            let changed = app_state.rpm_state_tracker.lock().await.update(
-                                rpm,
-                                rpm_key_on_threshold,
-                                rpm_key_off_timeout,
-                            );
+                            let changed = app_state.rpm_state_tracker.lock().await.step(rpm);
                             if let Some(new_state) = changed {
                                 app_state.host.emit(Event::KeyStateChanged(new_state));
                                 app_state.record_on_key_state(new_state).await;
@@ -1071,15 +1066,11 @@ impl Backend {
                                     .copied()
                                     .unwrap_or(0.0);
 
-                                let changed = app_state.rpm_state_tracker.try_lock().ok().and_then(
-                                    |mut tracker| {
-                                        tracker.update(
-                                            rpm,
-                                            rpm_key_on_threshold,
-                                            rpm_key_off_timeout,
-                                        )
-                                    },
-                                );
+                                let changed = app_state
+                                    .rpm_state_tracker
+                                    .try_lock()
+                                    .ok()
+                                    .and_then(|mut tracker| tracker.step(rpm));
                                 if let Some(new_state) = changed {
                                     app_state.host.emit(Event::KeyStateChanged(new_state));
                                     app_state.record_on_key_state(new_state).await;
