@@ -10,6 +10,7 @@ mod ecu;
 mod engine;
 mod och_codec;
 mod starting_tune;
+mod trigger;
 mod ve_model;
 
 pub use ecu::{EcuSimulator, SimulatorChannel};

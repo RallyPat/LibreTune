@@ -184,6 +184,11 @@ struct Pipe {
     /// A scripted diagnostic logger, when a test has set one up. See
     /// [`EcuSimulator::script_tooth_logger`].
     logger: Option<ScriptedLogger>,
+    /// The trigger wheel the rusEFI family's logger commands (`l`) read,
+    /// when the definition declares those loggers.
+    trigger: Option<super::trigger::SimTrigger>,
+    /// When the last of those commands came: what a read covers.
+    last_logger_cmd: Option<Instant>,
     /// Sensor calibration tables uploaded with `t`, by table id (0 coolant,
     /// 1 intake air, 2 O2), as the wire bytes the firmware stores.
     calibration: HashMap<u8, Vec<u8>>,
@@ -246,6 +251,14 @@ impl Pipe {
             order_latched: false,
             partial_since: None,
             logger: None,
+            trigger: def
+                .filter(|d| {
+                    d.diagnostic_loggers
+                        .iter()
+                        .any(|l| l.data_read_command.starts_with("l\\x"))
+                })
+                .map(|_| Default::default()),
+            last_logger_cmd: None,
             calibration: HashMap::new(),
         }
     }
@@ -510,6 +523,24 @@ fn respond(cmd: &[u8], pipe: &mut Pipe, enveloped: bool) -> Vec<u8> {
                 return ok(logger.buffers.pop_front().unwrap_or_default());
             }
             _ => {}
+        }
+    }
+    if cmd_byte == b'l' && pipe.trigger.is_some() {
+        if let Some(&sub) = cmd.get(1) {
+            pipe.auto_tick();
+            let now = Instant::now();
+            let elapsed_us = pipe
+                .last_logger_cmd
+                .map_or(0.0, |t| now.duration_since(t).as_secs_f64() * 1e6);
+            pipe.last_logger_cmd = Some(now);
+            let rpm = pipe.engine.as_ref().map_or(0.0, |e| f64::from(e.rpm()));
+            if let Some(body) = pipe
+                .trigger
+                .as_mut()
+                .and_then(|t| t.answer(sub, elapsed_us, rpm))
+            {
+                return ok(body);
+            }
         }
     }
     match cmd_byte {

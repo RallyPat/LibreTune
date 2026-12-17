@@ -185,6 +185,11 @@ impl SimEngine {
         self.encode();
     }
 
+    /// The engine speed now (rpm).
+    pub fn rpm(&self) -> i32 {
+        self.rpm
+    }
+
     /// The current realtime frame, encoded at the INI-declared offsets.
     pub fn och_block(&self) -> &[u8] {
         &self.block
