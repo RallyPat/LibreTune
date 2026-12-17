@@ -136,7 +136,7 @@ TCP stands in for an ECU.
      units, live while recording (follows the newest samples, Stop in the
      bar) and for an opened log; cursor readouts, a dragged selection's
      min/mean/max, zoom (wheel, +/−, Zoom to Selection) and scroll, the
-     whole-log overview. Lanes start from the channels' roles (rpm/map,
+     whole-log overview (drag the window to move it, its grips to resize). Lanes start from the channels' roles (rpm/map,
      AFR/lambda, advance, TPS/pulse width), leaving out the ones that never
      moved; a lane chip changes or removes its channel, "+" adds one (four
      at most), Add Lane makes a new one, all from a searchable list.

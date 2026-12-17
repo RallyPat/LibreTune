@@ -24,8 +24,8 @@ use libretune_backend::data_logging::{
     default_timeline, without_dead_channels, LiveColumns, ShownChannel,
 };
 use libretune_core::datalog::view::{
-    axis_range, clock, keep_inside, matching_channels, pan_window, sample_at, spread, time_ticks,
-    trace, zoom_window, LogChannel, LogColumns,
+    axis_range, clock, keep_inside, matching_channels, pan_window, resize_window, sample_at,
+    spread, time_ticks, trace, zoom_window, LogChannel, LogColumns,
 };
 use libretune_core::display_units::UnitPrefs;
 
@@ -84,9 +84,16 @@ const PICK_LISTED: usize = 200;
 enum Press {
     /// On the lanes, at this time: a click sets the cursor, a drag selects.
     Lanes { at: f64, x: Pixels },
-    /// On the overview: the window follows the pointer.
-    Overview,
+    /// On the overview: the window moves with the pointer, held this far
+    /// (seconds) from its start.
+    Overview { grab: f64 },
+    /// On a grip of the overview's window: that end (its start when
+    /// `start`) follows the pointer.
+    Grip { start: bool },
 }
+
+/// The width a grip on the overview's window takes clicks in.
+const GRIP_W: f32 = 12.0;
 
 pub enum TimelineEvent {
     /// Back to the list of logs.
@@ -556,20 +563,33 @@ impl Timeline {
         }
     }
 
+    /// A press on the overview: inside the window it takes hold of it
+    /// where pressed; elsewhere the window centres there first.
     fn press_overview(&mut self, e: &MouseDownEvent, cx: &mut Context<Self>) {
-        self.press = Some(Press::Overview);
-        self.center_on_overview(e.position.x, cx);
-    }
-
-    fn center_on_overview(&mut self, x: Pixels, cx: &mut Context<Self>) {
-        let Some(b) = self.overview.get() else {
+        let Some(at) = self.overview_time(e.position.x) else {
             return;
         };
+        let (start, end) = self.window;
+        let grab = if (start..=end).contains(&at) {
+            at - start
+        } else {
+            let half = (end - start) / 2.0;
+            self.set_window((at - half, at + half), cx);
+            at - self.window.0
+        };
+        self.press = Some(Press::Overview { grab });
+    }
+
+    fn press_grip(&mut self, start: bool) {
+        self.press = Some(Press::Grip { start });
+    }
+
+    /// The time under a point of the overview, from where it was painted.
+    fn overview_time(&self, x: Pixels) -> Option<f64> {
+        let b = self.overview.get()?;
         let log = self.extent();
         let share = f64::from(f32::from(x - b.origin.x) / f32::from(b.size.width).max(1.0));
-        let at = log.0 + share.clamp(0.0, 1.0) * (log.1 - log.0);
-        let half = (self.window.1 - self.window.0) / 2.0;
-        self.set_window((at - half, at + half), cx);
+        Some(log.0 + share.clamp(0.0, 1.0) * (log.1 - log.0))
     }
 
     fn drag(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
@@ -584,7 +604,18 @@ impl Timeline {
                     cx.notify();
                 }
             }
-            Some(Press::Overview) => self.center_on_overview(e.position.x, cx),
+            Some(Press::Overview { grab }) => {
+                if let Some(at) = self.overview_time(e.position.x) {
+                    let span = self.window.1 - self.window.0;
+                    self.set_window((at - grab, at - grab + span), cx);
+                }
+            }
+            Some(Press::Grip { start }) => {
+                if let Some(at) = self.overview_time(e.position.x) {
+                    let w = resize_window(self.window, start, at, self.extent(), SHORTEST);
+                    self.set_window(w, cx);
+                }
+            }
             _ => {}
         }
     }
@@ -762,6 +793,52 @@ impl Timeline {
             )
     }
 
+    /// A grip on one end of the overview's window (its start when
+    /// `start`): dragged, it moves that end.
+    fn grip(&self, start: bool, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = lt.colors;
+        let log = self.extent();
+        let at = if start { self.window.0 } else { self.window.1 };
+        let share = ((at - log.0) / (log.1 - log.0).max(f64::EPSILON)).clamp(0.0, 1.0) as f32;
+        let group = if start { "grip-start" } else { "grip-end" };
+        div()
+            .id(if start {
+                "overview-grip-start"
+            } else {
+                "overview-grip-end"
+            })
+            .absolute()
+            .top(px(8.))
+            .bottom(px(8.))
+            .left(relative(share))
+            .ml(px(-GRIP_W / 2.0))
+            .w(px(GRIP_W))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor(CursorStyle::ResizeLeftRight)
+            .group(group)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.press_grip(start);
+                }),
+            )
+            .child(
+                // The pill: accent, ringed in the strip's colour so it reads
+                // over the frame's edge.
+                div()
+                    .w(px(8.))
+                    .h(px(26.))
+                    .rounded(px(4.))
+                    .bg(colors.accent)
+                    .border_1()
+                    .border_color(colors.chrome)
+                    .group_hover(group, |s| s.h(px(32.))),
+            )
+    }
+
     fn overview_strip(&self, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = lt.colors;
         let log = self.extent();
@@ -797,6 +874,7 @@ impl Timeline {
             .child(
                 div()
                     .id("log-overview")
+                    .relative()
                     .flex_1()
                     .h_full()
                     .py(px(8.))
@@ -868,7 +946,9 @@ impl Timeline {
                             },
                         )
                         .size_full(),
-                    ),
+                    )
+                    .child(self.grip(true, lt, cx))
+                    .child(self.grip(false, lt, cx)),
             )
             .child(div().w(px(AXIS_W)))
             .child(

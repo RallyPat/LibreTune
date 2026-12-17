@@ -304,6 +304,23 @@ pub fn pan_window(win: (f64, f64), by: f64, log: (f64, f64)) -> (f64, f64) {
     keep_inside((win.0 + by, win.1 + by), log)
 }
 
+/// `win` with one end (its start when `start`, else its end) dragged to
+/// `to`: kept inside `log`, and at least `shortest` long (the other end
+/// stays put).
+pub fn resize_window(
+    win: (f64, f64),
+    start: bool,
+    to: f64,
+    log: (f64, f64),
+    shortest: f64,
+) -> (f64, f64) {
+    if start {
+        (to.max(log.0).min(win.1 - shortest), win.1)
+    } else {
+        (win.0, to.min(log.1).max(win.0 + shortest))
+    }
+}
+
 /// `win` slid (not resized) to lie inside `log`; the whole log when longer.
 pub fn keep_inside(win: (f64, f64), log: (f64, f64)) -> (f64, f64) {
     let span = win.1 - win.0;
@@ -392,6 +409,35 @@ mod tests {
         });
         assert_eq!(cols.column("rpm").unwrap().last(), Some(&1200.0));
         assert_eq!(cols.columns.len(), 2);
+    }
+
+    #[test]
+    fn a_window_end_is_dragged_inside_the_log_and_never_too_short() {
+        let log = (0.0, 100.0);
+        assert_eq!(
+            resize_window((20.0, 60.0), true, 10.0, log, 0.5),
+            (10.0, 60.0)
+        );
+        assert_eq!(
+            resize_window((20.0, 60.0), true, -5.0, log, 0.5),
+            (0.0, 60.0)
+        );
+        assert_eq!(
+            resize_window((20.0, 60.0), true, 70.0, log, 0.5),
+            (59.5, 60.0)
+        );
+        assert_eq!(
+            resize_window((20.0, 60.0), false, 80.0, log, 0.5),
+            (20.0, 80.0)
+        );
+        assert_eq!(
+            resize_window((20.0, 60.0), false, 130.0, log, 0.5),
+            (20.0, 100.0)
+        );
+        assert_eq!(
+            resize_window((20.0, 60.0), false, 5.0, log, 0.5),
+            (20.0, 20.5)
+        );
     }
 
     #[test]
