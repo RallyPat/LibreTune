@@ -1809,12 +1809,12 @@ impl Workspace {
         }));
     }
 
-    fn open_node(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(node) = menu_tree::find(&self.nodes, id) else {
-            return;
-        };
+    /// What a sidebar row opens, and its tab's title (none for a folder or
+    /// a disabled row).
+    fn node_content(&self, id: &str) -> Option<(Content, String)> {
+        let node = menu_tree::find(&self.nodes, id)?;
         if node.kind == Kind::Group || !node.enabled {
-            return;
+            return None;
         }
         let content = if node.target == "std_realtime" {
             Content::Dashboard
@@ -1824,7 +1824,13 @@ impl Workspace {
                 target: node.target.clone(),
             }
         };
-        let title = node.label.clone();
+        Some((content, node.label.clone()))
+    }
+
+    fn open_node(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some((content, title)) = self.node_content(id) else {
+            return;
+        };
         // Opening something shows it: leave a full-window Settings.
         self.leave_settings_window(cx);
         self.panes.open(content, title);
@@ -2004,6 +2010,22 @@ impl Workspace {
 
     /// Open what was picked on a new tab, in its place.
     pub fn open_from_new_tab(&mut self, pick: Pick, cx: &mut Context<Self>) {
+        // A table or the Log open only in another pane: a fresh copy here
+        // (a Log copy starts at its list of logs).
+        let wanted = match &pick {
+            Pick::Node(id) => self.node_content(id),
+            Pick::Tool(id) if matches!(*id, "datalog" | "datalog_viewer") => {
+                Some((Content::Log, "Log".to_string()))
+            }
+            Pick::Again(content, title) => Some((content.clone(), title.clone())),
+            _ => None,
+        };
+        if let Some((content, title)) = wanted {
+            if self.panes.fill_new_tab(content, title) {
+                self.panes_changed(cx);
+                return;
+            }
+        }
         let spot = self.panes.active_new_tab();
         match pick {
             Pick::Node(id) => self.open_node(&id, cx),
