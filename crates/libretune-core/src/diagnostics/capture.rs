@@ -66,6 +66,11 @@ pub struct Capture {
     pub lanes: Vec<Lane>,
     /// A tooth logger's teeth, in µs (the time between each two edges).
     pub tooth_us: Vec<f64>,
+    /// Records that came before one with an earlier time (several reads
+    /// of a ring buffer, say): put in time order to be drawn.
+    pub out_of_order: usize,
+    /// Times the ECU's clock ran past its top and started again.
+    pub wrapped: usize,
 }
 
 impl Capture {
@@ -90,19 +95,38 @@ impl Capture {
                 timed: true,
                 lanes: Vec::new(),
                 tooth_us,
+                ..Self::default()
             };
         }
         let time = logger.fields.iter().find(|f| is_time(f));
-        let x: Vec<f64> = match time {
+        let (mut out_of_order, mut wrapped) = (0, 0);
+        // The records in time order, and each one's time (ms).
+        let (order, x): (Vec<usize>, Vec<f64>) = match time {
             Some(f) => {
-                let raw: Vec<f64> = records
+                let mut raw: Vec<f64> = records
                     .iter()
                     .map(|r| to_us(r.get(&f.name).copied(), &f.units) / 1000.0)
                     .collect();
-                let first = raw.first().copied().unwrap_or(0.0);
-                raw.into_iter().map(|t| t - first).collect()
+                // The clock is the field's width: past its top it starts
+                // at 0 again (a 32-bit µs clock every 71.6 minutes).
+                let top = to_us(Some(2f64.powi(f.bit_count as i32) * f.scale), &f.units) / 1000.0;
+                let mut add = 0.0;
+                for i in 1..raw.len() {
+                    if raw[i] + add < raw[i - 1] - top / 2.0 {
+                        add += top;
+                        wrapped += 1;
+                    }
+                    raw[i] += add;
+                }
+                out_of_order = raw.windows(2).filter(|w| w[1] < w[0]).count();
+                let mut order: Vec<usize> = (0..raw.len()).collect();
+                if out_of_order > 0 {
+                    order.sort_by(|&a, &b| raw[a].total_cmp(&raw[b]));
+                }
+                let first = order.first().map_or(0.0, |&i| raw[i]);
+                order.iter().map(|&i| (i, raw[i] - first)).unzip()
             }
-            None => (0..records.len()).map(|i| i as f64).collect(),
+            None => (0..records.len()).map(|i| (i, i as f64)).unzip(),
         };
         let lanes = logger
             .fields
@@ -113,9 +137,9 @@ impl Capture {
                 label: f.label.clone(),
                 units: f.units.clone(),
                 flag: f.bit_count == 1,
-                values: records
+                values: order
                     .iter()
-                    .map(|r| r.get(&f.name).copied().unwrap_or(f64::NAN))
+                    .map(|&i| records[i].get(&f.name).copied().unwrap_or(f64::NAN))
                     .collect(),
             })
             .collect();
@@ -124,14 +148,18 @@ impl Capture {
             timed: time.is_some(),
             lanes,
             tooth_us: Vec::new(),
+            out_of_order,
+            wrapped,
         }
     }
 
-    /// The first and last x.
+    /// The first and last x (in order, so the lowest and highest); a
+    /// capture with one time only gets a little room either side.
     pub fn extent(&self) -> (f64, f64) {
         match (self.x.first(), self.x.last()) {
             (Some(&a), Some(&b)) if b > a => (a, b),
-            (Some(&a), _) => (a, a + 1.0),
+            (Some(&a), _) if self.timed => (a - 0.05, a + 0.05),
+            (Some(&a), _) => (a - 0.5, a + 0.5),
             _ => (0.0, 1.0),
         }
     }
@@ -410,6 +438,33 @@ loggerDef = triggerScope, "Trigger Oscilloscope", csv
         assert_eq!(s.sync_at_ms, Some(2.0));
         assert_eq!(s.sync_lost, 1);
         assert_eq!(s.primary_per_secondary, Some(3), "records 5, 7, 9");
+    }
+
+    #[test]
+    fn records_out_of_time_order_are_put_in_it_and_a_wrapped_clock_unwrapped() {
+        let l = loggers();
+        let at = |ms: f64, pri: f64| rec(&[("priLevel", pri), ("refTime", ms)]);
+        // A second buffer read before the first: 10, 11, then 4, 5.
+        let c = Capture::of(
+            &l[1],
+            &[at(10.0, 1.0), at(11.0, 0.0), at(4.0, 1.0), at(5.0, 0.0)],
+        );
+        assert_eq!(c.x, [0.0, 1.0, 6.0, 7.0]);
+        assert_eq!(c.lane("priLevel").unwrap().values, [1.0, 0.0, 1.0, 0.0]);
+        assert_eq!((c.out_of_order, c.wrapped), (1, 0));
+        assert_eq!(c.extent(), (0.0, 7.0));
+        // A 32-bit µs clock (0.001 ms a count) past its top: 4 294 967.295 ms.
+        let top = 2f64.powi(32) * 0.001;
+        let c = Capture::of(
+            &l[1],
+            &[at(top - 2.0, 1.0), at(top - 1.0, 0.0), at(0.5, 1.0)],
+        );
+        assert_eq!((c.out_of_order, c.wrapped), (0, 1));
+        assert!((c.x[2] - 2.5).abs() < 1e-6, "{:?}", c.x);
+        // One record only: still some room to draw it in.
+        let c = Capture::of(&l[1], &[at(3.0, 1.0)]);
+        let (a, b) = c.extent();
+        assert!(a < 0.0 && b > 0.0);
     }
 
     #[test]
