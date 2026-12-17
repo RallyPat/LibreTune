@@ -164,7 +164,8 @@ TCP stands in for an ECU.
      Log" marks a picked cell's visits on that Log tab and moves its
      cursor there. The link isn't kept between launches: it follows a
      cursor, and the Log tab keeps its cursor, so its first move links
-     again. Not done from the mockup: the table's side list of visits
+     again. Space (or the bar's ▷) plays the log from the cursor in real
+     time, the window sliding along. Not done from the mockup: the table's side list of visits
      (the Log tab's chip steps through them). Not done from the mockup: sending the cells to the table as
      proposals, which waits for M7's proposals in the table editor; the
      lambda delay is a fixed number until AutoTune's settings come to GPUI

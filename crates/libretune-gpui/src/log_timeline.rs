@@ -35,6 +35,7 @@ use libretune_backend::log_lens::{filter_offer, FilterChoice, FilterOffer};
 
 mod filter;
 mod pick;
+mod play;
 mod scatter;
 mod stats;
 mod table;
@@ -48,6 +49,8 @@ use crate::ui::{button, icon_path_button, note, segmented, toolbar_divider};
 use crate::units::Units;
 
 /// The left and right value axes' width.
+/// The width a time label needs, with room around it.
+const TICK_ROOM: f32 = 84.0;
 const AXIS_W: f32 = 48.0;
 /// The side panel's width: at first, and the narrowest and widest a drag
 /// makes it (and never more than half the timeline).
@@ -275,6 +278,8 @@ pub struct Timeline {
     visits: Option<crate::log_tabs::Visits>,
     /// The cursor last told to the tables (`log_link`).
     published: Option<f64>,
+    /// Moving the cursor through the log (`play`); dropping it pauses.
+    playing: Option<Task<()>>,
     /// The Scatter channels to start with (until its lens is made).
     scatter_pick: Option<(String, String, Option<String>)>,
     /// Debug builds: a picker shown open, for screenshots.
@@ -351,6 +356,7 @@ impl Timeline {
             table_pick: restore.as_ref().and_then(|r| r.table.clone()),
             visits: restore.as_ref().and_then(|r| r.visits.clone()),
             published: None,
+            playing: None,
             restore,
             loaded: false,
             error: None,
@@ -479,7 +485,7 @@ impl Timeline {
                 };
                 this.loaded = true;
                 #[cfg(debug_assertions)]
-                this.debug_view();
+                this.debug_view(cx);
                 if this.lens != Lens::Timeline {
                     this.read_all(cx);
                 }
@@ -496,8 +502,9 @@ impl Timeline {
     /// Debug builds: `LIBRETUNE_DEBUG_TIMELINE="zoom=2-8,cursor=5,select=3-4.5,pick=0.0"`
     /// shows that window, cursor and selection (seconds), and a lane
     /// chip's picker open, for screenshots.
+    /// "play" starts playing a second after the log opens.
     #[cfg(debug_assertions)]
-    fn debug_view(&mut self) {
+    fn debug_view(&mut self, cx: &mut Context<Self>) {
         let Ok(spec) = std::env::var("LIBRETUNE_DEBUG_TIMELINE") else {
             return;
         };
@@ -514,6 +521,12 @@ impl Timeline {
                     }
                 }
                 Some(("cursor", v)) => self.cursor = v.parse().ok(),
+                None if part == "play" => cx
+                    .spawn(async move |this, cx| {
+                        cx.background_executor().timer(Duration::from_secs(1)).await;
+                        let _ = this.update(cx, |this, cx| this.toggle_play(cx));
+                    })
+                    .detach(),
                 Some(("select", v)) => self.selection = pair(v),
                 Some(("panel", "channels")) => self.panel.tab = PanelTab::Channels,
                 Some(("panel", "closed")) => self.panel.open = false,
@@ -1018,15 +1031,21 @@ impl Timeline {
         }
     }
 
-    /// Arrows move the cursor a sample (with shift, a second); + and −
-    /// zoom around it; 0 shows the whole log; Escape clears the selection.
-    fn key(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    /// Space plays and pauses; arrows move the cursor a sample (with
+    /// shift, a second); + and − zoom around it; 0 shows the whole log;
+    /// Escape clears the selection.
+    fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
         if k.modifiers.platform || k.modifiers.control {
             return;
         }
         let around = self.cursor.unwrap_or((self.window.0 + self.window.1) / 2.0);
         match k.key.as_str() {
+            // Only with the timeline itself focused: a focused button or
+            // field takes its own Space.
+            "space" if self.lens == Lens::Timeline && self.focus.is_focused(window) => {
+                self.toggle_play(cx)
+            }
             "left" | "right" => {
                 let ahead = k.key == "right";
                 let t = &self.data.time_s;
@@ -1183,6 +1202,23 @@ impl Timeline {
                         .on_click(cx.listener(|this, _, _, cx| this.jump_to_newest(cx))),
                 )
             })
+            .child(
+                icon_path_button(
+                    "log-play",
+                    if self.playing() {
+                        icon::PAUSE
+                    } else {
+                        icon::PLAY
+                    },
+                    if self.playing() {
+                        "Pause (Space)"
+                    } else {
+                        "Play (Space)"
+                    },
+                )
+                .when(self.recording, |b| b.disabled(true))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx))),
+            )
             .child(
                 button("log-fit", "Whole Log")
                     .when(whole, |b| b.disabled(true))
@@ -1508,7 +1544,7 @@ impl Timeline {
                 )
             })
             .collect();
-        let (_, ticks) = time_ticks(t0, t1, 8);
+        let (_, ticks) = time_ticks(t0, t1, self.most_ticks());
         let (cursor, selection) = (self.cursor, self.selection);
         let visits = self.visit_spans();
         let drawn = (i == 0).then(|| self.plot.clone());
@@ -1712,10 +1748,19 @@ impl Timeline {
             })
     }
 
+    /// How many time labels fit the plot's width ("00:08.5" each with
+    /// room around it); 8 before it has been laid out.
+    fn most_ticks(&self) -> usize {
+        self.plot
+            .get()
+            .map_or(8, |b| (f32::from(b.size.width) / TICK_ROOM) as usize)
+            .clamp(2, 12)
+    }
+
     fn time_axis(&self, lt: &Lt) -> impl IntoElement {
         let colors = lt.colors;
         let (t0, t1) = self.window;
-        let (step, ticks) = time_ticks(t0, t1, 8);
+        let (step, ticks) = time_ticks(t0, t1, self.most_ticks());
         let tenths = step < 1.0;
         let at = |t: f64| relative(((t - t0) / (t1 - t0)) as f32);
         h_flex()

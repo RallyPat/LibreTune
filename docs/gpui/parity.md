@@ -474,7 +474,7 @@ dropped.
 - [ ] Clear; Save as `.ltlog` (timestamped name); Load (`.ltlog`, `.mlg` via backend; `.csv`, `.msl`, `.log` parsed) — `utils/parseLogFile.ts`
 - [ ] Export / Import graph setup JSON (tabs, scales, sample rate)
 - [ ] Status: Recording / Loaded / Stopped, samples, duration, channels, streamed file
-- [ ] Playback: Play/Pause, speed 0.25×–4×, seek slider with times, click chart to seek, Load Another, Back to Live
+- [ ] Playback: Play/Pause, speed 0.25×–4×, seek slider with times, click chart to seek, Load Another, Back to Live *(GPUI: Space or the bar's ▷ plays the Log tab from its cursor in real time (from the start at the end), the window sliding along; a click or an arrow seeks while it plays; open tables follow. No speed choice yet; built, waiting for the hand test)*
 - [ ] Overlay mode: channel checklist (max 6) with colours and values, auto-scaled lines, playback cursor *(GPUI: open tables follow the Log tab's cursor — live cell and trail from the log, "Find This Cell in the Log" marks the cell's visits on the timeline; built, waiting for the hand test)*
 - [ ] Stats panel: single channel card (mean, median, std dev, min, max, P25, P75, IQR) or multi-channel table — `components/tuner-ui/LoggerStatsPanel.tsx` *(GPUI: the Log tab's Stats lens, every channel sortable with P5/median/P95 and a spread; built, waiting for the hand test)*
 - [ ] Keeps the whole log, not 4096 samples *(React: capped at 4096)*

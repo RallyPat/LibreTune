@@ -163,6 +163,9 @@ pub mod icon {
     pub const BURN: &str = "icons/flame.svg";
     pub const AUTOTUNE: &str = "icons/wand-sparkles.svg";
     pub const LOG: &str = "icons/activity.svg";
+    /// Play and pause a log (gpui-kit's set).
+    pub const PLAY: &str = "icons/play.svg";
+    pub const PAUSE: &str = "icons/pause.svg";
     /// Start a recording (gpui-kit's set).
     pub const RECORD: &str = "icons/circle-dot.svg";
     /// Stop a recording (gpui-kit's set).
