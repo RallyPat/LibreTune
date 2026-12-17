@@ -445,6 +445,18 @@ impl Workspace {
     }
 
     fn on_event(&mut self, event: UiEvent, cx: &mut Context<Self>) {
+        // A new link or tune: the Trigger tab's speed limit and wheel may
+        // differ.
+        if let UiEvent::Backend(
+            libretune_backend::Event::PageLoadingComplete
+            | libretune_backend::Event::DemoChanged(_)
+            | libretune_backend::Event::TuneLoaded(_),
+        ) = &event
+        {
+            if let Some(trigger) = &self.views.trigger {
+                trigger.update(cx, |t, cx| t.link_changed(cx));
+            }
+        }
         match event {
             UiEvent::Realtime(values) => {
                 self.values = values;
@@ -469,6 +481,21 @@ impl Workspace {
                 }
                 if let Some((tps, _)) = &self.views.tps {
                     tps.update(cx, |t, cx| t.set_live(&self.values, cx));
+                }
+                if let Some(trigger) = &self.views.trigger {
+                    trigger.update(cx, |t, cx| t.set_live(&self.values, cx));
+                }
+                return;
+            }
+            UiEvent::Backend(libretune_backend::Event::ToothLogRecords(records)) => {
+                if let Some(trigger) = &self.views.trigger {
+                    trigger.update(cx, |t, _| t.add_records(records));
+                }
+                return;
+            }
+            UiEvent::Backend(libretune_backend::Event::SlcanFrame(frame)) => {
+                if let Some(can) = &self.views.can {
+                    can.update(cx, |c, _| c.add_frame(frame));
                 }
                 return;
             }
@@ -1376,6 +1403,31 @@ impl Workspace {
         for (copy, view) in &self.views.logs {
             put(view_key("log", "", *copy), view.read(cx).view_state());
         }
+        if let Some(view) = &self.views.trigger {
+            let trigger = Some(view.read(cx).saved_state(cx));
+            put(
+                view_key("trigger", "", 0),
+                crate::view_state::ViewState {
+                    trigger,
+                    ..Default::default()
+                },
+            );
+        } else if let Some(left) = self.saved_view(&view_key("trigger", "", 0)) {
+            // Closed: how it was left, for when it opens again.
+            put(view_key("trigger", "", 0), left);
+        }
+        if let Some(view) = &self.views.can {
+            let can = Some(view.read(cx).saved_state(cx));
+            put(
+                view_key("can", "", 0),
+                crate::view_state::ViewState {
+                    can,
+                    ..Default::default()
+                },
+            );
+        } else if let Some(left) = self.saved_view(&view_key("can", "", 0)) {
+            put(view_key("can", "", 0), left);
+        }
         if let Some(view) = &self.settings {
             put("settings".into(), view.read(cx).view_state());
         }
@@ -1776,6 +1828,28 @@ impl Workspace {
             let _ = self.window.update(cx, |_, window, cx| {
                 crate::base_map_view::open(backend, handle, window, cx)
             });
+            return;
+        }
+        // The three trigger loggers share one tab, switched inside it.
+        let logger = match id {
+            "tooth_logger" => Some(libretune_core::diagnostics::capture::Kind::Tooth),
+            "composite_logger" => Some(libretune_core::diagnostics::capture::Kind::Composite),
+            "trigger_scope" => Some(libretune_core::diagnostics::capture::Kind::Scope),
+            _ => None,
+        };
+        if let Some(kind) = logger {
+            self.leave_settings_window(cx);
+            self.panes.open(views::trigger_tab(), "Trigger");
+            self.panes_changed(cx);
+            if let Some(view) = &self.views.trigger {
+                view.update(cx, |v, cx| v.show_kind(kind, cx));
+            }
+            return;
+        }
+        if id == "slcan" {
+            self.leave_settings_window(cx);
+            self.panes.open(views::can_tab(), "CAN bus");
+            self.panes_changed(cx);
             return;
         }
         let Some(tool) = libretune_core::tools_menu::all()
@@ -3544,6 +3618,14 @@ impl Workspace {
                 None => div().size_full().bg(lt.colors.bg).into_any_element(),
             };
         }
+        // The Trigger and CAN bus tabs too.
+        if let Some(t) = tab.as_ref().filter(|t| {
+            matches!(&t.content, Content::Tool { id } if id == views::TRIGGER_TAB || id == views::CAN_TAB)
+        }) {
+            return self
+                .tab_view(t)
+                .unwrap_or_else(|| div().size_full().bg(lt.colors.bg).into_any_element());
+        }
         // Settings brings its own layout, edge to edge.
         if tab.as_ref().is_some_and(|t| t.content == Content::Settings) {
             return match &self.settings {
@@ -5241,6 +5323,8 @@ fn content_icon(content: &Content) -> &'static str {
         Content::Dashboard => icon::DASHBOARD,
         Content::Ini { kind, .. } => kind_icon(*kind),
         Content::Tool { id } if id == "autotune" => icon::AUTOTUNE,
+        Content::Tool { id } if id == views::TRIGGER_TAB => icon::COMPOSITE_LOG,
+        Content::Tool { id } if id == views::CAN_TAB => icon::CAN_BUS,
         Content::Tool { .. } => icon::TOOL,
         Content::Settings => icon::GENERAL,
         Content::NewTab => icon::SEARCH,
@@ -5251,8 +5335,7 @@ fn content_icon(content: &Content) -> &'static str {
 /// Which milestone brings a Tools menu tool (PLAN.md's table).
 fn tool_arrives(id: &str) -> &'static str {
     match id {
-        "datalog" | "datalog_viewer" | "output_channels" | "tooth_logger" | "composite_logger"
-        | "trigger_scope" => "Logging arrives in M6.",
+        "datalog" | "datalog_viewer" | "output_channels" => "Logging arrives in M6.",
         "autotune" | "afr_delay_test" => "AutoTune and the AFR delay test arrive in M7.",
         _ => "This tool arrives in M8.",
     }

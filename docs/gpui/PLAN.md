@@ -186,6 +186,25 @@ TCP stands in for an ECU.
      values ("This", "Compared"). Kept with the Log tab; a log since
      deleted is dropped.
   5. Diagnostics loggers: tooth, composite, trigger scope, CAN monitor.
+     Built, waiting for the hand test (mockups `DiagTooth`, `DiagComposite`,
+     `DiagScope`, `DiagCan` on the canvas). One Trigger tab
+     (`trigger_view.rs`): Tools › Tooth Logger, Composite Logger and
+     Trigger Scope all open it, a switch picks among the loggers the INI
+     declares. Capture for 1–600 s; each capture is saved as CSV under the
+     project's logs (`datalogs/diagnostics/`) and comes back with the tab.
+     A tooth log is a bar per tooth (gaps amber, odd teeth red, the
+     mean ± spread shaded) over the speed each tooth gives; the panel
+     reads it (core `diagnostics::tooth`): gaps, revolutions with the
+     wrong count, teeth far off their neighbours, stepped through with
+     ‹ ›. Teeth per rev comes from the tune, editable. Composite and scope
+     captures draw a lane per INI field. Over the legacy (no-CRC) link a
+     capture is refused above 1 500 rpm: the page says so before Capture
+     is pressed, from the live rpm. The CAN bus tab (`can_view.rs`, core
+     `diagnostics::can`): an SLCAN adapter on its own port, the newest
+     10 000 frames newest first, changed bytes lit, the IDs heard (click
+     one to see only it), a filter, Save as Text. It follows the newest
+     at the top and holds still scrolled down. Closing the tab stops
+     listening.
   Decided 2026-12-17: logs are never deleted for you (the Tauri app never
   did either; the mockup's "oldest deleted past 2 GB" is dropped). The
   Log page shows the folder's size and warns past 2 GB. Deleting from the

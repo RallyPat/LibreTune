@@ -5,6 +5,22 @@
 
 use super::*;
 
+/// The Trigger tab's id: Tools › Tooth Logger, Composite Logger and Trigger
+/// Scope all open it.
+pub(super) const TRIGGER_TAB: &str = "trigger";
+/// The CAN bus tab's id (Tools › CAN Traffic Monitor).
+pub(super) const CAN_TAB: &str = "slcan";
+
+pub(super) fn trigger_tab() -> Content {
+    Content::Tool {
+        id: TRIGGER_TAB.into(),
+    }
+}
+
+pub(super) fn can_tab() -> Content {
+    Content::Tool { id: CAN_TAB.into() }
+}
+
 /// The open tabs' views, by INI target and tab copy ([`Tab::copy`]).
 #[derive(Default)]
 pub(super) struct TabViews {
@@ -23,6 +39,10 @@ pub(super) struct TabViews {
     pub(super) afr_cal: Option<Entity<AfrCalView>>,
     /// Calibrate Temperature Sensors (`std_ms2gentherm`), while its tab is open.
     pub(super) temp_cal: Option<Entity<TempCalView>>,
+    /// The Trigger tab (Tooth Logger, Composite Logger, Trigger Scope).
+    pub(super) trigger: Option<Entity<crate::trigger_view::TriggerView>>,
+    /// The CAN bus tab (CAN Traffic Monitor).
+    pub(super) can: Option<Entity<crate::can_view::CanView>>,
     /// Each Log tab's page, by its copy number, while it is open, and
     /// what saves it when it changes.
     pub(super) logs: HashMap<u32, Entity<crate::log_view::LogView>>,
@@ -50,6 +70,8 @@ pub(super) struct Wanted {
     pub(super) tps: bool,
     pub(super) afr_cal: bool,
     pub(super) temp_cal: bool,
+    pub(super) trigger: bool,
+    pub(super) can: bool,
     /// The Log tabs' copy numbers.
     pub(super) logs: HashSet<u32>,
 }
@@ -78,6 +100,8 @@ impl Wanted {
                     _ => {}
                 },
                 Content::Tool { id } if id == "tps_calibration" => wanted.tps = true,
+                Content::Tool { id } if id == TRIGGER_TAB => wanted.trigger = true,
+                Content::Tool { id } if id == CAN_TAB => wanted.can = true,
                 Content::Log => {
                     wanted.logs.insert(tab.copy);
                 }
@@ -134,6 +158,37 @@ impl Workspace {
         } else if self.views.temp_cal.is_none() {
             let backend = backend.clone();
             self.views.temp_cal = Some(cx.new(|cx| TempCalView::new(backend, cx)));
+        }
+        if !wanted.trigger {
+            self.views.trigger = None;
+        } else if self.views.trigger.is_none() {
+            let backend = backend.clone();
+            let saved = self
+                .saved_view(&view_key("trigger", "", 0))
+                .and_then(|v| v.trigger);
+            let view = cx.new(|cx| crate::trigger_view::TriggerView::new(backend, saved, cx));
+            self.views.trigger = Some(view);
+        }
+        if !wanted.can {
+            self.views.can = None;
+        } else if self.views.can.is_none() {
+            let backend = backend.clone();
+            let saved = self.saved_view(&view_key("can", "", 0)).and_then(|v| v.can);
+            let handle = self.window;
+            let this = cx.entity().downgrade();
+            // Its fields need the window.
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    let view =
+                        cx.new(|cx| crate::can_view::CanView::new(backend, saved, window, cx));
+                    let _ = this.update(cx, |w, cx| {
+                        if w.views.can.is_none() && w.panes.find(&can_tab()).is_some() {
+                            w.views.can = Some(view);
+                        }
+                        cx.notify();
+                    });
+                });
+            });
         }
         if !wanted.afr_cal {
             self.views.afr_cal = None;
@@ -627,6 +682,12 @@ impl Workspace {
                 .tps
                 .as_ref()
                 .map(|(v, _)| v.clone().into_any_element()),
+            Content::Tool { id } if id == TRIGGER_TAB => {
+                self.views.trigger.clone().map(|v| v.into_any_element())
+            }
+            Content::Tool { id } if id == CAN_TAB => {
+                self.views.can.clone().map(|v| v.into_any_element())
+            }
             _ => None,
         }
     }

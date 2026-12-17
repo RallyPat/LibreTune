@@ -170,6 +170,15 @@ pub mod icon {
     pub const RECORD: &str = "icons/circle-dot.svg";
     /// Stop a recording (gpui-kit's set).
     pub const STOP: &str = "icons/square.svg";
+    /// The Trigger tab's loggers, and the tab itself.
+    pub const TOOTH_LOG: &str = "icons/chart-column.svg";
+    pub const COMPOSITE_LOG: &str = "icons/square-activity.svg";
+    pub const SCOPE_LOG: &str = "icons/audio-waveform.svg";
+    /// The CAN bus tab.
+    pub const CAN_BUS: &str = "icons/network.svg";
+    pub const DOWNLOAD: &str = "icons/download.svg";
+    pub const CHEVRON_LEFT: &str = "icons/chevron-left.svg";
+    pub const CHEVRON_RIGHT: &str = "icons/chevron-right.svg";
     /// Compare two logs.
     pub const COMPARE: &str = "icons/diff.svg";
     pub const COLLAPSE_ALL: &str = "icons/chevrons-down-up.svg";
@@ -311,8 +320,18 @@ const SIDEBAR: &[(&str, &[u8])] = icon_files!(
 );
 
 /// Every file this crate ships.
+/// The diagnostics tabs' icons (gpui-kit's default bundle lacks them).
+const DIAGNOSTICS: &[(&str, &[u8])] = icon_files!(
+    "audio-waveform",
+    "chart-column",
+    "chevron-left",
+    "chevron-right",
+    "download",
+    "square-activity",
+);
+
 fn own() -> impl Iterator<Item = &'static (&'static str, &'static [u8])> {
-    EXTRA.iter().chain(SIDEBAR)
+    EXTRA.iter().chain(SIDEBAR).chain(DIAGNOSTICS)
 }
 
 impl AssetSource for AppAssets {
@@ -383,6 +402,16 @@ mod tests {
             icon::KEYBOARD,
             icon::DEFINITIONS,
             icon::TOOL,
+            icon::TOOTH_LOG,
+            icon::COMPOSITE_LOG,
+            icon::SCOPE_LOG,
+            icon::CAN_BUS,
+            icon::DOWNLOAD,
+            icon::CHEVRON_LEFT,
+            icon::CHEVRON_RIGHT,
+            icon::RECORD,
+            icon::STOP,
+            icon::PLAY,
             icon::EDIT,
             icon::GRIP,
             icon::DELETE,

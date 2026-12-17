@@ -500,11 +500,11 @@ dropped.
 - [ ] Explore: histogram channel and bins (1–200); scatter X/Y; filter expression; histogram stats (min, max, mean, median, p05–p95); scatter counts; "N of M samples" (`analyse_datalog`) — `components/tuner-ui/LogExplore.tsx` *(GPUI: the Scatter and Stats lenses under one filter bar: steady throttle, warm, no fuel cut, an expression; built, waiting for the hand test)*
 
 ### Diagnostics loggers — `components/diagnostics/`
-- [ ] Tooth logger: duration 1–600 s, teeth/rev, Capture/Stop, live records, auto-save CSV to `datalogs/`, Export CSV, stats (RPM, teeth/rev, avg, variability, min/max µs, missing tooth), coloured bar chart — `ToothLoggerView.tsx`
-- [ ] Composite logger: logger picker, Capture/Stop, auto-save, Export, zoom 1–10× and scroll, stats (rate, samples, duration, pulses, sync lost), Primary / Secondary / Sync / Voltage traces — `CompositeLoggerView.tsx`
-- [ ] Trigger oscilloscope (INI csv loggers): picker, Capture/Stop, zoom/scroll, traces from INI record fields, stats, Export CSV — `TriggerScopeView.tsx`
+- [ ] Tooth logger: duration 1–600 s, teeth/rev, Capture/Stop, live records, auto-save CSV to `datalogs/`, Export CSV, stats (RPM, teeth/rev, avg, variability, min/max µs, missing tooth), coloured bar chart — `ToothLoggerView.tsx` *(GPUI: the Trigger tab; auto-saved under `datalogs/diagnostics/`, and the panel adds revolutions with the wrong count and odd teeth with ‹ ›; built, waiting for the hand test)*
+- [ ] Composite logger: logger picker, Capture/Stop, auto-save, Export, zoom 1–10× and scroll, stats (rate, samples, duration, pulses, sync lost), Primary / Secondary / Sync / Voltage traces — `CompositeLoggerView.tsx` *(GPUI: the Trigger tab; wheel zoom and pan, a lane per INI field, sync found/lost and crank edges per cam pulse; built, waiting for the hand test)*
+- [ ] Trigger oscilloscope (INI csv loggers): picker, Capture/Stop, zoom/scroll, traces from INI record fields, stats, Export CSV — `TriggerScopeView.tsx` *(GPUI: the Trigger tab; inputs switched on and off, peak to peak per input; built, waiting for the hand test)*
 - [ ] Output channel status (every 2 s): channel summary, protocol (block size, blocks/read), transfer mode, stream stats, data rates — `OutputChannelStatus.tsx`
-- [ ] CAN traffic monitor (SLCAN): port, baud 9600–460800, CAN bitrate 10–1000 k, Start/Stop, frame table (time, ID, std/ext, data/remote, bytes; last 10k), Save .txt, Clear, count — `SlcanMonitor.tsx`
+- [ ] CAN traffic monitor (SLCAN): port, baud 9600–460800, CAN bitrate 10–1000 k, Start/Stop, frame table (time, ID, std/ext, data/remote, bytes; last 10k), Save .txt, Clear, count — `SlcanMonitor.tsx` *(GPUI: the CAN bus tab; adds changed bytes lit, the IDs heard with their rates (click to filter), a filter field; baud up to 921 600; built, waiting for the hand test)*
 
 ### Logging settings (Settings → General → Data Logging)
 - [ ] Enable auto-record (`auto_record_enabled`) *(React: saved, never read)*
@@ -692,7 +692,7 @@ The Tauri commands registered in `src-tauri/src/lib.rs` (`invoke_handler`), 261 
 - **Realtime**: `get_realtime_data`, `debug_single_realtime_read`, `start_realtime_stream`, `stop_realtime_stream`
 - **Demo**: `set_demo_mode`, `get_demo_mode`
 - **Console / Lua**: `get_ecu_type`, `send_console_command`, `get_console_history`, `clear_console_history`, `run_lua_script` **(unused)**
-- **SLCAN**: `slcan_start`, `slcan_stop`, `slcan_status` **(unused)**
+- **SLCAN**: `slcan_start`, `slcan_stop`, `slcan_status`
 - **INI loading / metadata**: `load_ini` **(unused)**, `get_available_inis` **(unused)**, `get_protocol_defaults`, `get_protocol_capabilities` **(unused)**, `get_ini_capabilities`, `get_ve_analyze_config`, `get_temperature_units_status`, `set_temperature_units`
 - **INI menus and dialogs**: `get_menu_tree`, `get_searchable_index`, `get_dialog_definition`, `get_indicator_panel`, `get_readout_panel`, `get_help_topic`, `evaluate_expression`, `evaluate_string_expression`, `get_port_editor`, `get_port_editor_assignments`, `save_port_editor_assignments`
 - **INI meta**: `get_tables`, `get_curves` **(unused)**, `get_gauge_configs`, `get_gauge_config`, `get_frontpage` **(unused; used by GPUI M0)**, `list_tunable_tables`, `list_trim_tables`

@@ -48,6 +48,12 @@ pub struct ViewState {
     /// dialog's tables and curves.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub parts: BTreeMap<String, ViewState>,
+    /// The Trigger tab: its logger, settings and captures.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<crate::trigger_view::SavedTrigger>,
+    /// The CAN bus tab: its adapter and filter.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can: Option<crate::can_view::SavedCan>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -186,6 +192,7 @@ mod tests {
                 }),
                 section: None,
                 parts: BTreeMap::new(),
+                ..Default::default()
             },
         );
         states.views.insert(
@@ -200,6 +207,17 @@ mod tests {
                     },
                 )]
                 .into(),
+                ..Default::default()
+            },
+        );
+        states.views.insert(
+            "trigger::#0".into(),
+            ViewState {
+                trigger: Some(crate::trigger_view::SavedTrigger {
+                    logger: Some("tooth".into()),
+                    seconds: Some(20),
+                    ..Default::default()
+                }),
                 ..Default::default()
             },
         );

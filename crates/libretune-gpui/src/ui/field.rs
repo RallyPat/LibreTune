@@ -129,16 +129,16 @@ fn boxed_field(
 /// A segmented choice (`.seg`): the current option sits raised on the
 /// track. Picking another slides the raised piece over to it, resizing on
 /// the way, while the two labels trade colour.
-pub fn segmented<T: Copy + PartialEq + 'static>(
+pub fn segmented<T: Copy + PartialEq + 'static, L: Into<SharedString>>(
     id: &'static str,
-    choices: Vec<(&'static str, T)>,
+    choices: Vec<(L, T)>,
     current: T,
     lt: &Lt,
     on_pick: impl Fn(T, &mut App) + 'static,
 ) -> Segmented<T> {
     Segmented {
         id,
-        choices,
+        choices: choices.into_iter().map(|(l, v)| (l.into(), v)).collect(),
         current,
         colors: lt.colors,
         size: lt.text(text::CONTROL),
@@ -160,7 +160,7 @@ impl<T: Copy + PartialEq + 'static> Segmented<T> {
 #[derive(IntoElement)]
 pub struct Segmented<T: Copy + PartialEq + 'static> {
     id: &'static str,
-    choices: Vec<(&'static str, T)>,
+    choices: Vec<(SharedString, T)>,
     current: T,
     colors: Colors,
     size: Pixels,
