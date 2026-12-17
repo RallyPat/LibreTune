@@ -144,8 +144,15 @@ impl LogView {
     /// Shows a log on the timeline: one from the list, a file picked, or
     /// the recording (followed as it grows).
     /// Opens a log with the lanes and panel the tab was left with.
+    /// A log left with lanes of its own opens with them.
     pub fn open(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
-        let left = self.left.clone();
+        let mut left = self.left.clone();
+        if let Some(lanes) = cx
+            .try_global::<crate::log_tabs::KeptLanes>()
+            .and_then(|k| k.of(&path))
+        {
+            left.lanes = Some(lanes);
+        }
         self.show(path, Some(left), cx);
     }
 
@@ -194,8 +201,12 @@ impl LogView {
 
     /// The timeline's lanes and panel, the lens, its filter and sort,
     /// kept for the next log opened.
-    fn keep_left(&mut self, timeline: &Entity<Timeline>, cx: &App) {
+    fn keep_left(&mut self, timeline: &Entity<Timeline>, cx: &mut App) {
         let now = timeline.read(cx).state(cx);
+        if let (Some(path), Some(lanes)) = (&now.path, &now.lanes) {
+            cx.default_global::<crate::log_tabs::KeptLanes>()
+                .keep(path.clone(), lanes.clone());
+        }
         let left = std::mem::take(&mut self.left);
         self.left = LogTab {
             path: None,
@@ -210,6 +221,7 @@ impl LogView {
             table: now.table.or(left.table),
             visits: None,
             compare: None,
+            speed: now.speed.or(left.speed),
         };
     }
 

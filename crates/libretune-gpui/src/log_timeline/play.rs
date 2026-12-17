@@ -8,6 +8,7 @@
 
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::*;
 
 use super::Timeline;
@@ -16,6 +17,13 @@ use super::Timeline;
 const TICK: Duration = Duration::from_millis(33);
 /// Where the cursor rides in the window while the window slides.
 const RIDE: f64 = 0.8;
+/// The speeds playing goes at, 1.0 real time.
+pub(super) const SPEEDS: [f64; 5] = [0.25, 0.5, 1.0, 2.0, 4.0];
+
+/// A speed as the bar shows it: "0.25×", "1×".
+pub(super) fn speed_label(speed: f64) -> String {
+    format!("{speed}×")
+}
 
 impl Timeline {
     pub(super) fn playing(&self) -> bool {
@@ -52,7 +60,7 @@ impl Timeline {
     /// Moves the cursor on `dt` seconds; whether it plays on.
     fn advance(&mut self, dt: f64, cx: &mut Context<Self>) -> bool {
         let log = self.extent();
-        let at = (self.cursor.unwrap_or(self.window.0) + dt).min(log.1);
+        let at = (self.cursor.unwrap_or(self.window.0) + dt * self.speed).min(log.1);
         self.cursor = Some(at);
         self.slide(at, cx);
         cx.notify();
@@ -61,6 +69,34 @@ impl Timeline {
             return false;
         }
         true
+    }
+
+    /// The bar's speed choice, beside Play.
+    pub(super) fn speed_button(
+        &self,
+        lt: &crate::look::Lt,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let me = cx.entity().downgrade();
+        let lt = lt.clone();
+        div().w(px(76.)).child(
+            crate::ui::select_button("log-speed", speed_label(self.speed))
+                .tooltip("Playing speed")
+                .dropdown_menu(move |popup, _, _| {
+                    SPEEDS.iter().fold(popup, |popup, &s| {
+                        let me = me.clone();
+                        popup.item(crate::ui::menu_row(speed_label(s), &lt).on_click(
+                            move |_, _, cx| {
+                                let _ = me.update(cx, |this, cx| {
+                                    this.speed = s;
+                                    cx.emit(super::TimelineEvent::Changed);
+                                    cx.notify();
+                                });
+                            },
+                        ))
+                    })
+                }),
+        )
     }
 
     /// Keeps the playing cursor on screen: the window slides once the

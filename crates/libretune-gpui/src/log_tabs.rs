@@ -15,6 +15,37 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct LogTabs {
     pub tabs: BTreeMap<u32, LogTab>,
+    /// Each log's lanes as it was last left, newest first, so a log opens
+    /// again as it was (one never opened takes the last one's).
+    pub lanes_by_log: Vec<(PathBuf, Vec<Vec<SavedChannel>>)>,
+}
+
+/// How many logs' lanes are kept.
+const KEPT_LANES: usize = 100;
+
+/// The project's [`LogTabs::lanes_by_log`] while it's open, for any Log
+/// tab to read and add to.
+#[derive(Default)]
+pub struct KeptLanes(pub Vec<(PathBuf, Vec<Vec<SavedChannel>>)>);
+
+impl gpui_kit::Global for KeptLanes {}
+
+impl KeptLanes {
+    /// `path`'s lanes, if it was left with some.
+    pub fn of(&self, path: &Path) -> Option<Vec<Vec<SavedChannel>>> {
+        self.0
+            .iter()
+            .find(|(p, _)| p == path)
+            .map(|(_, l)| l.clone())
+    }
+
+    /// Keeps `lanes` as `path`'s, newest first; the oldest go past
+    /// [`KEPT_LANES`].
+    pub fn keep(&mut self, path: PathBuf, lanes: Vec<Vec<SavedChannel>>) {
+        self.0.retain(|(p, _)| *p != path);
+        self.0.insert(0, (path, lanes));
+        self.0.truncate(KEPT_LANES);
+    }
 }
 
 /// One Log tab.
@@ -46,6 +77,8 @@ pub struct LogTab {
     pub visits: Option<Visits>,
     /// The log compared with, and where they line up.
     pub compare: Option<crate::log_timeline::SavedCompare>,
+    /// How fast playing goes (1.0 real time).
+    pub speed: Option<f64>,
 }
 
 /// A channel in a lane.
@@ -130,6 +163,24 @@ pub fn lanes_for(
 mod tests {
     use super::*;
 
+    #[test]
+    fn each_log_keeps_its_own_lanes_newest_first() {
+        let mut kept = KeptLanes::default();
+        kept.keep("a.ltlog".into(), vec![vec![saved("rpm", 0)]]);
+        kept.keep("b.ltlog".into(), vec![vec![saved("map", 1)]]);
+        kept.keep("a.ltlog".into(), vec![vec![saved("tps", 2)]]);
+        assert_eq!(kept.0.len(), 2);
+        assert_eq!(kept.0[0].0, PathBuf::from("a.ltlog"));
+        assert_eq!(kept.of(Path::new("a.ltlog")).unwrap()[0][0].name, "tps");
+        assert_eq!(kept.of(Path::new("b.ltlog")).unwrap()[0][0].name, "map");
+        assert!(kept.of(Path::new("c.ltlog")).is_none());
+        for i in 0..150 {
+            kept.keep(format!("{i}.ltlog").into(), vec![]);
+        }
+        assert_eq!(kept.0.len(), KEPT_LANES);
+        assert_eq!(kept.0[0].0, PathBuf::from("149.ltlog"));
+    }
+
     fn saved(name: &str, color: usize) -> SavedChannel {
         SavedChannel {
             label: name.to_uppercase(),
@@ -197,9 +248,14 @@ mod tests {
                     path: PathBuf::from("logs").join("b.ltlog"),
                     line_up: crate::log_timeline::LineUp::FirstPull,
                 }),
+                speed: Some(0.5),
             },
         );
         tabs.tabs.insert(0, LogTab::default());
+        tabs.lanes_by_log.push((
+            PathBuf::from("logs").join("c.ltlog"),
+            vec![vec![saved("map", 1)]],
+        ));
         tabs.save(dir.path(), "My Car").unwrap();
         assert_eq!(LogTabs::load(dir.path(), "My Car"), tabs);
         assert_eq!(LogTabs::load(dir.path(), "Other"), LogTabs::default());

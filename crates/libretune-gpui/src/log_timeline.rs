@@ -282,6 +282,8 @@ pub struct Timeline {
     published: Option<f64>,
     /// Moving the cursor through the log (`play`); dropping it pauses.
     playing: Option<Task<()>>,
+    /// How fast playing goes: one of [`play::SPEEDS`], 1.0 real time.
+    speed: f64,
     /// The events found in the log (`events`), the one gone to last, and
     /// when they were last looked for.
     events: Rc<Vec<libretune_core::datalog::events::LogEvent>>,
@@ -369,6 +371,11 @@ impl Timeline {
             visits: restore.as_ref().and_then(|r| r.visits.clone()),
             published: None,
             playing: None,
+            speed: restore
+                .as_ref()
+                .and_then(|r| r.speed)
+                .filter(|s| play::SPEEDS.contains(s))
+                .unwrap_or(1.0),
             events: Rc::default(),
             event_at: None,
             events_read: None,
@@ -727,6 +734,7 @@ impl Timeline {
                     .map_or(self.stats_sort, |s| s.read(cx).sort);
                 (col.name().to_string(), up)
             }),
+            speed: Some(self.speed),
             stats_flat: Some(
                 self.stats
                     .as_ref()
@@ -1263,6 +1271,7 @@ impl Timeline {
                 .when(self.recording, |b| b.disabled(true))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx))),
             )
+            .when(!self.recording, |t| t.child(self.speed_button(lt, cx)))
             .child(
                 button("log-fit", "Whole Log")
                     .when(whole, |b| b.disabled(true))

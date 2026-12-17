@@ -1616,6 +1616,7 @@ impl Workspace {
         // How its views and Log tabs were left, saved before they go.
         self.save_view_states(cx);
         self.save_log_tabs(cx);
+        cx.set_global(crate::log_tabs::KeptLanes::default());
         self.project_key = None;
         self.view_states = Default::default();
         self.project = None;
@@ -1760,19 +1761,29 @@ impl Workspace {
     /// as it was left").
     fn save_log_tabs(&mut self, cx: &mut Context<Self>) {
         self.log_tabs_pending = false;
-        let (Some(key), Some(AppData(dir))) = (&self.project_key, cx.try_global::<AppData>())
-        else {
+        let (Some(key), Some(AppData(dir))) = (
+            self.project_key.clone(),
+            cx.try_global::<AppData>().map(|d| AppData(d.0.clone())),
+        ) else {
             return;
         };
+        let tabs: std::collections::BTreeMap<_, _> = self
+            .views
+            .logs
+            .iter()
+            .map(|(copy, view)| (*copy, view.read(cx).state(cx)))
+            .collect();
+        let kept = cx.default_global::<crate::log_tabs::KeptLanes>();
+        for tab in tabs.values() {
+            if let (Some(path), Some(lanes)) = (&tab.path, &tab.lanes) {
+                kept.keep(path.clone(), lanes.clone());
+            }
+        }
         let tabs = crate::log_tabs::LogTabs {
-            tabs: self
-                .views
-                .logs
-                .iter()
-                .map(|(copy, view)| (*copy, view.read(cx).state(cx)))
-                .collect(),
+            tabs,
+            lanes_by_log: kept.0.clone(),
         };
-        if let Err(e) = tabs.save(dir, key) {
+        if let Err(e) = tabs.save(&dir, &key) {
             notify::toast(
                 self.window,
                 Toast::Warning,
@@ -2403,6 +2414,12 @@ impl Workspace {
             .map(|AppData(dir)| crate::view_state::ViewStates::load(dir, &key))
             .unwrap_or_default();
         self.view_states_written = serde_json::to_string(&self.view_states).unwrap_or_default();
+        // Each log's lanes as it was left.
+        let kept = cx
+            .try_global::<AppData>()
+            .map(|AppData(dir)| crate::log_tabs::LogTabs::load(dir, &key).lanes_by_log)
+            .unwrap_or_default();
+        cx.set_global(crate::log_tabs::KeptLanes(kept));
         self.sidebar_scroll
             .restore(self.saved_view("sidebar").and_then(|s| s.scroll));
         let nodes = &self.nodes;
