@@ -100,6 +100,17 @@ impl TriggerView {
                             .flex_1()
                             .min_h_0()
                             .cursor_crosshair()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, e: &MouseDownEvent, _, _| {
+                                    if let Some(shot) = this.shot() {
+                                        this.press = Some(Press::Lanes {
+                                            x: e.position.x,
+                                            window: shot.window,
+                                        });
+                                    }
+                                }),
+                            )
                             .on_scroll(
                                 cx.listener(|this, e: &ScrollEvent, _, cx| this.wheel(e, cx)),
                             )
@@ -459,7 +470,10 @@ impl TriggerView {
                                         colors.danger,
                                     ));
                                 }
-                                let (x0, x1) = (x_of(win.0.max(whole.0)), x_of(win.1.min(whole.1)));
+                                let (x0, x1) = (
+                                    x_of(win.0.max(whole.0)).clamp(b.left(), b.right()),
+                                    x_of(win.1.min(whole.1)).clamp(b.left(), b.right()),
+                                );
                                 window.paint_quad(quad(
                                     Bounds::from_corners(
                                         point(x0, b.top() - px(2.)),
@@ -677,8 +691,13 @@ impl TriggerView {
         };
         let (win, whole) = (shot.window, shot.capture.extent());
         let span = win.1 - win.0;
-        // The shortest window: a few teeth, or a handful of samples.
-        let shortest = if shot.capture.timed { 0.5 } else { 20.0 };
+        // The shortest window: a 2000th of the capture (edges at high
+        // speed are microseconds apart), or a handful of samples.
+        let shortest = if shot.capture.timed {
+            ((whole.1 - whole.0) / 2000.0).clamp(0.001, 0.5)
+        } else {
+            20.0
+        };
         let next = if e.modifiers.shift || dx.abs() > dy.abs() {
             let by = if dx.abs() > dy.abs() { dx } else { dy };
             pan_window(win, -f64::from(by / width) * span, whole)
@@ -717,13 +736,25 @@ impl TriggerView {
     }
 
     pub(super) fn drag(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
-        let Some(Press::Overview { grab }) = self.press else {
+        let Some(press) = self.press else {
             return;
         };
         if e.pressed_button != Some(MouseButton::Left) {
             self.press = None;
             return;
         }
+        let grab = match press {
+            Press::Overview { grab } => grab,
+            Press::Lanes { x, window } => {
+                // The capture moves with the pointer.
+                let width = self.plot.get().map_or(800.0, |b| f32::from(b.size.width));
+                let by = f64::from((e.position.x - x) / px(width)) * (window.1 - window.0);
+                if let Some(whole) = self.shot().map(|s| s.capture.extent()) {
+                    self.set_window(pan_window(window, -by, whole), cx);
+                }
+                return;
+            }
+        };
         let (Some(at), Some(shot)) = (self.overview_x(e.position.x), self.shot()) else {
             return;
         };

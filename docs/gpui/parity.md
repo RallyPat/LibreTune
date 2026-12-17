@@ -474,9 +474,9 @@ dropped.
 - [ ] Clear; Save as `.ltlog` (timestamped name); Load (`.ltlog`, `.mlg` via backend; `.csv`, `.msl`, `.log` parsed) — `utils/parseLogFile.ts`
 - [ ] Export / Import graph setup JSON (tabs, scales, sample rate)
 - [ ] Status: Recording / Loaded / Stopped, samples, duration, channels, streamed file
-- [ ] Playback: Play/Pause, speed 0.25×–4×, seek slider with times, click chart to seek, Load Another, Back to Live *(GPUI: Space or the bar's ▷ plays the Log tab from its cursor in real time (from the start at the end), the window sliding along; a click or an arrow seeks while it plays; open tables follow. No speed choice yet; built, waiting for the hand test)*
-- [ ] Overlay mode: channel checklist (max 6) with colours and values, auto-scaled lines, playback cursor *(GPUI: open tables follow the Log tab's cursor — live cell and trail from the log, "Find This Cell in the Log" marks the cell's visits on the timeline; built, waiting for the hand test)*
-- [ ] Stats panel: single channel card (mean, median, std dev, min, max, P25, P75, IQR) or multi-channel table — `components/tuner-ui/LoggerStatsPanel.tsx` *(GPUI: the Log tab's Stats lens, every channel sortable with P5/median/P95 and a spread; built, waiting for the hand test)*
+- [x] Playback: Play/Pause, speed 0.25×–4×, seek slider with times, click chart to seek, Load Another, Back to Live *(GPUI: Space or the bar's ▷ plays the Log tab from its cursor in real time (from the start at the end), the window sliding along; a click or an arrow seeks while it plays; open tables follow. No speed choice yet; built, hand-tested 2026-12-17)*
+- [x] Overlay mode: channel checklist (max 6) with colours and values, auto-scaled lines, playback cursor *(GPUI: open tables follow the Log tab's cursor — live cell and trail from the log, "Find This Cell in the Log" marks the cell's visits on the timeline; built, hand-tested 2026-12-17)*
+- [x] Stats panel: single channel card (mean, median, std dev, min, max, P25, P75, IQR) or multi-channel table — `components/tuner-ui/LoggerStatsPanel.tsx` *(GPUI: the Log tab's Stats lens, every channel sortable with P5/median/P95 and a spread; built, hand-tested 2026-12-17)*
 - [ ] Keeps the whole log, not 4096 samples *(React: capped at 4096)*
 
 ### Graph log — `components/tuner-ui/GraphLog.tsx`, `stores/graphLogStore.ts`
@@ -491,13 +491,13 @@ dropped.
 
 ### Datalog viewer (offline log analysis) — `components/tuner-ui/DatalogViewer.tsx`
 - [ ] Open `.ltlog` / `.csv` / `.msl` / `.mlg` / `.txt`; table picker; Analyse; Apply N cells (`analyse_log_file`, `update_table_data`)
-- [ ] Missing rpm/load/AFR channel warning; channel names mapped from aliases *(GPUI: the Table lens names a missing or never-changing axis channel; built, waiting for the hand test)*
+- [x] Missing rpm/load/AFR channel warning; channel names mapped from aliases *(GPUI: the Table lens names a missing or never-changing axis channel; built, hand-tested 2026-12-17)*
 - [ ] Sub-tabs Analyse / Traces (graph log) / Explore
 - [ ] Settings: weighting, confidence weight, smallest change, steady ms, min coolant, max throttle rate, exhaust delay *(React: target AFR, rpm range, authority hardcoded)*
 - [ ] Unseen-sample score (gain %, % worse, folds); "Why samples were dropped" table
-- [ ] Result grid in Change or Coverage mode; cell details (VE now/proposed/change, samples, confidence, measured/target AFR) *(GPUI: the Table lens: any two-axis table, AFR or lambda − target or any channel, mean/min/max/samples, few-sample cells hatched, lambda delay; cell panel with spread, VE now → corrected, visits marked on the timeline; built, waiting for the hand test. Sending the cells as proposals comes with M7's proposals in the table)*
+- [x] Result grid in Change or Coverage mode; cell details (VE now/proposed/change, samples, confidence, measured/target AFR) *(GPUI: the Table lens: any two-axis table, AFR or lambda − target or any channel, mean/min/max/samples, few-sample cells hatched, lambda delay; cell panel with spread, VE now → corrected, visits marked on the timeline; built, hand-tested 2026-12-17. Sending the cells as proposals comes with M7's proposals in the table)*
 - [ ] Timeline strip coloured by accept/reject reason, legend, hover, ticks for the selected cell
-- [ ] Explore: histogram channel and bins (1–200); scatter X/Y; filter expression; histogram stats (min, max, mean, median, p05–p95); scatter counts; "N of M samples" (`analyse_datalog`) — `components/tuner-ui/LogExplore.tsx` *(GPUI: the Scatter and Stats lenses under one filter bar: steady throttle, warm, no fuel cut, an expression; built, waiting for the hand test)*
+- [x] Explore: histogram channel and bins (1–200); scatter X/Y; filter expression; histogram stats (min, max, mean, median, p05–p95); scatter counts; "N of M samples" (`analyse_datalog`) — `components/tuner-ui/LogExplore.tsx` *(GPUI: the Scatter and Stats lenses under one filter bar: steady throttle, warm, no fuel cut, an expression; built, hand-tested 2026-12-17)*
 
 ### Diagnostics loggers — `components/diagnostics/`
 - [ ] Tooth logger: duration 1–600 s, teeth/rev, Capture/Stop, live records, auto-save CSV to `datalogs/`, Export CSV, stats (RPM, teeth/rev, avg, variability, min/max µs, missing tooth), coloured bar chart — `ToothLoggerView.tsx` *(GPUI: the Trigger tab; auto-saved under `datalogs/diagnostics/`, and the panel adds revolutions with the wrong count and odd teeth with ‹ ›; built, waiting for the hand test)*

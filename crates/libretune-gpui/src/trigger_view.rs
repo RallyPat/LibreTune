@@ -152,6 +152,8 @@ struct Running {
 enum Press {
     /// The window in the strip, held `grab` from its start.
     Overview { grab: f64 },
+    /// The lanes, dragged sideways from `x` with the window as it was.
+    Lanes { x: Pixels, window: (f64, f64) },
 }
 
 pub struct TriggerView {

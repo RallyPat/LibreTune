@@ -216,7 +216,7 @@ impl TriggerView {
         if c.lane("secLevel").is_some() && sum.primary_per_secondary.is_none() {
             out = out.child(check(Mark::Warn, "No cam pulses seen".into(), lt));
         }
-        out
+        out.children(order_checks(c, lt))
     }
 
     fn scope_panel(&self, shot: &Shot, lt: &Lt, cx: &mut Context<Self>) -> Div {
@@ -289,6 +289,29 @@ fn units(lane: &libretune_core::diagnostics::capture::Lane) -> String {
         u if u.eq_ignore_ascii_case("flag") => String::new(),
         u => u.to_string(),
     }
+}
+
+/// How the ECU's times came: out of order, or past its clock's top.
+fn order_checks(c: &Capture, lt: &Lt) -> Vec<Div> {
+    let mut out = Vec::new();
+    if c.out_of_order > 0 {
+        out.push(check(
+            Mark::Warn,
+            format!(
+                "{} records came before earlier ones: drawn in time order",
+                group(c.out_of_order as f64)
+            ),
+            lt,
+        ));
+    }
+    if c.wrapped > 0 {
+        out.push(check(
+            Mark::Plain,
+            "The ECU's clock started again from 0 during the capture".into(),
+            lt,
+        ));
+    }
+    out
 }
 
 /// A panel heading (`.t-section`).

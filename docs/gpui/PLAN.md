@@ -132,7 +132,7 @@ TCP stands in for an ECU.
      rate; the logs in the datalogs folder, newest first, with length and
      size (a log cut short by a crash gets its length from its samples);
      quitting finishes a recording.
-  2. Timeline lens (built, waiting for the hand test): lanes in real
+  2. Timeline lens (built, hand-tested 2026-12-17): lanes in real
      units, live while recording (follows the newest samples, Stop in the
      bar) and for an opened log; cursor readouts, a dragged selection's
      min/mean/max, zoom (wheel, +/−, Zoom to Selection) and scroll, the
@@ -171,7 +171,7 @@ TCP stands in for an ECU.
      lambda delay is a fixed number until AutoTune's settings come to GPUI
      (M7).
   4. Events found in a log (pulls, knock, fuel cut, rev limiter); Compare
-     two logs. Events (built, waiting for the hand test): core
+     two logs. Events (built, hand-tested 2026-12-17): core
      `datalog::events` finds them (throttle ≥ 90 % for 1 s, knock retard
      or a rising knock count, the fuel-cut flag for 0.3 s, the limiter flag
      or RPM within 50 of the tune's hard limit), the backend's
@@ -179,7 +179,7 @@ TCP stands in for an ECU.
      their colours and stepped through from a row under the log's bar
      (‹ ›, or a kind's chip for its next one); going to one selects it so
      the panel sums it up. Found again every 5 s while recording.
-     Compare (built, waiting for the hand test): the bar's Compare… lists
+     Compare (built, hand-tested 2026-12-17): the bar's Compare… lists
      the folder's other logs; the picked one is drawn faintly under this
      one in the same colours, its channels found by name or role, lined
      up at the starts or at both logs' first pulls; the panel shows both
