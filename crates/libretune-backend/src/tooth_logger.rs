@@ -84,6 +84,26 @@ pub struct CaptureStatus {
     pub note: Option<String>,
 }
 
+/// Send the logger's start or stop command. A framed (CRC) link answers
+/// every command, these too: read that answer and let it go. Left unread,
+/// it is taken as the reply to whatever is sent next, so each buffer read
+/// got the one before's answer, and the stop command's answer broke the
+/// realtime stream's first read after a capture.
+fn send_command(
+    conn: &mut libretune_core::protocol::Connection,
+    command: &[u8],
+) -> Result<(), libretune_core::protocol::ProtocolError> {
+    if command.is_empty() {
+        return Ok(());
+    }
+    if conn.is_modern_protocol() {
+        conn.send_raw_bytes_with_response(command, std::time::Duration::from_millis(500))
+            .map(|_| ())
+    } else {
+        conn.send_raw_bytes(command)
+    }
+}
+
 /// Pick a logger by name, or the first tooth-type one.
 fn choose<'a>(loggers: &'a [DiagnosticLogger], want: Option<&str>) -> Option<&'a DiagnosticLogger> {
     match want {
@@ -174,7 +194,7 @@ impl Backend {
             record_len = logger.record_len,
             "tooth capture starting"
         );
-        conn.send_raw_bytes(&start_cmd)
+        send_command(conn, &start_cmd)
             .map_err(|e| format!("Failed to start '{}': {e}", logger.name))?;
 
         let timeout = std::time::Duration::from_millis(logger.data_read_timeout_ms.max(500));
@@ -297,7 +317,7 @@ impl Backend {
             self.host.emit(Event::ToothLogRecords(batch));
         }
         if !stop_cmd.is_empty() {
-            let _ = conn.send_raw_bytes(&stop_cmd);
+            let _ = send_command(conn, &stop_cmd);
         }
         tracing::info!(records, reads, "tooth capture finished");
 
@@ -437,6 +457,22 @@ mod tests {
         );
         assert_eq!(status.records, 2);
         assert_eq!(status.empty_reads, 0);
+    }
+
+    #[tokio::test]
+    async fn after_a_capture_the_next_command_gets_its_own_answer() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, simulator, _dir) = connected_session(TOOTH_INI).await;
+        simulator.script_tooth_logger(vec![buffer([500, 510])]);
+        let status = capture(&session, Some(1)).await.unwrap().unwrap();
+        assert_eq!(status.records, 2);
+        // The stop command's answer was read: the next command's is its own.
+        let mut guard = session.connection.lock().await;
+        let conn = guard.as_mut().unwrap();
+        let reply = conn
+            .send_raw_bytes_with_response(b"Q", Duration::from_secs(1))
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&reply), "tooth test 1");
     }
 
     #[tokio::test]
