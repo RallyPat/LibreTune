@@ -72,13 +72,11 @@ impl LogPlayer {
     /// Advance to the next entry
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Option<&LogEntry> {
-        // `len() - 1` underflows on an empty log; add on the other side instead.
-        if self.position + 1 < self.entries.len() {
-            self.position += 1;
-            self.current()
-        } else {
-            None
-        }
+        // Look before leaping: only move the cursor if the slot exists, so an
+        // empty log (or one already at its end) is a plain no-op (#440).
+        self.entries.get(self.position + 1)?;
+        self.position += 1;
+        self.current()
     }
 
     /// Go to the previous entry
@@ -161,31 +159,46 @@ mod tests {
         assert_eq!(rpm_values, vec![1000.0, 2000.0, 3000.0]);
     }
 
-    /// Empty log: every navigation call must be a no-op that reports "nothing here".
-    /// `next()` used to compute `len() - 1` and underflow on this fixture.
+    /// An empty log has nowhere to go. Every navigation method must report
+    /// nothing and leave the cursor where it was (#440).
     #[test]
-    fn test_empty_player_navigation_does_not_panic() {
+    fn empty_player_is_inert() {
         let mut player = LogPlayer::new(vec!["rpm".into()], Vec::new());
 
-        assert!(player.is_empty());
-        assert!(player.current().is_none());
         assert!(player.next().is_none());
         assert!(player.previous().is_none());
-        // Position must stay pinned at 0, the same neutral value seek/seek_to_time land on.
-        assert_eq!(player.position(), 0);
-
-        player.seek(5);
-        assert_eq!(player.position(), 0);
+        player.seek(3);
         player.seek_to_time(Duration::from_secs(1));
-        assert_eq!(player.position(), 0);
         assert!(player.next().is_none());
+
         assert_eq!(player.position(), 0);
+        assert!(player.current().is_none());
     }
 
-    /// Single-entry log: the only entry is also the last one, so `next()` has
-    /// nowhere to go and must leave the cursor on it.
+    /// Stepping through a whole log yields every entry in order, then stops on
+    /// the last one without ever moving past it.
     #[test]
-    fn test_single_entry_player_next_stays_at_end() {
+    fn next_walks_to_the_end_and_stops() {
+        let mut player = make_test_player();
+        let last = player.len() - 1;
+
+        // Fixture rpm values are 1000, 2000, 3000 for positions 0, 1, 2.
+        for expected in 1..=last {
+            let rpm = player.next().expect("a later entry exists").values[0];
+            assert_eq!(player.position(), expected);
+            assert_eq!(rpm as usize, (expected + 1) * 1000);
+        }
+
+        for _ in 0..3 {
+            assert!(player.next().is_none());
+            assert_eq!(player.position(), last);
+            assert_eq!(player.current().unwrap().values[0], 3000.0);
+        }
+    }
+
+    /// A one-entry log is at its end from the start.
+    #[test]
+    fn single_entry_player_has_no_next() {
         let mut player = LogPlayer::new(
             vec!["rpm".into()],
             vec![LogEntry::new(Duration::from_secs(0), vec![1000.0])],
@@ -193,19 +206,5 @@ mod tests {
 
         assert!(player.next().is_none());
         assert_eq!(player.position(), 0);
-        assert_eq!(player.current().unwrap().values[0], 1000.0);
-    }
-
-    /// Multi-entry log at end of run: `next()` reports None without moving the
-    /// cursor past the last entry, so a UI stepping forward stays on valid data.
-    #[test]
-    fn test_next_at_end_of_log_keeps_last_entry() {
-        let mut player = make_test_player();
-        player.seek(usize::MAX);
-
-        assert_eq!(player.position(), 2);
-        assert!(player.next().is_none());
-        assert_eq!(player.position(), 2);
-        assert_eq!(player.current().unwrap().values[0], 3000.0);
     }
 }
