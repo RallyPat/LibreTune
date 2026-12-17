@@ -15,7 +15,7 @@ import { roundRect, darkenColor } from '../drawUtils';
 import type { Painter } from './types';
 
 export const telemetryStatPainter: Painter = (pctx) => {
-  const { ctx, width, height, value, config, getValueColor, getFontSpec } = pctx;
+  const { ctx, width, height, value, rawValue, config, getValueColor, getFontSpec } = pctx;
 
   const compact = height < 42 || height < width * 0.45;
   const cornerRadius = compact ? 2 : Math.min(6, width * 0.04, height * 0.08);
@@ -48,7 +48,7 @@ export const telemetryStatPainter: Painter = (pctx) => {
 
   const valueColor = getValueColor();
   const valueHex = tsColorToHex(valueColor);
-  const valueText = value.toFixed(config.value_digits);
+  const valueText = rawValue.toFixed(config.value_digits);
 
   if (compact) {
     // Dense Grafana-style: label left, value right on one row.

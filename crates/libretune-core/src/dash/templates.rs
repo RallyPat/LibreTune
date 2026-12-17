@@ -331,7 +331,7 @@ pub fn create_basic_dashboard() -> DashFile {
             title: "BATT".to_string(),
             units: "V".to_string(),
             output_channel: "battery".to_string(),
-            min: 10.0,
+            min: 5.0,
             max: 16.0,
             low_warning: Some(11.5),
             low_critical: Some(11.0),
@@ -812,7 +812,7 @@ pub fn create_tuning_dashboard() -> DashFile {
             title: "BATT".to_string(),
             units: "V".to_string(),
             output_channel: "battery".to_string(),
-            min: 10.0,
+            min: 5.0,
             max: 16.0,
             low_warning: Some(11.5),
             low_critical: Some(11.0),
@@ -1226,7 +1226,7 @@ pub fn create_telemetry_live_dashboard() -> DashFile {
             title: "BATT",
             channel: "battery",
             units: "V",
-            min: 10.0,
+            min: 5.0,
             max: 16.0,
             digits: 1,
             x: 0.805,
@@ -1625,7 +1625,7 @@ pub fn create_telemetry_live_dashboard() -> DashFile {
                 channel: "battery",
                 label: "BATT",
                 color: "#73bf69",
-                min: 10.0,
+                min: 5.0,
                 max: 16.0,
             },
         ],
@@ -1855,7 +1855,7 @@ pub fn create_telemetry_live_dashboard() -> DashFile {
             title: "BATTERY",
             channel: "battery",
             units: "V",
-            min: 10.0,
+            min: 5.0,
             max: 16.0,
             digits: 1,
             x: 0.005 + (spark_w + 0.006) * 3.0,
@@ -1902,6 +1902,32 @@ mod tests {
                      layout at smaller dashboard sizes",
                     gauge.id
                 );
+            }
+        }
+    }
+
+    /// Regression test: the battery gauge must floor at 5 V, not 10 V. A
+    /// 10 V floor reads as a plausible (but low) resting voltage when the
+    /// battery is really disconnected; 5 V matches the lowest expected
+    /// resting voltage while still letting a disconnected battery show 0 V
+    /// (the gauge pipeline clamps the needle but displays the raw value).
+    #[test]
+    fn battery_gauges_floor_at_5_volts() {
+        for dash in [
+            create_basic_dashboard(),
+            create_tuning_dashboard(),
+            create_telemetry_live_dashboard(),
+        ] {
+            for component in &dash.gauge_cluster.components {
+                if let DashComponent::Gauge(gauge) = component {
+                    if gauge.output_channel == "battery" {
+                        assert_eq!(
+                            gauge.min, 5.0,
+                            "battery gauge '{}' should floor at 5 V, not {}",
+                            gauge.id, gauge.min
+                        );
+                    }
+                }
             }
         }
     }

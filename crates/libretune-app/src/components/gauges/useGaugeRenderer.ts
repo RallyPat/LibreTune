@@ -40,6 +40,7 @@ export type GaugePaintFn = (
   cssH: number,
   displayValue: number,
   peakValue: number,
+  rawValue: number,
 ) => void;
 
 export interface UseGaugeRendererOptions {
@@ -107,6 +108,10 @@ export function useGaugeRenderer(opts: UseGaugeRendererOptions): UseGaugeRendere
 
   // displayValueRef holds the CURRENTLY DISPLAYED (smoothly animated) value.
   const displayValueRef = useRef(initialClamped);
+  // rawValueRef holds the unclamped (true) channel value, updated in parallel
+  // with the clamped display value. Painters read it for numeric readouts so a
+  // pegged needle doesn't also clamp the displayed number.
+  const rawValueRef = useRef(value);
   // peakValueRef holds the peak-hold marker value — seeded from the .dash
   // file's persisted HistoryValue, ratcheted upward by the animation loop,
   // and decayed per HistoryDelay (see peakTracking.ts).
@@ -154,13 +159,17 @@ export function useGaugeRenderer(opts: UseGaugeRendererOptions): UseGaugeRendere
     cssH: 0,
   });
 
-  // Sync targetRef when overrideStore is true (sweep/demo mode).
+  // Sync targetRef/rawValueRef from the value prop. In sweep/demo mode this
+  // drives the animation each frame. When sweep/demo ends (overrideStore flips
+  // back to false) the same effect resets the gauge to the prop value — 0 in
+  // live/no-data mode — so a sweep that finished at gauge.min doesn't leave the
+  // readout stuck at min (e.g. battery showing 5 V before the stream starts).
   useEffect(() => {
-    if (!overrideStore) return;
     const clamped = config.peg_limits
       ? Math.max(config.min, Math.min(config.max, value))
       : value;
     targetRef.current = clamped;
+    rawValueRef.current = value;
     if (startAnimationRef.current) startAnimationRef.current();
   }, [config.peg_limits, config.min, config.max, value, overrideStore]);
 
@@ -263,7 +272,7 @@ export function useGaugeRenderer(opts: UseGaugeRendererOptions): UseGaugeRendere
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
       }
-      paintRef.current(ctx, cssW, cssH, displayValueRef.current, peakValueRef.current);
+      paintRef.current(ctx, cssW, cssH, displayValueRef.current, peakValueRef.current, rawValueRef.current);
     };
 
     let loopActive = true;
@@ -278,6 +287,7 @@ export function useGaugeRenderer(opts: UseGaugeRendererOptions): UseGaugeRendere
           const peg = config.peg_limits;
           const clamped = peg ? Math.max(config.min, Math.min(config.max, raw)) : raw;
           targetRef.current = clamped;
+          rawValueRef.current = raw;
         }
       }
 
@@ -393,7 +403,11 @@ export function useGaugeRenderer(opts: UseGaugeRendererOptions): UseGaugeRendere
       if (raw !== undefined) {
         const peg = config.peg_limits;
         const clamped = peg ? Math.max(config.min, Math.min(config.max, raw)) : raw;
-        if (Math.abs(clamped - displayValueRef.current) > epsilon) {
+        const rawChanged = Math.abs(raw - rawValueRef.current) > epsilon;
+        if (rawChanged) {
+          rawValueRef.current = raw;
+        }
+        if (rawChanged || Math.abs(clamped - displayValueRef.current) > epsilon) {
           targetRef.current = clamped;
           kickAnimation();
         }
