@@ -279,7 +279,7 @@ impl LogView {
                     this.open(path, cx);
                 } else {
                     this.error = Some(format!(
-                        "{} isn't a log LibreTune reads (.ltlog, .csv or .mlg).",
+                        "{} isn't a log LibreTune reads (.ltlog, .csv, .mlg, .msl or .log).",
                         path.display()
                     ));
                     cx.notify();
@@ -895,7 +895,7 @@ impl Render for LogView {
                                         "log-open",
                                         icon::OPEN,
                                         "Open a log file…",
-                                        "A log from this app, or a CSV or MLG from elsewhere.",
+                                        "A log from this app, or a CSV, MLG or MSL from elsewhere.",
                                         true,
                                         &lt,
                                     )

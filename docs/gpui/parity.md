@@ -466,18 +466,18 @@ dropped.
 ## M6 — logging
 
 ### Data logging tab — `components/tuner-ui/DataLogView.tsx`
-- [ ] Live / Playback badge, loaded file name, load errors
-- [ ] Chart mode: Graph Log (stacked panes) or Overlay
+- [x] Live / Playback badge, loaded file name, load errors *(GPUI: the log's bar shows its name and length, a recording is followed with Stop in the bar, a file that can't be read says why; covered by the Log tab, hand-tested 2026-12-17)*
+- [x] Chart mode: Graph Log (stacked panes) or Overlay *(changed: lanes stacked, several channels in one lane drawn over each other; hand-tested 2026-12-17)*
 - [x] Sample rate 1 / 5 / 10 / 20 / 50 / 100 Hz *(GPUI: on the Log page; hand-tested 2026-12-17)*
 - [x] Record / Stop, appending until Clear; recording keeps going with the tab closed (`start_logging`, `stop_logging`, `get_logging_status`) *(changed: each recording is its own `.ltlog` in the datalogs folder, listed newest first with length and size, so there is no Clear; it keeps going with the tab closed and quitting finishes it; hand-tested 2026-12-17)*
-- [ ] Auto-record on key on/off with key state shown
-- [ ] Clear; Save as `.ltlog` (timestamped name); Load (`.ltlog`, `.mlg` via backend; `.csv`, `.msl`, `.log` parsed) — `utils/parseLogFile.ts`
-- [ ] Export / Import graph setup JSON (tabs, scales, sample rate)
-- [ ] Status: Recording / Loaded / Stopped, samples, duration, channels, streamed file
-- [x] Playback: Play/Pause, speed 0.25×–4×, seek slider with times, click chart to seek, Load Another, Back to Live *(GPUI: Space or the bar's ▷ plays the Log tab from its cursor in real time (from the start at the end), the window sliding along; a click or an arrow seeks while it plays; open tables follow. No speed choice yet; built, hand-tested 2026-12-17)*
+- [ ] Auto-record on key on/off with key state shown *(GPUI: the Log page's "When the engine runs", with its two thresholds and whether the engine is running now; a change applies at once (React: after a stream restart) and a disconnect counts the engine as stopped; built, waiting for the hand test)*
+- [ ] Clear; Save as `.ltlog` (timestamped name); Load (`.ltlog`, `.mlg` via backend; `.csv`, `.msl`, `.log` parsed) — `utils/parseLogFile.ts` *(changed: each recording is its own `.ltlog`, so no Clear or Save; Open a log file… reads `.ltlog`, `.csv`, `.mlg` and now `.msl`/`.log` (core `read_msl`: a preamble and units row skipped, On/Off as 1/0, times put in order from 0); built, waiting for the hand test)*
+- [ ] Export / Import graph setup JSON (tabs, scales, sample rate) *(GPUI: not as a file: each log keeps its own lanes (the newest hundred, with the project) and the Log tabs come back as left; a setup file to share isn't built)*
+- [x] Status: Recording / Loaded / Stopped, samples, duration, channels, streamed file *(GPUI: the Log page says "Recording to <file>" or "Not logging", the Start/Stop tile the length, rate and channels; hand-tested 2026-12-17)*
+- [x] Playback: Play/Pause, speed 0.25×–4×, seek slider with times, click chart to seek, Load Another, Back to Live *(GPUI: Space or the bar's ▷ plays the Log tab from its cursor in real time (from the start at the end), the window sliding along; a click or an arrow seeks while it plays; open tables follow; built, hand-tested 2026-12-17. The speed (0.25×–4×, beside Play, kept with the tab) built, waiting for the hand test)*
 - [x] Overlay mode: channel checklist (max 6) with colours and values, auto-scaled lines, playback cursor *(GPUI: open tables follow the Log tab's cursor — live cell and trail from the log, "Find This Cell in the Log" marks the cell's visits on the timeline; built, hand-tested 2026-12-17)*
 - [x] Stats panel: single channel card (mean, median, std dev, min, max, P25, P75, IQR) or multi-channel table — `components/tuner-ui/LoggerStatsPanel.tsx` *(GPUI: the Log tab's Stats lens, every channel sortable with P5/median/P95 and a spread; built, hand-tested 2026-12-17)*
-- [ ] Keeps the whole log, not 4096 samples *(React: capped at 4096)*
+- [x] Keeps the whole log, not 4096 samples *(React: capped at 4096)* *(GPUI: reads the whole log; hand-tested 2026-12-17)*
 
 ### Graph log — `components/tuner-ui/GraphLog.tsx`, `stores/graphLogStore.ts`
 - [ ] Tabs: rename (double-click), add, remove; default Fuel and Ignition tabs
@@ -507,9 +507,9 @@ dropped.
 - [x] CAN traffic monitor (SLCAN): port, baud 9600–460800, CAN bitrate 10–1000 k, Start/Stop, frame table (time, ID, std/ext, data/remote, bytes; last 10k), Save .txt, Clear, count — `SlcanMonitor.tsx` *(GPUI: the CAN bus tab; adds changed bytes lit, the IDs heard with their rates (click to filter), a filter field; baud up to 921 600; built, accepted 2026-12-17 without an adapter: check on one around 2026-12-31)*
 
 ### Logging settings (Settings → General → Data Logging)
-- [ ] Enable auto-record (`auto_record_enabled`) *(React: saved, never read)*
-- [ ] Key-on threshold 50–500 RPM (`key_on_threshold_rpm`, 100)
-- [ ] Key-off timeout 1–10 s (`key_off_timeout_sec`, 2) *(React: half-second values fail to save; applies only after a stream restart)*
+- [ ] Enable auto-record (`auto_record_enabled`) *(React: saved, never read)* *(changed: the Log page's three ways a recording starts (`record_mode`); built, waiting for the hand test)*
+- [ ] Key-on threshold 50–500 RPM (`key_on_threshold_rpm`, 100) *(GPUI: under "When the engine runs" on the Log page: 50 / 100 / 200 / 300 / 500; built, waiting for the hand test)*
+- [ ] Key-off timeout 1–10 s (`key_off_timeout_sec`, 2) *(React: half-second values fail to save; applies only after a stream restart)* *(GPUI: 1 / 2 / 3 / 5 / 10 s, applied at once; built, waiting for the hand test)*
 
 ## M7 — AutoTune and AFR delay test
 

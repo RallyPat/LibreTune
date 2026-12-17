@@ -212,9 +212,14 @@ TCP stands in for an ECU.
   Decided 2026-12-17: logs are never deleted for you (the Tauri app never
   did either; the mockup's "oldest deleted past 2 GB" is dropped). The
   Log page shows the folder's size and warns past 2 GB. Deleting from the
-  list is done; the Keep pin is dropped (nothing deletes on its own). Not
-  done yet from the mockup: the key-on/off thresholds in Settings, and
-  remembering a log's lanes between openings.
+  list is done; the Keep pin is dropped (nothing deletes on its own). The
+  key-on/off thresholds sit under "When the engine runs" on the Log page
+  with whether the engine runs now (not in Settings: they belong to that
+  choice); a log opens with the lanes it was left with; playing goes at
+  0.25×–4×; `.msl`/`.log` text logs open; the Compare tile opens the newest
+  log over the one before (built 2026-12-17, waiting for the hand test).
+  Left in M6: the output channel status panel, and a graph setup file to
+  share.
 
 ## Look
 
