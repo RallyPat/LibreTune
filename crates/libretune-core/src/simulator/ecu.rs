@@ -1712,7 +1712,7 @@ mod tests {
             .expect("write succeeds");
 
         let mut buf = [0u8; 1];
-        second.read(&mut buf).expect("read succeeds");
+        second.read_exact(&mut buf).expect("read succeeds");
         assert_eq!(buf[0], 0x7F, "the clone sees the first channel's write");
     }
 }
