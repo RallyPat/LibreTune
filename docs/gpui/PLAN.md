@@ -158,7 +158,14 @@ TCP stands in for an ECU.
      lambda − target or any channel, few-sample cells hatched, a lambda
      delay, a cell panel (spread, the table's value and the log's
      correction for a fuel table) and the cell's visits marked on the
-     timeline. Not done from the mockup: sending the cells to the table as
+     timeline. Open tables follow the Log tab whose cursor moved last:
+     their live cell and trail come from the log at the cursor ("Following
+     <log> · 00:08.7", × goes back to the ECU), and "Find This Cell in the
+     Log" marks a picked cell's visits on that Log tab and moves its
+     cursor there. The link isn't kept between launches: it follows a
+     cursor, and the Log tab keeps its cursor, so its first move links
+     again. Not done from the mockup: the table's side list of visits
+     (the Log tab's chip steps through them). Not done from the mockup: sending the cells to the table as
      proposals, which waits for M7's proposals in the table editor; the
      lambda delay is a fixed number until AutoTune's settings come to GPUI
      (M7).

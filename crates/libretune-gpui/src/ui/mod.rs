@@ -20,7 +20,7 @@
 //! | `plot.rs` | [`curve_plot`] ([`PlotData`]) | `.plot` |
 //! | `surface.rs` | [`table_surface`] ([`SurfaceLook`]), [`surface_marks`] ([`Picked`]), [`surface_info`] | `.surface`, `.surface-info` |
 //! | `motion.rs` | [`motion::sliding`], [`motion::reveal`], [`motion::appear`], [`motion::fade_in`], [`motion::fade_text`], [`motion::ring_in`] | motion: `.slide`, `.reveal`, `.appear`, `.fade` |
-//! | `data.rs` | [`chip`], [`data_head`], [`data_number`], [`spread_bars`] | `.chip.page`, `.dt th`, `.dt td.num`, `.spread` |
+//! | `data.rs` | [`chip`], [`data_head`], [`data_number`], [`link_chip`], [`spread_bars`] | `.chip.page`, `.dt th`, `.dt td.num`, `.linkchip`, `.spread` |
 //! | `chrome.rs` | [`bar_button`], [`bar_separator`], [`menu_row`], [`menu_row_keyed`], [`menu_heading`] | the title bar's `.bt`, `.menu-item`, `.menu-head` |
 //!
 //! Toasts and the error dialog are in `notify.rs`: they are app services

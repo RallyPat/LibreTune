@@ -151,3 +151,27 @@ pub fn spread_bars(counts: Vec<u32>, color: Hsla, height: f32) -> impl IntoEleme
     )
     .h(px(height))
 }
+
+/// What a view is tied to for now (`.linkchip`): an accent-tinted pill,
+/// its label, a muted number after it (a time, "1 of 7"), then the
+/// buttons the caller adds (step, stop).
+pub fn link_chip(label: impl Into<SharedString>, detail: Option<String>, lt: &Lt) -> Div {
+    let colors = lt.colors;
+    h_flex()
+        .h(px(30.))
+        .pl(px(12.))
+        .pr(px(4.))
+        .gap(px(6.))
+        .rounded(px(15.))
+        .bg(colors.accent_tint)
+        .text_size(lt.text(text::CONTROL))
+        .child(label.into())
+        .when_some(detail, |c, d| {
+            c.child(
+                div()
+                    .font_family(text::NUM_FONT)
+                    .text_color(colors.muted)
+                    .child(d),
+            )
+        })
+}

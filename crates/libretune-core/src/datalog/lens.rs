@@ -255,6 +255,51 @@ pub fn nearest_bin(bins: &[f64], v: f64) -> Option<usize> {
         .map(|(i, _)| i)
 }
 
+/// A point of a table's trail: (fractional column, row) and how strongly
+/// it shows, 0 to 1.
+pub type TrailPoint = ((f64, f64), f64);
+
+/// Where a table was at `cursor` in a log, and where it had been: its
+/// position (fractional column, row) from the axis channels `x` and `y`
+/// at the sample at the cursor, and its trail over the `span_s` seconds
+/// before, a point every [`crate::table_grid::TRAIL_EVERY`] seconds,
+/// oldest first, each with how strongly it shows (towards 1 at the
+/// cursor).
+pub fn position_in_log(
+    time: &[f64],
+    x: &[f32],
+    y: &[f32],
+    x_bins: &[f64],
+    y_bins: &[f64],
+    cursor: f64,
+    span_s: f64,
+) -> (Option<(f64, f64)>, Vec<TrailPoint>) {
+    use crate::table_surface::bin_position;
+    let at = |i: usize| {
+        let (vx, vy) = (*x.get(i)? as f64, *y.get(i)? as f64);
+        if vx.is_nan() || vy.is_nan() {
+            return None;
+        }
+        bin_position(x_bins, vx).zip(bin_position(y_bins, vy))
+    };
+    // Before the log starts (or with no log) it was nowhere yet.
+    let Some(now) = sample_at(time, cursor).filter(|_| time[0] <= cursor) else {
+        return (None, Vec::new());
+    };
+    let mut trail = Vec::new();
+    let mut t = cursor - span_s;
+    while t < cursor - 1e-9 {
+        if let Some(p) = sample_at(time, t)
+            .filter(|&i| time[i] >= cursor - span_s)
+            .and_then(at)
+        {
+            trail.push((p, 1.0 - (cursor - t) / span_s));
+        }
+        t += crate::table_grid::TRAIL_EVERY;
+    }
+    (at(now), trail)
+}
+
 /// One table cell, from the samples that landed in it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CellStat {
@@ -643,5 +688,25 @@ mod tests {
         // Lambda alike: 0.05 rich of 1.0.
         assert!((super::corrected_ve(80.0, -0.05, 1.0).unwrap() - 76.0).abs() < 1e-9);
         assert!(super::corrected_ve(80.0, 1.0, 0.0).is_none());
+    }
+
+    #[test]
+    fn a_table_follows_a_log_cursor_with_its_trail_behind() {
+        let time: Vec<f64> = (0..20).map(|i| i as f64 * 0.1).collect();
+        let rpm: Vec<f32> = (0..20).map(|i| 1000.0 + i as f32 * 100.0).collect();
+        let map = vec![50.0f32; 20];
+        let (xb, yb) = ([1000.0, 2000.0, 3000.0], [50.0, 100.0]);
+        let (at, trail) = super::position_in_log(&time, &rpm, &map, &xb, &yb, 1.0, 0.5);
+        // 2000 rpm at 1.0 s: column 1, row 0.
+        assert_eq!(at, Some((1.0, 0.0)));
+        // 0.5, 0.75 s behind it, fading in.
+        assert_eq!(trail.len(), 2);
+        assert!(trail[0].1 < trail[1].1 && trail[1].1 < 1.0);
+        assert!((trail[0].0 .0 - 0.5).abs() < 1e-6);
+        // Before the log starts: nowhere.
+        assert_eq!(
+            super::position_in_log(&time, &rpm, &map, &xb, &yb, -1.0, 0.5).0,
+            None
+        );
     }
 }

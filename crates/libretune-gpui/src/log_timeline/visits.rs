@@ -2,20 +2,19 @@
 //! the visits in the timeline"): bands on the lanes and the overview, and
 //! a chip in the bar that steps from one visit to the next.
 
-use gpui_kit::component::{h_flex, IconName};
+use gpui_kit::component::IconName;
 use gpui_kit::*;
 
 use super::{Lens, Timeline, TimelineEvent};
 use crate::look::Lt;
-use crate::theme::text;
-use crate::ui::icon_button;
+use crate::ui::{icon_button, link_chip};
 
 /// The least time shown around a visit, so a short one has context.
 const AROUND_S: f64 = 10.0;
 
 impl Timeline {
     /// Marks a cell's visits and shows the first on the timeline.
-    pub(super) fn show_visits(
+    pub(crate) fn show_visits(
         &mut self,
         cell: String,
         visits: Vec<(f64, f64)>,
@@ -42,30 +41,18 @@ impl Timeline {
             .max((z - a) * 3.0);
         let middle = (a + z) / 2.0;
         self.set_window((middle - length / 2.0, middle + length / 2.0), cx);
+        // The cursor goes there too: tables following the log show it.
+        self.cursor = Some(middle);
+        cx.notify();
     }
 
-    /// The bar's chip: which cell, which visit, back, next, clear.
+    /// The visits' chip: which cell, which visit, back, next, clear.
     pub(super) fn visits_chip(&self, lt: &Lt, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (cell, visits, at) = self.visits.as_ref()?;
-        let colors = lt.colors;
         let n = visits.len();
         let at = *at;
         Some(
-            h_flex()
-                .h(px(30.))
-                .pl(px(12.))
-                .pr(px(4.))
-                .gap(px(6.))
-                .rounded(px(15.))
-                .bg(colors.accent_tint)
-                .text_size(lt.text(text::CONTROL))
-                .child(cell.clone())
-                .child(
-                    div()
-                        .font_family(text::NUM_FONT)
-                        .text_color(colors.muted)
-                        .child(format!("{} of {n}", at + 1)),
-                )
+            link_chip(cell.clone(), Some(format!("{} of {n}", at + 1)), lt)
                 .child(
                     icon_button("visit-back", IconName::ChevronLeft, "The visit before").on_click(
                         cx.listener(move |this, _, _, cx| this.go_to_visit(at + n - 1, cx)),
@@ -94,5 +81,30 @@ impl Timeline {
             .as_ref()
             .map(|(_, v, _)| v.clone())
             .unwrap_or_default()
+    }
+
+    /// Tells open tables where the cursor is, when it moved (a recording
+    /// isn't followed: the tables follow the ECU itself).
+    pub(super) fn publish_cursor(&mut self, cx: &mut Context<Self>) {
+        let cursor = self.cursor.filter(|_| !self.recording && self.loaded);
+        if cursor == self.published {
+            return;
+        }
+        self.published = cursor;
+        let me = cx.entity().downgrade();
+        let linked = cursor.map(|cursor| crate::log_link::Linked {
+            path: self.path.clone(),
+            name: self.name.clone(),
+            channels: std::rc::Rc::new(self.channels.clone()),
+            cursor,
+            timeline: me.clone(),
+        });
+        cx.defer(move |cx| {
+            let ours = crate::log_link::linked(cx).is_some_and(|l| l.timeline == me);
+            // A cursor cleared here unlinks only this tab's log.
+            if linked.is_some() || ours {
+                crate::log_link::link(linked, cx);
+            }
+        });
     }
 }

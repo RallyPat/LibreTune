@@ -273,6 +273,8 @@ pub struct Timeline {
     /// A table cell's visits marked on the lanes: the cell, the visits,
     /// the one shown.
     visits: Option<crate::log_tabs::Visits>,
+    /// The cursor last told to the tables (`log_link`).
+    published: Option<f64>,
     /// The Scatter channels to start with (until its lens is made).
     scatter_pick: Option<(String, String, Option<String>)>,
     /// Debug builds: a picker shown open, for screenshots.
@@ -348,6 +350,7 @@ impl Timeline {
             table: None,
             table_pick: restore.as_ref().and_then(|r| r.table.clone()),
             visits: restore.as_ref().and_then(|r| r.visits.clone()),
+            published: None,
             restore,
             loaded: false,
             error: None,
@@ -1104,8 +1107,10 @@ impl Timeline {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(TimelineEvent::Back))),
             )
             .child(
+                // Shrinks to a truncated name before the switches do.
                 v_flex()
-                    .min_w_0()
+                    .min_w(px(96.))
+                    .flex_shrink(1.)
                     .child(
                         div()
                             .text_size(lt.text(text::ROW))
@@ -1162,8 +1167,7 @@ impl Timeline {
             })
             .child(div().flex_1())
             .when(self.lens == Lens::Timeline, |t| {
-                t.children(self.visits_chip(lt, cx))
-                    .child(self.timeline_tools(lt, cx))
+                t.child(self.timeline_tools(lt, cx))
             })
     }
 
@@ -2238,6 +2242,7 @@ impl Focusable for Timeline {
 
 impl Render for Timeline {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.publish_cursor(cx);
         if !self.focused {
             self.focused = true;
             window.focus(&self.focus, cx);
@@ -2277,6 +2282,16 @@ impl Render for Timeline {
         if self.lens != Lens::Timeline {
             return page.child(self.lens_page(&lt, window, cx));
         }
+        // A cell's visits: their own row, so a narrow pane keeps the bar.
+        let page = page.children(self.visits_chip(&lt, cx).map(|chip| {
+            h_flex()
+                .flex_shrink_0()
+                .px(px(12.))
+                .py(px(6.))
+                .border_b_1()
+                .border_color(colors.border)
+                .child(chip)
+        }));
         if self.lanes.is_empty() {
             return page.child(div().p(px(20.)).child(note(
                 "None of the channels the timeline shows by default (RPM, MAP, AFR, advance, TPS) are in this log.",

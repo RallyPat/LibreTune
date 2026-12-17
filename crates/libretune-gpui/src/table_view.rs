@@ -63,6 +63,8 @@ const WRITE_GAP: Duration = Duration::from_millis(100);
 /// How many heat colours the design has (`.h0`–`.h7`).
 const HEAT_STEPS: usize = 8;
 
+mod log_follow;
+
 pub struct TableView {
     /// Drawn inside a dialog page: no heading of its own.
     in_dialog: bool,
@@ -99,6 +101,13 @@ pub struct TableView {
     follow: bool,
     /// Where the engine has been, on the grid.
     trail: Trail,
+    /// The log followed instead of the ECU (`log_link`), its axis
+    /// channels read; one being read; the trail at its cursor; what
+    /// finding a cell in it said.
+    log: Option<log_follow::FollowLog>,
+    log_reading: Option<std::path::PathBuf>,
+    log_trail: Vec<((f64, f64), f64)>,
+    log_note: Option<String>,
     /// The trail's clock.
     started: Instant,
     /// Settings: how long trail points last (0 = always), the trail's and
@@ -266,6 +275,10 @@ impl TableView {
             live: None,
             follow: true,
             trail: Trail::default(),
+            log: None,
+            log_reading: None,
+            log_trail: Vec::new(),
+            log_note: None,
             started: Instant::now(),
             trail_fade: 8.0,
             trail_color: None,
@@ -319,6 +332,8 @@ impl TableView {
             cx.notify();
         })
         .detach();
+        cx.observe_global::<crate::log_link::LogLink>(|this, cx| this.follow_log(cx))
+            .detach();
         view.load(cx);
         view
     }
@@ -364,6 +379,7 @@ impl TableView {
                         this.locked = this.saved_locks(&data.name, cx);
                         this.data = Some(data);
                         this.error = None;
+                        this.follow_log(cx);
                         // Debug: LIBRETUNE_DEBUG_TABLE_SCROLL=x,y starts
                         // scrolled, to see the headers follow.
                         #[cfg(debug_assertions)]
@@ -393,6 +409,10 @@ impl TableView {
         let Some(data) = &self.data else {
             return;
         };
+        // Following a log, the ECU's position waits.
+        if self.log.is_some() {
+            return;
+        }
         let channel = |named: &Option<String>, fallback: &str| match named {
             Some(name) => values.get(name).copied(),
             None => values.get(fallback).copied(),
@@ -2261,8 +2281,12 @@ impl TableView {
         // Where the engine has been, in pixels over the values.
         let trail: Vec<((f32, f32), f64)> = if self.follow {
             let now = self.started.elapsed().as_secs_f64();
-            self.trail
-                .visible(now, self.trail_fade)
+            let points = if self.log.is_some() {
+                self.log_trail.clone()
+            } else {
+                self.trail.visible(now, self.trail_fade)
+            };
+            points
                 .into_iter()
                 .map(|((c, r), strength)| {
                     let shown = if self.zero_at_bottom {
@@ -2914,6 +2938,8 @@ impl Render for TableView {
                     .child(div().flex_shrink_0().child(switch)),
             )
         })
+        .children(self.log_strip(&lt, cx))
+        .children(self.log_note.clone().map(|n| note(n, &lt)))
         .child(self.toolbar(&data, &prefs, &lt, window, cx))
         .child(body)
         .child(self.status(&data, &prefs, &lt))
