@@ -150,7 +150,18 @@ TCP stands in for an ECU.
      (its menu's Duplicate) into a copy showing the same log, so two logs
      sit side by side in panes; the values column narrows with the pane.
   3. Table, Scatter and Stats lenses, the filter bar; the log cursor on
-     open tables.
+     open tables. The lenses switch in the log's bar (with icons) and
+     share one filter (steady throttle, warm, no fuel cut, an expression),
+     each kept with the Log tab. Stats: every channel, sortable, the flat
+     ones behind a button. Scatter: X against Y coloured by a third. Table:
+     a two-axis table's cells (AutoTune's VE table first) with AFR or
+     lambda − target or any channel, few-sample cells hatched, a lambda
+     delay, a cell panel (spread, the table's value and the log's
+     correction for a fuel table) and the cell's visits marked on the
+     timeline. Not done from the mockup: sending the cells to the table as
+     proposals, which waits for M7's proposals in the table editor; the
+     lambda delay is a fixed number until AutoTune's settings come to GPUI
+     (M7).
   4. Events found in a log (pulls, knock, fuel cut, rev limiter); Compare
      two logs.
   5. Diagnostics loggers: tooth, composite, trigger scope, CAN monitor.

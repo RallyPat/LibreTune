@@ -106,7 +106,12 @@ impl Timeline {
         }
         if let Some(scatter) = &self.scatter {
             let channels = self.channels.clone();
+            let (all, pass) = (all.clone(), pass.clone());
             scatter.update(cx, |s, cx| s.set(all, pass, channels, cx));
+        }
+        if let Some(table) = &self.table {
+            let channels = self.channels.clone();
+            table.update(cx, |s, cx| s.set(all, pass, channels, cx));
         }
     }
 

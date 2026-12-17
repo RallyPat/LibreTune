@@ -195,6 +195,10 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .grid td.mod::before{content:"";position:absolute;top:3px;left:3px;width:5px;height:5px;border-radius:50%;background:var(--accent)}
 .grid td.lock::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(135deg,transparent 0 5px,rgba(127,127,127,.18) 5px 6px)}
 .grid td.bad{box-shadow:inset 0 0 0 1px var(--danger)}
+/* A log lens's cell with too few samples to go by: muted, hatched (`CellLook::few`); a cell never driven
+   is blank on --bg. A mixture error is coloured on the diverging ramp, rich (blue) to lean (orange). */
+.grid td.few{color:var(--muted)}
+.grid td.few::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(135deg,transparent 0 5px,rgba(127,127,127,.22) 5px 6px)}
 /* Curve plot (ui/plot.rs): framed area, grid lines at round ticks, the curve in the accent, points hollow (selected: filled accent with a halo), live X as a line + dot in --live-ring; tick labels outside, muted mono */
 .plot{background:var(--panel);border:1px solid var(--border-strong);border-radius:var(--r-lg)}
 .plot .tick{font:500 var(--fs-small) var(--font-num);color:var(--muted)}

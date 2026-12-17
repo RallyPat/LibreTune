@@ -301,6 +301,18 @@ pub struct Binning<'a> {
     pub y_bins: &'a [f64],
     /// The value is read this many seconds after the sample's cell.
     pub delay_s: f64,
+    /// Taken from the value, read at the sample itself (not delayed): the
+    /// target the ECU aimed at while in the cell.
+    pub minus: Option<&'a [f32]>,
+}
+
+/// A VE cell's value corrected by what the log measured there: fuel in
+/// proportion to how far the mixture was from its target (AFR or lambda
+/// alike: leaner than the target means more VE). `None` for a target
+/// that can't be divided by.
+pub fn corrected_ve(ve: f64, error: f64, target: f64) -> Option<f64> {
+    (target.is_finite() && target > 0.0 && error.is_finite())
+        .then(|| ve * (target + error) / target)
 }
 
 impl Binning<'_> {
@@ -326,8 +338,11 @@ impl Binning<'_> {
             } else {
                 i
             };
-            let v = *self.value.get(j)?;
-            (!v.is_nan()).then_some(((col, row), v as f64))
+            let mut v = *self.value.get(j)? as f64;
+            if let Some(minus) = self.minus {
+                v -= *minus.get(i)? as f64;
+            }
+            (!v.is_nan()).then_some(((col, row), v))
         })
     }
 
@@ -555,6 +570,7 @@ mod tests {
             x_bins: &xb,
             y_bins: &yb,
             delay_s: 0.0,
+            minus: None,
         };
         let pass = [true, true, true, true, false, true];
         let g = b.grid(&pass);
@@ -587,6 +603,7 @@ mod tests {
             x_bins: &[1000.0, 3000.0],
             y_bins: &[50.0],
             delay_s: 0.1,
+            minus: None,
         };
         let g = b.grid(&[true; 4]);
         // Cell 0 gets the values 0.1 s later: 11 and 12; cell 1 only 13
@@ -594,5 +611,37 @@ mod tests {
         assert_eq!(g.cell(0, 0).unwrap().mean, 11.5);
         assert_eq!(g.cell(1, 0).unwrap().count, 1);
         assert_eq!(g.cell(1, 0).unwrap().mean, 13.0);
+    }
+
+    #[test]
+    fn the_target_is_taken_where_the_cell_was_and_the_mixture_later() {
+        let time = [0.0, 0.1, 0.2];
+        let rpm = [1000.0; 3];
+        let map = [50.0; 3];
+        let afr = [14.0, 13.0, 15.0];
+        let target = [14.0, 12.0, 0.0];
+        let b = Binning {
+            time: &time,
+            x: &rpm,
+            y: &map,
+            value: &afr,
+            x_bins: &[1000.0],
+            y_bins: &[50.0],
+            delay_s: 0.1,
+            minus: Some(&target),
+        };
+        // 13 − 14 and 15 − 12; the last sample has nothing after it.
+        let c = *b.grid(&[true; 3]).cell(0, 0).unwrap();
+        assert_eq!((c.count, c.mean), (2, 1.0));
+    }
+
+    #[test]
+    fn a_lean_cell_gets_more_ve() {
+        // 1 AFR leaner than 14 aimed for: 1/14 more fuel.
+        let ve = super::corrected_ve(70.0, 1.0, 14.0).unwrap();
+        assert!((ve - 75.0).abs() < 1e-9);
+        // Lambda alike: 0.05 rich of 1.0.
+        assert!((super::corrected_ve(80.0, -0.05, 1.0).unwrap() - 76.0).abs() < 1e-9);
+        assert!(super::corrected_ve(80.0, 1.0, 0.0).is_none());
     }
 }

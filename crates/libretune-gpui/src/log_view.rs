@@ -177,6 +177,8 @@ impl LogView {
             stats_sort: now.stats_sort.or(left.stats_sort),
             stats_flat: now.stats_flat.or(left.stats_flat),
             scatter: now.scatter.or(left.scatter),
+            table: now.table.or(left.table),
+            visits: None,
         };
     }
 

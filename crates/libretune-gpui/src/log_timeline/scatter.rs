@@ -16,7 +16,7 @@ use libretune_core::datalog::lens::scatter_samples;
 use libretune_core::datalog::view::{axis_range, axis_ticks, LogChannel, LogColumns};
 
 use super::filter::thousands;
-use super::pick::{channel_picker, OnPick};
+use super::pick::{channel_picker, moving_channels, varies, OnPick, Picked};
 use crate::look::Lt;
 use crate::theme::text;
 use crate::ui::pen::{alpha, Align, Base, Font, Pen};
@@ -129,17 +129,9 @@ impl ScatterLens {
             }
             self.generation += 1;
             let generation = self.generation;
-            let task = cx.background_executor().spawn(async move {
-                channels
-                    .into_iter()
-                    .filter(|c| {
-                        data.column(&c.name).is_some_and(|v| {
-                            let mut seen = v.iter().filter(|x| !x.is_nan());
-                            seen.next().is_some_and(|first| seen.any(|x| x != first))
-                        })
-                    })
-                    .collect::<Vec<_>>()
-            });
+            let task = cx
+                .background_executor()
+                .spawn(async move { moving_channels(&data, channels) });
             cx.spawn(async move |this, cx| {
                 let moving = task.await;
                 let _ = this.update(cx, |this, cx| {
@@ -204,8 +196,11 @@ impl ScatterLens {
         );
     }
 
-    fn pick(&mut self, which: u8, channel: Option<LogChannel>, cx: &mut Context<Self>) {
-        let name = channel.map(|c| c.name);
+    fn pick(&mut self, which: u8, picked: Picked, cx: &mut Context<Self>) {
+        let name = match picked {
+            Picked::Channel(c) => Some(c.name),
+            Picked::First(_) => None,
+        };
         match which {
             0 => self.x = name.or(self.x.take()),
             1 => self.y = name.or(self.y.take()),
@@ -290,13 +285,17 @@ impl Render for ScatterLens {
                 pickers
                     .into_iter()
                     .map(|(id, what, current, none, on_pick)| {
+                        let shown = current
+                            .clone()
+                            .unwrap_or_else(|| none.unwrap_or("Pick").into());
                         channel_picker(
                             id,
-                            what,
+                            format!("{what}: {shown}"),
                             current.as_deref(),
                             self.moving.clone(),
                             &self.search,
-                            none,
+                            none.map(|n| vec![(n.to_string(), current.is_none())])
+                                .unwrap_or_default(),
                             on_pick,
                             &lt,
                         )
@@ -409,12 +408,6 @@ impl Render for ScatterLens {
                 }
             }))
     }
-}
-
-/// Whether a channel takes more than one value.
-fn varies(v: &[f32]) -> bool {
-    let mut seen = v.iter().filter(|x| !x.is_nan());
-    seen.next().is_some_and(|first| seen.any(|x| x != first))
 }
 
 /// An axis label: no needless decimals.

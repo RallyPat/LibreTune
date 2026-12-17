@@ -10,7 +10,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use libretune_core::datalog::view::{matching_channels, LogChannel};
+use libretune_core::datalog::view::{matching_channels, LogChannel, LogColumns};
 
 use crate::look::Lt;
 use crate::theme::text;
@@ -18,27 +18,37 @@ use crate::theme::text;
 /// The most channels a list shows; typing narrows the rest down.
 const LISTED: usize = 200;
 
-/// What picking does: the channel, or `None` for the "none" row.
-pub type OnPick = Rc<dyn Fn(Option<LogChannel>, &mut Window, &mut App)>;
+/// What was picked: a channel, or one of the rows put before them.
+#[derive(Debug, Clone)]
+pub enum Picked {
+    Channel(LogChannel),
+    First(usize),
+}
 
-/// A button "`what`: channel ▾" opening the log's channels to pick from.
-/// `none` adds a first row that picks nothing ("No colour").
+/// What picking does.
+pub type OnPick = Rc<dyn Fn(Picked, &mut Window, &mut App)>;
+
+/// Rows before the channels ("None", "AFR − target"): each label, and
+/// whether it is the one picked now.
+pub type Firsts = Vec<(String, bool)>;
+
+/// A button "`label` ▾" opening the log's channels to pick from, `current`
+/// marked, after the `firsts` rows.
 #[allow(clippy::too_many_arguments)]
 pub fn channel_picker(
     id: impl Into<ElementId>,
-    what: &'static str,
+    label: String,
     current: Option<&str>,
     channels: Rc<Vec<LogChannel>>,
     search: &Entity<InputState>,
-    none: Option<&'static str>,
+    firsts: Firsts,
     on_pick: OnPick,
     lt: &Lt,
 ) -> Popover {
     let id: ElementId = id.into();
-    let shown = current.map_or_else(|| none.unwrap_or("Pick").to_string(), str::to_string);
     let trigger = Button::new(id.clone())
         .outline()
-        .label(format!("{what}: {shown}"))
+        .label(label)
         .dropdown_caret(true);
     let (search, lt, current) = (search.clone(), lt.clone(), current.map(str::to_string));
     Popover::new(SharedString::from(format!("{id}-list")))
@@ -49,7 +59,7 @@ pub fn channel_picker(
                 &channels,
                 &search,
                 current.as_deref(),
-                none,
+                &firsts,
                 on_pick.clone(),
                 &lt,
                 cx,
@@ -57,11 +67,26 @@ pub fn channel_picker(
         })
 }
 
+/// The channels that take more than one value (a flat one plots or bins
+/// as nothing), for the pickers. Slow on a big log: off the UI thread.
+pub fn moving_channels(data: &LogColumns, channels: Vec<LogChannel>) -> Vec<LogChannel> {
+    channels
+        .into_iter()
+        .filter(|c| data.column(&c.name).is_some_and(varies))
+        .collect()
+}
+
+/// Whether a channel takes more than one value.
+pub fn varies(v: &[f32]) -> bool {
+    let mut seen = v.iter().filter(|x| !x.is_nan());
+    seen.next().is_some_and(|first| seen.any(|x| x != first))
+}
+
 fn rows(
     channels: &[LogChannel],
     search: &Entity<InputState>,
     current: Option<&str>,
-    none: Option<&'static str>,
+    firsts: &Firsts,
     on_pick: OnPick,
     lt: &Lt,
     cx: &mut Context<PopoverState>,
@@ -71,7 +96,7 @@ fn rows(
     let all = matching_channels(channels, &query);
     let count = all.len();
     let popover = cx.entity();
-    let row = |id: ElementId, picked: Option<LogChannel>| {
+    let row = |id: ElementId, picked: Picked| {
         let (on_pick, popover) = (on_pick.clone(), popover.clone());
         h_flex()
             .id(id)
@@ -91,21 +116,18 @@ fn rows(
         .gap(px(6.))
         .text_size(lt.text(text::CONTROL))
         .child(crate::ui::search_field(search, lt))
-        .when_some(none, |c, label| {
-            c.child(
-                row(ElementId::from("pick-none"), None)
-                    .when(current.is_none(), |r| r.bg(colors.accent_tint))
-                    .text_color(colors.muted)
-                    .child(label),
-            )
-        })
+        .children(firsts.iter().enumerate().map(|(i, (label, on))| {
+            row(ElementId::from(("pick-first", i)), Picked::First(i))
+                .when(*on, |r| r.bg(colors.accent_tint))
+                .child(label.clone())
+        }))
         .child(
             v_flex()
                 .id("lens-pick-rows")
                 .max_h(px(340.))
                 .overflow_y_scrollbar()
                 .children(all.into_iter().take(LISTED).enumerate().map(|(i, c)| {
-                    row(ElementId::from(("pick-row", i)), Some(c.clone()))
+                    row(ElementId::from(("pick-row", i)), Picked::Channel(c.clone()))
                         .when(current == Some(c.name.as_str()), |r| {
                             r.bg(colors.accent_tint)
                         })

@@ -7,6 +7,7 @@ use libretune_core::datalog::lens::{warm_threshold, LogFilter};
 use libretune_core::datalog::view::LogChannel;
 
 use crate::realtime_stream::{channel_candidates, REALTIME_CHANNEL_ALIASES};
+use crate::{Backend, BackendResult};
 
 /// The flags ECUs log while in overrun fuel cut (the same the AutoTune
 /// stream and the AFR delay test read), and rusEFI's.
@@ -99,6 +100,86 @@ pub fn afr_and_target(channels: &[LogChannel]) -> Option<(String, String)> {
     Some((afr.name.clone(), target.name.clone()))
 }
 
+/// The names a log's target lambda goes by.
+const LAMBDA_TARGETS: &[&str] = &["targetLambda", "lambdaTarget", "lambda_target"];
+/// And its measured lambda.
+const LAMBDAS: &[&str] = &["lambda", "lambdaValue", "Lambda", "lambda1"];
+
+/// A measured mixture and its target, for the Table lens's "− target"
+/// values: what it's called, and the two channels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MixturePair {
+    pub label: &'static str,
+    pub measured: String,
+    pub target: String,
+}
+
+/// The mixture-minus-target pairs a log has: AFR, then lambda.
+pub fn mixture_pairs(channels: &[LogChannel]) -> Vec<MixturePair> {
+    let first = |names: &[&str]| {
+        names
+            .iter()
+            .find_map(|n| channels.iter().find(|c| c.name == *n))
+            .map(|c| c.name.clone())
+    };
+    let afr = afr_and_target(channels).map(|(measured, target)| MixturePair {
+        label: "AFR − target",
+        measured,
+        target,
+    });
+    let lambda = first(LAMBDAS)
+        .zip(first(LAMBDA_TARGETS))
+        .map(|(measured, target)| MixturePair {
+            label: "Lambda − target",
+            measured,
+            target,
+        });
+    afr.into_iter().chain(lambda).collect()
+}
+
+/// A table a log can be binned on (it has both axes).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LensTable {
+    pub name: String,
+    pub title: String,
+    pub cols: usize,
+    pub rows: usize,
+    /// A fuel table AutoTune may tune: a mixture error corrects it.
+    pub fuel: bool,
+}
+
+impl Backend {
+    /// The tables with two axes, AutoTune's VE table first, then by title.
+    pub async fn log_lens_tables(&self) -> BackendResult<Vec<LensTable>> {
+        let def_guard = self.definition.lock().await;
+        let def = def_guard.as_ref().ok_or("Definition not loaded")?;
+        let ve = def
+            .ve_analyze
+            .as_ref()
+            .and_then(|v| def.get_table_by_name_or_map(&v.ve_table_name))
+            .map(|t| t.name.clone());
+        let fuel = libretune_core::autotune::fuel_tunable_tables(def);
+        let mut tables: Vec<LensTable> = def
+            .tables
+            .values()
+            .filter(|t| t.y_bins.is_some() && t.x_size > 1 && t.y_size > 1)
+            .map(|t| LensTable {
+                name: t.name.clone(),
+                title: t.title.clone(),
+                cols: t.x_size,
+                rows: t.y_size,
+                fuel: fuel.contains(&t.name),
+            })
+            .collect();
+        tables.sort_by(|a, b| {
+            (Some(&b.name) == ve.as_ref())
+                .cmp(&(Some(&a.name) == ve.as_ref()))
+                .then_with(|| a.title.cmp(&b.title))
+        });
+        Ok(tables)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,6 +212,43 @@ mod tests {
             afr_and_target(&log),
             Some(("afr".to_string(), "targetAFR".to_string()))
         );
+    }
+
+    #[tokio::test]
+    async fn the_tables_a_log_bins_on_put_autotunes_first() {
+        use crate::test_fixtures::{parse, AUTOTUNE_INI, INI_SYMBOLS};
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = Backend::for_test();
+        *session.definition.lock().await = Some(parse(AUTOTUNE_INI));
+        let tables = session.log_lens_tables().await.unwrap();
+        let names: Vec<&str> = tables.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names.first(), Some(&"veTable1Tbl"));
+        assert!(names.contains(&"veTable2Tbl") && names.contains(&"afrTable1Tbl"));
+        assert!(tables.iter().all(|t| t.cols > 1 && t.rows > 1));
+        assert!(tables[0].fuel);
+    }
+
+    #[test]
+    fn a_log_offers_afr_and_lambda_against_their_targets() {
+        let log = channels(&[
+            ("AFRValue", ""),
+            ("afrTarget", ""),
+            ("lambda", ""),
+            ("targetLambda", ""),
+        ]);
+        let pairs = mixture_pairs(&log);
+        assert_eq!(pairs.len(), 2);
+        assert_eq!(pairs[0].label, "AFR − target");
+        assert_eq!(
+            (pairs[0].measured.as_str(), pairs[0].target.as_str()),
+            ("AFRValue", "afrTarget")
+        );
+        assert_eq!(
+            (pairs[1].measured.as_str(), pairs[1].target.as_str()),
+            ("lambda", "targetLambda")
+        );
+        // A target with nothing measured offers nothing.
+        assert!(mixture_pairs(&channels(&[("targetLambda", "")])).is_empty());
     }
 
     #[test]

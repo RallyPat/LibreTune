@@ -39,9 +39,32 @@ pub struct LogTab {
     pub stats_flat: Option<bool>,
     /// The Scatter lens's X and Y channels, and its colour's.
     pub scatter: Option<(String, String, Option<String>)>,
+    /// The Table lens's choices and picked cell.
+    pub table: Option<TableLensState>,
+    /// A cell's visits marked on the timeline: the cell, the visits (start
+    /// and end, seconds) and the one shown.
+    pub visits: Option<Visits>,
 }
 
 /// A channel in a lane.
+/// A table cell's visits marked on a timeline: the cell, each visit's
+/// start and end (seconds), and the one shown.
+pub type Visits = (String, Vec<(f64, f64)>, usize);
+
+/// What the Table lens shows: the table whose axes bin the log, the value
+/// ("AFR − target" or a channel), the statistic, the fewest samples a cell
+/// is trusted with, the lambda delay, and the picked cell (column, row).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TableLensState {
+    pub table: Option<String>,
+    pub value: Option<String>,
+    pub stat: Option<String>,
+    pub few: Option<usize>,
+    pub delay_ms: Option<u32>,
+    pub pick: Option<(usize, usize)>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavedChannel {
     pub label: String,
@@ -161,6 +184,13 @@ mod tests {
                 stats_sort: Some(("mean".into(), false)),
                 stats_flat: Some(true),
                 scatter: Some(("rpm".into(), "map".into(), None)),
+                table: Some(TableLensState {
+                    table: Some("veTable1Tbl".into()),
+                    value: Some("AFR − target".into()),
+                    pick: Some((3, 4)),
+                    ..Default::default()
+                }),
+                visits: Some(("cell".into(), vec![(1.0, 2.5)], 0)),
             },
         );
         tabs.tabs.insert(0, LogTab::default());

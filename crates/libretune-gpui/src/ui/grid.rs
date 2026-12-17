@@ -35,6 +35,8 @@ pub struct CellLook {
     pub bad: bool,
     /// Showing a value still being typed (`.pending`, accent text).
     pub pending: bool,
+    /// Too few samples to go by (`.few`): muted text, hatched.
+    pub few: bool,
 }
 
 /// The lines between cells (`--cell-line`).
@@ -161,7 +163,7 @@ pub fn grid_cell(label: impl Into<SharedString>, look: CellLook, lt: &Lt) -> Div
         })
         .text_color(if look.pending {
             colors.accent
-        } else if look.locked {
+        } else if look.locked || look.few {
             colors.faint
         } else {
             colors.cell_text
@@ -174,6 +176,7 @@ pub fn grid_cell(label: impl Into<SharedString>, look: CellLook, lt: &Lt) -> Div
         .when(look.locked, |d| {
             d.child(layer().bg(gpui_kit::black().opacity(0.18)))
         })
+        .when(look.few, |d| d.child(layer().child(hatch())))
         .when(look.selected, |d| {
             d.child(
                 layer()
@@ -199,6 +202,32 @@ pub fn grid_cell(label: impl Into<SharedString>, look: CellLook, lt: &Lt) -> Div
                     .bg(colors.accent),
             )
         })
+}
+
+/// Thin diagonal lines over a cell (`.few::after`), 6 px apart.
+fn hatch() -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        |b, _, window, _| {
+            let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
+            let color = gpui_kit::hsla(0., 0., 0.5, 0.22);
+            let mut k = -h;
+            while k < w {
+                // The line from (k, h) up to (k + h, 0), kept inside.
+                let (t0, t1) = ((-k).max(0.), h.min(w - k));
+                if t0 < t1 {
+                    let mut path = PathBuilder::stroke(px(1.));
+                    path.move_to(b.origin + point(px(k + t0), px(h - t0)));
+                    path.line_to(b.origin + point(px(k + t1), px(h - t1)));
+                    if let Ok(p) = path.build() {
+                        window.paint_path(p, color);
+                    }
+                }
+                k += 6.;
+            }
+        },
+    )
+    .size_full()
 }
 
 /// A layer over a whole cell.

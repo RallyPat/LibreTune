@@ -37,6 +37,8 @@ mod filter;
 mod pick;
 mod scatter;
 mod stats;
+mod table;
+mod visits;
 
 use crate::assets::icon;
 use crate::bridge::BackendHandle;
@@ -265,6 +267,12 @@ pub struct Timeline {
     stats_sort: (stats::Col, bool),
     stats_flat: bool,
     scatter: Option<Entity<scatter::ScatterLens>>,
+    table: Option<Entity<table::TableLens>>,
+    /// The Table lens's choices to start with (until it is made).
+    table_pick: Option<crate::log_tabs::TableLensState>,
+    /// A table cell's visits marked on the lanes: the cell, the visits,
+    /// the one shown.
+    visits: Option<crate::log_tabs::Visits>,
     /// The Scatter channels to start with (until its lens is made).
     scatter_pick: Option<(String, String, Option<String>)>,
     /// Debug builds: a picker shown open, for screenshots.
@@ -337,6 +345,9 @@ impl Timeline {
             stats_flat: restore.as_ref().and_then(|r| r.stats_flat).unwrap_or(false),
             scatter: None,
             scatter_pick: restore.as_ref().and_then(|r| r.scatter.clone()),
+            table: None,
+            table_pick: restore.as_ref().and_then(|r| r.table.clone()),
+            visits: restore.as_ref().and_then(|r| r.visits.clone()),
             restore,
             loaded: false,
             error: None,
@@ -515,6 +526,23 @@ impl Timeline {
                         }
                     }
                 }
+                // The Table lens: "table=ignitionTableTbl", "cell=2.0"
+                // (column 2, row 0 picked).
+                Some(("table", v)) => {
+                    self.table_pick.get_or_insert_default().table = Some(v.to_string())
+                }
+                Some(("cell", v)) => {
+                    self.table_pick.get_or_insert_default().pick = v
+                        .split_once('.')
+                        .and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))
+                }
+                // "visits=2-3+6-8": a cell's visits marked.
+                Some(("visits", v)) => {
+                    let spans: Vec<(f64, f64)> = v.split('+').filter_map(pair).collect();
+                    if !spans.is_empty() {
+                        self.visits = Some(("1 129 RPM × 20 kPa".into(), spans, 0));
+                    }
+                }
                 // "pick=1.0": lane 1's first chip's picker, open.
                 Some(("pick", v)) => {
                     self.debug_pick = v
@@ -659,6 +687,11 @@ impl Timeline {
                 }
                 None => self.scatter_pick.clone(),
             },
+            table: match &self.table {
+                Some(t) => Some(t.read(cx).state()),
+                None => self.table_pick.clone(),
+            },
+            visits: self.visits.clone(),
         }
     }
 
@@ -1129,7 +1162,8 @@ impl Timeline {
             })
             .child(div().flex_1())
             .when(self.lens == Lens::Timeline, |t| {
-                t.child(self.timeline_tools(lt, cx))
+                t.children(self.visits_chip(lt, cx))
+                    .child(self.timeline_tools(lt, cx))
             })
     }
 
@@ -1198,6 +1232,22 @@ impl Timeline {
             }
             self.scatter = Some(view);
         }
+        if self.lens == Lens::Table && self.table.is_none() {
+            let (picked, backend) = (self.table_pick.clone(), self.backend.clone());
+            let view = cx.new(|cx| table::TableLens::new(picked, backend, window, cx));
+            cx.subscribe(&view, |this, _, e: &table::TableLensEvent, cx| match e {
+                table::TableLensEvent::Changed => cx.emit(TimelineEvent::Changed),
+                table::TableLensEvent::ShowVisits(cell, visits) => {
+                    this.show_visits(cell.clone(), visits.clone(), cx)
+                }
+            })
+            .detach();
+            if let (Some(all), Some(pass)) = (self.all.clone(), self.pass.clone()) {
+                let channels = self.channels.clone();
+                view.update(cx, |s, cx| s.set(all, pass, channels, cx));
+            }
+            self.table = Some(view);
+        }
         let colors = lt.colors;
         let body: AnyElement = if let Some(e) = &self.lens_error {
             div()
@@ -1216,13 +1266,10 @@ impl Timeline {
                 (Lens::Scatter, _) if self.scatter.is_some() => {
                     self.scatter.clone().expect("made above").into_any_element()
                 }
-                _ => div()
-                    .p(px(20.))
-                    .child(note(
-                        "This lens is still being built: it comes later in this step.",
-                        lt,
-                    ))
-                    .into_any_element(),
+                (Lens::Table, _) if self.table.is_some() => {
+                    self.table.clone().expect("made above").into_any_element()
+                }
+                _ => div().into_any_element(),
             }
         };
         v_flex()
@@ -1290,6 +1337,7 @@ impl Timeline {
             (trace(&self.data.time_s, col, log.0, log.1, 600), lo, hi)
         });
         let (win, recording, drawn) = (self.window, self.recording, self.overview.clone());
+        let visits = self.visit_spans();
         let caption = |s: &'static str| {
             div()
                 .text_size(lt.text(text::SMALL))
@@ -1360,6 +1408,16 @@ impl Timeline {
                                             colors.muted,
                                         );
                                     }
+                                }
+                                for &(s0, s1) in &visits {
+                                    let (a, z) = (x_of(s0), x_of(s1));
+                                    window.paint_quad(fill(
+                                        Bounds::from_corners(
+                                            point(a, b.top()),
+                                            point(z.max(a + px(2.)), b.bottom()),
+                                        ),
+                                        colors.warn.opacity(0.5),
+                                    ));
                                 }
                                 // The window on screen.
                                 let (x0, x1) = (x_of(win.0.max(log.0)), x_of(win.1.min(log.1)));
@@ -1448,6 +1506,7 @@ impl Timeline {
             .collect();
         let (_, ticks) = time_ticks(t0, t1, 8);
         let (cursor, selection) = (self.cursor, self.selection);
+        let visits = self.visit_spans();
         let drawn = (i == 0).then(|| self.plot.clone());
         let labels = |r: (f64, f64), color: Hsla, align_right: bool| {
             let mid = (r.0 + r.1) / 2.0;
@@ -1575,6 +1634,21 @@ impl Timeline {
                                             size(px(1.), b.size.height),
                                         ),
                                         colors.border,
+                                    ));
+                                }
+                                // A table cell's visits, faint behind
+                                // the traces.
+                                for &(s0, s1) in &visits {
+                                    let (a, z) = (x_of(s0), x_of(s1));
+                                    if z < b.left() || a > b.right() {
+                                        continue;
+                                    }
+                                    window.paint_quad(fill(
+                                        Bounds::from_corners(
+                                            point(a.max(b.left()), b.top()),
+                                            point(z.max(a + px(2.)).min(b.right()), b.bottom()),
+                                        ),
+                                        colors.warn.opacity(0.16),
                                     ));
                                 }
                                 if let Some((s0, s1)) = selection {

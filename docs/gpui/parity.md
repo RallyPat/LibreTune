@@ -476,7 +476,7 @@ dropped.
 - [ ] Status: Recording / Loaded / Stopped, samples, duration, channels, streamed file
 - [ ] Playback: Play/Pause, speed 0.25×–4×, seek slider with times, click chart to seek, Load Another, Back to Live
 - [ ] Overlay mode: channel checklist (max 6) with colours and values, auto-scaled lines, playback cursor
-- [ ] Stats panel: single channel card (mean, median, std dev, min, max, P25, P75, IQR) or multi-channel table — `components/tuner-ui/LoggerStatsPanel.tsx`
+- [ ] Stats panel: single channel card (mean, median, std dev, min, max, P25, P75, IQR) or multi-channel table — `components/tuner-ui/LoggerStatsPanel.tsx` *(GPUI: the Log tab's Stats lens, every channel sortable with P5/median/P95 and a spread; built, waiting for the hand test)*
 - [ ] Keeps the whole log, not 4096 samples *(React: capped at 4096)*
 
 ### Graph log — `components/tuner-ui/GraphLog.tsx`, `stores/graphLogStore.ts`
@@ -491,13 +491,13 @@ dropped.
 
 ### Datalog viewer (offline log analysis) — `components/tuner-ui/DatalogViewer.tsx`
 - [ ] Open `.ltlog` / `.csv` / `.msl` / `.mlg` / `.txt`; table picker; Analyse; Apply N cells (`analyse_log_file`, `update_table_data`)
-- [ ] Missing rpm/load/AFR channel warning; channel names mapped from aliases
+- [ ] Missing rpm/load/AFR channel warning; channel names mapped from aliases *(GPUI: the Table lens names a missing or never-changing axis channel; built, waiting for the hand test)*
 - [ ] Sub-tabs Analyse / Traces (graph log) / Explore
 - [ ] Settings: weighting, confidence weight, smallest change, steady ms, min coolant, max throttle rate, exhaust delay *(React: target AFR, rpm range, authority hardcoded)*
 - [ ] Unseen-sample score (gain %, % worse, folds); "Why samples were dropped" table
-- [ ] Result grid in Change or Coverage mode; cell details (VE now/proposed/change, samples, confidence, measured/target AFR)
+- [ ] Result grid in Change or Coverage mode; cell details (VE now/proposed/change, samples, confidence, measured/target AFR) *(GPUI: the Table lens: any two-axis table, AFR or lambda − target or any channel, mean/min/max/samples, few-sample cells hatched, lambda delay; cell panel with spread, VE now → corrected, visits marked on the timeline; built, waiting for the hand test. Sending the cells as proposals comes with M7's proposals in the table)*
 - [ ] Timeline strip coloured by accept/reject reason, legend, hover, ticks for the selected cell
-- [ ] Explore: histogram channel and bins (1–200); scatter X/Y; filter expression; histogram stats (min, max, mean, median, p05–p95); scatter counts; "N of M samples" (`analyse_datalog`) — `components/tuner-ui/LogExplore.tsx`
+- [ ] Explore: histogram channel and bins (1–200); scatter X/Y; filter expression; histogram stats (min, max, mean, median, p05–p95); scatter counts; "N of M samples" (`analyse_datalog`) — `components/tuner-ui/LogExplore.tsx` *(GPUI: the Scatter and Stats lenses under one filter bar: steady throttle, warm, no fuel cut, an expression; built, waiting for the hand test)*
 
 ### Diagnostics loggers — `components/diagnostics/`
 - [ ] Tooth logger: duration 1–600 s, teeth/rev, Capture/Stop, live records, auto-save CSV to `datalogs/`, Export CSV, stats (RPM, teeth/rev, avg, variability, min/max µs, missing tooth), coloured bar chart — `ToothLoggerView.tsx`
