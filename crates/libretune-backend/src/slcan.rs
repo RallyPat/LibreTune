@@ -13,17 +13,9 @@ use crate::events::Event;
 use crate::{Backend, BackendResult};
 
 /// How many frames [`Backend::slcan_status`] keeps; older ones are dropped.
-const MAX_FRAMES: usize = 10_000;
+const MAX_FRAMES: usize = libretune_core::diagnostics::can::KEPT;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CanFrame {
-    pub timestamp_ms: u64,
-    pub id: String,
-    pub extended: bool,
-    pub remote: bool,
-    pub data: String,
-}
+pub use libretune_core::diagnostics::can::CanFrame;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

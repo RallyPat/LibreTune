@@ -220,7 +220,7 @@ pub fn parse_logger_definitions(lines: &[&str]) -> Vec<DiagnosticLogger> {
                         label: p[1].trim_matches('"').to_string(),
                         start_bit: p[2].parse().unwrap_or(0),
                         bit_count: p[3].parse().unwrap_or(0),
-                        scale: p[4].parse().unwrap_or(1.0),
+                        scale: scale_of(p[4]),
                         units: p.get(5).unwrap_or(&"").trim_matches('"').to_string(),
                     });
                 }
@@ -229,6 +229,23 @@ pub fn parse_logger_definitions(lines: &[&str]) -> Vec<DiagnosticLogger> {
         }
     }
     out
+}
+
+/// A field's scale: a number, or a constant sum in braces (`{6.6 / 255}`,
+/// FOME's trigger scope).
+fn scale_of(text: &str) -> f64 {
+    let text = text.trim();
+    if let Ok(v) = text.parse() {
+        return v;
+    }
+    let inner = text.trim_start_matches('{').trim_end_matches('}');
+    super::expression::Parser::new(inner)
+        .parse()
+        .ok()
+        .and_then(|e| super::expression::evaluate_simple(&e, &Default::default()).ok())
+        .map(|v| v.as_f64())
+        .filter(|v| v.is_finite())
+        .unwrap_or(1.0)
 }
 
 /// Strip a trailing `;` comment, which INI lines use freely.
