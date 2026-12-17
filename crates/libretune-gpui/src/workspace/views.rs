@@ -17,6 +17,15 @@ pub(super) fn trigger_tab() -> Content {
     }
 }
 
+/// The Data link tab's id (Tools › Output Channel Status).
+pub(super) const LINK_TAB: &str = "output_channels";
+
+pub(super) fn link_tab() -> Content {
+    Content::Tool {
+        id: LINK_TAB.into(),
+    }
+}
+
 pub(super) fn can_tab() -> Content {
     Content::Tool { id: CAN_TAB.into() }
 }
@@ -43,6 +52,8 @@ pub(super) struct TabViews {
     pub(super) trigger: Option<Entity<crate::trigger_view::TriggerView>>,
     /// The CAN bus tab (CAN Traffic Monitor).
     pub(super) can: Option<Entity<crate::can_view::CanView>>,
+    /// The Data link tab (Output Channel Status).
+    pub(super) link: Option<Entity<crate::link_view::LinkView>>,
     /// Each Log tab's page, by its copy number, while it is open, and
     /// what saves it when it changes.
     pub(super) logs: HashMap<u32, Entity<crate::log_view::LogView>>,
@@ -72,6 +83,7 @@ pub(super) struct Wanted {
     pub(super) temp_cal: bool,
     pub(super) trigger: bool,
     pub(super) can: bool,
+    pub(super) link: bool,
     /// The Log tabs' copy numbers.
     pub(super) logs: HashSet<u32>,
 }
@@ -102,6 +114,7 @@ impl Wanted {
                 Content::Tool { id } if id == "tps_calibration" => wanted.tps = true,
                 Content::Tool { id } if id == TRIGGER_TAB => wanted.trigger = true,
                 Content::Tool { id } if id == CAN_TAB => wanted.can = true,
+                Content::Tool { id } if id == LINK_TAB => wanted.link = true,
                 Content::Log => {
                     wanted.logs.insert(tab.copy);
                 }
@@ -168,6 +181,12 @@ impl Workspace {
                 .and_then(|v| v.trigger);
             let view = cx.new(|cx| crate::trigger_view::TriggerView::new(backend, saved, cx));
             self.views.trigger = Some(view);
+        }
+        if !wanted.link {
+            self.views.link = None;
+        } else if self.views.link.is_none() {
+            let (backend, me) = (backend.clone(), cx.entity().downgrade());
+            self.views.link = Some(cx.new(|cx| crate::link_view::LinkView::new(backend, me, cx)));
         }
         if !wanted.can {
             self.views.can = None;
@@ -687,6 +706,9 @@ impl Workspace {
             }
             Content::Tool { id } if id == CAN_TAB => {
                 self.views.can.clone().map(|v| v.into_any_element())
+            }
+            Content::Tool { id } if id == LINK_TAB => {
+                self.views.link.clone().map(|v| v.into_any_element())
             }
             _ => None,
         }

@@ -176,6 +176,7 @@ pub mod icon {
     pub const SCOPE_LOG: &str = "icons/audio-waveform.svg";
     /// The CAN bus tab.
     pub const CAN_BUS: &str = "icons/network.svg";
+    pub const LINK: &str = "icons/arrow-up-down.svg";
     pub const DOWNLOAD: &str = "icons/download.svg";
     pub const CHEVRON_LEFT: &str = "icons/chevron-left.svg";
     pub const CHEVRON_RIGHT: &str = "icons/chevron-right.svg";

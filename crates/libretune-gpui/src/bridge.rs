@@ -39,7 +39,7 @@ impl Paths {
             .unwrap_or_else(|| data.join("LibreTune-gpui"));
         #[cfg(not(debug_assertions))]
         let app_data = data.join("LibreTune-gpui");
-        // TODO(M10): ship it as a resource once the Tauri app is gone.
+        // TODO(M11): ship it as a resource once the Tauri app is gone.
         let demo_ini = PathBuf::from(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../libretune-app/src-tauri/resources/demo.ini"

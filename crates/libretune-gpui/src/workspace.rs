@@ -1857,6 +1857,12 @@ impl Workspace {
             }
             return;
         }
+        if id == views::LINK_TAB {
+            self.leave_settings_window(cx);
+            self.panes.open(views::link_tab(), "Data link");
+            self.panes_changed(cx);
+            return;
+        }
         if id == "slcan" {
             self.leave_settings_window(cx);
             self.panes.open(views::can_tab(), "CAN bus");
@@ -3637,7 +3643,7 @@ impl Workspace {
         }
         // The Trigger and CAN bus tabs too.
         if let Some(t) = tab.as_ref().filter(|t| {
-            matches!(&t.content, Content::Tool { id } if id == views::TRIGGER_TAB || id == views::CAN_TAB)
+            matches!(&t.content, Content::Tool { id } if id == views::TRIGGER_TAB || id == views::CAN_TAB || id == views::LINK_TAB)
         }) {
             return self
                 .tab_view(t)
@@ -5342,6 +5348,7 @@ fn content_icon(content: &Content) -> &'static str {
         Content::Tool { id } if id == "autotune" => icon::AUTOTUNE,
         Content::Tool { id } if id == views::TRIGGER_TAB => icon::COMPOSITE_LOG,
         Content::Tool { id } if id == views::CAN_TAB => icon::CAN_BUS,
+        Content::Tool { id } if id == views::LINK_TAB => icon::LINK,
         Content::Tool { .. } => icon::TOOL,
         Content::Settings => icon::GENERAL,
         Content::NewTab => icon::SEARCH,
@@ -5352,7 +5359,7 @@ fn content_icon(content: &Content) -> &'static str {
 /// Which milestone brings a Tools menu tool (PLAN.md's table).
 fn tool_arrives(id: &str) -> &'static str {
     match id {
-        "datalog" | "datalog_viewer" | "output_channels" => "Logging arrives in M6.",
+        "datalog" | "datalog_viewer" => "Logging arrives in M6.",
         "autotune" | "afr_delay_test" => "AutoTune and the AFR delay test arrive in M7.",
         _ => "This tool arrives in M8.",
     }

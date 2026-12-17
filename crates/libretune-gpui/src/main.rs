@@ -18,6 +18,7 @@ mod ini_mismatch;
 mod keys;
 mod layout;
 mod leaving;
+mod link_view;
 mod locks;
 mod log_link;
 mod log_tabs;

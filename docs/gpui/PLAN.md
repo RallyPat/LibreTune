@@ -218,7 +218,8 @@ TCP stands in for an ECU.
   choice); a log opens with the lanes it was left with; playing goes at
   0.25×–4×; `.msl`/`.log` text logs open; the Compare tile opens the newest
   log over the one before (built and hand-tested 2026-12-17).
-  Left in M6: the output channel status panel. A graph setup file to
+  The output channel status is the Data link tab (`link_view.rs`; built,
+  waiting for the hand test). A graph setup file to
   share is dropped (decided 2026-12-17): each log keeps its lanes and the
   Log tabs come back as left.
 
@@ -465,7 +466,8 @@ Measured on the demo, release build: ~3 % CPU on the dashboard.
 | M7 | AutoTune and the AFR delay test; the table editor's slice view (see "Table slice view") | |
 | M8 | The rest: AI assistant, MCP settings, firmware update, console, Lua editor, WASM plugins, math channels, dyno, 3D table, manual viewer, i18n | `parity.md` complete |
 | M9 | Workspace: the search index and the command palette on it (#423, see "Command palette and the search index"), drag/split panes and pop-outs (#424), save prompt on quit (rest of #425) | ⌘K finds any command, menu item, table, field, channel or setting, and going to a field opens its dialog at it |
-| M10 | Hardware pass (FOME board, Speeduino), remove Tauri, relicense, PR | |
+| M10 | Guidance (asked 2026-12-17): a first-run walk-through and wizards that hold a newcomer's hand (connect, a first tune, a first log, AutoTune), and help finding their way around (where things are, what to do next). Designed first: mockups on the canvas and a Mobbin look, agreed before any is built | A newcomer gets from first launch to a connected, logging, tuning ECU without the manual |
+| M11 | Hardware pass (FOME board, Speeduino), remove Tauri, relicense, PR | |
 
 ## Early risks
 
