@@ -282,6 +282,18 @@ pub fn axis_range(min: f64, max: f64) -> (f64, f64) {
     ((lo / step).floor() * step, (hi / step).ceil() * step)
 }
 
+/// Where a value axis from [`axis_range`] gets labels: every round step
+/// from `lo` to `hi`, both ends included.
+pub fn axis_ticks(lo: f64, hi: f64) -> Vec<f64> {
+    if !lo.is_finite() || !hi.is_finite() || hi <= lo {
+        return Vec::new();
+    }
+    let step = round_step((hi - lo) / 4.0);
+    let first = (lo / step).ceil() as i64;
+    let last = (hi / step + 1e-9).floor() as i64;
+    (first..=last).map(|k| k as f64 * step).collect()
+}
+
 /// The stretch of a log on screen, `win`, zoomed by `factor` (under 1 zooms
 /// in) around time `at`, which stays where it is on screen. Never shorter
 /// than `shortest` seconds, never longer than the log, kept inside it.
@@ -566,5 +578,15 @@ mod tests {
         assert_eq!(axis_range(14.7, 14.7), (13.0, 17.0));
         assert_eq!(axis_range(0.0, 0.0), (-1.0, 1.0));
         assert_eq!(axis_range(f64::NAN, 1.0), (0.0, 1.0));
+    }
+
+    #[test]
+    fn a_value_axis_is_labelled_at_round_steps() {
+        let (lo, hi) = axis_range(613.0, 1660.0);
+        let ticks = axis_ticks(lo, hi);
+        assert_eq!(ticks.first(), Some(&lo));
+        assert_eq!(ticks.last(), Some(&hi));
+        assert!(ticks.len() >= 4 && ticks.len() <= 7, "{ticks:?}");
+        assert!(axis_ticks(1.0, 1.0).is_empty());
     }
 }

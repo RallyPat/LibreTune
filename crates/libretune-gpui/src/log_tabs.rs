@@ -37,6 +37,8 @@ pub struct LogTab {
     pub stats_sort: Option<(String, bool)>,
     /// The Stats lens lists the channels that never change too.
     pub stats_flat: Option<bool>,
+    /// The Scatter lens's X and Y channels, and its colour's.
+    pub scatter: Option<(String, String, Option<String>)>,
 }
 
 /// A channel in a lane.
@@ -158,6 +160,7 @@ mod tests {
                 }),
                 stats_sort: Some(("mean".into(), false)),
                 stats_flat: Some(true),
+                scatter: Some(("rpm".into(), "map".into(), None)),
             },
         );
         tabs.tabs.insert(0, LogTab::default());

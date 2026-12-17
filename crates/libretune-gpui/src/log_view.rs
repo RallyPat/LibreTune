@@ -176,6 +176,7 @@ impl LogView {
             filter: now.filter.or(left.filter),
             stats_sort: now.stats_sort.or(left.stats_sort),
             stats_flat: now.stats_flat.or(left.stats_flat),
+            scatter: now.scatter.or(left.scatter),
         };
     }
 

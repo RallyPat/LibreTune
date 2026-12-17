@@ -34,6 +34,8 @@ use crate::log_tabs::{lanes_for, LogTab, SavedChannel, SavedPanel};
 use libretune_backend::log_lens::{filter_offer, FilterChoice, FilterOffer};
 
 mod filter;
+mod pick;
+mod scatter;
 mod stats;
 
 use crate::assets::icon;
@@ -262,6 +264,9 @@ pub struct Timeline {
     /// it lists the channels that never change.
     stats_sort: (stats::Col, bool),
     stats_flat: bool,
+    scatter: Option<Entity<scatter::ScatterLens>>,
+    /// The Scatter channels to start with (until its lens is made).
+    scatter_pick: Option<(String, String, Option<String>)>,
     /// Debug builds: a picker shown open, for screenshots.
     #[cfg(debug_assertions)]
     debug_pick: Option<Slot>,
@@ -330,6 +335,8 @@ impl Timeline {
                 .and_then(|(c, up)| Some((stats::Col::from_name(c)?, *up)))
                 .unwrap_or((stats::Col::Name, true)),
             stats_flat: restore.as_ref().and_then(|r| r.stats_flat).unwrap_or(false),
+            scatter: None,
+            scatter_pick: restore.as_ref().and_then(|r| r.scatter.clone()),
             restore,
             loaded: false,
             error: None,
@@ -643,6 +650,15 @@ impl Timeline {
                     .as_ref()
                     .map_or(self.stats_flat, |s| s.read(cx).show_flat),
             ),
+            scatter: match &self.scatter {
+                Some(s) => {
+                    let s = s.read(cx);
+                    s.x.clone()
+                        .zip(s.y.clone())
+                        .map(|(x, y)| (x, y, s.color.clone()))
+                }
+                None => self.scatter_pick.clone(),
+            },
         }
     }
 
@@ -1163,6 +1179,19 @@ impl Timeline {
             }
             self.stats = Some(view);
         }
+        if self.lens == Lens::Scatter && self.scatter.is_none() {
+            let picked = self.scatter_pick.clone();
+            let view = cx.new(|cx| scatter::ScatterLens::new(picked, window, cx));
+            cx.subscribe(&view, |_, _, _: &scatter::ScatterChanged, cx| {
+                cx.emit(TimelineEvent::Changed)
+            })
+            .detach();
+            if let (Some(all), Some(pass)) = (self.all.clone(), self.pass.clone()) {
+                let channels = self.channels.clone();
+                view.update(cx, |s, cx| s.set(all, pass, channels, cx));
+            }
+            self.scatter = Some(view);
+        }
         let colors = lt.colors;
         let body: AnyElement = if let Some(e) = &self.lens_error {
             div()
@@ -1178,6 +1207,9 @@ impl Timeline {
         } else {
             match (self.lens, &self.stats) {
                 (Lens::Stats, Some(stats)) => stats.clone().into_any_element(),
+                (Lens::Scatter, _) if self.scatter.is_some() => {
+                    self.scatter.clone().expect("made above").into_any_element()
+                }
                 _ => div()
                     .p(px(20.))
                     .child(note(

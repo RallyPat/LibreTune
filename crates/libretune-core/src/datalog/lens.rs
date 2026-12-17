@@ -224,28 +224,22 @@ pub fn bin_counts(values: &[f32], pass: &[bool], min: f64, max: f64, bins: usize
     counts
 }
 
-/// The (x, y) points of the samples that pass, at most `most` of them,
-/// spread evenly over the log (every n-th, not the first `most`); and how
-/// many passed in all.
-pub fn scatter_points(
-    x: &[f32],
-    y: &[f32],
-    pass: &[bool],
-    most: usize,
-) -> (Vec<(f32, f32)>, usize) {
-    let all: Vec<(f32, f32)> = x
-        .iter()
-        .zip(y)
-        .zip(pass)
-        .filter(|((x, y), p)| **p && !x.is_nan() && !y.is_nan())
-        .map(|((x, y), _)| (*x, *y))
+/// Which samples a scatter plots: those that pass with both values, at
+/// most `most` of them, spread evenly over the log (every n-th, not the
+/// first `most`); and how many there were in all.
+pub fn scatter_samples(x: &[f32], y: &[f32], pass: &[bool], most: usize) -> (Vec<usize>, usize) {
+    let all: Vec<usize> = (0..x.len().min(y.len()).min(pass.len()))
+        .filter(|&i| pass[i] && !x[i].is_nan() && !y[i].is_nan())
         .collect();
     let total = all.len();
-    if total <= most || most == 0 {
-        return (if most == 0 { Vec::new() } else { all }, total);
+    if total <= most {
+        return (all, total);
+    }
+    if most == 0 {
+        return (Vec::new(), total);
     }
     let step = total as f64 / most as f64;
-    let kept = (0..most).map(|i| all[(i as f64 * step) as usize]).collect();
+    let kept = (0..most).map(|k| all[(k as f64 * step) as usize]).collect();
     (kept, total)
 }
 
@@ -535,13 +529,14 @@ mod tests {
     #[test]
     fn a_scatter_keeps_points_from_the_whole_log() {
         let x: Vec<f32> = (0..100).map(|i| i as f32).collect();
-        let (pts, total) = scatter_points(&x, &x, &[true; 100], 10);
+        let (picked, total) = scatter_samples(&x, &x, &[true; 100], 10);
         assert_eq!(total, 100);
-        assert_eq!(pts.len(), 10);
-        assert_eq!(pts[0].0, 0.0);
-        assert_eq!(pts[9].0, 90.0);
-        let (pts, total) = scatter_points(&x[..5], &x[..5], &[true, false, true, true, true], 10);
-        assert_eq!((pts.len(), total), (4, 4));
+        assert_eq!(picked.len(), 10);
+        assert_eq!((picked[0], picked[9]), (0, 90));
+        let y = [0.0, 1.0, f32::NAN, 3.0, 4.0];
+        let (picked, total) = scatter_samples(&x[..5], &y, &[true, false, true, true, true], 10);
+        assert_eq!((picked, total), (vec![0, 3, 4], 3));
+        assert_eq!(scatter_samples(&x, &x, &[true; 100], 0), (vec![], 100));
     }
 
     #[test]
