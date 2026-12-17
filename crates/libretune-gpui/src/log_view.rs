@@ -14,6 +14,7 @@ use libretune_backend::settings::RecordMode;
 
 use crate::assets::icon;
 use crate::bridge::BackendHandle;
+use crate::log_tabs::LogTab;
 use crate::log_timeline::{Timeline, TimelineEvent};
 use crate::look::Lt;
 use crate::theme::text;
@@ -46,7 +47,15 @@ pub struct LogView {
     error: Option<String>,
     /// The log on the timeline, if one is open (else the list of logs).
     opened: Option<(Entity<Timeline>, Subscription)>,
+    /// How the tab was last left, for the next log it opens: its lanes
+    /// and side panel (the stretch on screen is a log's own).
+    left: LogTab,
 }
+
+/// Something about the tab worth saving changed.
+pub struct LogViewChanged;
+
+impl EventEmitter<LogViewChanged> for LogView {}
 
 impl LogView {
     pub fn new(
@@ -82,28 +91,71 @@ impl LogView {
             recording: None,
             error: None,
             opened: None,
+            left: LogTab::default(),
+        }
+    }
+
+    /// Back to how the tab was left: its log (if the file is still there)
+    /// with its lanes, stretch and panel; else the list.
+    pub fn restore(&mut self, tab: LogTab, cx: &mut Context<Self>) {
+        let path = tab.path.clone().filter(|p| p.is_file());
+        self.left = LogTab {
+            path: None,
+            window: None,
+            ..tab.clone()
+        };
+        match path {
+            Some(path) => self.show(path, Some(tab), cx),
+            None => cx.notify(),
+        }
+    }
+
+    /// How the tab is now, to save.
+    pub fn state(&self, cx: &App) -> LogTab {
+        match &self.opened {
+            Some((timeline, _)) => timeline.read(cx).state(cx),
+            None => self.left.clone(),
         }
     }
 
     /// Shows a log on the timeline: one from the list, a file picked, or
     /// the recording (followed as it grows).
-    /// The log shown, if one is open.
-    pub fn opened_path(&self, cx: &App) -> Option<std::path::PathBuf> {
-        self.opened.as_ref().map(|(t, _)| t.read(cx).path.clone())
+    /// Opens a log with the lanes and panel the tab was left with.
+    pub fn open(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        let left = self.left.clone();
+        self.show(path, Some(left), cx);
     }
 
-    pub fn open(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+    fn show(&mut self, path: std::path::PathBuf, restore: Option<LogTab>, cx: &mut Context<Self>) {
         let backend = self.backend.clone();
-        let timeline = cx.new(|cx| Timeline::new(backend, path, cx));
-        let sub = cx.subscribe(&timeline, |this, _, event, cx| match event {
+        let timeline = cx.new(|cx| Timeline::new(backend, path, restore, cx));
+        let sub = cx.subscribe(&timeline, |this, timeline, event, cx| match event {
             TimelineEvent::Back => {
+                this.keep_left(&timeline, cx);
                 this.opened = None;
                 this.refresh_logs(cx);
+                cx.emit(LogViewChanged);
                 cx.notify();
+            }
+            TimelineEvent::Changed => {
+                this.keep_left(&timeline, cx);
+                cx.emit(LogViewChanged);
             }
         });
         self.opened = Some((timeline, sub));
+        cx.emit(LogViewChanged);
         cx.notify();
+    }
+
+    /// The timeline's lanes and panel, kept for the next log opened.
+    fn keep_left(&mut self, timeline: &Entity<Timeline>, cx: &App) {
+        let now = timeline.read(cx).state(cx);
+        self.left = LogTab {
+            path: None,
+            window: None,
+            lanes: now.lanes.or(self.left.lanes.take()),
+            panel: now.panel.or(self.left.panel),
+        };
     }
 
     /// Debug builds: `LIBRETUNE_DEBUG_LOG=latest` opens the newest log on

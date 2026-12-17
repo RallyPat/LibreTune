@@ -299,14 +299,29 @@ Until M9, ⌘K and "/" focus the sidebar search, as in React; the title-bar
 search button shows where the palette will be. In M9 the palette takes ⌘K,
 and the sidebar search moves onto the same index.
 
-### The app reopens as it was left (2026-12-11)
+### The app reopens as it was left (2026-12-11, widened 2026-12-17)
 
-Everything about the window's arrangement is saved as it changes, not on
-quit, so a crash loses nothing: the window's place, size and maximized or
-full-screen state, the sidebar (width, shown, side), and per project the
-panes (tabs, order, active tab, splits, focus) and the open sidebar folders.
-A window whose display is gone opens centred. Not saved: scroll positions,
-and whether Settings was open.
+The rule (also in AGENTS.md): everything is kept like a snapshot, by
+default. Quit or crash and reopen, and the app is back exactly, or almost
+exactly, as it was: windows, panes, tabs, and the state inside each view.
+It is saved as it changes (a moment after the last change), not only on
+quit, so a crash loses little. What no longer exists is dropped quietly.
+
+Saved so far: the window's place, size and maximized or full-screen state,
+the sidebar (width, shown, side); per project the panes (tabs, order,
+active tab, splits, focus), the open sidebar folders, and each Log tab
+(`log_tabs.rs`: its log, lanes with their colours, the stretch on screen,
+the side panel; the lanes also carry to the next log opened in the tab,
+and Duplicate copies all of it). A window whose display is gone opens
+centred.
+
+Not saved yet (to do, by the rule): scroll positions (tables, dialogs,
+help, Settings, the sidebar), a table's Grid | 3D mode, its 3D angle and
+zoom, and its selection, and whether Settings or a new tab was open (left
+out on purpose before the rule; to reconsider).
+
+Left out on purpose: a log's cursor and selection (quick to put back, and
+a stale one misleads), a half-typed search.
 
 ### Settings is a view of the app, not a tab or a window (2026-12-11)
 

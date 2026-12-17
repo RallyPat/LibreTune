@@ -23,8 +23,10 @@ pub(super) struct TabViews {
     pub(super) afr_cal: Option<Entity<AfrCalView>>,
     /// Calibrate Temperature Sensors (`std_ms2gentherm`), while its tab is open.
     pub(super) temp_cal: Option<Entity<TempCalView>>,
-    /// Each Log tab's page, by its copy number, while it is open.
+    /// Each Log tab's page, by its copy number, while it is open, and
+    /// what saves it when it changes.
     pub(super) logs: HashMap<u32, Entity<crate::log_view::LogView>>,
+    pub(super) log_watch: HashMap<u32, Subscription>,
     /// For each open dialog tab, the table it is built around, once the
     /// backend has said (`None`: none).
     pub(super) dialog_tables: HashMap<String, Option<String>>,
@@ -139,11 +141,35 @@ impl Workspace {
             self.views.afr_cal = Some(cx.new(|cx| AfrCalView::new(backend, cx)));
         }
         self.views.logs.retain(|copy, _| wanted.logs.contains(copy));
+        self.views
+            .log_watch
+            .retain(|copy, _| wanted.logs.contains(copy));
+        // A Log tab comes back as it was left.
+        let mut saved = None;
         for &copy in &wanted.logs {
-            self.views.logs.entry(copy).or_insert_with(|| {
-                let (backend, me) = (backend.clone(), cx.entity().downgrade());
-                cx.new(|cx| crate::log_view::LogView::new(backend, me, cx))
+            if self.views.logs.contains_key(&copy) {
+                continue;
+            }
+            let saved = saved.get_or_insert_with(|| {
+                match (&self.project_key, cx.try_global::<AppData>()) {
+                    (Some(key), Some(AppData(dir))) => crate::log_tabs::LogTabs::load(dir, key),
+                    _ => Default::default(),
+                }
             });
+            let left = saved.tabs.remove(&copy);
+            let (backend, me) = (backend.clone(), cx.entity().downgrade());
+            let view = cx.new(|cx| {
+                let mut view = crate::log_view::LogView::new(backend, me, cx);
+                if let Some(left) = left {
+                    view.restore(left, cx);
+                }
+                view
+            });
+            let watch = cx.subscribe(&view, |this, _, _: &crate::log_view::LogViewChanged, cx| {
+                this.log_tabs_changed(cx)
+            });
+            self.views.logs.insert(copy, view);
+            self.views.log_watch.insert(copy, watch);
         }
         if !wanted.tps {
             self.views.tps = None;

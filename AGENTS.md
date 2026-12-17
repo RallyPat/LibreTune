@@ -51,6 +51,22 @@ and the crates above it, and the app crate is the slowest of them.
 - Split a crate only when its build is measurably slow (e.g. the backend crate
   past about 5 s). The GPUI app will be its own crate on top of the backend.
 
+### The app reopens as it was left
+Everything in the app is kept like a snapshot, by default: quit (or crash)
+and reopen, and it comes back exactly, or almost exactly, as it was. That
+covers windows, panes and tabs, and what is inside each view: an open log's
+lanes, channels, zoom and position; side panels' width, tab and whether they
+show; scroll positions; a table's view mode and selection.
+- Save as it changes, a moment after the last change (so a drag isn't saved
+  60 times a second), and once more on quit; never only on quit.
+- Per project state goes in `<app data>/<kind>/<project>.json`
+  (`layout::project_file`); app-wide state beside `layout.json`.
+- Restore what still exists and quietly drop what doesn't (a deleted log, a
+  channel a log lacks, a table the INI no longer has).
+- New state in a view is saved unless there is a reason not to (a cursor
+  that would mislead, a half-typed search); write the reason next to it and
+  in `docs/gpui/PLAN.md` ("The app reopens as it was left").
+
 ## Tuning Goals
 The project aims to provide professional ECU tuning workflow and functionality while:
 - Using modern UI patterns (glass-card styling, smooth animations)

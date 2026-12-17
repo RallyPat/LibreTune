@@ -94,6 +94,8 @@ pub struct Workspace {
     /// The page every new tab shows (one search, shared: one is focused at
     /// a time). Made with the first new tab, dropped with the last.
     new_tab: Option<Entity<NewTabView>>,
+    /// A save of the Log tabs is on its way (`log_tabs_changed`).
+    log_tabs_pending: bool,
     /// What was opened lately in this project, newest first, for a new tab.
     recent: Vec<(Content, String)>,
     status: Option<ConnectionStatus>,
@@ -318,6 +320,7 @@ impl Workspace {
             tree_run: 0,
             layout_save: None,
             panes: Panes::default(),
+            log_tabs_pending: false,
             project_key: None,
             project: None,
             watch: Default::default(),
@@ -1582,6 +1585,48 @@ impl Workspace {
             .cloned()
     }
 
+    /// A Log tab changed: save how they all are, a moment from now (a drag
+    /// changes it many times a second).
+    pub(super) fn log_tabs_changed(&mut self, cx: &mut Context<Self>) {
+        if self.log_tabs_pending {
+            return;
+        }
+        self.log_tabs_pending = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(500))
+                .await;
+            let _ = this.update(cx, |this, cx| this.save_log_tabs(cx));
+        })
+        .detach();
+    }
+
+    /// Saves how every Log tab of the project is (PLAN "The app reopens
+    /// as it was left").
+    fn save_log_tabs(&mut self, cx: &mut Context<Self>) {
+        self.log_tabs_pending = false;
+        let (Some(key), Some(AppData(dir))) = (&self.project_key, cx.try_global::<AppData>())
+        else {
+            return;
+        };
+        let tabs = crate::log_tabs::LogTabs {
+            tabs: self
+                .views
+                .logs
+                .iter()
+                .map(|(copy, view)| (*copy, view.read(cx).state(cx)))
+                .collect(),
+        };
+        if let Err(e) = tabs.save(dir, key) {
+            notify::toast(
+                self.window,
+                Toast::Warning,
+                format!("Couldn't save the Log tabs: {e}"),
+                cx,
+            );
+        }
+    }
+
     /// Start or stop a recording (⌘L, ECU › Start/Stop Logging), whether
     /// or not the Log tab is open.
     fn toggle_logging(&mut self, cx: &mut Context<Self>) {
@@ -2263,6 +2308,8 @@ impl Workspace {
                     this.leave_confirmed = true;
                     // A window move still waiting to be saved.
                     this.save_layout(cx);
+                    // And how the Log tabs were left, without waiting.
+                    this.save_log_tabs(cx);
                     cx.quit();
                 }
             });
@@ -3310,21 +3357,23 @@ impl Workspace {
                     .tabs(pane)
                     .and_then(|t| t.all().get(index))
                     .is_some_and(|t| self.duplicable(t));
-                // A duplicated Log opens the log its source shows.
+                // A duplicated Log starts as its source is: its log, lanes,
+                // stretch and panel.
                 let log = self
                     .panes
                     .tabs(pane)
                     .and_then(|t| t.all().get(index))
                     .filter(|t| t.content == Content::Log)
                     .and_then(|t| self.views.logs.get(&t.copy))
-                    .and_then(|v| v.read(cx).opened_path(cx));
+                    .map(|v| v.read(cx).state(cx));
                 let done = ok && self.panes.duplicate(pane, index);
                 if done {
-                    if let Some(path) = log {
+                    if let Some(state) = log {
                         self.panes_changed(cx);
                         if let Some(view) = self.log_view_in_front() {
-                            view.update(cx, |v, cx| v.open(path, cx));
+                            view.update(cx, |v, cx| v.restore(state, cx));
                         }
+                        self.log_tabs_changed(cx);
                         return;
                     }
                 }

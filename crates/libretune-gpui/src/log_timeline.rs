@@ -30,6 +30,8 @@ use libretune_core::datalog::view::{
 };
 use libretune_core::display_units::UnitPrefs;
 
+use crate::log_tabs::{lanes_for, LogTab, SavedChannel, SavedPanel};
+
 use crate::assets::icon;
 use crate::bridge::BackendHandle;
 use crate::look::Lt;
@@ -99,6 +101,30 @@ impl Default for PanelState {
 
 impl Global for PanelState {}
 
+impl From<SavedPanel> for PanelState {
+    fn from(p: SavedPanel) -> Self {
+        Self {
+            open: p.open,
+            width: p.width.clamp(PANEL_MIN, PANEL_MAX),
+            tab: if p.channels {
+                PanelTab::Channels
+            } else {
+                PanelTab::Values
+            },
+        }
+    }
+}
+
+impl From<PanelState> for SavedPanel {
+    fn from(p: PanelState) -> Self {
+        Self {
+            open: p.open,
+            width: p.width,
+            channels: p.tab == PanelTab::Channels,
+        }
+    }
+}
+
 /// Where a channel picked in the picker goes.
 #[derive(Clone, Copy, PartialEq)]
 enum Slot {
@@ -137,6 +163,8 @@ const GRIP_W: f32 = 12.0;
 pub enum TimelineEvent {
     /// Back to the list of logs.
     Back,
+    /// The lanes, the stretch on screen or the panel changed: worth saving.
+    Changed,
 }
 
 impl EventEmitter<TimelineEvent> for Timeline {}
@@ -174,6 +202,9 @@ pub struct Timeline {
     focused: bool,
     /// The side panel.
     panel: PanelState,
+    /// How it was left, applied once the log is read (and given back as
+    /// its state until then).
+    restore: Option<LogTab>,
     loaded: bool,
     error: Option<String>,
     /// Debug builds: a picker shown open, for screenshots.
@@ -182,7 +213,14 @@ pub struct Timeline {
 }
 
 impl Timeline {
-    pub fn new(backend: BackendHandle, path: PathBuf, cx: &mut Context<Self>) -> Self {
+    /// Opens the log at `path`; `restore` is how its tab was left (lanes,
+    /// the stretch on screen, the panel), as far as the log allows.
+    pub fn new(
+        backend: BackendHandle,
+        path: PathBuf,
+        restore: Option<LogTab>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let name = path
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -206,7 +244,13 @@ impl Timeline {
             overview: Rc::default(),
             focus: cx.focus_handle(),
             focused: false,
-            panel: cx.try_global::<PanelState>().copied().unwrap_or_default(),
+            panel: restore
+                .as_ref()
+                .and_then(|r| r.panel)
+                .map(PanelState::from)
+                .or_else(|| cx.try_global::<PanelState>().copied())
+                .unwrap_or_default(),
+            restore,
             loaded: false,
             error: None,
             #[cfg(debug_assertions)]
@@ -233,6 +277,29 @@ impl Timeline {
                 Err(e) => return Self::failed(&this, e, cx),
             };
             let (lanes, extra) = default_timeline(&opened.channels);
+            // The lanes it was left with, of the channels this log has.
+            let Ok(restore) = this.read_with(cx, |this, _| this.restore.clone()) else {
+                return;
+            };
+            let kept = restore
+                .as_ref()
+                .and_then(|r| r.lanes.as_deref())
+                .and_then(|saved| lanes_for(saved, &opened.channels));
+            let lanes = match &kept {
+                Some(kept) => kept
+                    .iter()
+                    .map(|l| {
+                        l.iter()
+                            .map(|s| ShownChannel {
+                                label: s.label.clone(),
+                                name: s.name.clone(),
+                                unit: s.unit.clone(),
+                            })
+                            .collect()
+                    })
+                    .collect(),
+                None => lanes,
+            };
             let names: Vec<String> = {
                 let mut names: Vec<String> = Vec::new();
                 for c in lanes.iter().flatten().chain(&extra) {
@@ -254,7 +321,9 @@ impl Timeline {
                 Ok(Err(e)) => return Self::failed(&this, e.to_string(), cx),
                 Err(e) => return Self::failed(&this, e, cx),
             };
-            let (lanes, extra) = if opened.recording {
+            // Lanes someone chose stay as they are; the defaults leave out
+            // what never moved.
+            let (lanes, extra) = if opened.recording || kept.is_some() {
                 (lanes, extra)
             } else {
                 without_dead_channels(lanes, extra, &data)
@@ -268,10 +337,26 @@ impl Timeline {
                 next += 1;
                 Shown { channel: c, color }
             };
-            let lanes: Vec<Vec<Shown>> = lanes
-                .into_iter()
-                .map(|l| l.into_iter().map(&mut paint).collect())
-                .collect();
+            let lanes: Vec<Vec<Shown>> = match &kept {
+                // The colours they had.
+                Some(kept) => lanes
+                    .into_iter()
+                    .zip(kept)
+                    .map(|(l, k)| {
+                        l.into_iter()
+                            .zip(k)
+                            .map(|(c, s)| Shown {
+                                channel: c,
+                                color: series[s.color % series.len()],
+                            })
+                            .collect()
+                    })
+                    .collect(),
+                None => lanes
+                    .into_iter()
+                    .map(|l| l.into_iter().map(&mut paint).collect())
+                    .collect(),
+            };
             let extra: Vec<Shown> = extra.into_iter().map(&mut paint).collect();
             let alive = this.update(cx, |this, cx| {
                 this.recording = opened.recording;
@@ -280,14 +365,18 @@ impl Timeline {
                 this.extra = extra;
                 this.set_data(data);
                 let log = this.extent();
+                let left = this.restore.take().and_then(|r| r.window);
                 this.window = if opened.recording {
                     this.follow = true;
                     // From the start until the recording outgrows it.
                     keep_inside((log.1 - LIVE_SPAN, log.1), log)
                 } else {
-                    log
+                    // Where it was left, if it still fits in the log.
+                    left.filter(|w| w.1 > w.0)
+                        .map_or(log, |w| keep_inside(w, log))
                 };
                 this.loaded = true;
+                cx.emit(TimelineEvent::Changed);
                 #[cfg(debug_assertions)]
                 this.debug_view();
                 cx.notify();
@@ -413,6 +502,40 @@ impl Timeline {
         }
     }
 
+    /// How this tab is now, to save: until the log is read, how it was
+    /// left.
+    pub fn state(&self, cx: &App) -> LogTab {
+        if !self.loaded {
+            if let Some(r) = &self.restore {
+                return LogTab {
+                    path: Some(self.path.clone()),
+                    ..r.clone()
+                };
+            }
+        }
+        let series = Lt::get(cx).colors.series;
+        let lanes = self
+            .lanes
+            .iter()
+            .map(|l| {
+                l.iter()
+                    .map(|s| SavedChannel {
+                        label: s.channel.label.clone(),
+                        name: s.channel.name.clone(),
+                        unit: s.channel.unit.clone(),
+                        color: series.iter().position(|c| *c == s.color).unwrap_or(0),
+                    })
+                    .collect()
+            })
+            .collect();
+        LogTab {
+            path: Some(self.path.clone()),
+            lanes: self.loaded.then_some(lanes),
+            window: self.loaded.then_some(self.window),
+            panel: Some(self.panel.into()),
+        }
+    }
+
     /// The channels read: the lanes', then the extra readouts.
     fn names(&self) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
@@ -460,6 +583,7 @@ impl Timeline {
             Slot::NewLane => self.lanes.push(vec![shown]),
         }
         self.reread(cx);
+        cx.emit(TimelineEvent::Changed);
         cx.notify();
     }
 
@@ -472,6 +596,7 @@ impl Timeline {
                 self.lanes.remove(lane);
             }
         }
+        cx.emit(TimelineEvent::Changed);
         cx.notify();
     }
 
@@ -549,6 +674,7 @@ impl Timeline {
     }
 
     fn set_window(&mut self, window: (f64, f64), cx: &mut Context<Self>) {
+        cx.emit(TimelineEvent::Changed);
         let log = self.extent();
         self.window = keep_inside(window, log);
         // Scrolled away from the newest, it stops following; back at the
@@ -631,6 +757,7 @@ impl Timeline {
     fn set_panel(&mut self, panel: PanelState, cx: &mut Context<Self>) {
         self.panel = panel;
         cx.set_global(panel);
+        cx.emit(TimelineEvent::Changed);
         cx.notify();
     }
 
@@ -1693,6 +1820,7 @@ impl Timeline {
             h_flex()
                 .id(("channel-row", r))
                 .group("channel-row")
+                .relative()
                 .h(px(28.))
                 .px(px(16.))
                 .gap(px(8.))
@@ -1708,8 +1836,17 @@ impl Timeline {
                         .child(c.unit.clone()),
                 )
                 .child(
+                    // Over the row's end, only while pointed at: the
+                    // names keep the whole width.
                     h_flex()
+                        .absolute()
+                        .right(px(12.))
+                        .top_0()
+                        .bottom_0()
+                        .pl(px(8.))
+                        .items_center()
                         .gap(px(4.))
+                        .bg(colors.raised)
                         .invisible()
                         .group_hover("channel-row", |s| s.visible())
                         .children(self.lanes.iter().enumerate().map(|(i, lane)| {
