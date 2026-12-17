@@ -632,7 +632,7 @@ dropped.
   - [x] Reorder by drag within a pane and move between panes; a pane left without tabs closes (not the last)
   - [x] Dividers drag to resize (15–85 %), double-click for half and half
   - [x] Keyboard and View › Panes: Split Right ⌥⌘\\, Split Down ⌥⌘-, Focus Next/Previous Pane ⌥⌘→/←, Move Tab to Next/Previous Pane ⇧⌥⌘→/←, Merge All Panes
-  - [x] Opening an item already open in another pane focuses it there; new items open in the focused pane *(changed 2026-12-17: picked on a new tab, a table or the Log open only in another pane becomes a fresh copy in that tab (a Log copy starts at its list); built, waiting for the hand test)*
+  - [x] Opening an item already open in another pane focuses it there; new items open in the focused pane *(changed 2026-12-17: picked on a new tab, a table or the Log already open (in any pane) becomes a fresh copy in that tab (a Log copy starts at its list); built, waiting for the hand test)*
   - [x] Layout saved per project (`panes/<project>.json`) and restored without items the INI no longer has
 - [ ] Pop a tab out into its own window (React: ↗ button or double-click a tab) — `hooks/useTabPopout.ts`, `PopOutWindow.tsx`
   - [ ] Pop-out header: Dock (returns the tab to the main window) and close; window title; loading/error states

@@ -2010,8 +2010,8 @@ impl Workspace {
 
     /// Open what was picked on a new tab, in its place.
     pub fn open_from_new_tab(&mut self, pick: Pick, cx: &mut Context<Self>) {
-        // A table or the Log open only in another pane: a fresh copy here
-        // (a Log copy starts at its list of logs).
+        // A table or the Log open already: a fresh copy here (a Log copy
+        // starts at its list of logs).
         let wanted = match &pick {
             Pick::Node(id) => self.node_content(id),
             Pick::Tool(id) if matches!(*id, "datalog" | "datalog_viewer") => {

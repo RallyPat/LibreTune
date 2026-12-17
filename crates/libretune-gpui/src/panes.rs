@@ -266,8 +266,8 @@ impl Panes {
 
     /// What was picked on the focused pane's new tab, put in its place as
     /// a fresh copy — when it can have copies ([`Tab::duplicable`]) and is
-    /// open only in other panes. False otherwise (open in this pane, or
-    /// nowhere), for the usual open to go to it or open it.
+    /// open already, in any pane. False otherwise (open nowhere, or one
+    /// copy only), for the usual open to open it or go to it.
     pub fn fill_new_tab(&mut self, content: Content, title: impl Into<String>) -> bool {
         let Some((pane, index)) = self.active_new_tab() else {
             return false;
@@ -276,17 +276,17 @@ impl Panes {
         if !tab.duplicable() {
             return false;
         }
-        let copies: Vec<(PaneId, u32)> = self
+        let Some(last) = self
             .panes
-            .iter()
-            .flat_map(|(p, tabs)| tabs.all().iter().map(move |t| (*p, t)))
-            .filter(|(_, t)| t.content == tab.content)
-            .map(|(p, t)| (p, t.copy))
-            .collect();
-        if copies.is_empty() || copies.iter().any(|(p, _)| *p == pane) {
+            .values()
+            .flat_map(|tabs| tabs.all())
+            .filter(|t| t.content == tab.content)
+            .map(|t| t.copy)
+            .max()
+        else {
             return false;
-        }
-        let copy = copies.iter().map(|(_, c)| *c).max().unwrap_or(0) + 1;
+        };
+        let copy = last + 1;
         let tabs = self.panes.get_mut(&pane).expect("the focused pane");
         tabs.take(index);
         tabs.insert(index, Tab { copy, ..tab });
@@ -704,7 +704,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_tab_takes_a_copy_of_what_is_open_only_in_another_pane() {
+    fn a_new_tab_takes_a_copy_of_what_is_open_already() {
         let mut panes = with_tabs(&["VE"]);
         // VE moves to a pane of its own, on the right; a new tab on the
         // left takes a copy of it, in its place.
@@ -716,9 +716,10 @@ mod tests {
         assert_eq!((active.content, active.copy), (ini("VE"), 1));
         assert_eq!(panes.focused(), 0);
         assert!(panes.active_new_tab().is_none());
-        // In this pane already: the usual open goes to it.
+        // In this pane already: a third copy, here too.
         panes.open_new_tab();
-        assert!(!panes.fill_new_tab(ini("VE"), "VE"));
+        assert!(panes.fill_new_tab(ini("VE"), "VE"));
+        assert_eq!(panes.focused_tabs().active().unwrap().copy, 2);
         // Open nowhere, or not something with copies: the usual open.
         assert!(!panes.fill_new_tab(ini("AFR"), "AFR"));
         assert!(!panes.fill_new_tab(Content::Dashboard, "Dashboard"));
