@@ -2233,9 +2233,18 @@ impl Workspace {
                 (content.clone(), title.clone(), icon)
             })
             .collect();
-        let tools: Vec<(&'static str, &'static str)> = libretune_core::tools_menu::all()
+        let tools: Vec<crate::new_tab::ToolRow> = libretune_core::tools_menu::all()
             .into_iter()
-            .map(|t| (t.id, t.label))
+            .map(|t| {
+                let (tab, also, icon) = tool_tab(t.id);
+                crate::new_tab::ToolRow {
+                    id: t.id,
+                    label: t.label,
+                    tab,
+                    also,
+                    icon,
+                }
+            })
             .collect();
         crate::new_tab::rows(
             &self.nodes,
@@ -5353,6 +5362,21 @@ fn content_icon(content: &Content) -> &'static str {
         Content::Settings => icon::GENERAL,
         Content::NewTab => icon::SEARCH,
         Content::Log => icon::LOG,
+    }
+}
+
+/// The tab a Tools menu tool opens when it has its own, other names it
+/// goes by (for the New Tab search), and its icon.
+fn tool_tab(id: &str) -> (Option<&'static str>, &'static str, &'static str) {
+    match id {
+        "tooth_logger" => (Some("Trigger"), "", icon::TOOTH_LOG),
+        "composite_logger" => (Some("Trigger"), "", icon::COMPOSITE_LOG),
+        "trigger_scope" => (Some("Trigger"), "oscilloscope", icon::SCOPE_LOG),
+        "slcan" => (Some("CAN bus"), "", icon::CAN_BUS),
+        id if id == views::LINK_TAB => (Some("Data link"), "Output Channel Status", icon::LINK),
+        "datalog" | "datalog_viewer" => (Some("Log"), "", icon::LOG),
+        "autotune" => (None, "", icon::AUTOTUNE),
+        _ => (None, "", icon::TOOL),
     }
 }
 

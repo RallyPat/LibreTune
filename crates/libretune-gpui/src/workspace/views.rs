@@ -17,7 +17,7 @@ pub(super) fn trigger_tab() -> Content {
     }
 }
 
-/// The Data link tab's id (Tools › Output Channel Status).
+/// The Data link tab's id (Tools › Data Link).
 pub(super) const LINK_TAB: &str = "output_channels";
 
 pub(super) fn link_tab() -> Content {

@@ -48,11 +48,7 @@ pub fn entries(ctx: Context) -> Vec<Entry> {
     if caps.has_datalog_entries || caps.has_output_channels {
         add(&mut out, tool("datalog", "Data Logging"), project);
         add(&mut out, tool("datalog_viewer", "Datalog Viewer…"), project);
-        add(
-            &mut out,
-            tool("output_channels", "Output Channel Status"),
-            project,
-        );
+        add(&mut out, tool("output_channels", "Data Link"), project);
     }
     if caps.has_logger_definitions {
         out.push(Entry::Separator);

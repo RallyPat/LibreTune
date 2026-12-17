@@ -1,4 +1,4 @@
-//! The Data link tab (Tools › Output Channel Status): how the realtime
+//! The Data link tab (Tools › Data Link; was Output Channel Status): how the realtime
 //! data comes from the ECU. Four numbers over their last minute (reads a
 //! second, received, sent, failed reads), then the reads counted since the
 //! stream started and what each read brings in (the INI's channels, the

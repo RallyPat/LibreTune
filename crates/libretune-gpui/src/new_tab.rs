@@ -50,11 +50,23 @@ pub struct Row {
 /// tools and Settings by name (their letters in order, see
 /// `libretune_core::fuzzy`), or by their group and name ("fuel ve"), or by
 /// their INI name; after those, rows found by something inside them.
+/// A Tools menu tool as the search knows it: its id and menu label, the
+/// tab it opens (and other names it goes by, for the search), and its
+/// icon.
+#[derive(Clone, Copy, Debug)]
+pub struct ToolRow {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub tab: Option<&'static str>,
+    pub also: &'static str,
+    pub icon: &'static str,
+}
+
 pub fn rows(
     nodes: &[Node],
     index: &std::collections::HashMap<String, Vec<String>>,
     recent: &[(Content, String, SharedString)],
-    tools: &[(&'static str, &'static str)],
+    tools: &[ToolRow],
     query: &str,
     icon_for: impl Fn(&Node) -> SharedString,
 ) -> Vec<Row> {
@@ -98,17 +110,26 @@ pub fn rows(
             ));
         }
     }
-    for (id, label) in tools {
-        let title = label.trim_end_matches('…');
-        if let Some((score, marks)) = rank(query, title, "Tools", None) {
+    for t in tools {
+        let title = t.label.trim_end_matches('…');
+        // Found by the tab it opens and its other names too.
+        let names = format!("{} {}", t.tab.unwrap_or(""), t.also);
+        let names = Some(names.trim()).filter(|n| !n.is_empty());
+        if let Some((score, marks)) = rank(query, title, "Tools", names) {
+            let detail = match t.tab {
+                Some(tab) if !tab.eq_ignore_ascii_case(title) => {
+                    format!("Tools · opens the {tab} tab")
+                }
+                _ => "Tools".to_string(),
+            };
             named.push((
                 score,
                 Row {
-                    icon: icon::TOOL.into(),
+                    icon: t.icon.into(),
                     title: title.to_string(),
                     marks,
-                    detail: "Tools".into(),
-                    pick: Pick::Tool(id),
+                    detail,
+                    pick: Pick::Tool(t.id),
                 },
             ));
         }
@@ -338,7 +359,7 @@ impl Render for NewTabView {
 
 #[cfg(test)]
 mod tests {
-    use super::{menu_tree, rows, Content, Node, Pick, SharedString};
+    use super::{icon, menu_tree, rows, Content, Node, Pick, SharedString, ToolRow};
     use libretune_core::ini::{Menu, MenuItem};
     use std::collections::{HashMap, HashSet};
 
@@ -382,7 +403,23 @@ mod tests {
     #[test]
     fn a_query_finds_rows_fuzzily_best_first_then_inside_matches() {
         let index = HashMap::from([("afrTable1Tbl".to_string(), vec!["Lambda".to_string()])]);
-        let tools = [("datalog", "Data Log…"), ("tooth_logger", "Tooth Logger")];
+        let tool = |id, label, tab, also| ToolRow {
+            id,
+            label,
+            tab,
+            also,
+            icon: icon::TOOL,
+        };
+        let tools = [
+            tool("datalog", "Data Log…", None, ""),
+            tool("tooth_logger", "Tooth Logger", Some("Trigger"), ""),
+            tool(
+                "output_channels",
+                "Data Link",
+                Some("Data link"),
+                "Output Channel Status",
+            ),
+        ];
         let titles = |q: &str| -> Vec<String> {
             rows(&tree(), &index, &[], &tools, q, icon_for)
                 .into_iter()
@@ -402,8 +439,14 @@ mod tests {
         let inside = rows(&tree(), &index, &[], &tools, "lambda", icon_for);
         assert_eq!(inside[0].title, "AFR Table");
         assert_eq!(inside[0].detail, "Fuel · has “Lambda”");
-        // Tools and Settings, by name.
+        // Tools and Settings, by name, by the tab a tool opens, and by a
+        // tool's other names.
         assert_eq!(titles("toothl"), ["Tooth Logger"]);
+        assert_eq!(titles("trigger"), ["Tooth Logger"]);
+        assert_eq!(titles("data link"), ["Data Link"]);
+        assert_eq!(titles("output channel"), ["Data Link"]);
+        let tooth = rows(&tree(), &index, &[], &tools, "toothl", icon_for);
+        assert_eq!(tooth[0].detail, "Tools · opens the Trigger tab");
         let settings = rows(&tree(), &index, &[], &tools, "sett", icon_for);
         assert_eq!(settings[0].pick, Pick::Settings);
         // The matched letters are marked.
