@@ -124,7 +124,7 @@ TCP stands in for an ECU.
   dialogs, dashboard, project and connection flows. `parity.md` has their
   rows ticked; the ones still open are not built yet, belong to a later
   milestone, can't be tried on macOS, or are left out pending a decision.
-- **M6 in progress (2026-12-16)**, in five steps, each hand-tested:
+- **M6 done (2026-12-16 – 2026-12-17)**, in five steps, each hand-tested:
   1. The Log tab and recording (built): the title bar's Log, Tools › Data
      Logging and ⌘L (ECU › Start/Stop Logging). Start/Stop tile; how a
      recording starts (Start and Stop, when the engine runs, the whole time
@@ -218,8 +218,8 @@ TCP stands in for an ECU.
   choice); a log opens with the lanes it was left with; playing goes at
   0.25×–4×; `.msl`/`.log` text logs open; the Compare tile opens the newest
   log over the one before (built and hand-tested 2026-12-17).
-  The output channel status is the Data link tab (`link_view.rs`; built,
-  waiting for the hand test). A graph setup file to
+  The output channel status is the Data link tab (`link_view.rs`;
+  hand-tested 2026-12-17). M6 is done. A graph setup file to
   share is dropped (decided 2026-12-17): each log keeps its lanes and the
   Log tabs come back as left.
 
