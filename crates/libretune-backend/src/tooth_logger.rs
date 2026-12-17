@@ -84,7 +84,6 @@ pub struct CaptureStatus {
     pub note: Option<String>,
 }
 
-/// Pick a logger by name, or the first tooth-type one.
 /// Send the logger's start or stop command. A framed (CRC) link answers
 /// every command, these too: read that answer and let it go. Left unread,
 /// it is taken as the reply to whatever is sent next, so each buffer read
@@ -105,6 +104,7 @@ fn send_command(
     }
 }
 
+/// Pick a logger by name, or the first tooth-type one.
 fn choose<'a>(loggers: &'a [DiagnosticLogger], want: Option<&str>) -> Option<&'a DiagnosticLogger> {
     match want {
         Some(n) => loggers.iter().find(|l| l.name == n),
