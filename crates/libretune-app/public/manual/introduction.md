@@ -14,6 +14,7 @@ LibreTune is a desktop application that allows you to:
 - **AutoTune** your engine using live AFR feedback
 - **Save and manage** multiple tune versions with Git-based history
 - **Log data** for later analysis and playback
+- **Share** what you're tuning on your Discord profile (opt-in Rich Presence)
 
 ## Key Features
 

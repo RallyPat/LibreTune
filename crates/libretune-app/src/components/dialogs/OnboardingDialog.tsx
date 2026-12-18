@@ -124,6 +124,7 @@ export default function OnboardingDialog({ isOpen, onClose, onComplete }: Onboar
         'Settings: File → Settings to configure preferences, units, hotkeys',
         'Git Integration: Auto-save your work with version control (File → Tune History)',
         'Online Repos: Automatic INI and tune file downloads from GitHub',
+        'Discord Rich Presence: Show what you are tuning on your Discord profile (opt-in, Settings → General)',
         'Community: Join Discord for support and discussions',
       ],
       action: {

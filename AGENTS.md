@@ -211,6 +211,17 @@ The project aims to provide professional ECU tuning workflow and functionality w
 - Docs: `docs/src/features/mcp-server.md` (synced to `public/manual`)
 - Deferred: propose-over-MCP needs a backend proposal store + Tauri event, since `ProposalQueue` state is per-chat frontend state today
 
+### 14. Discord Rich Presence (opt-in)
+- Backend: `crates/libretune-backend/src/discord/` — `ipc.rs` (Discord's local RPC wire format: `u32` opcode + `u32` length + JSON; named-pipe / Unix-socket path resolution; a blocking client for handshake → `READY`, `SET_ACTIVITY`, reply drain, close), `presence.rs` (pure: channel map + project + detail level → the two status lines, 128-byte cap), `task.rs` (the background task: a pure `Throttle` at ≥ 4 s and only on a text change, reconnect backoff, activity clear on shutdown; `DISCORD_APPLICATION_ID` lives here), `control.rs` (the `Backend` methods the Settings dialog drives). The Tauri commands in `src-tauri/src/discord.rs` only forward
+- Frontend: `crates/libretune-app/src/components/tuner-ui/dialogs/DiscordPresenceSection.tsx` (Settings → General, after the MCP section)
+- **No new dependency.** The IPC client is hand-rolled from Discord's published protocol docs (`docs.discord.com/developers/topics/rpc`), using only crates already in the tree (`serde_json`, `tokio`, `tracing`, `uuid`). Nothing is copied from any open-source Discord library
+- Rich Presence is local IPC to the running Discord desktop client — no bot, token, or internet API. The Application ID (`1583334665295761590`) is an identifier, not a secret, and is committed in source
+- **Privacy:** the status is visible to anyone who can see the user's profile, so it is deliberately narrow and **opt-in** (default off). `DetailLevel::Modest` (default) shows the project and RPM only; `Rich` adds MAP, AFR, coolant. **Never** file paths or serial port names. Demo mode closes the open project by design, so the headline reads `Demo mode` rather than `No project`
+- The task re-reads the project / connection / `demo_mode` from live state on every poll through a `Refresh` closure; only the channel values come from the realtime tick (`discord_feed_channels`, a no-op while the feature is off). This was a fix: the project used to be captured once at enable time and never refreshed without a tick
+- Settings: `discord_rich_presence` (default false) / `discord_presence_detail` (default "modest"). Like the MCP keys, NOT routed through `update_setting` — the toggle reconciles a real task
+- Rate limit: Discord allows 15 activity updates a minute; the task polls every 500 ms and sends at most every 4 s
+- Docs: `docs/src/features/discord-rich-presence.md` (synced to `public/manual`)
+
 ## Development Commands
 
 ### Backend (Rust)
@@ -367,6 +378,16 @@ Based on analysis of common ECU tuning software patterns:
 
 Detailed session-by-session history has moved to [CHANGELOG.md](CHANGELOG.md).
 What follows is a high-level pointer to the most recent cleanup pass.
+
+### Discord Rich Presence (Dec 2026)
+
+- **Opt-in Rich Presence over Discord's local IPC** — see feature 14 above
+  and the `2026-12-17` CHANGELOG block. Hand-rolled client, no new
+  dependency, privacy-narrow by design, with a pure `Throttle` and a
+  `Refresh` closure that re-reads live state every poll. Two follow-up
+  fixes came out of manual testing: the project name is no longer stale
+  when no tick is flowing, and demo mode is named instead of reading as
+  "No project".
 
 ### AutoTune second-table picker & table trace line (Aug 2026)
 

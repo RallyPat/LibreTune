@@ -232,6 +232,7 @@ export default function QuickStartGuide({ isOpen, onClose }: QuickStartGuideProp
         '   • Table comparison tools',
         '   • Performance calculator',
         '   • Custom keyboard shortcuts',
+        '   • Discord Rich Presence (opt-in) to show what you are tuning',
         '   • Light/dark themes and accessibility options',
         '3. Practice with demo mode before your first live tune',
         '4. Join the community: Discord/Forum for support',
