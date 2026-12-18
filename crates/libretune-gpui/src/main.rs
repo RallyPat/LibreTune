@@ -79,6 +79,15 @@ fn main() {
     let last_crash = crash::take(&app_data);
     let (host, events) = GpuiHost::new(paths);
     let backend = BackendHandle::new(Arc::new(Backend::new(host)), runtime.handle().clone());
+    // Discord Rich Presence, if it was left on (Settings › General). A
+    // Discord app that isn't running is no error: the backend keeps trying.
+    // `run` has already spawned it; the answer isn't needed.
+    #[allow(clippy::let_underscore_future)]
+    let _ = backend.run(|b| async move {
+        if let Err(e) = b.discord_start_on_boot().await {
+            eprintln!("[discord] Rich Presence did not start: {e}");
+        }
+    });
 
     // The user's own shortcuts (Settings › Keyboard), before the app runs.
     let custom_keys =

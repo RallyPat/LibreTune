@@ -124,6 +124,23 @@ TCP stands in for an ECU.
   dialogs, dashboard, project and connection flows. `parity.md` has their
   rows ticked; the ones still open are not built yet, belong to a later
   milestone, can't be tried on macOS, or are left out pending a decision.
+- **M7 in progress (2026-12-18)**: mockups agreed 2026-12-18 (the
+  "AutoTune (M7)" row of the canvas). In six steps, each hand-tested:
+  1. The AutoTune tab, watching: Start/Stop, the table picker (with a
+     second fuel table), the grid coloured by the proposed change with
+     few-sample cells hatched, the selected cell, why samples were left out,
+     the engine now; it finds a session already running when reopened.
+  2. Before starting: the preflight as a checklist, each problem with its
+     fix; target, samples kept (with the definition's own filters),
+     weighting, limits and delay as rows to edit, kept per table; the
+     disconnected state.
+  3. Review: changes accepted or rejected one by one or all, Changes /
+     Coverage / Before, smoothing the changes, locked cells; accepting
+     writes to the ECU's memory as one undoable step, Burn keeps it.
+  4. The slice view under the grid, in AutoTune and the table editor.
+  5. AutoTune from a log, with the strip of where samples came from.
+  6. The AFR delay test: set-up, running, its rpm × load table, and using
+     the fitted delay in AutoTune.
 - **M6 done (2026-12-16 – 2026-12-17)**, in five steps, each hand-tested:
   1. The Log tab and recording (built): the title bar's Log, Tools › Data
      Logging and ⌘L (ECU › Start/Stop Logging). Start/Stop tile; how a
@@ -463,11 +480,11 @@ Measured on the demo, release build: ~3 % CPU on the dashboard.
 | M4 | Dashboard, redesigned (2026-12-12): flat instrument cards on a reflowing grid; every TS painter maps to one of five cards; `.dash` import re-skinned; designer for order, tile size and properties | The default dashboards show today's channels, ranges and limits as cards |
 | M5 | Project and connection flows: welcome / project picker, new project, connect wizard, signature mismatch, ECU sync, autosave and the change history (replacing Save, restore points and tune history), TS project import | A full new-project-to-tuning loop |
 | M6 | Logging: data log + playback, log charts, tooth / composite logger | |
-| M7 | AutoTune and the AFR delay test; the table editor's slice view (see "Table slice view"). Mockups: the "AutoTune (M7)" row of the design canvas, in flow order: before starting (the preflight as a checklist, each problem with its fix), watching, review, AutoTune from a log (the old datalog viewer's Analyse), the delay test set-up and running (its rpm × load table, as the backend keeps it); second pass 2026-12-17, waiting for agreement | |
+| M7 | AutoTune and the AFR delay test; the table editor's slice view (see "Table slice view"). Mockups: the "AutoTune (M7)" row of the design canvas, in flow order: before starting (the preflight as a checklist, each problem with its fix), watching, review, AutoTune from a log (the old datalog viewer's Analyse), the delay test set-up and running (its rpm × load table, as the backend keeps it); second pass 2026-12-17, agreed 2026-12-18 | |
 | M8 | The rest: AI assistant, MCP settings, firmware update, console, Lua editor, WASM plugins, math channels, dyno, 3D table, manual viewer, i18n | `parity.md` complete |
 | M9 | Workspace: the search index and the command palette on it (#423, see "Command palette and the search index"), drag/split panes and pop-outs (#424), save prompt on quit (rest of #425) | ⌘K finds any command, menu item, table, field, channel or setting, and going to a field opens its dialog at it |
 | M10 | Guidance (asked 2026-12-17): a first-run walk-through and wizards that hold a newcomer's hand (connect, a first tune, a first log, AutoTune), and help finding their way around (where things are, what to do next). Designed first: mockups on the canvas and a Mobbin look, agreed before any is built | A newcomer gets from first launch to a connected, logging, tuning ECU without the manual |
-| M11 | Hardware pass (FOME board, Speeduino), remove Tauri, relicense, PR | |
+| M11 | Hardware pass (FOME board, Speeduino), remove Tauri, PR (the relicense to GPL-3.0-or-later landed on main with #441, 2026-12-17) | |
 
 ## Early risks
 

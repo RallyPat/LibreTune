@@ -53,7 +53,7 @@ impl Section {
     /// The line under the section's heading.
     pub fn summary(self) -> &'static str {
         match self {
-            Section::General => "What opens at startup, and the demo ECU.",
+            Section::General => "What opens at startup, the demo ECU, and Discord.",
             Section::Appearance => "Changes apply immediately.",
             Section::Connection => "How LibreTune finds and talks to the ECU.",
             Section::Units => {
@@ -121,6 +121,8 @@ pub enum Setting {
     IniTemperature,
     OpenLast,
     Demo,
+    Discord,
+    DiscordDetail,
     Traffic,
 }
 
@@ -168,6 +170,20 @@ pub const TOPICS: &[Topic] = &[
         "A simulated ECU, for trying things without hardware.",
         "simulator simulated",
         Some(T::Demo),
+    ),
+    topic(
+        S::General,
+        "Show LibreTune on my Discord profile",
+        "The project's name and the engine speed, on your Discord status while Discord runs. Anyone who can see your profile sees it; no file paths or ports.",
+        "discord rich presence status activity profile",
+        Some(T::Discord),
+    ),
+    topic(
+        S::General,
+        "What Discord shows",
+        "Modest: the project and the engine speed. Rich adds load, AFR and coolant.",
+        "discord detail level rich modest",
+        Some(T::DiscordDetail),
     ),
     topic(
         S::Appearance,

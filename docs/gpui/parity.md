@@ -506,6 +506,10 @@ dropped.
 - [x] Output channel status (every 2 s): channel summary, protocol (block size, blocks/read), transfer mode, stream stats, data rates — `OutputChannelStatus.tsx` *(GPUI: the Data link tab, every second: reads a second, received, sent and failed reads over their last minute; the reads since connecting (answered, skipped, failed, the average); what a read brings in; the read mode said with why; notes when reads fail or are skipped or a log misses samples; Tools › Data Link, found in New Tab by its tab name; hand-tested 2026-12-17)*
 - [x] CAN traffic monitor (SLCAN): port, baud 9600–460800, CAN bitrate 10–1000 k, Start/Stop, frame table (time, ID, std/ext, data/remote, bytes; last 10k), Save .txt, Clear, count — `SlcanMonitor.tsx` *(GPUI: the CAN bus tab; adds changed bytes lit, the IDs heard with their rates (click to filter), a filter field; baud up to 921 600; built, accepted 2026-12-17 without an adapter: check on one around 2026-12-31)*
 
+### Discord Rich Presence (Settings → General; from main, 2026-12-18) — `DiscordPresenceSection.tsx`
+- [ ] On/off (`discord_rich_presence`, off by default), started at launch when left on; status: showing / waiting for the Discord app / the last error *(GPUI: Settings › General, the status beside the switch, asked every 2 s; built, waiting for the hand test)*
+- [ ] Detail level Modest / Rich (`discord_presence_detail`) *(GPUI: Settings › General; built, waiting for the hand test)*
+
 ### Logging settings (Settings → General → Data Logging)
 - [x] Enable auto-record (`auto_record_enabled`) *(React: saved, never read)* *(changed: the Log page's three ways a recording starts (`record_mode`); built, hand-tested 2026-12-17)*
 - [x] Key-on threshold 50–500 RPM (`key_on_threshold_rpm`, 100) *(GPUI: under "When the engine runs" on the Log page: 50 / 100 / 200 / 300 / 500; built, hand-tested 2026-12-17)*

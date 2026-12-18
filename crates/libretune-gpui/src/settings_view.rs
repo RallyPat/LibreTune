@@ -34,6 +34,8 @@ use crate::ui::{
 };
 use crate::units::{self, Units};
 use crate::workspace::{ProjectLink, Workspace};
+use libretune_backend::discord::presence::DetailLevel;
+use libretune_backend::discord::task::DiscordStatus;
 use libretune_core::display_units::{Fuel, Mixture, Preset, Pressure, Speed, Temperature};
 use libretune_core::hotkeys::{self, Group};
 
@@ -76,6 +78,11 @@ pub struct SettingsView {
     packet_mode: Option<String>,
     /// `open_last_project`, once read.
     open_last: Option<bool>,
+    /// Discord Rich Presence: on or off, talking to Discord or not, its
+    /// detail level. Asked again every 2 s while Settings is open, as the
+    /// link comes and goes with the Discord app.
+    discord: Option<DiscordStatus>,
+    _discord_poll: Task<()>,
 }
 
 impl SettingsView {
@@ -150,6 +157,30 @@ impl SettingsView {
             })
             .detach();
         }
+        let poll_backend = workspace.upgrade().map(|w| w.read(cx).backend().clone());
+        let discord_poll = cx.spawn(async move |this, cx| {
+            let Some(backend) = poll_backend else {
+                return;
+            };
+            loop {
+                if let Ok(status) = backend.run(|b| async move { b.discord_status() }).await {
+                    let alive = this
+                        .update(cx, |this, cx| {
+                            if this.discord.as_ref() != Some(&status) {
+                                this.discord = Some(status);
+                                cx.notify();
+                            }
+                        })
+                        .is_ok();
+                    if !alive {
+                        return;
+                    }
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(2))
+                    .await;
+            }
+        });
         Self {
             scroll: Default::default(),
             focus,
@@ -164,6 +195,8 @@ impl SettingsView {
             definitions,
             packet_mode: None,
             open_last: None,
+            discord: None,
+            _discord_poll: discord_poll,
         }
     }
 
@@ -399,6 +432,8 @@ impl SettingsView {
             Setting::Port
             | Setting::Traffic
             | Setting::OpenLast
+            | Setting::Discord
+            | Setting::DiscordDetail
             | Setting::Demo
             | Setting::AutoConnect
             | Setting::PacketMode => self.connection_control(setting, lt, cx),
@@ -942,6 +977,85 @@ impl SettingsView {
                                 })
                                 .detach();
                             }
+                        },
+                    )
+                    .into_any_element(),
+                    None,
+                )
+            }
+            Setting::Discord => {
+                let backend = self.backend(cx);
+                let me = cx.entity().downgrade();
+                let status = self.discord.clone();
+                let on = status.as_ref().is_some_and(|s| s.enabled);
+                let (said, warn) = discord_link(status.as_ref());
+                (
+                    h_flex()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .text_size(lt.text(text::CONTROL))
+                                .text_color(if warn {
+                                    lt.colors.warn
+                                } else {
+                                    lt.colors.muted
+                                })
+                                .child(said),
+                        )
+                        .child(segmented(
+                            "discord",
+                            vec![("Off", false), ("On", true)],
+                            on,
+                            lt,
+                            move |on, cx| {
+                                let Some(b) = &backend else { return };
+                                let set =
+                                    b.run(move |b| async move { b.discord_set_enabled(on).await });
+                                let me = me.clone();
+                                cx.spawn(async move |cx| {
+                                    if let Ok(Ok(status)) = set.await {
+                                        let _ = me.update(cx, |this, cx| {
+                                            this.discord = Some(status);
+                                            cx.notify();
+                                        });
+                                    }
+                                })
+                                .detach();
+                            },
+                        ))
+                        .into_any_element(),
+                    None,
+                )
+            }
+            Setting::DiscordDetail => {
+                let backend = self.backend(cx);
+                let me = cx.entity().downgrade();
+                let rich = self
+                    .discord
+                    .as_ref()
+                    .is_some_and(|s| s.detail == DetailLevel::Rich);
+                (
+                    segmented(
+                        "discord-detail",
+                        vec![("Modest", false), ("Rich", true)],
+                        rich,
+                        lt,
+                        move |rich, cx| {
+                            let Some(b) = &backend else { return };
+                            let level = if rich { "rich" } else { "modest" };
+                            let set = b.run(move |b| async move {
+                                b.discord_set_detail_level(level.to_string()).await
+                            });
+                            let me = me.clone();
+                            cx.spawn(async move |cx| {
+                                if let Ok(Ok(status)) = set.await {
+                                    let _ = me.update(cx, |this, cx| {
+                                        this.discord = Some(status);
+                                        cx.notify();
+                                    });
+                                }
+                            })
+                            .detach();
                         },
                     )
                     .into_any_element(),
@@ -2072,9 +2186,51 @@ impl SettingsView {
     }
 }
 
+/// What the Discord link is doing, said for Settings, and whether it is a
+/// problem worth colouring.
+fn discord_link(status: Option<&DiscordStatus>) -> (String, bool) {
+    match status {
+        None => (String::new(), false),
+        Some(s) if !s.enabled => (String::new(), false),
+        Some(s) if s.connected => ("Showing on Discord".into(), false),
+        Some(DiscordStatus {
+            last_error: Some(e),
+            ..
+        }) => (format!("Not shown: {e}"), true),
+        Some(_) => ("Waiting for the Discord app".into(), false),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::hex;
+    use super::{discord_link, hex, DetailLevel, DiscordStatus};
+
+    #[test]
+    fn the_discord_link_is_said_plainly() {
+        let status = |enabled, connected, last_error: Option<&str>| DiscordStatus {
+            enabled,
+            connected,
+            detail: DetailLevel::Modest,
+            last_error: last_error.map(str::to_string),
+        };
+        assert_eq!(discord_link(None), (String::new(), false));
+        assert_eq!(
+            discord_link(Some(&status(false, false, None))),
+            (String::new(), false)
+        );
+        assert_eq!(
+            discord_link(Some(&status(true, true, None))),
+            ("Showing on Discord".to_string(), false)
+        );
+        assert_eq!(
+            discord_link(Some(&status(true, false, None))),
+            ("Waiting for the Discord app".to_string(), false)
+        );
+        assert_eq!(
+            discord_link(Some(&status(true, false, Some("no pipe")))),
+            ("Not shown: no pipe".to_string(), true)
+        );
+    }
 
     #[test]
     fn rates_read_in_bytes_or_kilobytes() {
