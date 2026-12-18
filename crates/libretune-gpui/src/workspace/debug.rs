@@ -359,6 +359,22 @@ impl Workspace {
                 if let Some(view) = &self.views.autotune {
                     view.update(cx, |v, cx| v.setup_when_ready(row, cx));
                 }
+            } else if let Some(secs) = label
+                .strip_prefix("AutoTune:review@")
+                .and_then(|s| s.parse::<u64>().ok())
+            {
+                // A session started, stopped after `secs`: the review.
+                self.open_tool(views::AUTOTUNE_TAB, cx);
+                if let Some(view) = self.views.autotune.clone() {
+                    view.update(cx, |v, cx| v.start_when_ready(cx));
+                    cx.spawn(async move |_, cx| {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_secs(secs))
+                            .await;
+                        view.update(cx, |v, cx| v.stop(cx));
+                    })
+                    .detach();
+                }
             } else if label == "AutoTune:start" {
                 // The AutoTune tab, a session started once its tables load.
                 self.open_tool(views::AUTOTUNE_TAB, cx);

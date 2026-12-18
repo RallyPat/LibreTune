@@ -110,6 +110,8 @@ pub enum TuneSource {
     Ecu,
     /// Undone, redone, or taken back to an entry of the change history.
     History,
+    /// AutoTune's changes taken in its review.
+    AutoTune,
 }
 
 impl TuneSource {
@@ -124,6 +126,7 @@ impl TuneSource {
             TuneSource::EcuSync => "ecu-sync",
             TuneSource::Ecu => "ecu",
             TuneSource::History => "history",
+            TuneSource::AutoTune => "autotune",
         }
     }
 }

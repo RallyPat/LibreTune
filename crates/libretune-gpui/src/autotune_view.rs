@@ -9,7 +9,7 @@
 //! of the two shows, and the picked cell. The session itself is the
 //! backend's.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::menu::DropdownMenu as _;
@@ -39,8 +39,12 @@ use crate::ui::{
 use crate::units::Units;
 use crate::workspace::Workspace;
 
+mod reviewing;
+
 /// A cell with fewer samples than this is hatched: too few to go by.
-pub const FEW: u32 = 20;
+pub use libretune_core::autotune::review::FEW;
+pub use reviewing::Lens;
+use reviewing::{coverage_step, Choice, Review};
 /// The change, in %, at either end of the colour scale.
 const SCALE_PCT: f64 = 6.0;
 /// Changes smaller than this, in %, are left uncoloured.
@@ -72,6 +76,16 @@ pub struct SavedAutoTune {
     pub setting_up: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup_row: Option<SetupRow>,
+    /// The review: what the grid shows, the changes smoothed, the ones
+    /// turned down (by table), and how long the drive was.
+    #[serde(default, skip_serializing_if = "Lens::is_changes")]
+    pub lens: Lens,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smoothed: bool,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub rejected: HashMap<String, Vec<(usize, usize)>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drove_secs: Option<u64>,
 }
 
 pub struct AutoTuneView {
@@ -122,6 +136,18 @@ pub struct AutoTuneView {
     /// Open it once the tables are known (it was open when left).
     setup_soon: bool,
     _setup_sub: Option<Subscription>,
+    /// The review (saved): what the grid shows, the changes smoothed, the
+    /// ones turned down by table, how long the drive was.
+    lens: Lens,
+    smoothed: bool,
+    rejected: HashMap<String, HashSet<(usize, usize)>>,
+    drove: Option<Duration>,
+    /// Each table's locked cells, kept with its set-up.
+    locked: HashMap<String, HashSet<(usize, usize)>>,
+    /// Changes being written.
+    accepting: bool,
+    /// The review's list of changes.
+    list_scroll: ScrollHandle,
     _poll: Task<()>,
 }
 
@@ -193,6 +219,17 @@ impl AutoTuneView {
             setup_row: saved.setup_row,
             setup_soon: saved.setting_up,
             _setup_sub: None,
+            lens: saved.lens,
+            smoothed: saved.smoothed,
+            rejected: saved
+                .rejected
+                .into_iter()
+                .map(|(t, cells)| (t, cells.into_iter().collect()))
+                .collect(),
+            drove: saved.drove_secs.map(Duration::from_secs),
+            locked: HashMap::new(),
+            accepting: false,
+            list_scroll: ScrollHandle::new(),
             _poll: poll,
         };
         me.read_tables(cx);
@@ -217,6 +254,19 @@ impl AutoTuneView {
             side: self.side,
             setting_up: self.setup_page.is_some(),
             setup_row: self.setup_row,
+            lens: self.lens,
+            smoothed: self.smoothed,
+            rejected: self
+                .rejected
+                .iter()
+                .filter(|(_, cells)| !cells.is_empty())
+                .map(|(t, cells)| {
+                    let mut cells: Vec<_> = cells.iter().copied().collect();
+                    cells.sort_unstable();
+                    (t.clone(), cells)
+                })
+                .collect(),
+            drove_secs: self.drove.map(|d| d.as_secs()),
         }
     }
 
@@ -272,18 +322,23 @@ impl AutoTuneView {
         let read = self.backend.run(|b| async move {
             let names = b.list_tunable_tables().await.unwrap_or_default();
             let mut data = Vec::new();
+            let mut locked = HashMap::new();
             for name in &names {
                 if let Ok(d) = b.get_table_data(name.clone()).await {
                     data.push((name.clone(), d));
                 }
+                if let Ok(setup) = b.autotune_setup(name.clone()).await {
+                    locked.insert(name.clone(), setup.locked.into_iter().collect());
+                }
             }
-            (names, data)
+            (names, data, locked)
         });
         cx.spawn(async move |this, cx| {
-            if let Ok((names, data)) = read.await {
+            if let Ok((names, data, locked)) = read.await {
                 let _ =
                     this.update(cx, |this, cx| {
                         this.data = data.into_iter().collect();
+                        this.locked = locked;
                         this.tables = names;
                         if !this.table.as_ref().is_some_and(|t| this.tables.contains(t)) {
                             this.table = this.tables.first().cloned();
@@ -306,6 +361,12 @@ impl AutoTuneView {
         .detach();
     }
 
+    /// The tune changed under the tab (a review's changes taken, undone):
+    /// the tables' values again.
+    pub fn tune_changed(&mut self, cx: &mut Context<Self>) {
+        self.read_tables(cx);
+    }
+
     /// The session's state; returns the tables whose proposals to read.
     fn take_status(&mut self, status: AutotuneStatus, cx: &mut Context<Self>) -> Vec<String> {
         let was_running = self.status.as_ref().is_some_and(|s| s.running);
@@ -324,7 +385,8 @@ impl AutoTuneView {
                 self.showing_second &= self.second.is_some();
             }
         } else if was_running {
-            self.started = None;
+            // How long the drive was, for the review.
+            self.drove = self.started.take().map(|t| t.elapsed());
             // The tables may have been sent to: read them again.
             self.read_tables(cx);
         }
@@ -435,10 +497,7 @@ impl AutoTuneView {
         self._setup_sub = Some(cx.subscribe(&page, |this, _, e: &SetupEvent, cx| {
             match e {
                 SetupEvent::Cancel => {}
-                SetupEvent::Started => {
-                    this.started = Some(Instant::now());
-                    this.heat.clear();
-                }
+                SetupEvent::Started => this.session_began(),
                 SetupEvent::Opened(row) => {
                     this.setup_row = *row;
                     return;
@@ -483,30 +542,15 @@ impl AutoTuneView {
         self.problem = None;
         cx.notify();
         let second = self.second.clone();
-        let started = self.backend.run(move |b| async move {
-            let setup = b.autotune_setup(table.clone()).await?;
-            b.start_autotune(
-                table,
-                second,
-                None,
-                setup.settings,
-                setup.filters,
-                setup.authority,
-                setup.target_table,
-                None,
-                None,
-            )
-            .await
-        });
+        let started = self
+            .backend
+            .run(move |b| async move { b.start_autotune_setup(table, second).await });
         cx.spawn(async move |this, cx| {
             let result = started.await;
             let _ = this.update(cx, |this, cx| {
                 this.starting = false;
                 match result {
-                    Ok(Ok(())) => {
-                        this.started = Some(Instant::now());
-                        this.heat.clear();
-                    }
+                    Ok(Ok(())) => this.session_began(),
                     Ok(Err(e)) => this.problem = Some(format!("AutoTune didn't start: {e}")),
                     Err(e) => this.problem = Some(format!("AutoTune didn't start: {e}")),
                 }
@@ -514,6 +558,15 @@ impl AutoTuneView {
             });
         })
         .detach();
+    }
+
+    /// A session this tab started began: the last one's review is gone.
+    fn session_began(&mut self) {
+        self.started = Some(Instant::now());
+        self.heat.clear();
+        self.rejected.clear();
+        self.drove = None;
+        self.picked = None;
     }
 
     pub(crate) fn stop(&mut self, cx: &mut Context<Self>) {
@@ -697,9 +750,33 @@ impl AutoTuneView {
     }
 
     /// The tables: what is tuned, a second table, which of them shows.
-    fn tables_row(&self, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
+    fn tables_row(&self, reviewing: bool, lt: &Lt, cx: &mut Context<Self>) -> AnyElement {
         let running = self.running();
         let me = cx.entity().downgrade();
+        // In the review only which of the two tables shows.
+        if reviewing {
+            let (Some(first), Some(second)) = (self.table.clone(), self.second.clone()) else {
+                return div().into_any_element();
+            };
+            return h_flex()
+                .child(segmented(
+                    "autotune-showing",
+                    vec![
+                        (self.title_of(&first).to_string(), false),
+                        (self.title_of(&second).to_string(), true),
+                    ],
+                    self.showing_second,
+                    lt,
+                    move |second, cx| {
+                        let _ = me.update(cx, |this, cx| {
+                            this.showing_second = second;
+                            this.picked = None;
+                            cx.notify();
+                        });
+                    },
+                ))
+                .into_any_element();
+        }
         let table_label = self
             .table
             .as_ref()
@@ -788,7 +865,7 @@ impl AutoTuneView {
                 },
             ));
         }
-        row
+        row.into_any_element()
     }
 
     fn legend(&self, data: &TableData, lt: &Lt) -> impl IntoElement {
@@ -852,7 +929,14 @@ impl AutoTuneView {
             )
     }
 
-    fn grid(&self, name: &str, data: &TableData, lt: &Lt, cx: &mut Context<Self>) -> AnyElement {
+    fn grid(
+        &self,
+        name: &str,
+        data: &TableData,
+        review: Option<&Review>,
+        lt: &Lt,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let prefs = Units::get(cx);
         let zero_at_bottom = TablePrefs::get(cx).zero_at_bottom;
         let x = Shown::new(&data.x_format, &prefs);
@@ -871,6 +955,7 @@ impl AutoTuneView {
         let heat = self.heat.get(name);
         let live = self.live_cell();
         let picked = self.picked;
+        let locks = self.locked_on(name);
 
         let axes = format!(
             "{} across · {} down",
@@ -931,17 +1016,48 @@ impl AutoTuneView {
                 let entry = heat
                     .and_then(|h| h.get(&(c, r)))
                     .filter(|e| e.hit_count > 0);
-                let value = entry
-                    .map(|e| e.recommended_value)
-                    .unwrap_or(data.z_values[r][c]);
-                let look = CellLook {
-                    change: entry.and_then(|e| change_step(change_pct(e), colors.div.len())),
-                    few: entry.is_some_and(|e| e.hit_count < FEW),
+                let shown = |v: f64| table_grid::format_value(z.value(v), z.digits);
+                let base = CellLook {
                     live: live == Some((c, r)),
                     selected: picked == Some((c, r)),
+                    locked: locks.contains(&(c, r)),
                     ..CellLook::default()
                 };
-                grid_cell(table_grid::format_value(z.value(value), z.digits), look, lt)
+                let few = entry.is_some_and(|e| e.hit_count < FEW);
+                let (label, look) = match (review, self.lens) {
+                    (None, _) => (
+                        shown(entry.map_or(data.z_values[r][c], |e| e.recommended_value)),
+                        CellLook {
+                            change: entry
+                                .and_then(|e| change_step(change_pct(e), colors.div.len())),
+                            few,
+                            ..base
+                        },
+                    ),
+                    (Some(rv), Lens::Changes) => {
+                        let p = rv.proposals.get(&(c, r));
+                        (
+                            shown(p.map_or(data.z_values[r][c], |p| p.after)),
+                            CellLook {
+                                change: p.and_then(|p| change_step(p.pct(), colors.div.len())),
+                                few,
+                                rejected: p.is_some()
+                                    && rv.choice(self, (c, r)) == Choice::Rejected,
+                                ..base
+                            },
+                        )
+                    }
+                    (Some(_), Lens::Coverage) => (
+                        entry.map(|e| count(e.hit_count as u64)).unwrap_or_default(),
+                        CellLook {
+                            heat: entry.and_then(|e| coverage_step(e.hit_count, colors.heat.len())),
+                            few,
+                            ..base
+                        },
+                    ),
+                    (Some(_), Lens::Before) => (shown(data.z_values[r][c]), base),
+                };
+                grid_cell(label, look, lt)
                     .id(("autotune-cell", r * cols + c))
                     .w(px(cell_w))
                     .flex_shrink_0()
@@ -986,7 +1102,7 @@ impl AutoTuneView {
     }
 
     /// The picked cell: its proposal, from what, and on how many samples.
-    fn cell_card(&self, lt: &Lt, cx: &App) -> AnyElement {
+    fn cell_card(&self, lt: &Lt, cx: &mut Context<Self>) -> AnyElement {
         let colors = lt.colors;
         let (Some(name), Some((c, r))) = (self.shown_table(), self.picked) else {
             return section_box(lt)
@@ -1107,9 +1223,28 @@ impl AutoTuneView {
                 );
             }
         }
+        let locked = self.locked_on(name).contains(&(c, r));
+        let lock = button("autotune-cell-lock", if locked { "Unlock" } else { "Lock" })
+            .icon(Icon::empty().path(if locked { icon::UNLOCK } else { icon::LOCK }))
+            .tooltip(if locked {
+                "AutoTune may change this cell again"
+            } else {
+                "AutoTune leaves this cell alone, in this session and the next"
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.lock((c, r), !locked, cx)));
         section_box(lt)
-            .child(section_header("Cell", lt))
+            .child(section_header("Cell", lt).justify_between().child(lock))
             .child(body)
+            .when(locked, |b| {
+                b.child(
+                    div()
+                        .px(px(16.))
+                        .pb(px(12.))
+                        .text_size(lt.text(text::SMALL))
+                        .text_color(colors.faint)
+                        .child("Locked: AutoTune leaves it alone."),
+                )
+            })
             .into_any_element()
     }
 
@@ -1301,14 +1436,19 @@ impl Render for AutoTuneView {
         }
         // The grid scrolls inside the pane, under its headers; the page
         // itself doesn't.
+        let review = self.review(cx);
+        let heading = match &review {
+            Some(rv) => self.review_heading(rv, &lt, cx),
+            None => self.heading(&lt, cx).into_any_element(),
+        };
         let mut main = v_flex()
             .flex_1()
             .min_w_0()
             .h_full()
             .min_h_0()
             .gap(px(14.))
-            .child(self.heading(&lt, cx))
-            .child(self.tables_row(&lt, cx));
+            .child(heading)
+            .child(self.tables_row(review.is_some(), &lt, cx));
         if let Some(problem) = self.problem.clone() {
             main = main.child(warn_note(problem, &lt));
         }
@@ -1319,9 +1459,13 @@ impl Render for AutoTuneView {
         {
             Some((name, data)) => {
                 let data = data.clone();
+                let legend = match &review {
+                    Some(_) => self.review_legend(&data, &lt),
+                    None => self.legend(&data, &lt).into_any_element(),
+                };
                 main = main
-                    .child(self.legend(&data, &lt))
-                    .child(self.grid(name, &data, &lt, cx));
+                    .child(legend)
+                    .child(self.grid(name, &data, review.as_ref(), &lt, cx));
             }
             None if self.tables.is_empty() => {
                 main = main.child(note(
@@ -1343,8 +1487,13 @@ impl Render for AutoTuneView {
                 .h_full()
                 .flex_shrink_0()
                 .pl(px(GAP))
-                .child(
-                    v_flex()
+                .child(match &review {
+                    // The changes fill the column; their list scrolls.
+                    Some(rv) => v_flex()
+                        .id("autotune-side")
+                        .size_full()
+                        .child(self.changes_card(rv, &lt, cx)),
+                    None => v_flex()
                         .id("autotune-side")
                         .size_full()
                         .overflow_y_scroll()
@@ -1353,7 +1502,7 @@ impl Render for AutoTuneView {
                         .child(self.reasons_card(&lt))
                         .child(self.now_card(&lt, cx))
                         .child(self.steps_card(&lt, cx)),
-                )
+                })
                 .child(
                     // In the gap left of the cards.
                     side_edge(
@@ -1484,6 +1633,10 @@ mod tests {
             },
             setting_up: true,
             setup_row: Some(crate::autotune_setup::Row::Delay),
+            lens: super::Lens::Coverage,
+            smoothed: true,
+            rejected: [("veTable1Tbl".to_string(), vec![(1, 2), (3, 0)])].into(),
+            drove_secs: Some(1560),
         };
         let json = serde_json::to_string(&saved).unwrap();
         assert_eq!(serde_json::from_str::<SavedAutoTune>(&json).unwrap(), saved);

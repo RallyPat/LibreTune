@@ -144,6 +144,9 @@ TCP stands in for an ECU.
   3. Review: changes accepted or rejected one by one or all, Changes /
      Coverage / Before, smoothing the changes, locked cells; accepting
      writes to the ECU's memory as one undoable step, Burn keeps it.
+     *Built 2026-12-18, waiting for the hand test.* "Reject All" turns
+     every change down (each can be taken back); then "Done" lets them
+     go. Locks are kept with the table's set-up.
   4. The slice view under the grid, in AutoTune and the table editor.
   5. AutoTune from a log, with the strip of where samples came from.
   6. The AFR delay test: set-up, running, its rpm × load table, and using

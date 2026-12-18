@@ -1759,6 +1759,13 @@ impl Workspace {
         (self.unburned, self.burning)
     }
 
+    /// AutoTune's review wrote changes: they wait for a burn.
+    pub(crate) fn autotune_wrote(&mut self, cx: &mut Context<Self>) {
+        self.unburned = true;
+        self.burn_changed(cx);
+        self.refresh_undo(cx);
+    }
+
     /// `unburned` or `burning` changed: redraw what shows them now (the
     /// title bar and the status bar are cached; AutoTune has a Burn too),
     /// not at their next redraw.

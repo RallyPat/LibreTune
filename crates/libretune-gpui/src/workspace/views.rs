@@ -662,6 +662,9 @@ impl Workspace {
         if let Some((view, _)) = &self.views.tps {
             view.update(cx, |v, cx| v.load(cx));
         }
+        if let Some(view) = &self.views.autotune {
+            view.update(cx, |v, cx| v.tune_changed(cx));
+        }
     }
 
     /// A dialog wrote a constant: other dialogs read theirs again (their

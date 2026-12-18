@@ -41,6 +41,9 @@ pub struct CellLook {
     pub pending: bool,
     /// Too few samples to go by (`.few`): muted text, hatched.
     pub few: bool,
+    /// A proposed change turned down (`.rej`): faint, struck through,
+    /// uncoloured.
+    pub rejected: bool,
 }
 
 /// The lines between cells (`--cell-line`).
@@ -143,7 +146,7 @@ pub fn grid_editor(input: &Entity<InputState>, lt: &Lt) -> Div {
 /// A value cell (`.grid td`).
 pub fn grid_cell(label: impl Into<SharedString>, look: CellLook, lt: &Lt) -> Div {
     let colors = lt.colors;
-    let bg = match (look.change, look.heat) {
+    let bg = match (look.change.filter(|_| !look.rejected), look.heat) {
         (Some(step), _) => colors.div[step.min(colors.div.len() - 1)],
         (None, Some(step)) => colors.heat[step.min(colors.heat.len() - 1)],
         (None, None) => colors.panel,
@@ -168,13 +171,14 @@ pub fn grid_cell(label: impl Into<SharedString>, look: CellLook, lt: &Lt) -> Div
         })
         .text_color(if look.pending {
             colors.accent
-        } else if look.locked || look.few {
+        } else if look.locked || look.few || look.rejected {
             colors.faint
         } else {
             colors.cell_text
         })
         .overflow_hidden()
         .whitespace_nowrap()
+        .when(look.rejected, |d| d.line_through())
         .child(label.into())
         // States are layers over the heat colour, as the design's inset
         // shadows are.

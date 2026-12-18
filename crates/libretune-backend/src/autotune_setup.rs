@@ -36,6 +36,10 @@ pub struct AutoTuneSetup {
     /// `[VeAnalyze]` target, else one named like a target).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_table: Option<String>,
+    /// Cells AutoTune leaves alone, (column, row). Kept by
+    /// [`Backend::set_autotune_locks`] only: saving a set-up keeps them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locked: Vec<(usize, usize)>,
 }
 
 impl AutoTuneSetup {
@@ -102,6 +106,7 @@ pub fn defaults_for(celsius: bool, lo: f64, hi: f64, declared: &[AnalysisFilter]
         filters,
         authority,
         target_table: None,
+        locked: Vec::new(),
     }
 }
 
@@ -218,14 +223,43 @@ impl Backend {
         Ok(with_declared(setup, declared_filters(def)))
     }
 
-    /// Keep `setup` for `table_name`, for the next session on it.
+    /// Keep `setup` for `table_name`, for the next session on it. Its
+    /// locked cells stay as they were kept: a set-up being edited may
+    /// have been read before a cell was locked.
     pub async fn save_autotune_setup(
         &self,
         table_name: String,
-        setup: AutoTuneSetup,
+        mut setup: AutoTuneSetup,
     ) -> BackendResult<()> {
         let (shelf, mut kept) = self.kept_setups().await?;
+        setup.locked = kept
+            .get(&table_name)
+            .map(|k| k.locked.clone())
+            .unwrap_or_default();
         kept.insert(table_name, setup);
+        self.keep_setups(shelf, kept)
+    }
+
+    /// The cells AutoTune leaves alone on `table_name`, kept with its
+    /// set-up, and the running session's if it is tuning that table.
+    pub async fn set_autotune_locks(
+        &self,
+        table_name: String,
+        mut cells: Vec<(usize, usize)>,
+    ) -> BackendResult<()> {
+        cells.sort_unstable();
+        cells.dedup();
+        if let Some(state) = self.autotune_state_of(&table_name).await {
+            state.lock().await.locked_cells = cells.iter().copied().collect();
+        }
+        let mut setup = self.autotune_setup(table_name.clone()).await?;
+        setup.locked = cells;
+        let (shelf, mut kept) = self.kept_setups().await?;
+        kept.insert(table_name, setup);
+        self.keep_setups(shelf, kept)
+    }
+
+    fn keep_setups(&self, shelf: Shelf, kept: HashMap<String, AutoTuneSetup>) -> BackendResult<()> {
         match shelf {
             Shelf::Project(path) => {
                 let text = serde_json::to_string_pretty(&kept).map_err(|e| e.to_string())?;

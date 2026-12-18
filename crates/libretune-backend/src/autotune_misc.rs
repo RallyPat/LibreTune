@@ -205,7 +205,16 @@ impl Backend {
             .as_ref()
             .and_then(|config| config.secondary_table_name.clone());
 
-        let recs = if matches!(
+        // By the table each state holds, which outlives a stop (the
+        // config doesn't): after a stop the second table's review read the
+        // first's proposals.
+        let held = match table_name.as_deref() {
+            Some(t) => self.autotune_state_of(t).await,
+            None => None,
+        };
+        let recs = if let Some(state) = held {
+            state.lock().await.get_recommendations()
+        } else if matches!(
             (table_name.as_deref(), secondary_name.as_deref()),
             (Some(table), Some(secondary)) if table == secondary
         ) {

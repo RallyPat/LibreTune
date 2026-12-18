@@ -560,19 +560,11 @@ impl SetupPage {
         cx.notify();
         let table = self.table.clone();
         let second = self.second.as_ref().map(|s| s.0.clone());
+        // Kept first: a session starts with the table's kept set-up (its
+        // locked cells too).
         let started = self.backend.run(move |b| async move {
-            b.start_autotune(
-                table,
-                second,
-                None,
-                setup.settings,
-                setup.filters,
-                setup.authority,
-                setup.target_table,
-                None,
-                None,
-            )
-            .await
+            b.save_autotune_setup(table.clone(), setup).await?;
+            b.start_autotune_setup(table, second).await
         });
         cx.spawn(async move |this, cx| {
             let result = started.await;

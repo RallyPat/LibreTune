@@ -235,6 +235,13 @@ pub mod icon {
     pub const USB: &str = "icons/usb.svg";
     pub const WIFI: &str = "icons/wifi.svg";
     pub const MULTIPLY: &str = "icons/x.svg";
+    // AutoTune's review.
+    pub const CHANGES: &str = "icons/diff.svg";
+    pub const COVERAGE: &str = "icons/chart-scatter.svg";
+    pub const BEFORE: &str = "icons/history.svg";
+    pub const SMOOTH: &str = "icons/waves.svg";
+    pub const LOCK: &str = "icons/lock.svg";
+    pub const UNLOCK: &str = "icons/lock-open.svg";
 }
 
 /// The design's fonts (`lt.css`: Inter for text, IBM Plex Mono for numbers),
@@ -337,8 +344,11 @@ const DIAGNOSTICS: &[(&str, &[u8])] = icon_files!(
     "square-activity",
 );
 
+/// AutoTune's review: locking a cell, the values before.
+const REVIEW: &[(&str, &[u8])] = icon_files!("lock", "lock-open", "history");
+
 fn own() -> impl Iterator<Item = &'static (&'static str, &'static [u8])> {
-    EXTRA.iter().chain(SIDEBAR).chain(DIAGNOSTICS)
+    EXTRA.iter().chain(SIDEBAR).chain(DIAGNOSTICS).chain(REVIEW)
 }
 
 impl AssetSource for AppAssets {
@@ -427,6 +437,12 @@ mod tests {
             icon::DEMO,
             icon::IMPORT,
             icon::REFRESH,
+            icon::CHANGES,
+            icon::COVERAGE,
+            icon::BEFORE,
+            icon::SMOOTH,
+            icon::LOCK,
+            icon::UNLOCK,
         ] {
             let svg = AppAssets
                 .load(path)
