@@ -499,17 +499,24 @@ impl AutoTuneView {
                     .min_w_0()
                     .child(page_heading(title, subtitle, lt)),
             )
-            .when(running, |row| {
-                row.child(
-                    h_flex()
-                        .gap(px(6.))
-                        .text_size(lt.text(text::CONTROL))
-                        .text_color(colors.danger)
-                        .child("●")
-                        .child(div().text_color(colors.muted).child("Watching")),
-                )
-            })
-            .child(action)
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(12.))
+                    .when(running, |row| {
+                        row.child(
+                            h_flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .text_size(lt.text(text::CONTROL))
+                                .text_color(colors.muted)
+                                .child(crate::ui::dot(colors.danger))
+                                .child("Watching"),
+                        )
+                    })
+                    .child(action),
+            )
     }
 
     /// The tables: what is tuned, a second table, which of them shows.

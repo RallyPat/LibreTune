@@ -1733,11 +1733,6 @@ impl Render for SettingsView {
         let query = self.query(cx);
         let nav = self.nav(!query.is_empty(), &lt, window, cx);
         let page = self.page(&query, &lt, cx);
-        let page_key = if query.is_empty() {
-            format!("settings-page-{}", self.section.label())
-        } else {
-            "settings-page-search".to_string()
-        };
         let workspace = self.workspace.clone();
         // Esc leaves the whole-window Settings; a tab closes like any tab.
         let in_tab = self.in_tab(cx);
@@ -1763,8 +1758,9 @@ impl Render for SettingsView {
                             .max_w(px(820.))
                             .px(px(32.))
                             .py(px(22.))
-                            // A new section's page fades in.
-                            .child(appear(page_key, div().child(page))),
+                            // A new section's page shows at once, as tabs
+                            // do (the user found a fade-in in the way).
+                            .child(page),
                     ),
                 )
                 .flex_1()
