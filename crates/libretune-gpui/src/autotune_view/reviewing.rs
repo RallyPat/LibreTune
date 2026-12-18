@@ -281,7 +281,7 @@ impl AutoTuneView {
     }
 
     /// Picks `cell` and scrolls the grid to it.
-    fn show_cell(&mut self, cell: (usize, usize), cx: &mut Context<Self>) {
+    pub(super) fn show_cell(&mut self, cell: (usize, usize), cx: &mut Context<Self>) {
         self.picked = Some(cell);
         if let Some(data) = self.shown_table().and_then(|t| self.data.get(t)) {
             let rows = data.z_values.len().min(data.y_bins.len());
@@ -606,10 +606,22 @@ impl AutoTuneView {
                 ),
             };
             let muted = choice != Choice::Pending;
+            let mark = match choice {
+                Choice::Pending => tag(
+                    pct_text(pct),
+                    if pct >= 0.0 { Tone::Warn } else { Tone::Accent },
+                    lt,
+                )
+                .into_any_element(),
+                Choice::Rejected => caption("Rejected", lt),
+                Choice::Locked => caption("Locked", lt),
+            };
+            // Two lines, so a narrow column still fits it: the cell and
+            // its mark, then from what to what; the buttons beside both.
             h_flex()
                 .id(("autotune-change", i))
                 .w_full()
-                .min_h(px(40.))
+                .py(px(8.))
                 .px(px(16.))
                 .gap(px(8.))
                 .items_center()
@@ -621,53 +633,38 @@ impl AutoTuneView {
                 .when(!picked, |r| r.hover(|h| h.bg(colors.raised)))
                 .on_click(cx.listener(move |this, _, _, cx| this.show_cell(cell, cx)))
                 .child(
-                    div()
-                        .w(px(84.))
-                        .flex_shrink_0()
-                        .font_family(text::NUM_FONT)
-                        .when(muted, |d| d.text_color(colors.muted))
-                        .child(label),
-                )
-                .child(
-                    h_flex()
+                    v_flex()
                         .flex_1()
                         .min_w_0()
                         .gap(px(4.))
                         .font_family(text::NUM_FONT)
-                        .text_color(colors.muted)
-                        .child(format!("{} →", value(p.before)))
                         .child(
-                            div()
-                                .text_color(if muted { colors.faint } else { colors.text })
-                                .when(muted, |d| d.line_through())
-                                .child(value(p.after)),
+                            h_flex()
+                                .gap(px(8.))
+                                .items_center()
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .when(muted, |d| d.text_color(colors.muted))
+                                        .child(label),
+                                )
+                                .child(div().flex_shrink_0().child(mark)),
+                        )
+                        .child(
+                            h_flex()
+                                .gap(px(4.))
+                                .text_color(colors.muted)
+                                .child(format!("{} →", value(p.before)))
+                                .child(
+                                    div()
+                                        .text_color(if muted { colors.faint } else { colors.text })
+                                        .when(muted, |d| d.line_through())
+                                        .child(value(p.after)),
+                                ),
                         ),
                 )
-                .child(
-                    div()
-                        .w(px(64.))
-                        .flex_shrink_0()
-                        .flex()
-                        .justify_end()
-                        .child(match choice {
-                            Choice::Pending => tag(
-                                pct_text(pct),
-                                if pct >= 0.0 { Tone::Warn } else { Tone::Accent },
-                                lt,
-                            )
-                            .into_any_element(),
-                            Choice::Rejected => caption("Rejected", lt),
-                            Choice::Locked => caption("Locked", lt),
-                        }),
-                )
-                .child(
-                    div()
-                        .w(px(64.))
-                        .flex_shrink_0()
-                        .flex()
-                        .justify_end()
-                        .child(actions),
-                )
+                .child(div().flex_shrink_0().child(actions))
         });
         let list = div()
             .id("autotune-changes")

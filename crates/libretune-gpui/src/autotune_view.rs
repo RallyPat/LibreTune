@@ -118,6 +118,8 @@ pub struct AutoTuneView {
     /// When the user last scrolled the grid: it stops following the
     /// engine for a while.
     scrolled_by_hand: Option<Instant>,
+    /// A session just stopped: its review opens on the largest change.
+    pick_first: bool,
     /// "How AutoTune works" folded to its heading (saved).
     guide_folded: bool,
     /// The cards' column: shown or hidden, its width (saved).
@@ -210,6 +212,7 @@ impl AutoTuneView {
             main_w: 0.0,
             scroll: ScrollHandle::new(),
             scrolled_by_hand: None,
+            pick_first: false,
             guide_folded: saved.guide_folded,
             side: saved.side.restored(),
             side_drag: None,
@@ -387,6 +390,7 @@ impl AutoTuneView {
         } else if was_running {
             // How long the drive was, for the review.
             self.drove = self.started.take().map(|t| t.elapsed());
+            self.pick_first = true;
             // The tables may have been sent to: read them again.
             self.read_tables(cx);
         }
@@ -567,6 +571,7 @@ impl AutoTuneView {
         self.rejected.clear();
         self.drove = None;
         self.picked = None;
+        self.pick_first = false;
     }
 
     pub(crate) fn stop(&mut self, cx: &mut Context<Self>) {
@@ -1010,6 +1015,9 @@ impl AutoTuneView {
             .flex_shrink_0()
             .overflow_hidden()
             .child(v_flex().relative().top(offset.y).children(y_heads));
+        let offered: HashSet<(usize, usize)> = review
+            .map(|rv| rv.changes.iter().map(|p| p.cell()).collect())
+            .unwrap_or_default();
         let body_rows = shown_rows.iter().map(|&r| {
             grid_row(lt).children((0..cols).map(|c| {
                 // A cell no sample reached shows its value, uncoloured.
@@ -1035,7 +1043,12 @@ impl AutoTuneView {
                         },
                     ),
                     (Some(rv), Lens::Changes) => {
-                        let p = rv.proposals.get(&(c, r));
+                        // Only the changes offered: too few samples or too
+                        // small a change keeps the value as it is.
+                        let p = rv
+                            .proposals
+                            .get(&(c, r))
+                            .filter(|_| offered.contains(&(c, r)));
                         (
                             shown(p.map_or(data.z_values[r][c], |p| p.after)),
                             CellLook {
@@ -1437,6 +1450,11 @@ impl Render for AutoTuneView {
         // The grid scrolls inside the pane, under its headers; the page
         // itself doesn't.
         let review = self.review(cx);
+        if let Some(first) = review.as_ref().and_then(|rv| rv.changes.first()) {
+            if std::mem::take(&mut self.pick_first) {
+                self.show_cell(first.cell(), cx);
+            }
+        }
         let heading = match &review {
             Some(rv) => self.review_heading(rv, &lt, cx),
             None => self.heading(&lt, cx).into_any_element(),
