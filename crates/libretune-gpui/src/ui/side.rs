@@ -94,7 +94,13 @@ pub struct SideFold {
 impl SideFold {
     /// Whether to draw the column: shown, or still sliding away.
     pub fn drawn(&self, side: &SideColumn) -> bool {
-        side.open || matches!(self.motion, Some((false, _)))
+        self.shown(side.open)
+    }
+
+    /// [`SideFold::drawn`] for a column that keeps whether it is `open`
+    /// itself (the Log timeline's panel).
+    pub fn shown(&self, open: bool) -> bool {
+        open || matches!(self.motion, Some((false, _)))
     }
 
     /// Whether it is sliding (a narrow pane's limit on its width waits).
@@ -129,9 +135,20 @@ pub fn fold_side<V: 'static>(
     cx: &mut Context<V>,
 ) {
     side.open = !side.open;
+    slide_side(this, side.open, fold, cx);
+}
+
+/// Slide a side column in (`opening`) or out; for a column whose open
+/// state lives elsewhere ([`fold_side`] flips a [`SideColumn`]'s).
+pub fn slide_side<V: 'static>(
+    this: &mut SideFold,
+    opening: bool,
+    fold: fn(&mut V) -> &mut SideFold,
+    cx: &mut Context<V>,
+) {
     this.run += 1;
     let run = this.run;
-    this.motion = Some((side.open, run));
+    this.motion = Some((opening, run));
     cx.notify();
     cx.spawn(async move |view, cx| {
         cx.background_executor()

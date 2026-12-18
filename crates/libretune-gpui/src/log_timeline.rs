@@ -246,6 +246,8 @@ pub struct Timeline {
     focused: bool,
     /// The side panel.
     panel: PanelState,
+    /// It sliding in or out.
+    panel_fold: crate::ui::SideFold,
     /// How it was left, applied once the log is read (and given back as
     /// its state until then).
     restore: Option<LogTab>,
@@ -339,6 +341,7 @@ impl Timeline {
                 .map(PanelState::from)
                 .or_else(|| cx.try_global::<PanelState>().copied())
                 .unwrap_or_default(),
+            panel_fold: Default::default(),
             lens: restore
                 .as_ref()
                 .and_then(|r| r.lens.as_deref())
@@ -1292,6 +1295,12 @@ impl Timeline {
                 .on_click(cx.listener(|this, _, _, cx| {
                     let open = !this.panel.open;
                     this.set_panel(PanelState { open, ..this.panel }, cx);
+                    crate::ui::slide_side(
+                        &mut this.panel_fold,
+                        open,
+                        |t: &mut Self| &mut t.panel_fold,
+                        cx,
+                    );
                 })),
             )
     }
@@ -1415,12 +1424,6 @@ impl Timeline {
             .iter()
             .map(|e| (events::event_color(e.kind, &colors), e.start, e.end))
             .collect();
-        let caption = |s: &'static str| {
-            div()
-                .text_size(lt.text(text::SMALL))
-                .text_color(colors.faint)
-                .child(s)
-        };
         h_flex()
             .h(px(STRIP_H))
             .flex_shrink_0()
@@ -1434,8 +1437,7 @@ impl Timeline {
                     .pt(px(8.))
                     .pr(px(6.))
                     .flex()
-                    .justify_end()
-                    .child(caption("Whole")),
+                    .justify_end(),
             )
             .child(
                 div()
@@ -2105,7 +2107,7 @@ impl Timeline {
         div()
             .relative()
             .w(px(self.panel.width))
-            .max_w(relative(0.5))
+            .when(!self.panel_fold.moving(), |p| p.max_w(relative(0.5)))
             .flex_shrink_0()
             .h_full()
             .border_l_1()
@@ -2504,8 +2506,12 @@ impl Render for Timeline {
                         )
                         .child(self.time_axis(&lt)),
                 )
-                .when(self.panel.open, |row| {
-                    row.child(self.panel(&prefs, &lt, cx))
+                .when(self.panel_fold.shown(self.panel.open), |row| {
+                    row.child(self.panel_fold.wrap(
+                        "log-panel-reveal",
+                        self.panel.width,
+                        self.panel(&prefs, &lt, cx),
+                    ))
                 }),
         )
         // Drags carry on outside the strip they started in.
