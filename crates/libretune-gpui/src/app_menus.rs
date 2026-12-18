@@ -17,6 +17,14 @@ pub struct OpenTool {
     pub id: &'static str,
 }
 
+/// ⌘1–⌘8: the focused pane's tab at `index`; ⌘9 (`usize::MAX`): its
+/// last tab, as in Chrome.
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = libretune, no_json)]
+pub struct ActivateTab {
+    pub index: usize,
+}
+
 /// The Tools menu as it is now: the workspace sets it when an INI loads or
 /// the connection changes ([`set_tools`]).
 #[derive(Default)]
@@ -79,6 +87,7 @@ actions!(
         BurnTune,
         NewTab,
         CloseTab,
+        ReopenClosedTab,
         // ECU (M5)
         Connect,
         Disconnect,
@@ -92,6 +101,8 @@ actions!(
         SidebarOnRight,
         NextTab,
         PreviousTab,
+        MoveTabLeft,
+        MoveTabRight,
         // View › Panes (#424)
         SplitRight,
         SplitDown,
@@ -141,6 +152,16 @@ pub fn action_for(id: &str) -> Option<Box<dyn Action>> {
         "tabs.close" => Box::new(CloseTab),
         "tabs.next" => Box::new(NextTab),
         "tabs.previous" => Box::new(PreviousTab),
+        "tabs.reopen" => Box::new(ReopenClosedTab),
+        "tabs.move_left" => Box::new(MoveTabLeft),
+        "tabs.move_right" => Box::new(MoveTabRight),
+        "tabs.go_last" => Box::new(ActivateTab { index: usize::MAX }),
+        id if id.starts_with("tabs.go_") => Box::new(ActivateTab {
+            index: id["tabs.go_".len()..]
+                .parse::<usize>()
+                .ok()?
+                .checked_sub(1)?,
+        }),
         "panes.split_right" => Box::new(SplitRight),
         "panes.split_down" => Box::new(SplitDown),
         "panes.focus_next" => Box::new(FocusNextPane),
@@ -207,6 +228,7 @@ pub fn menus(os: OperatingSystem, tool_entries: &[Entry]) -> Vec<Menu> {
         MenuItem::separator(),
         MenuItem::action("New Tab", NewTab),
         MenuItem::action("Close Tab", CloseTab),
+        MenuItem::action("Reopen Closed Tab", ReopenClosedTab),
     ];
     if !mac {
         file.extend([
@@ -235,6 +257,8 @@ pub fn menus(os: OperatingSystem, tool_entries: &[Entry]) -> Vec<Menu> {
             MenuItem::separator(),
             MenuItem::action("Next Tab", NextTab),
             MenuItem::action("Previous Tab", PreviousTab),
+            MenuItem::action("Move Tab Left", MoveTabLeft),
+            MenuItem::action("Move Tab Right", MoveTabRight),
             MenuItem::separator(),
             MenuItem::submenu(Menu::new("Panes").items([
                 MenuItem::action("Split Right", SplitRight),

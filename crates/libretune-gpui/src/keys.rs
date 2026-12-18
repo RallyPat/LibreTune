@@ -332,6 +332,9 @@ mod tests {
         assert_eq!(caps("secondary-shift-s", linux), [["Ctrl", "Shift", "S"]]);
         assert_eq!(caps("ctrl-tab", mac), [["⌃", "⇥"]]);
         assert_eq!(caps("/", linux), [["/"]]);
+        assert_eq!(caps("cmd-}", mac), [["⌘", "}"]]);
+        assert_eq!(caps("cmd-alt-right", mac), [["⌥", "⌘", "→"]]);
+        assert_eq!(caps("ctrl-shift-pagedown", linux), [["Ctrl", "Shift", "PgDn"]]);
         assert_eq!(caps("secondary-k secondary-s", linux).len(), 2);
     }
 }

@@ -432,7 +432,7 @@ impl TriggerView {
         }
     }
 
-    fn stop(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn stop(&mut self, cx: &mut Context<Self>) {
         if let Some(r) = &mut self.running {
             r.stopping = true;
         }

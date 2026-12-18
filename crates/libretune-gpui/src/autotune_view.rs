@@ -438,7 +438,7 @@ impl AutoTuneView {
         .detach();
     }
 
-    fn stop(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn stop(&mut self, cx: &mut Context<Self>) {
         let stopped = self.backend.run(|b| async move { b.stop_autotune().await });
         cx.spawn(async move |this, cx| {
             if let Ok(Err(e)) = stopped.await {

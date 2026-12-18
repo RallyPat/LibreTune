@@ -159,7 +159,22 @@ pub struct Panes {
     panes: BTreeMap<PaneId, Tabs>,
     focused: PaneId,
     next_id: PaneId,
+    /// Tabs closed, the last last, for ⌘⇧T (kept with the layout, as
+    /// Chrome reopens tabs closed before a restart).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    closed: Vec<ClosedTab>,
 }
+
+/// A closed tab and where it was.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClosedTab {
+    pane: PaneId,
+    index: usize,
+    tab: Tab,
+}
+
+/// How many closed tabs ⌘⇧T can bring back.
+const CLOSED_KEPT: usize = 25;
 
 impl Default for Panes {
     /// One pane with the dashboard.
@@ -169,6 +184,7 @@ impl Default for Panes {
             panes: BTreeMap::from([(0, Tabs::default())]),
             focused: 0,
             next_id: 1,
+            closed: Vec::new(),
         }
     }
 }
@@ -302,14 +318,67 @@ impl Panes {
 
     /// Close a tab; a pane left empty closes too (unless it is the last).
     pub fn close(&mut self, pane: PaneId, index: usize) -> bool {
+        let Some(tab) = self
+            .panes
+            .get(&pane)
+            .and_then(|t| t.all().get(index))
+            .cloned()
+        else {
+            return false;
+        };
         let closed = self
             .panes
             .get_mut(&pane)
             .is_some_and(|tabs| tabs.close(index));
         if closed {
+            self.remember_closed(pane, vec![(index, tab)]);
             self.close_if_empty(pane);
         }
         closed
+    }
+
+    /// Keep closed tabs for ⌘⇧T; an empty New Tab isn't worth it.
+    fn remember_closed(&mut self, pane: PaneId, tabs: Vec<(usize, Tab)>) {
+        // Backwards, so reopening several in turn puts each back in place.
+        self.closed.extend(
+            tabs.into_iter()
+                .rev()
+                .filter(|(_, t)| t.content != Content::NewTab)
+                .map(|(index, tab)| ClosedTab { pane, index, tab }),
+        );
+        let over = self.closed.len().saturating_sub(CLOSED_KEPT);
+        self.closed.drain(..over);
+    }
+
+    /// ⌘⇧T: open the last closed tab again where it was (its pane gone:
+    /// in the focused one), or show it if it is open again already.
+    /// Returns whether a tab was opened or shown.
+    pub fn reopen(&mut self) -> bool {
+        let Some(closed) = self.closed.pop() else {
+            return false;
+        };
+        let key = (&closed.tab.content, closed.tab.copy);
+        let open = self
+            .panes
+            .iter()
+            .find_map(|(id, tabs)| tabs.index_of(key).map(|i| (*id, i)));
+        if let Some((pane, index)) = open {
+            self.activate(pane, index);
+            return true;
+        }
+        let pane = if self.panes.contains_key(&closed.pane) {
+            closed.pane
+        } else {
+            self.focused
+        };
+        let tabs = self.panes.get_mut(&pane).expect("an open pane");
+        // One empty New Tab a pane: it makes way.
+        if let Some(i) = tabs.position(&Content::NewTab) {
+            tabs.close(i);
+        }
+        tabs.insert(closed.index, closed.tab);
+        self.focused = pane;
+        true
     }
 
     /// ⌘W: close the focused pane's active tab, or the pane itself when it
@@ -333,11 +402,14 @@ impl Panes {
         let closed = self
             .panes
             .get_mut(&pane)
-            .is_some_and(|tabs| tabs.close_others(keep));
-        if closed {
-            self.focused = pane;
+            .map(|tabs| tabs.close_others_taking(keep))
+            .unwrap_or_default();
+        if closed.is_empty() {
+            return false;
         }
-        closed
+        self.remember_closed(pane, closed);
+        self.focused = pane;
+        true
     }
 
     pub fn set_pinned(&mut self, pane: PaneId, index: usize, pinned: bool) {
@@ -487,6 +559,8 @@ impl Panes {
             panes: BTreeMap::from([(id, merged)]),
             focused: id,
             next_id: id + 1,
+            // Their panes are gone: they come back in this one.
+            closed: std::mem::take(&mut self.closed),
         };
     }
 
@@ -942,6 +1016,7 @@ mod tests {
             panes: BTreeMap::from([(3, a), (4, b), (5, Tabs::empty()), (9, Tabs::default())]),
             focused: 42,
             next_id: 0,
+            closed: Vec::new(),
         };
         let fixed = broken.repair();
         assert_eq!(shape(&fixed), ["*VE"]);
@@ -963,6 +1038,7 @@ mod tests {
             panes: BTreeMap::from([(1, Tabs::default())]),
             focused: 1,
             next_id: 2,
+            closed: Vec::new(),
         };
         assert_eq!(same_pane_twice.repair(), Panes::default());
         std::fs::remove_dir_all(&dir).ok();
@@ -1030,5 +1106,43 @@ mod tests {
         let tabs = panes.focused_tabs();
         assert_eq!(tabs.active().unwrap().title, "B");
         assert_eq!(tabs.active_index(), 1);
+    }
+
+    #[test]
+    fn closed_tabs_reopen_where_they_were() {
+        let names = |p: &Panes| -> Vec<String> {
+            p.focused_tabs()
+                .all()
+                .iter()
+                .map(|t| t.title.clone())
+                .collect()
+        };
+        let mut panes = Panes::default();
+        panes.close(0, 0);
+        for n in ["A", "B", "C", "D"] {
+            panes.open(ini(n), n);
+        }
+        panes.closed.clear();
+        assert!(!panes.reopen(), "nothing closed yet");
+        panes.close(0, 1);
+        assert_eq!(names(&panes), ["A", "C", "D"]);
+        assert!(panes.reopen());
+        assert_eq!(names(&panes), ["A", "B", "C", "D"]);
+        assert_eq!(panes.focused_tabs().active_index(), 1, "reopened and shown");
+
+        // Several at once come back one by one, each in its place.
+        assert!(panes.close_others(0, 1));
+        assert_eq!(names(&panes), ["B"]);
+        for _ in 0..3 {
+            assert!(panes.reopen());
+        }
+        assert_eq!(names(&panes), ["A", "B", "C", "D"]);
+
+        // Kept with the layout.
+        panes.close(0, 3);
+        let json = serde_json::to_string(&panes).unwrap();
+        let mut back: Panes = serde_json::from_str(&json).unwrap();
+        assert!(back.reopen());
+        assert_eq!(names(&back), ["A", "B", "C", "D"]);
     }
 }

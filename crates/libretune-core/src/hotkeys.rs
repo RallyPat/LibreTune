@@ -87,6 +87,17 @@ const TOGGLE_SIDEBAR: &[&str] = &["secondary-\\", "ctrl-cmd-s"];
 #[cfg(not(target_os = "macos"))]
 const TOGGLE_SIDEBAR: &[&str] = &["secondary-\\"];
 
+// Chrome's tab keys: ⌥⌘→ / ⌘} on macOS, Ctrl+PgDn elsewhere, Ctrl+Tab
+// everywhere.
+#[cfg(target_os = "macos")]
+const NEXT_TAB: &[&str] = &["ctrl-tab", "cmd-alt-right", "cmd-}"];
+#[cfg(not(target_os = "macos"))]
+const NEXT_TAB: &[&str] = &["ctrl-tab", "ctrl-pagedown"];
+#[cfg(target_os = "macos")]
+const PREVIOUS_TAB: &[&str] = &["ctrl-shift-tab", "cmd-alt-left", "cmd-{"];
+#[cfg(not(target_os = "macos"))]
+const PREVIOUS_TAB: &[&str] = &["ctrl-shift-tab", "ctrl-pageup"];
+
 /// Every shortcut, in the order the Keyboard page lists them.
 pub const SHORTCUTS: &[Shortcut] = &[
     s(
@@ -226,11 +237,19 @@ pub const SHORTCUTS: &[Shortcut] = &[
         None,
     ),
     s(
+        "tabs.reopen",
+        "Reopen closed tab",
+        G::TabsAndPanes,
+        S::App,
+        &["secondary-shift-t"],
+        None,
+    ),
+    s(
         "tabs.next",
         "Next tab",
         G::TabsAndPanes,
         S::App,
-        &["ctrl-tab"],
+        NEXT_TAB,
         None,
     ),
     s(
@@ -238,7 +257,95 @@ pub const SHORTCUTS: &[Shortcut] = &[
         "Previous tab",
         G::TabsAndPanes,
         S::App,
-        &["ctrl-shift-tab"],
+        PREVIOUS_TAB,
+        None,
+    ),
+    s(
+        "tabs.move_left",
+        "Move tab left",
+        G::TabsAndPanes,
+        S::App,
+        &["ctrl-shift-pageup"],
+        None,
+    ),
+    s(
+        "tabs.move_right",
+        "Move tab right",
+        G::TabsAndPanes,
+        S::App,
+        &["ctrl-shift-pagedown"],
+        None,
+    ),
+    s(
+        "tabs.go_1",
+        "Tab 1",
+        G::TabsAndPanes,
+        S::App,
+        &["secondary-1"],
+        None,
+    ),
+    s(
+        "tabs.go_2",
+        "Tab 2",
+        G::TabsAndPanes,
+        S::App,
+        &["secondary-2"],
+        None,
+    ),
+    s(
+        "tabs.go_3",
+        "Tab 3",
+        G::TabsAndPanes,
+        S::App,
+        &["secondary-3"],
+        None,
+    ),
+    s(
+        "tabs.go_4",
+        "Tab 4",
+        G::TabsAndPanes,
+        S::App,
+        &["secondary-4"],
+        None,
+    ),
+    s(
+        "tabs.go_5",
+        "Tab 5",
+        G::TabsAndPanes,
+        S::App,
+        &["secondary-5"],
+        None,
+    ),
+    s(
+        "tabs.go_6",
+        "Tab 6",
+        G::TabsAndPanes,
+        S::App,
+        &["secondary-6"],
+        None,
+    ),
+    s(
+        "tabs.go_7",
+        "Tab 7",
+        G::TabsAndPanes,
+        S::App,
+        &["secondary-7"],
+        None,
+    ),
+    s(
+        "tabs.go_8",
+        "Tab 8",
+        G::TabsAndPanes,
+        S::App,
+        &["secondary-8"],
+        None,
+    ),
+    s(
+        "tabs.go_last",
+        "Last tab",
+        G::TabsAndPanes,
+        S::App,
+        &["secondary-9"],
         None,
     ),
     s(
@@ -262,7 +369,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         "Next pane",
         G::TabsAndPanes,
         S::App,
-        &["secondary-alt-right"],
+        &["ctrl-alt-right"],
         None,
     ),
     s(
@@ -270,7 +377,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         "Previous pane",
         G::TabsAndPanes,
         S::App,
-        &["secondary-alt-left"],
+        &["ctrl-alt-left"],
         None,
     ),
     s(

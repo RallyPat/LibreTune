@@ -246,7 +246,7 @@ impl CanView {
         .detach();
     }
 
-    fn stop(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn stop(&mut self, cx: &mut Context<Self>) {
         // Runs at once; nothing to wait for.
         drop(self.backend.run(|b| async move { b.slcan_stop() }));
         self.listening = None;

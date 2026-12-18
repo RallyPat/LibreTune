@@ -32,11 +32,11 @@ use libretune_core::protocol::ConnectionState;
 use crate::afr_cal_view::AfrCalView;
 use crate::app_menus::{
     AddCheckpoint, CloseProject, CloseTab, CloseWindow, Connect, Disconnect, ExportTune,
-    FocusNextPane, FocusPreviousPane, ImportTsProject, LoadTune, MergePanes, Minimize,
-    MoveTabToNextPane, MoveTabToPreviousPane, NewProject, NewTab, NextTab, OpenProject,
-    OpenSettings, OpenTool, PreviousTab, Quit, SearchIniOnline, SearchSidebar, ShowHistory,
-    SidebarOnLeft, SidebarOnRight, SplitDown, SplitRight, ToggleFullScreen, ToggleLogging,
-    ToggleSidebar, Zoom,
+    FocusNextPane, FocusPreviousPane, ImportTsProject, LoadTune, MergePanes, Minimize, MoveTabLeft,
+    MoveTabRight, MoveTabToNextPane, MoveTabToPreviousPane, NewProject, NewTab, NextTab,
+    OpenProject, OpenSettings, OpenTool, PreviousTab, Quit, ReopenClosedTab, SearchIniOnline,
+    SearchSidebar, ShowHistory, SidebarOnLeft, SidebarOnRight, SplitDown, SplitRight,
+    ToggleFullScreen, ToggleLogging, ToggleSidebar, Zoom,
 };
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
@@ -49,7 +49,7 @@ use crate::ini_mismatch::Choice;
 use crate::layout::{
     clamp_sidebar, title_fit, Layout, OpenFolders, SavedWindow, Side, WindowState, SIDEBAR_DEFAULT,
 };
-use crate::leaving::{self, Answer, TuneState};
+use crate::leaving::{self, Answer, Busy, Question, TuneState};
 use crate::look::{AppData, Lt};
 use crate::menu_tree::{self, Kind, Node};
 use crate::new_tab::{NewTabView, Pick};
@@ -428,33 +428,140 @@ impl Workspace {
     /// says what); `None` while it's idle. A recording shows on the first
     /// Log tab.
     pub(super) fn tab_busy(&self, tab: &Tab, cx: &App) -> Option<&'static str> {
+        self.tab_work(tab, cx).map(Busy::badge)
+    }
+
+    /// The work going on in a tab.
+    fn tab_work(&self, tab: &Tab, cx: &App) -> Option<Busy> {
         match &tab.content {
             Content::Tool { id } if id == views::AUTOTUNE_TAB => self
                 .views
                 .autotune
                 .as_ref()
                 .filter(|v| v.read(cx).running())
-                .map(|_| "AutoTune is watching the engine"),
+                .map(|_| Busy::AutoTune),
             Content::Tool { id } if id == views::TRIGGER_TAB => self
                 .views
                 .trigger
                 .as_ref()
                 .filter(|v| v.read(cx).capturing())
-                .map(|_| "Capturing"),
+                .map(|_| Busy::Capturing),
             Content::Tool { id } if id == views::CAN_TAB => self
                 .views
                 .can
                 .as_ref()
                 .filter(|v| v.read(cx).listening())
-                .map(|_| "Listening on the CAN bus"),
-            Content::Log
-                if self.logging.is_some_and(|(recording, _)| recording)
-                    && self.views.logs.keys().min() == Some(&tab.copy) =>
-            {
-                Some("Recording a log")
+                .map(|_| Busy::Listening),
+            Content::Log if self.recording() && self.views.logs.keys().min() == Some(&tab.copy) => {
+                Some(Busy::Recording)
             }
             _ => None,
         }
+    }
+
+    fn recording(&self) -> bool {
+        self.logging.is_some_and(|(recording, _)| recording)
+    }
+
+    /// Everything going on that quitting would cut short.
+    fn work_running(&self, cx: &App) -> Vec<Busy> {
+        let mut busy = Vec::new();
+        if self.burning {
+            busy.push(Busy::Burning);
+        }
+        let views = &self.views;
+        if views
+            .autotune
+            .as_ref()
+            .is_some_and(|v| v.read(cx).running())
+        {
+            busy.push(Busy::AutoTune);
+        }
+        if self.recording() {
+            busy.push(Busy::Recording);
+        }
+        if views
+            .trigger
+            .as_ref()
+            .is_some_and(|v| v.read(cx).capturing())
+        {
+            busy.push(Busy::Capturing);
+        }
+        if views.can.as_ref().is_some_and(|v| v.read(cx).listening()) {
+            busy.push(Busy::Listening);
+        }
+        busy
+    }
+
+    /// Stop the work in `busy` (the recording is finished on quit anyway).
+    fn stop_work(&mut self, busy: &[Busy], cx: &mut Context<Self>) {
+        for work in busy {
+            match work {
+                Busy::AutoTune => {
+                    if let Some(v) = &self.views.autotune {
+                        v.update(cx, |v, cx| v.stop(cx));
+                    }
+                }
+                Busy::Capturing => {
+                    if let Some(v) = &self.views.trigger {
+                        v.update(cx, |v, cx| v.stop(cx));
+                    }
+                }
+                Busy::Listening => {
+                    if let Some(v) = &self.views.can {
+                        v.update(cx, |v, cx| v.stop(cx));
+                    }
+                }
+                Busy::Recording | Busy::Burning => {}
+            }
+        }
+    }
+
+    /// Close tabs of `pane`: one, or all but one. Work that ends with its
+    /// tab (AutoTune watching, a capture, the CAN bus) is asked about
+    /// first: Keep Running, or Stop and Close.
+    pub(crate) fn close_tabs(&mut self, pane: PaneId, closing: Closing, cx: &mut Context<Self>) {
+        let Some(tabs) = self.panes.tabs(pane) else {
+            return;
+        };
+        let going: Vec<&Tab> = match closing {
+            Closing::One(i) => tabs.all().get(i).into_iter().collect(),
+            Closing::Others(keep) => tabs
+                .all()
+                .iter()
+                .enumerate()
+                .filter(|(i, t)| *i != keep && !t.pinned)
+                .map(|(_, t)| t)
+                .collect(),
+        };
+        let busy: Vec<Busy> = going
+            .iter()
+            .filter_map(|t| self.tab_work(t, cx))
+            .filter(|b| b.ends_with_tab())
+            .collect();
+        let close = move |this: &mut Self, cx: &mut Context<Self>| {
+            let closed = match closing {
+                Closing::One(i) => this.panes.close(pane, i),
+                Closing::Others(keep) => this.panes.close_others(pane, keep),
+            };
+            if closed {
+                this.panes_changed(cx);
+            }
+        };
+        let Some(question) = leaving::busy_question(&busy, "Close") else {
+            close(self, cx);
+            return;
+        };
+        let window = self.window;
+        cx.spawn(async move |this, cx| {
+            if ask(window, &question, cx).await == Answer::Quit {
+                let _ = this.update(cx, |this, cx| {
+                    this.stop_work(&busy, cx);
+                    close(this, cx);
+                });
+            }
+        })
+        .detach();
     }
 
     /// Which tabs are busy, to redraw the tab strips (drawn apart from the
@@ -2254,9 +2361,7 @@ impl Workspace {
     /// welcome screen, with the focus.
     pub fn close_settings(&mut self, cx: &mut Context<Self>) {
         if let Some((pane, index)) = self.panes.find(&Content::Settings) {
-            if self.panes.close(pane, index) {
-                self.panes_changed(cx);
-            }
+            self.close_tabs(pane, Closing::One(index), cx);
             return;
         }
         self.leave_settings_window(cx);
@@ -2476,8 +2581,14 @@ impl Workspace {
     /// ⌘W: the focused pane's tab, or the pane when it's empty; never the
     /// window (#425).
     pub fn close_tab(&mut self, cx: &mut Context<Self>) {
+        let tabs = self.panes.focused_tabs();
+        let active = tabs.active().map(|t| (t.pinned, tabs.active_index()));
         if self.settings_window() {
             self.close_settings(cx);
+        } else if let Some((pinned, index)) = active {
+            if !pinned {
+                self.close_tabs(self.panes.focused(), Closing::One(index), cx);
+            }
         } else if self.panes.close_active() {
             self.panes_changed(cx);
         }
@@ -2486,6 +2597,40 @@ impl Workspace {
     pub fn cycle_tab(&mut self, forward: bool, cx: &mut Context<Self>) {
         self.panes.cycle(forward);
         self.panes_changed(cx);
+    }
+
+    /// ⌘⇧T: the last tab closed, where it was.
+    pub fn reopen_tab(&mut self, cx: &mut Context<Self>) {
+        if self.panes.reopen() {
+            self.panes_changed(cx);
+        }
+    }
+
+    /// Ctrl+Shift+PgUp / PgDn: the active tab one place along its strip.
+    pub fn shift_tab(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let pane = self.panes.focused();
+        let index = self.panes.focused_tabs().active_index();
+        if self.panes.shift(pane, index, forward) {
+            self.panes_changed(cx);
+        }
+    }
+
+    /// ⌘1–⌘8, ⌘9 for the last: a tab of the focused pane.
+    pub fn go_to_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        let pane = self.panes.focused();
+        let count = self.panes.focused_tabs().all().len();
+        if count == 0 {
+            return;
+        }
+        let index = if index == usize::MAX {
+            count - 1
+        } else {
+            index
+        };
+        if index < count {
+            self.panes.activate(pane, index);
+            self.panes_changed(cx);
+        }
     }
 
     pub fn split(&mut self, edge: Edge, cx: &mut Context<Self>) {
@@ -2574,24 +2719,19 @@ impl Workspace {
             connected: self.ecu_connected(),
             unburned: self.unburned,
         };
+        let busy = self.work_running(cx);
         cx.spawn(async move |this, cx| {
             let mut go = true;
-            if let Some(question) = leaving::question(state) {
-                let labels = question.labels();
-                let picked = window.update(cx, |_, window, cx| {
-                    window.prompt(
-                        PromptLevel::Warning,
-                        question.message,
-                        Some(question.detail),
-                        &labels,
-                        cx,
-                    )
-                });
-                let index = match picked {
-                    Ok(answer) => answer.await.unwrap_or(usize::MAX),
-                    Err(_) => usize::MAX,
-                };
-                go = match question.answer(index) {
+            // Work going on first: kept running unless the user stops it
+            // (a burn is only waited for).
+            if let Some(question) = leaving::busy_question(&busy, "Quit") {
+                go = ask(window, &question, cx).await == Answer::Quit;
+                if go {
+                    let _ = this.update(cx, |this, cx| this.stop_work(&busy, cx));
+                }
+            }
+            if let Some(question) = leaving::question(state).filter(|_| go) {
+                go = match ask(window, &question, cx).await {
                     Answer::Quit => true,
                     Answer::Stay => false,
                     Answer::BurnAndQuit => {
@@ -3582,9 +3722,7 @@ impl Workspace {
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
-                                if this.panes.close(pane, i) {
-                                    this.panes_changed(cx);
-                                }
+                                this.close_tabs(pane, Closing::One(i), cx);
                             })),
                     )
                 })
@@ -3592,8 +3730,8 @@ impl Workspace {
                 .on_mouse_down(
                     MouseButton::Middle,
                     cx.listener(move |this, _, _, cx| {
-                        if closable && this.panes.close(pane, i) {
-                            this.panes_changed(cx);
+                        if closable {
+                            this.close_tabs(pane, Closing::One(i), cx);
                         }
                     }),
                 )
@@ -3728,8 +3866,14 @@ impl Workspace {
             }
             TabCommand::Shift(forward) => self.panes.shift(pane, index, forward),
             TabCommand::NewPane => self.panes.split((pane, index), pane, Edge::Right),
-            TabCommand::Close => self.panes.close(pane, index),
-            TabCommand::CloseOthers => self.panes.close_others(pane, index),
+            TabCommand::Close => {
+                self.close_tabs(pane, Closing::One(index), cx);
+                false
+            }
+            TabCommand::CloseOthers => {
+                self.close_tabs(pane, Closing::Others(index), cx);
+                false
+            }
         };
         if changed {
             self.panes_changed(cx);
@@ -5159,6 +5303,16 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
     on::<CloseTab>(&workspace, cx, |w, cx| w.close_tab(cx));
     on::<NextTab>(&workspace, cx, |w, cx| w.cycle_tab(true, cx));
     on::<PreviousTab>(&workspace, cx, |w, cx| w.cycle_tab(false, cx));
+    on::<ReopenClosedTab>(&workspace, cx, |w, cx| w.reopen_tab(cx));
+    on::<MoveTabLeft>(&workspace, cx, |w, cx| w.shift_tab(false, cx));
+    on::<MoveTabRight>(&workspace, cx, |w, cx| w.shift_tab(true, cx));
+    {
+        let workspace = workspace.clone();
+        cx.on_action(move |a: &crate::app_menus::ActivateTab, cx| {
+            let index = a.index;
+            let _ = workspace.update(cx, |w, cx| w.go_to_tab(index, cx));
+        });
+    }
     on::<ToggleSidebar>(&workspace, cx, |w, cx| w.toggle_sidebar(cx));
     on::<SearchSidebar>(&workspace, cx, |w, cx| w.search_sidebar(cx));
     on::<SidebarOnLeft>(&workspace, cx, |w, cx| w.set_sidebar_side(Side::Left, cx));
@@ -5402,9 +5556,7 @@ fn tab_list_rows(
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             let _ = close.update(cx, |w, cx| {
-                                if w.panes.close(pane, i) {
-                                    w.panes_changed(cx);
-                                }
+                                w.close_tabs(pane, Closing::One(i), cx);
                             });
                         }),
                 )
@@ -5601,6 +5753,34 @@ fn front_page_gauges(front: &[String], all: Vec<GaugeInfo>) -> Vec<GaugeInfo> {
         .iter()
         .filter_map(|name| all.iter().find(|g| &g.name == name).cloned())
         .collect()
+}
+
+/// Which tabs of a pane to close.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Closing {
+    One(usize),
+    /// Every tab but this one that isn't pinned.
+    Others(usize),
+}
+
+/// Ask `question` in the window; a dismissed prompt is its last answer
+/// (Cancel or Keep Running).
+async fn ask(window: AnyWindowHandle, question: &Question, cx: &mut AsyncApp) -> Answer {
+    let labels = question.labels();
+    let picked = window.update(cx, |_, window, cx| {
+        window.prompt(
+            PromptLevel::Warning,
+            &question.message,
+            Some(&question.detail),
+            &labels,
+            cx,
+        )
+    });
+    let index = match picked {
+        Ok(answer) => answer.await.unwrap_or(usize::MAX),
+        Err(_) => usize::MAX,
+    };
+    question.answer(index)
 }
 
 #[cfg(test)]

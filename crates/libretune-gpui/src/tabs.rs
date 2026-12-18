@@ -231,14 +231,25 @@ impl Tabs {
 
     /// Close every tab but `keep` that isn't pinned; `keep`
     /// becomes active. Returns whether a tab closed.
+    #[cfg(test)]
     pub fn close_others(&mut self, keep: usize) -> bool {
+        !self.close_others_taking(keep).is_empty()
+    }
+
+    /// [`Tabs::close_others`], giving back the tabs closed with the places
+    /// they had.
+    pub fn close_others_taking(&mut self, keep: usize) -> Vec<(usize, Tab)> {
         if keep >= self.tabs.len() || !self.can_close_others(keep) {
-            return false;
+            return Vec::new();
         }
         let kept = self.tabs[keep].clone();
+        let mut closed = Vec::new();
         let mut i = 0;
         self.tabs.retain(|t| {
             let stay = i == keep || t.pinned;
+            if !stay {
+                closed.push((i, t.clone()));
+            }
             i += 1;
             stay
         });
@@ -247,7 +258,7 @@ impl Tabs {
             .iter()
             .position(|t| t.key() == kept.key())
             .unwrap_or(0);
-        true
+        closed
     }
 
     /// Put a copy of tab `index` (numbered `copy`) right after it, unpinned,
