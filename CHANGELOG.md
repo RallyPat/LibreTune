@@ -13,6 +13,23 @@ relevant.
 
 ## [Unreleased]
 
+### 2026-12-17 — Discord Rich Presence
+
+#### Added
+
+- **Discord Rich Presence (opt-in)** — LibreTune can show what it is doing
+  on the user's Discord profile (`Tuning <project>` / live RPM, or with RPM,
+  MAP, AFR and coolant at the *Rich* detail level). It talks only to the
+  local Discord desktop client over its IPC pipe — no bot, token or internet
+  API — and never includes file paths or serial ports. Off by default;
+  Settings → General applies immediately and reports whether it is connected
+  or waiting for Discord. New `discord` module in `libretune-backend`
+  (`ipc.rs`, `presence.rs`, `task.rs`, `control.rs`); a four-second throttle
+  stays inside Discord's 15-updates-a-minute limit, and the task reconnects
+  with a backoff when Discord restarts. The Application ID is a placeholder
+  (`DISCORD_APPLICATION_ID`) until the maintainer creates the Discord
+  application; see the new manual page for the steps.
+
 ### 2026-12-15 — Relicensed to GPL-3.0-or-later
 
 #### Changed
