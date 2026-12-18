@@ -40,6 +40,9 @@ pub struct LogView {
     left: LogTab,
     /// The list's scroll offset, kept with the app's state.
     scroll: crate::view_state::KeptScroll,
+    /// Opened while a recording runs, the tab shows it rather than the log
+    /// it was left on (a copy of a tab keeps its source's log).
+    show_live: bool,
 }
 
 /// Something about the tab worth saving changed.
@@ -67,6 +70,30 @@ impl LogView {
             opened: None,
             left: LogTab::default(),
             scroll: Default::default(),
+            show_live: true,
+        }
+    }
+
+    /// A copy of a Log tab: as its source is, its log included.
+    pub fn restore_copy(&mut self, tab: LogTab, cx: &mut Context<Self>) {
+        self.show_live = false;
+        self.restore(tab, cx);
+    }
+
+    /// The recording, when one runs and the tab was just opened: on the
+    /// timeline, followed, unless it is there already.
+    fn show_recording(&mut self, cx: &mut Context<Self>) {
+        let live = self
+            .status
+            .as_ref()
+            .filter(|s| s.is_recording)
+            .and_then(|s| s.stream_path.clone())
+            .map(std::path::PathBuf::from);
+        let Some(live) = live else { return };
+        self.show_live = false;
+        let shown = self.opened.as_ref().map(|(t, _)| t.read(cx).path.clone());
+        if shown.as_ref() != Some(&live) {
+            self.open(live, cx);
         }
     }
 
@@ -111,6 +138,8 @@ impl LogView {
     /// Opens a log with the lanes and panel the tab was left with.
     /// A log left with lanes of its own opens with them.
     pub fn open(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        // A log picked: the tab stays on it.
+        self.show_live = false;
         let mut left = self.left.clone();
         if let Some(lanes) = cx
             .try_global::<crate::log_tabs::KeptLanes>()
@@ -321,6 +350,11 @@ impl LogView {
                     if let Some((logs, folder)) = logs {
                         this.logs = logs;
                         this.folder = Some(folder);
+                    }
+                    // Until the tab has shown a recording (or a log was
+                    // picked): one starting a moment later counts too.
+                    if this.show_live {
+                        this.show_recording(cx);
                     }
                     if opening {
                         #[cfg(debug_assertions)]

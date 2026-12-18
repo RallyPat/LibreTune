@@ -3852,7 +3852,7 @@ impl Workspace {
                     if let Some(state) = log {
                         self.panes_changed(cx);
                         if let Some(view) = self.log_view_in_front() {
-                            view.update(cx, |v, cx| v.restore(state, cx));
+                            view.update(cx, |v, cx| v.restore_copy(state, cx));
                         }
                         self.log_tabs_changed(cx);
                         return;
