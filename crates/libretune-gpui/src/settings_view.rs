@@ -519,7 +519,8 @@ impl SettingsView {
             | Setting::RecordRate
             | Setting::LogChannels
             | Setting::LogFolder
-            | Setting::CsvCopy => self.logging_control(setting, lt, cx),
+            | Setting::CsvCopy
+            | Setting::AskLogName => self.logging_control(setting, lt, cx),
         };
         setting_row(lt, topic.title, topic.hint, control, extra).into_any_element()
     }
@@ -1029,6 +1030,17 @@ impl SettingsView {
                     p.csv_copy,
                     lt,
                     move |on, cx| log_prefs::change(&backend, cx, |p| p.csv_copy = on),
+                )
+                .into_any_element(),
+                None,
+            ),
+            Setting::AskLogName => (
+                segmented(
+                    "ask-log-name",
+                    vec![("Off", false), ("On", true)],
+                    p.ask_name,
+                    lt,
+                    move |on, cx| log_prefs::change(&backend, cx, |p| p.ask_name = on),
                 )
                 .into_any_element(),
                 None,

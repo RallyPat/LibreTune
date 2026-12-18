@@ -289,6 +289,8 @@ pub struct Timeline {
     /// The events found in the log (`events`), the one gone to last, and
     /// when they were last looked for.
     events: Rc<Vec<libretune_core::datalog::events::LogEvent>>,
+    /// The log's markers, with their text (also among `events`).
+    markers: Rc<Vec<libretune_core::datalog::ltlog::LogMarker>>,
     event_at: Option<usize>,
     events_read: Option<std::time::Instant>,
     /// The log compared with (`compare`), the folder's other logs for
@@ -380,6 +382,7 @@ impl Timeline {
                 .filter(|s| play::SPEEDS.contains(s))
                 .unwrap_or(1.0),
             events: Rc::default(),
+            markers: Rc::default(),
             event_at: None,
             events_read: None,
             compare: None,
@@ -917,17 +920,19 @@ impl Timeline {
     }
 
     /// Stops the recording; the timeline reads the finished log once more.
-    fn stop(&mut self, cx: &mut Context<Self>) {
-        let done = self.backend.run(|b| async move { b.stop_logging().await });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Err(e)) = done.await {
-                let _ = this.update(cx, |this, cx| {
-                    this.error = Some(e.to_string());
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+    /// Whether this is the log being recorded.
+    pub fn live(&self) -> bool {
+        self.recording
+    }
+
+    /// Its file was renamed.
+    pub fn renamed(&mut self, to: PathBuf, cx: &mut Context<Self>) {
+        self.name = to
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        self.path = to;
+        cx.emit(TimelineEvent::Changed);
+        cx.notify();
     }
 
     fn fit(&mut self, cx: &mut Context<Self>) {
@@ -1097,6 +1102,11 @@ impl Timeline {
         match k.key.as_str() {
             // Only with the timeline itself focused: a focused button or
             // field takes its own Space.
+            // The recording: a marker (as Space anywhere else); a log:
+            // play and pause.
+            "space" if self.recording && self.focus.is_focused(window) => {
+                window.dispatch_action(Box::new(crate::app_menus::AddMarker), cx)
+            }
             "space" if self.lens == Lens::Timeline && self.focus.is_focused(window) => {
                 self.toggle_play(cx)
             }
@@ -1184,13 +1194,51 @@ impl Timeline {
                 v_flex()
                     .min_w(px(96.))
                     .flex_shrink(1.)
-                    .child(
-                        div()
-                            .text_size(lt.text(text::ROW))
-                            .font_weight(FontWeight::MEDIUM)
-                            .truncate()
-                            .child(self.name.clone()),
-                    )
+                    .child({
+                        let name = h_flex()
+                            .id("log-name")
+                            .group("log-name")
+                            .min_w_0()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .text_size(lt.text(text::ROW))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .truncate()
+                                    .child(self.name.clone()),
+                            );
+                        // A click renames it (not while it records).
+                        if self.recording {
+                            name
+                        } else {
+                            let path = self.path.clone();
+                            name.cursor_pointer()
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .invisible()
+                                        .group_hover("log-name", |s| s.visible())
+                                        .child(
+                                            Icon::empty()
+                                                .path(icon::EDIT)
+                                                .size(px(13.))
+                                                .text_color(colors.faint),
+                                        ),
+                                )
+                                .tooltip(|window, cx| {
+                                    gpui_kit::component::tooltip::Tooltip::new("Rename…")
+                                        .build(window, cx)
+                                })
+                                .on_click(move |_, window, cx| {
+                                    window.dispatch_action(
+                                        Box::new(crate::app_menus::RenameLog {
+                                            path: path.clone(),
+                                        }),
+                                        cx,
+                                    )
+                                })
+                        }
+                    })
                     .child(
                         div()
                             .text_size(lt.text(text::SMALL))
@@ -1234,8 +1282,19 @@ impl Timeline {
                     .child(
                         Button::new("log-stop")
                             .danger()
+                            .icon(Icon::empty().path(icon::STOP))
                             .label("Stop")
-                            .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(crate::app_menus::StopLogging), cx)
+                            }),
+                    )
+                    .child(
+                        button("log-marker", "Marker")
+                            .icon(Icon::empty().path(icon::MARKER))
+                            .tooltip(crate::keys::tip("Add a marker here", "log.marker", cx))
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(crate::app_menus::AddMarker), cx)
+                            }),
                     )
             })
             .child(div().flex_1())
@@ -1612,6 +1671,14 @@ impl Timeline {
         let (cursor, selection) = (self.cursor, self.selection);
         let visits = self.visit_spans();
         let drawn = (i == 0).then(|| self.plot.clone());
+        // Markers: a line through every lane, named along the last.
+        let marks = self.markers_in(t0, t1);
+        let marks_at: Vec<f64> = marks.iter().map(|(t, _)| *t).collect();
+        let named = if i + 1 == self.lanes.len() {
+            marks
+        } else {
+            Vec::new()
+        };
         let labels = |r: (f64, f64), color: Hsla, align_right: bool| {
             let mid = (r.0 + r.1) / 2.0;
             v_flex()
@@ -1774,6 +1841,15 @@ impl Timeline {
                                         BorderStyle::Solid,
                                     ));
                                 }
+                                for &t in &marks_at {
+                                    window.paint_quad(fill(
+                                        Bounds::new(
+                                            point(x_of(t), b.origin.y),
+                                            size(px(1.), b.size.height),
+                                        ),
+                                        colors.ok.opacity(0.7),
+                                    ));
+                                }
                                 for (points, color, (lo, hi), conv) in theirs.iter().chain(&traces)
                                 {
                                     let y_of = |v: f32| {
@@ -1805,6 +1881,23 @@ impl Timeline {
                         )
                         .size_full(),
                     )
+                    .children(named.into_iter().map(|(t, text)| {
+                        div()
+                            .absolute()
+                            .bottom(px(4.))
+                            .left(relative(((t - t0) / (t1 - t0)) as f32))
+                            .ml(px(3.))
+                            .max_w(px(180.))
+                            .truncate()
+                            .px(px(5.))
+                            .rounded(px(4.))
+                            .bg(colors.chrome)
+                            .border_1()
+                            .border_color(colors.ok.opacity(0.6))
+                            .text_size(lt.text(text::SMALL))
+                            .text_color(colors.text)
+                            .child(text)
+                    }))
                     .child(chips),
             )
             .child(match (right_axis, lane.get(1)) {

@@ -19,10 +19,14 @@ pub enum EventKind {
     FuelCut,
     /// At the rev limiter.
     RevLimit,
+    /// Put in by the user while recording (Space); a moment, not a
+    /// stretch. Not found in the data: read from the log.
+    Marker,
 }
 
 impl EventKind {
-    pub const ALL: [EventKind; 4] = [
+    pub const ALL: [EventKind; 5] = [
+        EventKind::Marker,
         EventKind::Pull,
         EventKind::Knock,
         EventKind::FuelCut,
@@ -35,6 +39,7 @@ impl EventKind {
             EventKind::Knock => "Knock",
             EventKind::FuelCut => "Fuel cut",
             EventKind::RevLimit => "Rev limiter",
+            EventKind::Marker => "Marker",
         }
     }
 }

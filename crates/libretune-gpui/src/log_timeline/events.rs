@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::{h_flex, IconName};
 use gpui_kit::*;
-use libretune_core::datalog::events::EventKind;
+use libretune_core::datalog::events::{EventKind, LogEvent};
+use libretune_core::datalog::ltlog::LogMarker;
 use libretune_core::datalog::view::clock;
 
 use super::Timeline;
@@ -30,6 +31,7 @@ pub(super) fn event_color(kind: EventKind, colors: &Colors) -> Hsla {
         EventKind::Knock => colors.danger,
         EventKind::FuelCut => colors.faint,
         EventKind::RevLimit => colors.warn,
+        EventKind::Marker => colors.ok,
     }
 }
 
@@ -38,12 +40,22 @@ impl Timeline {
     pub(super) fn read_events(&mut self, cx: &mut Context<Self>) {
         self.events_read = Some(Instant::now());
         let (path, channels) = (self.path.clone(), self.channels.clone());
-        let read = self
-            .backend
-            .run(move |b| async move { b.log_events(path, channels).await });
+        let read = self.backend.run(move |b| async move {
+            let events = b.log_events(path.clone(), channels).await;
+            let markers = b.log_markers(path).await.unwrap_or_default();
+            events.map(|e| (e, markers))
+        });
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(events)) = read.await {
+            if let Ok(Ok((mut events, markers))) = read.await {
+                // The markers among them, a moment each, by time.
+                events.extend(markers.iter().map(|m| LogEvent {
+                    kind: EventKind::Marker,
+                    start: m.time.as_secs_f64(),
+                    end: m.time.as_secs_f64(),
+                }));
+                events.sort_by(|a, b| a.start.total_cmp(&b.start));
                 let _ = this.update(cx, |this, cx| {
+                    this.markers = Rc::new(markers);
                     this.event_at = this.event_at.filter(|i| *i < events.len());
                     this.events = Rc::new(events);
                     // Debug: LIBRETUNE_DEBUG_EVENT=3 goes to the fourth.
@@ -67,6 +79,45 @@ impl Timeline {
         if self.events_read.is_none_or(|t| t.elapsed() >= LIVE_EVERY) {
             self.read_events(cx);
         }
+    }
+
+    /// A marker just put in the recording shown: on at once, not at the
+    /// next reading.
+    pub fn marker_added(&mut self, marker: LogMarker, cx: &mut Context<Self>) {
+        let t = marker.time.as_secs_f64();
+        let mut events = (*self.events).clone();
+        let at = events.partition_point(|e| e.start <= t);
+        events.insert(
+            at,
+            LogEvent {
+                kind: EventKind::Marker,
+                start: t,
+                end: t,
+            },
+        );
+        self.event_at = self.event_at.map(|i| if i >= at { i + 1 } else { i });
+        self.events = Rc::new(events);
+        let mut markers = (*self.markers).clone();
+        markers.push(marker);
+        self.markers = Rc::new(markers);
+        cx.notify();
+    }
+
+    /// A marker event's text.
+    pub(super) fn marker_text(&self, t: f64) -> Option<&str> {
+        self.markers
+            .iter()
+            .find(|m| (m.time.as_secs_f64() - t).abs() < 1e-6)
+            .map(|m| m.text.as_str())
+    }
+
+    /// The markers within `t0..t1`, for the lanes: (time, text).
+    pub(super) fn markers_in(&self, t0: f64, t1: f64) -> Vec<(f64, SharedString)> {
+        self.markers
+            .iter()
+            .map(|m| (m.time.as_secs_f64(), SharedString::from(m.text.clone())))
+            .filter(|(t, _)| *t >= t0 && *t <= t1)
+            .collect()
     }
 
     /// Shows event `i` (wrapping around), selected, the cursor at its
@@ -117,10 +168,14 @@ impl Timeline {
         let label = match at {
             Some(i) => {
                 let e = self.events[i];
+                let name = match e.kind {
+                    EventKind::Marker => self.marker_text(e.start).unwrap_or("Marker").to_string(),
+                    kind => kind.label().to_string(),
+                };
                 h_flex()
                     .gap(px(6.))
                     .child(dot(event_color(e.kind, &colors)))
-                    .child(e.kind.label())
+                    .child(div().max_w(px(220.)).truncate().child(name))
                     .child(
                         div()
                             .font_family(text::NUM_FONT)
@@ -148,7 +203,10 @@ impl Timeline {
                     .cursor_pointer()
                     .hover(|s| s.bg(colors.raised))
                     .child(dot(event_color(kind, &colors)))
-                    .child(kind.label())
+                    .child(match kind {
+                        EventKind::Marker => "Markers",
+                        kind => kind.label(),
+                    })
                     .child(
                         div()
                             .font_family(text::NUM_FONT)

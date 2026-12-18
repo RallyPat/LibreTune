@@ -131,6 +131,7 @@ pub enum Setting {
     LogChannels,
     LogFolder,
     CsvCopy,
+    AskLogName,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -422,6 +423,13 @@ pub const TOPICS: &[Topic] = &[
         "When a recording ends, a .csv copy goes into the folder's csv folder, for tools that don't read LibreTune logs (.ltlog).",
         "datalog csv export format mlg megalogviewer spreadsheet excel copy",
         Some(Setting::CsvCopy),
+    ),
+    topic(
+        S::DataLogging,
+        "Name each log when it stops",
+        "Stopping a recording asks for a name. Off, logs keep their date and time; any log can be renamed from the Log page later.",
+        "datalog rename name title prompt ask stop",
+        Some(Setting::AskLogName),
     ),
     topic(
         S::AutoTune,

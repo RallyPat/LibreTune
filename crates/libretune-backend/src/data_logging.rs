@@ -244,6 +244,50 @@ pub fn write_csv_copy(log: &std::path::Path) -> std::io::Result<PathBuf> {
     Ok(csv)
 }
 
+/// Where `log` goes renamed `name`: beside it, keeping its extension (one
+/// typed is dropped). Refused: a blank name, one with characters a file
+/// name can't hold anywhere, and one taken by another log.
+pub fn renamed_log_path(log: &std::path::Path, name: &str) -> Result<PathBuf, String> {
+    let ext = log
+        .extension()
+        .map(|e| e.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let mut name = name.trim();
+    if !ext.is_empty() {
+        let dotted = format!(".{ext}");
+        if name.len() > dotted.len() && name.to_lowercase().ends_with(&dotted.to_lowercase()) {
+            name = name[..name.len() - dotted.len()].trim_end();
+        }
+    }
+    if name.is_empty() {
+        return Err("Give the log a name.".into());
+    }
+    if name.starts_with('.') || name.ends_with('.') {
+        return Err("A log's name can't start or end with a dot.".into());
+    }
+    if let Some(bad) = name.chars().find(|c| {
+        matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()
+    }) {
+        return Err(format!("A log's name can't have {bad:?} in it."));
+    }
+    if name.chars().count() > 120 {
+        return Err("That name is too long.".into());
+    }
+    let file = if ext.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name}.{ext}")
+    };
+    let to = log.with_file_name(file);
+    // The same name, or only its case changed: the same file to the OS.
+    let same =
+        to == log || to.to_string_lossy().to_lowercase() == log.to_string_lossy().to_lowercase();
+    if !same && to.exists() {
+        return Err(format!("There is a log named {name} already."));
+    }
+    Ok(to)
+}
+
 /// Whether a log may be deleted from the Log page: one in the logs folder,
 /// in a format the page lists, and not the one being recorded.
 pub fn may_delete_log(
@@ -464,6 +508,62 @@ impl Backend {
             }
         }
         Ok(())
+    }
+
+    /// Put a marker in the recording now: `text`, or "Marker N" when it's
+    /// blank. Refused with nothing being recorded.
+    pub async fn add_log_marker(
+        &self,
+        text: String,
+    ) -> BackendResult<libretune_core::datalog::ltlog::LogMarker> {
+        let mut logger = self.data_logger.lock().await;
+        match logger.add_marker(&text) {
+            Ok(Some(marker)) => Ok(marker),
+            Ok(None) => Err("Start logging to add a marker.".to_string().into()),
+            Err(e) => Err(format!("Couldn't write the marker: {e}").into()),
+        }
+    }
+
+    /// The markers in the log at `path` (`.ltlog`; other formats have
+    /// none yet).
+    pub async fn log_markers(
+        &self,
+        path: PathBuf,
+    ) -> BackendResult<Vec<libretune_core::datalog::ltlog::LogMarker>> {
+        if libretune_core::datalog::LogFormat::from_extension(&path)
+            != Some(libretune_core::datalog::LogFormat::Ltlog)
+        {
+            return Ok(Vec::new());
+        }
+        let read = tokio::task::spawn_blocking(move || {
+            libretune_core::datalog::ltlog::read_ltlog_markers(&path)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        Ok(read.map_err(|e| format!("Couldn't read the markers: {e}"))?)
+    }
+
+    /// Rename a log of the logs folder (and its CSV copy, if it has one).
+    /// Not the one being recorded. Returns where it is now.
+    pub async fn rename_log(&self, path: PathBuf, name: String) -> BackendResult<PathBuf> {
+        let folder = self.log_folder().await;
+        let recording = self.recording_path().await;
+        may_delete_log(&path, &folder, recording.as_deref()).map_err(|e| {
+            e.replace("deleted", "renamed")
+                .replace("Stop logging first.", "Stop logging to rename it.")
+        })?;
+        let to = renamed_log_path(&path, &name)?;
+        if to == path {
+            return Ok(to);
+        }
+        std::fs::rename(&path, &to).map_err(|e| format!("Couldn't rename the log: {e}"))?;
+        let csv = csv_copy_path(&path);
+        if csv.is_file() {
+            if let Err(e) = std::fs::rename(&csv, csv_copy_path(&to)) {
+                tracing::warn!("renaming the log's csv copy: {e}");
+            }
+        }
+        Ok(to)
     }
 
     /// The channels a recording can hold, each with whether it's on
@@ -1036,6 +1136,83 @@ mod tests {
         (2500.0, 60.0, 13.8),
         (4000.0, 95.0, 12.9),
     ];
+
+    #[test]
+    fn a_log_is_renamed_beside_itself_keeping_its_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("2026-12-18_12.00.00.ltlog");
+        std::fs::write(&log, b"x").unwrap();
+        std::fs::write(dir.path().join("Taken.ltlog"), b"y").unwrap();
+        let to = |n: &str| super::renamed_log_path(&log, n);
+        assert_eq!(
+            to("  Track day  ").unwrap(),
+            dir.path().join("Track day.ltlog")
+        );
+        assert_eq!(to("Dyno.ltlog").unwrap(), dir.path().join("Dyno.ltlog"));
+        assert_eq!(to("Dyno.LTLOG").unwrap(), dir.path().join("Dyno.ltlog"));
+        assert_eq!(to("v1.2 base").unwrap(), dir.path().join("v1.2 base.ltlog"));
+        assert_eq!(to("2026-12-18_12.00.00").unwrap(), log, "unchanged");
+        assert!(to("").is_err());
+        assert!(to(".ltlog").is_err());
+        assert!(to("a/b").is_err());
+        assert!(to("a:b").is_err());
+        assert!(to(".hidden").is_err());
+        assert!(to("Taken").unwrap_err().contains("already"));
+    }
+
+    #[tokio::test]
+    async fn markers_go_in_the_recording_and_a_log_renames_with_its_csv() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, _dir) = session_with_project(AUTOTUNE_INI).await;
+        assert!(
+            session.add_log_marker(String::new()).await.is_err(),
+            "not logging"
+        );
+        session
+            .update_setting("log_csv_copy".into(), "true".into())
+            .await
+            .unwrap();
+        session.start_logging(Some(200.0)).await.unwrap();
+        let log = std::path::PathBuf::from(
+            session
+                .get_logging_status()
+                .await
+                .unwrap()
+                .stream_path
+                .unwrap(),
+        );
+        record(&session, &DRIVE[..1]).await;
+        let m = session.add_log_marker(String::new()).await.unwrap();
+        assert_eq!(m.text, "Marker 1");
+        session.add_log_marker("Pull".into()).await.unwrap();
+        record(&session, &DRIVE[1..]).await;
+        assert!(
+            session
+                .rename_log(log.clone(), "Dyno".into())
+                .await
+                .is_err(),
+            "not while it records"
+        );
+        let live = session.log_markers(log.clone()).await.unwrap();
+        assert_eq!(live.len(), 2, "readable while it records");
+        session.stop_logging().await.unwrap();
+
+        let to = session
+            .rename_log(log.clone(), "Dyno".into())
+            .await
+            .unwrap();
+        assert_eq!(to.file_name().unwrap(), "Dyno.ltlog");
+        assert!(!log.exists() && to.is_file());
+        assert!(
+            super::csv_copy_path(&to).is_file(),
+            "its csv copy came along"
+        );
+        let markers = session.log_markers(to).await.unwrap();
+        assert_eq!(
+            markers.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
+            ["Marker 1", "Pull"]
+        );
+    }
 
     #[tokio::test]
     async fn channels_turned_off_are_left_out_and_a_csv_copy_is_kept() {

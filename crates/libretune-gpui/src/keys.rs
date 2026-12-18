@@ -114,9 +114,10 @@ fn apply(cx: &mut App) {
     };
     let custom = keys.custom.clone();
     let mut bound = keys.bound.clone();
-    // A key with no modifier ("/") would fire while typing: only outside
-    // text boxes.
-    let not_typing = KeyBindingContextPredicate::parse("Workspace && !Input")
+    // A key with no modifier ("/", Space) would fire while typing: only
+    // outside text boxes. A focused log timeline has its own (Space plays
+    // it, or marks the recording it shows).
+    let not_typing = KeyBindingContextPredicate::parse("Workspace && !Input && !LogTimeline")
         .ok()
         .map(Rc::new);
     let mut out = Vec::new();
@@ -334,7 +335,10 @@ mod tests {
         assert_eq!(caps("/", linux), [["/"]]);
         assert_eq!(caps("cmd-}", mac), [["⌘", "}"]]);
         assert_eq!(caps("cmd-alt-right", mac), [["⌥", "⌘", "→"]]);
-        assert_eq!(caps("ctrl-shift-pagedown", linux), [["Ctrl", "Shift", "PgDn"]]);
+        assert_eq!(
+            caps("ctrl-shift-pagedown", linux),
+            [["Ctrl", "Shift", "PgDn"]]
+        );
         assert_eq!(caps("secondary-k secondary-s", linux).len(), 2);
     }
 }

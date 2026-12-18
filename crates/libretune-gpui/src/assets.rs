@@ -49,6 +49,7 @@ const EXTRA: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/crosshair.svg"),
     ),
     ("icons/pin.svg", include_bytes!("../assets/icons/pin.svg")),
+    ("icons/flag.svg", include_bytes!("../assets/icons/flag.svg")),
     (
         "icons/pencil.svg",
         include_bytes!("../assets/icons/pencil.svg"),
@@ -214,6 +215,7 @@ pub mod icon {
     pub const PIN: &str = "icons/pin.svg";
     pub const TOOL: &str = "icons/wrench.svg";
     pub const EDIT: &str = "icons/pencil.svg";
+    pub const MARKER: &str = "icons/flag.svg";
     pub const GRIP: &str = "icons/grip-vertical.svg";
     pub const DELETE: &str = "icons/trash.svg";
     pub const OPEN: &str = "icons/folder-open.svg";

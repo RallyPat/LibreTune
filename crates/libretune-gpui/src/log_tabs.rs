@@ -46,6 +46,15 @@ impl KeptLanes {
         self.0.insert(0, (path, lanes));
         self.0.truncate(KEPT_LANES);
     }
+
+    /// A log renamed: its lanes go with it.
+    pub fn rename(&mut self, from: &Path, to: &Path) {
+        for (p, _) in &mut self.0 {
+            if p == from {
+                *p = to.to_path_buf();
+            }
+        }
+    }
 }
 
 /// One Log tab.

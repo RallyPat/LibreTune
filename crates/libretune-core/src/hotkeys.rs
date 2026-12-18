@@ -221,6 +221,14 @@ pub const SHORTCUTS: &[Shortcut] = &[
         None,
     ),
     s(
+        "log.marker",
+        "Add a marker to the log",
+        G::General,
+        S::App,
+        &["space"],
+        None,
+    ),
+    s(
         "tabs.new",
         "New tab",
         G::TabsAndPanes,

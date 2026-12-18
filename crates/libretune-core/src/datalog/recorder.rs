@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::ltlog::{LtlogChannel, LtlogSchema, LtlogWriter};
+use super::ltlog::{LogMarker, LtlogChannel, LtlogSchema, LtlogWriter};
 use super::LogEntry;
 
 /// Samples kept in RAM for the live graph. The file is the log.
@@ -31,6 +31,8 @@ pub struct DataLogger {
     last_timestamp: Duration,
     /// Continuous stream-to-disk writer. `None` = not streaming.
     stream: Option<LtlogWriter>,
+    /// Markers put in this recording.
+    markers: usize,
     /// Path of the file currently being written.
     stream_path: Option<PathBuf>,
     /// Directory used to open timestamped files (for rotate-on-clear).
@@ -64,6 +66,7 @@ impl DataLogger {
             last_sample: None,
             last_timestamp: Duration::ZERO,
             stream: None,
+            markers: 0,
             stream_path: None,
             stream_dir: None,
             finished_path: None,
@@ -169,7 +172,31 @@ impl DataLogger {
         self.last_sample = None;
         self.last_timestamp = Duration::ZERO;
         self.rows_written = 0;
+        self.markers = 0;
         self.tail.clear();
+    }
+
+    /// Put a marker in the recording now: `text`, or "Marker N" (N
+    /// counting this recording's) when it's blank. `None` when nothing
+    /// is being recorded to a file.
+    pub fn add_marker(&mut self, text: &str) -> std::io::Result<Option<LogMarker>> {
+        let (true, Some(w)) = (self.is_recording, self.stream.as_mut()) else {
+            return Ok(None);
+        };
+        let time = self
+            .start_time
+            .map(|start| start.elapsed())
+            .unwrap_or_default()
+            .max(self.last_timestamp);
+        // As the file keeps it: to the microsecond.
+        let time = Duration::from_micros(time.as_micros() as u64);
+        self.markers += 1;
+        let text = match text.trim() {
+            "" => format!("Marker {}", self.markers),
+            t => t.to_string(),
+        };
+        w.push_marker(time, &text)?;
+        Ok(Some(LogMarker { time, text }))
     }
 
     /// Stop recording and finalize the log file.
@@ -459,5 +486,24 @@ mod tests {
         if let Some(dir) = path.parent() {
             let _ = std::fs::remove_dir_all(dir);
         }
+    }
+
+    #[test]
+    fn markers_are_numbered_per_recording_and_need_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m.ltlog");
+        let mut log = DataLogger::new(vec!["rpm".into()]);
+        assert_eq!(log.add_marker("").unwrap(), None, "not recording");
+        log.start_streaming(&path).unwrap();
+        log.start();
+        log.record_unthrottled(vec![900.0]);
+        let first = log.add_marker(" ").unwrap().unwrap();
+        assert_eq!(first.text, "Marker 1");
+        assert_eq!(log.add_marker("Pull").unwrap().unwrap().text, "Pull");
+        assert_eq!(log.add_marker("").unwrap().unwrap().text, "Marker 3");
+        log.stop();
+        let read = super::super::ltlog::read_ltlog_markers(&path).unwrap();
+        assert_eq!(read.len(), 3);
+        assert_eq!(read[0], first);
     }
 }

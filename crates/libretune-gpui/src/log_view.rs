@@ -370,20 +370,61 @@ impl LogView {
         .detach();
     }
 
-    fn is_recording(&self) -> bool {
+    pub(crate) fn is_recording(&self) -> bool {
         self.status.as_ref().is_some_and(|s| s.is_recording)
     }
 
-    /// Start or stop, as the Start/Stop tile (and ⌘L) says.
-    pub fn toggle(&mut self, cx: &mut Context<Self>) {
-        let stop = self.is_recording();
-        let done = self.backend.run(move |b| async move {
-            if stop {
-                b.stop_logging().await
-            } else {
-                b.start_recording().await
+    /// The workspace stopped the recording: shown at once.
+    pub fn recording_stopped(&mut self, cx: &mut Context<Self>) {
+        if let Some(s) = &mut self.status {
+            s.is_recording = false;
+        }
+        self.refresh_logs(cx);
+        cx.notify();
+    }
+
+    /// A marker went into the recording: on the timeline showing it.
+    pub fn marker_added(
+        &mut self,
+        marker: libretune_core::datalog::ltlog::LogMarker,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((timeline, _)) = &self.opened {
+            if timeline.read(cx).live() {
+                timeline.update(cx, |t, cx| t.marker_added(marker, cx));
             }
-        });
+        }
+    }
+
+    /// A log was renamed: the list, and the timeline if it shows it.
+    pub fn log_renamed(
+        &mut self,
+        from: &std::path::Path,
+        to: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((timeline, _)) = &self.opened {
+            if timeline.read(cx).path == from {
+                timeline.update(cx, |t, cx| t.renamed(to.to_path_buf(), cx));
+            }
+        }
+        self.refresh_logs(cx);
+    }
+
+    /// Start or stop, as the Start/Stop tile says (stopping goes through
+    /// the workspace, which may ask for the log's name).
+    pub fn toggle(&mut self, cx: &mut Context<Self>) {
+        if self.is_recording() {
+            let workspace = self.workspace.clone();
+            // Not from inside the workspace's own update (⌘L).
+            cx.defer(move |cx| {
+                let _ = workspace.update(cx, |w, cx| w.stop_logging(cx));
+            });
+            return;
+        }
+        let done = self
+            .backend
+            .run(|b| async move { b.start_recording().await });
         let backend = self.backend.clone();
         cx.spawn(async move |this, cx| {
             let error = match done.await {
@@ -392,7 +433,7 @@ impl LogView {
                 Err(e) => Some(e),
             };
             // Started: the timeline follows the new recording.
-            let live = if !stop && error.is_none() {
+            let live = if error.is_none() {
                 backend
                     .run(|b| async move { b.get_logging_status().await })
                     .await
@@ -571,6 +612,21 @@ impl LogView {
                                     cx.reveal_path(&path)
                                 }),
                         )
+                        .when(!log.recording, |r| {
+                            let path = log.path.clone();
+                            r.child(
+                                icon_path_button(("log-rename", i), icon::EDIT, "Rename…")
+                                    .on_click(move |_, window, cx| {
+                                        cx.stop_propagation();
+                                        window.dispatch_action(
+                                            Box::new(crate::app_menus::RenameLog {
+                                                path: path.clone(),
+                                            }),
+                                            cx,
+                                        )
+                                    }),
+                            )
+                        })
                         .when(!log.recording, |r| {
                             let log = log.clone();
                             r.child(

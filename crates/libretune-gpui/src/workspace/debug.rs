@@ -318,10 +318,35 @@ impl Workspace {
                     self.tab_command(pane, index, command, cx);
                 }
             } else if let Some(rest) = label.strip_prefix("Log") {
-                // "Log", or "Log:record" to start a recording too.
+                // "Log", or "Log:record" to start a recording too;
+                // "Log:mark" also puts markers in it at 3 and 6 s;
+                // "Log:name" asks for the newest log's name, as after Stop.
                 self.open_log(cx);
-                if rest == ":record" {
+                if rest == ":record" || rest == ":mark" {
                     self.toggle_logging(cx);
+                }
+                if rest == ":mark" {
+                    cx.spawn(async move |this, cx| {
+                        for _ in 0..2 {
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_secs(3))
+                                .await;
+                            let _ = this.update(cx, |w, cx| w.add_marker(cx));
+                        }
+                    })
+                    .detach();
+                }
+                if rest == ":name" {
+                    let newest = self.backend.run(|b| async move { b.recent_logs().await });
+                    cx.spawn(async move |this, cx| {
+                        let Ok(logs) = newest.await else { return };
+                        if let Some(log) = logs.into_iter().find(|l| !l.recording) {
+                            let _ = this.update(cx, |w, cx| {
+                                w.ask_log_name(log.path, crate::log_rename::Asked::Stopped, cx)
+                            });
+                        }
+                    })
+                    .detach();
                 }
             } else if label == "AutoTune:start" {
                 // The AutoTune tab, a session started once its tables load.

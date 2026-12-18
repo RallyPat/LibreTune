@@ -31,11 +31,11 @@ use libretune_core::protocol::ConnectionState;
 
 use crate::afr_cal_view::AfrCalView;
 use crate::app_menus::{
-    AddCheckpoint, CloseProject, CloseTab, CloseWindow, Connect, Disconnect, ExportTune,
+    AddCheckpoint, AddMarker, CloseProject, CloseTab, CloseWindow, Connect, Disconnect, ExportTune,
     FocusNextPane, FocusPreviousPane, ImportTsProject, LoadTune, MergePanes, Minimize, MoveTabLeft,
     MoveTabRight, MoveTabToNextPane, MoveTabToPreviousPane, NewProject, NewTab, NextTab,
     OpenProject, OpenSettings, OpenTool, PreviousTab, Quit, ReopenClosedTab, SearchIniOnline,
-    SearchSidebar, ShowHistory, SidebarOnLeft, SidebarOnRight, SplitDown, SplitRight,
+    SearchSidebar, ShowHistory, SidebarOnLeft, SidebarOnRight, SplitDown, SplitRight, StopLogging,
     ToggleFullScreen, ToggleLogging, ToggleSidebar, Zoom,
 };
 use crate::assets::icon;
@@ -2003,18 +2003,18 @@ impl Workspace {
     /// Start or stop a recording (⌘L, ECU › Start/Stop Logging), whether
     /// or not the Log tab is open.
     fn toggle_logging(&mut self, cx: &mut Context<Self>) {
-        if let Some(view) = self.log_view_in_front() {
+        let front = self.log_view_in_front();
+        if self.recording() || front.as_ref().is_some_and(|v| v.read(cx).is_recording()) {
+            self.stop_logging(cx);
+            return;
+        }
+        if let Some(view) = front {
             view.update(cx, |v, cx| v.toggle(cx));
             return;
         }
-        let stop = self.logging.is_some_and(|(recording, _)| recording);
-        let done = self.backend.run(move |b| async move {
-            if stop {
-                b.stop_logging().await
-            } else {
-                b.start_recording().await
-            }
-        });
+        let done = self
+            .backend
+            .run(|b| async move { b.start_recording().await });
         let window = self.window;
         cx.spawn(async move |_, cx| {
             let error = match done.await {
@@ -2032,6 +2032,107 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// Stop the recording (⌘L, Stop on the Log page or above the
+    /// timeline); then, when Settings › Data logging says to, ask for the
+    /// log's name.
+    pub fn stop_logging(&mut self, cx: &mut Context<Self>) {
+        let ask = crate::log_prefs::LogPrefs::get(cx).is_some_and(|p| p.ask_name);
+        let done = self.backend.run(|b| async move {
+            let path = b
+                .get_logging_status()
+                .await
+                .ok()
+                .filter(|s| s.is_recording)
+                .and_then(|s| s.stream_path);
+            b.stop_logging().await.map(|()| path)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = done.await.and_then(|r| r.map_err(String::from));
+            let _ = this.update(cx, |w, cx| {
+                match result {
+                    Ok(path) => {
+                        // Shown stopped at once, not at the next poll.
+                        if let Some((recording, _)) = &mut w.logging {
+                            *recording = false;
+                        }
+                        w.check_busy(cx);
+                        for view in w.views.logs.values() {
+                            view.update(cx, |v, cx| v.recording_stopped(cx));
+                        }
+                        if let Some(path) = path.filter(|_| ask) {
+                            w.ask_log_name(path.into(), crate::log_rename::Asked::Stopped, cx);
+                        }
+                    }
+                    Err(e) => notify::toast(
+                        w.window,
+                        Toast::Warning,
+                        format!("Couldn't stop logging: {e}"),
+                        cx,
+                    ),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Space (Log › Add Marker): a marker in the recording, now; the Log
+    /// tabs showing the recording show it at once.
+    pub fn add_marker(&mut self, cx: &mut Context<Self>) {
+        let done = self
+            .backend
+            .run(|b| async move { b.add_log_marker(String::new()).await });
+        cx.spawn(async move |this, cx| {
+            let result = done.await.and_then(|r| r.map_err(String::from));
+            let _ = this.update(cx, |w, cx| match result {
+                Ok(marker) => {
+                    let at = libretune_core::datalog::view::clock(marker.time.as_secs_f64(), false);
+                    notify::toast(
+                        w.window,
+                        Toast::Success,
+                        format!("{} at {at}", marker.text),
+                        cx,
+                    );
+                    for view in w.views.logs.values() {
+                        view.update(cx, |v, cx| v.marker_added(marker.clone(), cx));
+                    }
+                }
+                Err(e) => notify::toast(w.window, Toast::Info, e, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Ask for a log's (new) name, then rename it.
+    pub fn ask_log_name(
+        &mut self,
+        path: std::path::PathBuf,
+        asked: crate::log_rename::Asked,
+        cx: &mut Context<Self>,
+    ) {
+        let backend = self.backend.clone();
+        let me = cx.entity().downgrade();
+        let _ = self.window.update(cx, |_, window, cx| {
+            crate::log_rename::ask(backend, me, path, asked, window, cx)
+        });
+    }
+
+    /// A log was renamed: the Log tabs, their saved state and its kept
+    /// lanes follow it.
+    pub fn log_renamed(
+        &mut self,
+        from: &std::path::Path,
+        to: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) {
+        cx.default_global::<crate::log_tabs::KeptLanes>()
+            .rename(from, to);
+        for view in self.views.logs.values() {
+            view.update(cx, |v, cx| v.log_renamed(from, to, cx));
+        }
+        self.log_tabs_changed(cx);
     }
 
     fn open_tool(&mut self, id: &'static str, cx: &mut Context<Self>) {
@@ -5300,6 +5401,17 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
     on::<Disconnect>(&workspace, cx, |w, cx| w.disconnect(cx));
     on::<NewTab>(&workspace, cx, |w, cx| w.open_new_tab(cx));
     on::<ToggleLogging>(&workspace, cx, |w, cx| w.toggle_logging(cx));
+    on::<StopLogging>(&workspace, cx, |w, cx| w.stop_logging(cx));
+    on::<AddMarker>(&workspace, cx, |w, cx| w.add_marker(cx));
+    {
+        let workspace = workspace.clone();
+        cx.on_action(move |a: &crate::app_menus::RenameLog, cx| {
+            let path = a.path.clone();
+            let _ = workspace.update(cx, |w, cx| {
+                w.ask_log_name(path, crate::log_rename::Asked::Rename, cx)
+            });
+        });
+    }
     on::<CloseTab>(&workspace, cx, |w, cx| w.close_tab(cx));
     on::<NextTab>(&workspace, cx, |w, cx| w.cycle_tab(true, cx));
     on::<PreviousTab>(&workspace, cx, |w, cx| w.cycle_tab(false, cx));
