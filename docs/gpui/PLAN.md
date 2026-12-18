@@ -130,7 +130,7 @@ TCP stands in for an ECU.
      second fuel table), the grid coloured by the proposed change with
      few-sample cells hatched, the selected cell, why samples were left out,
      the engine now; it finds a session already running when reopened.
-     *Built 2026-12-18, waiting for the hand test.* Starts with the
+     *Built and hand-tested 2026-12-18.* Starts with the
      backend's `autotune_defaults` (the coolant floor in the definition's
      unit: the 160 default is °F and blocked every sample on a °C INI; the
      cell limits from the table's range) until step 2 lets them be edited.
