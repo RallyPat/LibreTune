@@ -1753,12 +1753,6 @@ impl Workspace {
         .detach();
     }
 
-    /// A real ECU is connected (not the demo).
-    /// Changes the ECU would lose at key-off, and whether a burn runs.
-    pub(crate) fn burn_state(&self) -> (bool, bool) {
-        (self.unburned, self.burning)
-    }
-
     /// AutoTune's review wrote changes: they wait for a burn.
     pub(crate) fn autotune_wrote(&mut self, cx: &mut Context<Self>) {
         self.unburned = true;
@@ -1767,15 +1761,10 @@ impl Workspace {
     }
 
     /// `unburned` or `burning` changed: redraw what shows them now (the
-    /// title bar and the status bar are cached; AutoTune has a Burn too),
-    /// not at their next redraw.
+    /// title bar and the status bar are cached), not at their next redraw.
     fn burn_changed(&mut self, cx: &mut Context<Self>) {
         self.regions.title.update(cx, |_, cx| cx.notify());
         self.regions.status.update(cx, |_, cx| cx.notify());
-        if let Some(view) = self.views.autotune.clone() {
-            let burn = (self.connected(), self.unburned, self.burning);
-            view.update(cx, |v, cx| v.set_burn(burn, cx));
-        }
         cx.notify();
     }
 

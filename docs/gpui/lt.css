@@ -143,16 +143,10 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .pill.sm{height:20px;padding:0 8px;gap:6px}
 .note{display:flex;gap:10px;padding:10px 14px;border-radius:var(--r-lg);background:var(--raised);font-size:12.5px;color:var(--muted);line-height:1.5}
 .note > svg{flex-shrink:0;margin-top:2px;color:var(--faint)}
-/* Numbered steps: how a process goes, the step it's at filled. */
-.steps .step{display:flex;gap:10px;padding:6px 0}
-.steps .n{flex-shrink:0;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:11.5px;font-weight:600;border:1px solid var(--border-strong);color:var(--muted)}
-.steps .step.on .n{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 /* A page's side column: drag its left edge to resize, a toolbar toggle hides it. */
 .side{position:relative;flex-shrink:0;width:340px;min-width:260px;max-width:720px;border-left:1px solid var(--border);background:var(--panel)}
 .side .edge{position:absolute;left:0;top:0;bottom:0;width:5px;cursor:ew-resize}
 .side .edge:hover,.side .edge.drag{background:color-mix(in srgb,var(--accent) 50%,transparent)}
-.steps .t{font-size:12.5px;font-weight:600;color:var(--muted)} .steps .step.on .t{color:var(--text)}
-.steps .d{font-size:11.5px;color:var(--muted);line-height:1.45}
 .note b{color:var(--text)}
 .note.warn{flex-wrap:wrap;align-items:center;background:var(--warn-tint);color:var(--text)}
 .note.warn{background:var(--warn-tint)} .note.warn > svg{color:var(--warn)}

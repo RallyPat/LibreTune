@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::menu::DropdownMenu as _;
-use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon, IconName};
+use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use libretune_backend::autotune_misc::{AutoTuneHeatEntry, AutotuneStatus};
@@ -33,8 +33,8 @@ use crate::theme::text;
 use crate::ui::{
     button, fold_side, grid_cell, grid_corner, grid_frame, grid_head, grid_row, keep_cell_in_view,
     menu_row, note, page_heading, primary_button, section_box, section_header, segmented,
-    select_button, side_edge, side_toggle, steps, warn_note, CellLook, SideColumn, SideDrag,
-    SideFold, CELL_MAX_W, CELL_MIN_W, HAND_SCROLL_HOLD, HEAD_W,
+    select_button, side_edge, side_toggle, warn_note, CellLook, SideColumn, SideDrag, SideFold,
+    CELL_MAX_W, CELL_MIN_W, HAND_SCROLL_HOLD, HEAD_W,
 };
 use crate::units::Units;
 use crate::workspace::Workspace;
@@ -65,9 +65,6 @@ pub struct SavedAutoTune {
     pub showing_second: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picked: Option<(usize, usize)>,
-    /// "How AutoTune works" folded to its heading.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub guide_folded: bool,
     /// The cards' column.
     #[serde(default, skip_serializing_if = "SideColumn::is_default")]
     pub side: SideColumn,
@@ -120,17 +117,12 @@ pub struct AutoTuneView {
     scrolled_by_hand: Option<Instant>,
     /// A session just stopped: its review opens on the largest change.
     pick_first: bool,
-    /// "How AutoTune works" folded to its heading (saved).
-    guide_folded: bool,
     /// The cards' column: shown or hidden, its width (saved).
     side: SideColumn,
     /// Its edge being dragged.
     side_drag: Option<SideDrag>,
     /// It sliding in or out.
     side_fold: SideFold,
-    /// For its Burn: connected, changes not burned yet, a burn running.
-    /// Asked with each status, as the workspace says.
-    burn: (bool, bool, bool),
     /// "Before starting", shown in place of the grid.
     setup_page: Option<Entity<SetupPage>>,
     /// Its row open (saved).
@@ -213,11 +205,9 @@ impl AutoTuneView {
             scroll: ScrollHandle::new(),
             scrolled_by_hand: None,
             pick_first: false,
-            guide_folded: saved.guide_folded,
             side: saved.side.restored(),
             side_drag: None,
             side_fold: SideFold::default(),
-            burn: (false, false, false),
             setup_page: None,
             setup_row: saved.setup_row,
             setup_soon: saved.setting_up,
@@ -239,21 +229,12 @@ impl AutoTuneView {
         me
     }
 
-    /// Its Burn's state: connected, changes not burned yet, a burn running.
-    pub fn set_burn(&mut self, burn: (bool, bool, bool), cx: &mut Context<Self>) {
-        if burn != self.burn {
-            self.burn = burn;
-            cx.notify();
-        }
-    }
-
     pub fn saved_state(&self) -> SavedAutoTune {
         SavedAutoTune {
             table: self.table.clone(),
             second: self.second.clone(),
             showing_second: self.showing_second,
             picked: self.picked,
-            guide_folded: self.guide_folded,
             side: self.side,
             setting_up: self.setup_page.is_some(),
             setup_row: self.setup_row,
@@ -394,12 +375,6 @@ impl AutoTuneView {
             // The tables may have been sent to: read them again.
             self.read_tables(cx);
         }
-        let burn = self.workspace.upgrade().map_or((false, false, false), |w| {
-            let w = w.read(cx);
-            let (unburned, burning) = w.burn_state();
-            (w.connected(), unburned, burning)
-        });
-        self.set_burn(burn, cx);
         let read_heat = status.running || was_running || self.heat.is_empty();
         if self.status.as_ref() != Some(&status) {
             self.status = Some(status);
@@ -689,7 +664,9 @@ impl AutoTuneView {
                 count(accepted)
             )
         } else {
-            "Drive, and AutoTune proposes each cell's value from the wideband.".to_string()
+            "Drive, and AutoTune proposes each cell's value from the wideband. \
+                 The ECU is unchanged until you accept."
+                .to_string()
         };
         // Not connected, the set-up can still be made.
         let can_start = self.table.is_some() && !self.starting;
@@ -1322,72 +1299,6 @@ impl AutoTuneView {
             .into_any_element()
     }
 
-    /// How a session goes, from watching to keeping the changes, with the
-    /// step it's at marked, and Burn at its end: so it's clear what reaches
-    /// the ECU, when, and that only a burn keeps it. Folds to its heading
-    /// (Burn stays beside it) for those who know it.
-    fn steps_card(&self, lt: &Lt, cx: &mut Context<Self>) -> AnyElement {
-        let colors = lt.colors;
-        // Review and Burn come with the review (M7 step 3).
-        let at = 0;
-        const STEPS: [(&str, &str); 3] = [
-            ("Watch", "Drive. The ECU is unchanged."),
-            ("Review", "Accepted changes work at once, until power-off."),
-            ("Burn", "Keeps them for good."),
-        ];
-        let (connected, unburned, burning) = self.burn;
-        let workspace = self.workspace.clone();
-        let burn =
-            crate::workspace::burn_button("autotune-burn", true, connected, burning, unburned, lt)
-                .when(connected && !burning, |b| {
-                    b.on_click(move |_, _, cx| {
-                        // Not a click on the heading it may sit in.
-                        cx.stop_propagation();
-                        let _ = workspace.update(cx, |w, cx| w.burn(cx));
-                    })
-                })
-                .into_any_element();
-        let folded = self.guide_folded;
-        // Beside the heading when folded, else at the Burn step.
-        let (head_burn, step_burn) = if folded {
-            (Some(burn), None)
-        } else {
-            (None, Some((2, burn)))
-        };
-        let heading = section_header("How AutoTune works", lt)
-            .id("autotune-guide-fold")
-            .justify_between()
-            .gap(px(8.))
-            .cursor_pointer()
-            .when(folded, |h| h.border_b_0())
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.guide_folded = !this.guide_folded;
-                cx.notify();
-            }))
-            .child(
-                h_flex().gap(px(8.)).children(head_burn).child(
-                    Icon::new(if folded {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronUp
-                    })
-                    .size(px(16.))
-                    .text_color(colors.muted),
-                ),
-            );
-        section_box(lt)
-            .child(heading)
-            .when(!folded, |b| {
-                b.child(
-                    div()
-                        .px(px(16.))
-                        .py(px(8.))
-                        .child(steps(&STEPS, at, step_burn, lt)),
-                )
-            })
-            .into_any_element()
-    }
-
     fn now_card(&self, lt: &Lt, cx: &App) -> AnyElement {
         let colors = lt.colors;
         let prefs = Units::get(cx);
@@ -1518,8 +1429,7 @@ impl Render for AutoTuneView {
                         .gap(px(14.))
                         .child(self.cell_card(&lt, cx))
                         .child(self.reasons_card(&lt))
-                        .child(self.now_card(&lt, cx))
-                        .child(self.steps_card(&lt, cx)),
+                        .child(self.now_card(&lt, cx)),
                 })
                 .child(
                     // In the gap left of the cards.
@@ -1644,7 +1554,6 @@ mod tests {
             second: Some("veTable2Tbl".into()),
             showing_second: true,
             picked: Some((3, 4)),
-            guide_folded: true,
             side: crate::ui::SideColumn {
                 open: false,
                 width: 480.,
