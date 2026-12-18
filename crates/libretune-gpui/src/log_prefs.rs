@@ -22,7 +22,7 @@ pub struct LogPrefs {
     pub key_off_s: u32,
     /// A CSV copy of each finished recording (`log_csv_copy`).
     pub csv_copy: bool,
-    /// Ask for a name when a recording is stopped (`log_ask_name`).
+    /// Ask for a name when a recording is stopped (`log_name_on_stop`).
     pub ask_name: bool,
 }
 
@@ -49,7 +49,7 @@ impl LogPrefs {
             key_on_rpm: s.key_on_threshold_rpm,
             key_off_s: s.key_off_timeout_sec,
             csv_copy: s.log_csv_copy,
-            ask_name: s.log_ask_name,
+            ask_name: s.log_name_on_stop,
         }
     }
 
@@ -77,7 +77,7 @@ impl LogPrefs {
             changes.push(("log_csv_copy", self.csv_copy.to_string()));
         }
         if old.ask_name != self.ask_name {
-            changes.push(("log_ask_name", self.ask_name.to_string()));
+            changes.push(("log_name_on_stop", self.ask_name.to_string()));
         }
         changes
     }
@@ -243,6 +243,7 @@ mod tests {
         let s = Settings {
             log_sample_rate_hz: 50.0,
             log_csv_copy: true,
+            log_name_on_stop: true,
             ..Settings::default()
         };
         let old = LogPrefs::from_settings(&s);
@@ -252,7 +253,7 @@ mod tests {
         let new = LogPrefs {
             mode: RecordMode::Engine,
             key_off_s: 5,
-            ask_name: true,
+            ask_name: false,
             ..old
         };
         assert_eq!(
@@ -260,7 +261,7 @@ mod tests {
             [
                 ("record_mode", "engine".to_string()),
                 ("key_off_timeout_sec", "5".to_string()),
-                ("log_ask_name", "true".to_string())
+                ("log_name_on_stop", "false".to_string())
             ]
         );
     }

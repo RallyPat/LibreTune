@@ -547,8 +547,10 @@ impl LogView {
                         .child(size),
                 )
                 .child(
+                    // Room for its three buttons, clear of Size.
                     div()
-                        .w(px(64.))
+                        .w(px(112.))
+                        .pl(px(12.))
                         .flex_shrink_0()
                         .flex()
                         .justify_end()
@@ -605,6 +607,7 @@ impl LogView {
                     len.into_any_element(),
                     num(size_label(log.size_bytes)).into_any_element(),
                     h_flex()
+                        .gap(px(2.))
                         .child(
                             icon_path_button(("log-reveal", i), icon::FOLDER, "Show in Finder")
                                 .on_click(move |_, _, cx| {

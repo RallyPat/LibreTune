@@ -2114,8 +2114,13 @@ impl Workspace {
     ) {
         let backend = self.backend.clone();
         let me = cx.entity().downgrade();
-        let _ = self.window.update(cx, |_, window, cx| {
-            crate::log_rename::ask(backend, me, path, asked, window, cx)
+        let window = self.window;
+        // Deferred: a click or key that asks is still being handled in the
+        // window, which can't be updated from inside itself.
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                crate::log_rename::ask(backend, me, path, asked, window, cx)
+            });
         });
     }
 
