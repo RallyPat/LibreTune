@@ -9,7 +9,9 @@
 use std::sync::Arc;
 
 use super::presence::DetailLevel;
-use super::task::{reconcile_discord_presence, stop_discord_presence, DiscordStatus, Refresh, Snapshot};
+use super::task::{
+    reconcile_discord_presence, stop_discord_presence, DiscordStatus, Refresh, Snapshot,
+};
 use crate::{Backend, BackendResult};
 
 impl Backend {
@@ -23,6 +25,7 @@ impl Backend {
             project: None,
             level: DetailLevel::parse(&settings.discord_presence_detail),
             connected: false,
+            demo: false,
         }
     }
 
@@ -37,6 +40,9 @@ impl Backend {
         }
         if let Ok(guard) = self.connection.try_lock() {
             snapshot.connected = guard.is_some();
+        }
+        if let Ok(guard) = self.demo_mode.try_lock() {
+            snapshot.demo = *guard;
         }
     }
 
@@ -67,7 +73,10 @@ impl Backend {
     /// Unlike the MCP server, a Discord client that is not running is not
     /// an error: the task keeps retrying with a backoff, so the status
     /// shows "Discord not running" and recovers when Discord starts.
-    pub async fn discord_set_enabled(self: &Arc<Self>, enabled: bool) -> BackendResult<DiscordStatus> {
+    pub async fn discord_set_enabled(
+        self: &Arc<Self>,
+        enabled: bool,
+    ) -> BackendResult<DiscordStatus> {
         let snapshot = self.discord_snapshot();
         self.with_settings(|s| s.discord_rich_presence = enabled);
         reconcile_discord_presence(
@@ -92,6 +101,7 @@ impl Backend {
         // The running task (if any) reads the level from the snapshot on
         // its next poll; no restart.
         self.discord_presence.update_snapshot(|s| s.level = level);
+        tracing::info!("Rich Presence: detail level set to {}", level.as_str());
         Ok(self.discord_status())
     }
 
@@ -210,7 +220,12 @@ mod tests {
         session.discord_set_enabled(true).await.unwrap();
         session.discord_feed_channels(&channels);
         assert_eq!(
-            session.discord_presence.snapshot().channels.as_ref().map(|c| c["rpm"]),
+            session
+                .discord_presence
+                .snapshot()
+                .channels
+                .as_ref()
+                .map(|c| c["rpm"]),
             Some(1000.0)
         );
         session.discord_set_enabled(false).await.unwrap();
@@ -253,11 +268,40 @@ mod tests {
             snapshot.project.as_deref(),
             snapshot.level,
             snapshot.connected,
+            snapshot.demo,
         );
         assert_eq!(status.details, "Tuning Fixture");
         assert_eq!(status.state, "ECU disconnected");
 
         session.discord_set_enabled(false).await.unwrap();
         drop(dir);
+    }
+
+    /// Regression: toggling demo mode on flipped the status to "Tuning No
+    /// project" while the live data kept flowing. Demo mode closes the open
+    /// project on purpose, so that was technically true and read like a
+    /// failure. The refresh now reads `demo_mode` too, and the headline
+    /// names the demo instead.
+    #[tokio::test]
+    async fn demo_mode_is_named_instead_of_reading_as_no_project() {
+        let session = std::sync::Arc::new(Backend::for_test());
+        session.discord_set_enabled(true).await.unwrap();
+
+        *session.demo_mode.lock().await = true;
+
+        let mut snapshot = session.discord_presence.snapshot();
+        session.discord_refresh(&mut snapshot);
+        let status = presence::build(
+            snapshot.channels.as_ref(),
+            snapshot.project.as_deref(),
+            snapshot.level,
+            snapshot.connected,
+            snapshot.demo,
+        );
+        assert!(snapshot.demo, "the refresh reads demo_mode");
+        assert_eq!(status.details, "Demo mode");
+
+        *session.demo_mode.lock().await = false;
+        session.discord_set_enabled(false).await.unwrap();
     }
 }

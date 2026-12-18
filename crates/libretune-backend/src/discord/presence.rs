@@ -77,26 +77,36 @@ fn pick(channels: &HashMap<String, f64>, names: &[&str]) -> Option<f64> {
         .filter(|v| v.is_finite())
 }
 
-/// The project name, or a generic word when no project is open.
-fn project_label(project: Option<&str>) -> String {
-    match project {
+/// The headline: the project name, or what stands in for one.
+///
+/// Demo mode closes the open project on purpose (so the demo INI is never
+/// overlaid on a real tune), which would otherwise read as "No project" —
+/// as if something had failed. Saying "Demo mode" instead tells a viewer
+/// what the user is doing and tells the user why the name went away.
+fn headline(project: Option<&str>, demo: bool) -> String {
+    if demo {
+        return "Demo mode".to_string();
+    }
+    let project = match project {
         Some(name) if !name.trim().is_empty() => name.trim().to_string(),
         _ => "No project".to_string(),
-    }
+    };
+    truncate(&format!("Tuning {project}"))
 }
 
 /// Build the status for the live channels.
 ///
 /// `connected` is whether an ECU (or the simulator) is streaming: when it is
-/// not, the status says so rather than showing frozen numbers.
+/// not, the status says so rather than showing frozen numbers. `demo` is
+/// whether demo mode is on, which replaces the project in the headline.
 pub fn build(
     channels: Option<&HashMap<String, f64>>,
     project: Option<&str>,
     level: DetailLevel,
     connected: bool,
+    demo: bool,
 ) -> Status {
-    let project = project_label(project);
-    let headline = truncate(&format!("Tuning {project}"));
+    let headline = headline(project, demo);
 
     if !connected {
         return Status {
@@ -114,7 +124,10 @@ pub fn build(
 
     let rpm = pick(channels, &["rpm", "rpm0", "engineSpeed"]);
     let parts: Vec<String> = match level {
-        DetailLevel::Modest => rpm.iter().map(|r| format!("{} rpm", r.round() as i64)).collect(),
+        DetailLevel::Modest => rpm
+            .iter()
+            .map(|r| format!("{} rpm", r.round() as i64))
+            .collect(),
         DetailLevel::Rich => {
             let mut parts = Vec::new();
             if let Some(r) = rpm {
@@ -176,6 +189,7 @@ mod tests {
             Some("Miata NA6"),
             DetailLevel::Modest,
             true,
+            false,
         );
         assert_eq!(status.details, "Tuning Miata NA6");
         assert_eq!(status.state, "3240 rpm");
@@ -193,6 +207,7 @@ mod tests {
             Some("Miata NA6"),
             DetailLevel::Rich,
             true,
+            false,
         );
         assert_eq!(status.state, "3240 rpm · 85 kPa · AFR 14.2 · 89°C");
     }
@@ -204,42 +219,100 @@ mod tests {
             Some("X"),
             DetailLevel::Rich,
             true,
+            false,
         );
         assert_eq!(status.state, "900 rpm · AFR 14.9");
     }
 
     #[test]
     fn disconnected_says_so_rather_than_showing_stale_numbers() {
-        let status = build(Some(&channels(&[("rpm", 3240.0)])), Some("X"), DetailLevel::Rich, false);
+        let status = build(
+            Some(&channels(&[("rpm", 3240.0)])),
+            Some("X"),
+            DetailLevel::Rich,
+            false,
+            false,
+        );
         assert_eq!(status.state, "ECU disconnected");
-        let status = build(None, Some("X"), DetailLevel::Modest, false);
+        let status = build(None, Some("X"), DetailLevel::Modest, false, false);
         assert_eq!(status.state, "ECU disconnected");
     }
 
     #[test]
     fn connected_with_nothing_recognised_is_not_blank() {
-        let status = build(Some(&channels(&[])), Some("X"), DetailLevel::Rich, true);
+        let status = build(
+            Some(&channels(&[])),
+            Some("X"),
+            DetailLevel::Rich,
+            true,
+            false,
+        );
         assert_eq!(status.state, "Connected");
-        let status = build(Some(&channels(&[("wbo", 2.1)])), Some("X"), DetailLevel::Modest, true);
+        let status = build(
+            Some(&channels(&[("wbo", 2.1)])),
+            Some("X"),
+            DetailLevel::Modest,
+            true,
+            false,
+        );
         assert_eq!(status.state, "Connected");
     }
 
     #[test]
     fn channel_names_match_case_insensitively() {
-        let status = build(Some(&channels(&[("RPM", 1200.0)])), Some("X"), DetailLevel::Modest, true);
+        let status = build(
+            Some(&channels(&[("RPM", 1200.0)])),
+            Some("X"),
+            DetailLevel::Modest,
+            true,
+            false,
+        );
         assert_eq!(status.state, "1200 rpm");
     }
 
     #[test]
     fn no_project_is_named_as_such() {
-        assert_eq!(build(None, None, DetailLevel::Modest, false).details, "Tuning No project");
-        assert_eq!(build(None, Some("  "), DetailLevel::Modest, false).details, "Tuning No project");
+        assert_eq!(
+            build(None, None, DetailLevel::Modest, false, false).details,
+            "Tuning No project"
+        );
+        assert_eq!(
+            build(None, Some("  "), DetailLevel::Modest, false, false).details,
+            "Tuning No project"
+        );
+    }
+
+    /// Demo mode closes the open project by design, so with it on the
+    /// headline must name the demo rather than read as a missing project —
+    /// even if a project name were somehow still in the snapshot.
+    #[test]
+    fn demo_mode_replaces_the_project_in_the_headline() {
+        // Disconnected demo: no channels yet, so the state line says so.
+        let status = build(None, None, DetailLevel::Modest, false, true);
+        assert_eq!(status.details, "Demo mode");
+        assert_eq!(status.state, "ECU disconnected");
+
+        let status = build(
+            Some(&channels(&[("rpm", 850.0)])),
+            None,
+            DetailLevel::Rich,
+            true,
+            true,
+        );
+        assert_eq!(status.details, "Demo mode");
+        assert_eq!(status.state, "850 rpm");
+
+        let status = build(None, Some("Stale Name"), DetailLevel::Modest, true, true);
+        assert_eq!(
+            status.details, "Demo mode",
+            "a leftover project name never leaks through"
+        );
     }
 
     #[test]
     fn long_fields_are_cut_to_the_byte_cap_on_a_boundary() {
         let long_name = "Nürburgring".repeat(20);
-        let status = build(None, Some(&long_name), DetailLevel::Modest, false);
+        let status = build(None, Some(&long_name), DetailLevel::Modest, false, false);
         assert!(status.details.len() <= MAX_FIELD_BYTES);
         assert!(status.details.is_char_boundary(status.details.len()));
         assert!(!status.details.contains('\u{FFFD}'));
@@ -262,6 +335,9 @@ mod tests {
         assert_eq!(DetailLevel::parse("modest"), DetailLevel::Modest);
         assert_eq!(DetailLevel::parse("anything else"), DetailLevel::Modest);
         assert_eq!(DetailLevel::Rich.as_str(), "rich");
-        assert_eq!(serde_json::to_string(&DetailLevel::Modest).unwrap(), "\"modest\"");
+        assert_eq!(
+            serde_json::to_string(&DetailLevel::Modest).unwrap(),
+            "\"modest\""
+        );
     }
 }

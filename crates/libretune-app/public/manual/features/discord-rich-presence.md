@@ -47,7 +47,10 @@ pick one of two **detail levels**:
 Either way, it **never** includes file paths, serial port names, tune
 contents or anything else that could identify a machine or a person. With no
 ECU connected the status reads `ECU disconnected` rather than showing stale
-numbers, and with no project open it says `Tuning No project`.
+numbers, and with no project open it says `Tuning No project`. In **Demo
+mode** the headline is `Demo mode` — demo mode closes the open project on
+purpose, and naming the demo is more honest than reading as if the project
+had gone missing.
 
 Each line is capped at 128 characters (Discord's limit) and the status is
 sent at most once every four seconds, which stays well inside Discord's

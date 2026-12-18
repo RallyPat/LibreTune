@@ -72,6 +72,9 @@ pub struct Snapshot {
     pub level: DetailLevel,
     /// Whether an ECU or the simulator is connected.
     pub connected: bool,
+    /// Whether demo mode is on. It closes the open project by design, so
+    /// the status names the demo instead of reading "No project".
+    pub demo: bool,
 }
 
 /// Status for the Settings UI (the `discord_status` payload).
@@ -303,6 +306,7 @@ async fn run(
                 snap.project.as_deref(),
                 snap.level,
                 snap.connected,
+                snap.demo,
             )
         };
 
@@ -399,7 +403,10 @@ async fn run(
 
 /// Sleep for `duration`, returning `true` to keep going and `false` when
 /// shutdown was requested meanwhile.
-async fn sleep_or_stop(duration: Duration, shutdown: &mut tokio::sync::watch::Receiver<bool>) -> bool {
+async fn sleep_or_stop(
+    duration: Duration,
+    shutdown: &mut tokio::sync::watch::Receiver<bool>,
+) -> bool {
     tokio::select! {
         _ = tokio::time::sleep(duration) => true,
         _ = shutdown.wait_for(|stop| *stop) => false,
@@ -434,7 +441,10 @@ mod tests {
     fn throttle_sends_when_the_text_changes_after_the_window() {
         let mut t = Throttle::default();
         assert!(t.should_send(&status("a", "1"), Duration::from_secs(10)));
-        assert!(!t.should_send(&status("a", "2"), Duration::from_secs(1)), "too soon");
+        assert!(
+            !t.should_send(&status("a", "2"), Duration::from_secs(1)),
+            "too soon"
+        );
         assert!(t.should_send(&status("a", "2"), Duration::from_secs(4)));
     }
 
