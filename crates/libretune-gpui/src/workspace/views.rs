@@ -282,6 +282,7 @@ impl Workspace {
             let events = cx.subscribe(&view, |this, _, event: &TpsEvent, cx| match event {
                 TpsEvent::Written => {
                     this.unburned = true;
+                    this.burn_changed(cx);
                     this.reload_all(cx);
                     cx.notify();
                 }
@@ -425,10 +426,12 @@ impl Workspace {
         match event {
             DialogEvent::Written => {
                 self.unburned = true;
+                self.burn_changed(cx);
                 self.dialog_written(from, cx);
             }
             DialogEvent::EmbedWritten(kind, name) => {
                 self.unburned = true;
+                self.burn_changed(cx);
                 // Every tab copy reads again (no tab is the writer).
                 match kind {
                     Kind::Table => {
@@ -512,6 +515,7 @@ impl Workspace {
             }
             CurveEvent::Written => {
                 self.unburned = true;
+                self.burn_changed(cx);
                 self.curve_written(from, cx);
                 self.refresh_undo(cx);
             }
@@ -570,6 +574,7 @@ impl Workspace {
             }
             TableEvent::Written => {
                 self.unburned = true;
+                self.burn_changed(cx);
                 self.table_written(from, cx);
                 self.refresh_undo(cx);
             }

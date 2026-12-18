@@ -165,6 +165,14 @@ impl AutoTuneView {
         me
     }
 
+    /// Its Burn's state: connected, changes not burned yet, a burn running.
+    pub fn set_burn(&mut self, burn: (bool, bool, bool), cx: &mut Context<Self>) {
+        if burn != self.burn {
+            self.burn = burn;
+            cx.notify();
+        }
+    }
+
     pub fn saved_state(&self) -> SavedAutoTune {
         SavedAutoTune {
             table: self.table.clone(),
@@ -282,10 +290,7 @@ impl AutoTuneView {
             let (unburned, burning) = w.burn_state();
             (w.connected(), unburned, burning)
         });
-        if burn != self.burn {
-            self.burn = burn;
-            cx.notify();
-        }
+        self.set_burn(burn, cx);
         let read_heat = status.running || was_running || self.heat.is_empty();
         if self.status.as_ref() != Some(&status) {
             self.status = Some(status);

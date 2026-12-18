@@ -1091,6 +1091,7 @@ impl Workspace {
                     Ok((sync, project)) => {
                         // Just read: what the ECU runs is what it has burned.
                         this.unburned = false;
+                        this.burn_changed(cx);
                         this.over_tcp = serial.is_none();
                         this.serial_port = serial;
                         if let (Some(link), Some(key)) = (&link, &this.project_key) {
@@ -1206,6 +1207,7 @@ impl Workspace {
         if !ecu {
             // Written and burned.
             self.unburned = false;
+            self.burn_changed(cx);
         }
         self.reload_all(cx);
         let message = if ecu {
@@ -1650,6 +1652,19 @@ impl Workspace {
         (self.unburned, self.burning)
     }
 
+    /// `unburned` or `burning` changed: redraw what shows them now (the
+    /// title bar and the status bar are cached; AutoTune has a Burn too),
+    /// not at their next redraw.
+    fn burn_changed(&mut self, cx: &mut Context<Self>) {
+        self.regions.title.update(cx, |_, cx| cx.notify());
+        self.regions.status.update(cx, |_, cx| cx.notify());
+        if let Some(view) = self.views.autotune.clone() {
+            let burn = (self.connected(), self.unburned, self.burning);
+            view.update(cx, |v, cx| v.set_burn(burn, cx));
+        }
+        cx.notify();
+    }
+
     pub(crate) fn ecu_connected(&self) -> bool {
         self.status
             .as_ref()
@@ -1720,6 +1735,7 @@ impl Workspace {
         self.values.clear();
         self.error = None;
         self.unburned = false;
+        self.burn_changed(cx);
         self.partial_sync = None;
         self.caps = None;
         self.open_folders.clear();
@@ -2653,6 +2669,7 @@ impl Workspace {
             return;
         }
         self.burning = true;
+        self.burn_changed(cx);
         cx.notify();
         let backend = self.backend.clone();
         cx.spawn(async move |this, cx| {
@@ -2682,6 +2699,7 @@ impl Workspace {
                 if answer != 1 {
                     let _ = this.update(cx, |this, cx| {
                         this.burning = false;
+                        this.burn_changed(cx);
                         cx.notify();
                     });
                     return;
@@ -2696,9 +2714,11 @@ impl Workspace {
             eprintln!("[burn] {result:?}");
             let _ = this.update(cx, |this, cx| {
                 this.burning = false;
+                this.burn_changed(cx);
                 match result {
                     Ok(()) => {
                         this.unburned = false;
+                        this.burn_changed(cx);
                         notify::toast(w, Toast::Success, "Burned to the ECU", cx)
                     }
                     Err(e) => notify::error_dialog(
@@ -4456,7 +4476,10 @@ impl Workspace {
                 .and_then(|r| r.map_err(String::from));
             let _ = this.update(cx, |w, cx| {
                 match &result {
-                    Ok(true) if w.ecu_connected() => w.unburned = true,
+                    Ok(true) if w.ecu_connected() => {
+                        w.unburned = true;
+                        w.burn_changed(cx);
+                    }
                     Err(e) => notify::toast(
                         w.window,
                         Toast::Error,
@@ -4832,6 +4855,7 @@ impl Workspace {
             let _ = this.update(cx, |this, cx| match written {
                 Ok(()) => {
                     this.unburned = false;
+                    this.burn_changed(cx);
                     this.reload_all(cx);
                     notify::toast(
                         this.window,
