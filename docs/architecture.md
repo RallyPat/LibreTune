@@ -96,7 +96,11 @@ same crate; CI enforces that with `scripts/check-backend-deps.sh`.
   to it: `connection.rs`, `sync_ecu_data.rs`, `realtime_stream.rs`,
   `table_ops.rs`, `table_file_io.rs`, `start_autotune.rs`,
   `afr_delay_test.rs`, `data_logging.rs`, `dash_files.rs`, `settings.rs`,
-  `git.rs`, `firmware_update.rs`, …
+  `git.rs`, `firmware_update.rs`, … A few topics with their own state and
+  background task are directories instead: `mcp/` (the local read-only MCP
+  server) and `discord/` (opt-in Rich Presence over Discord's local IPC —
+  `ipc.rs` for the wire, `presence.rs` for the status text, `task.rs` for
+  the throttled task, `control.rs` for the `Backend` methods).
 - Tests live next to the code and run without a UI: `Backend::for_test()`,
   or `Backend::new(RecordingHost::new())` to check the events sent, and the
   fixtures in `test_fixtures.rs` (temporary projects, a connection to

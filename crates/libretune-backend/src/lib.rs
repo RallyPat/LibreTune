@@ -37,6 +37,7 @@ pub mod data_logging;
 pub mod debug_realtime;
 pub mod definition_change;
 pub mod demo;
+pub mod discord;
 pub mod dyno;
 pub mod error;
 pub mod events;

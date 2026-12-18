@@ -216,6 +216,26 @@ climb far slower than the session length suggests.
 3. Check for runaway processes
 4. Update graphics drivers
 
+## Discord Rich Presence Issues
+
+### Settings says "Discord not running" but Discord is open
+
+**Symptoms**: The Rich Presence label never reaches "Connected to Discord"
+
+**Solutions**:
+1. Use the **Discord desktop app**, not the browser client — only the
+   desktop client exposes the local pipe LibreTune connects to
+2. Make sure Discord and LibreTune run as the same user. On Linux, a Discord
+   started under a different `XDG_RUNTIME_DIR` (another user, or a Flatpak
+   sandbox) puts its socket somewhere LibreTune will not look
+3. The label shows the reason from the last attempt; LibreTune keeps
+   retrying on its own and connects as soon as Discord is reachable
+
+### The status shows no icon
+
+The application's Rich Presence art asset has not been uploaded. See
+[For maintainers](../features/discord-rich-presence.md#for-maintainers-the-discord-application).
+
 ## AppImage Issues (Linux)
 
 AppImages bundle the application with necessary libraries for maximum compatibility. However, on some modern Linux systems (especially Arch-based distributions like CachyOS), bundled graphics libraries may conflict with system drivers.
