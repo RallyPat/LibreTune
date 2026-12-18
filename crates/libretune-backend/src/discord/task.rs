@@ -111,9 +111,7 @@ pub struct DiscordPresenceState {
 }
 
 impl DiscordPresenceState {
-    /// Overwrite the snapshot wholesale. Called from the realtime tick and
-    /// from the settings, so the lock is a plain `std::sync::Mutex` and is
-    /// never held across an await.
+    /// Overwrite the snapshot wholesale.
     pub fn replace_snapshot(&self, snapshot: Snapshot) {
         *self.lock_snapshot() = snapshot;
     }
@@ -154,10 +152,18 @@ impl DiscordPresenceState {
     }
 }
 
+/// Re-read the parts of the status that are not the live channels: the open
+/// project and whether an ECU is connected. The task calls this on every
+/// poll, so loading a project while Rich Presence is already on (or with
+/// no stream ticking) shows up on the next update instead of waiting for a
+/// tick that may never come.
+pub type Refresh = Arc<dyn Fn(&mut Snapshot) + Send + Sync>;
+
 /// Start the task. `Err` without side effects when one is already running.
 pub fn start_discord_presence(
     state: &DiscordPresenceState,
     initial: Snapshot,
+    refresh: Refresh,
 ) -> Result<(), String> {
     let mut guard = state.lock_running();
     if guard.is_some() {
@@ -171,7 +177,7 @@ pub fn start_discord_presence(
     let snapshot = Arc::clone(&state.snapshot);
 
     let handle = tokio::spawn(async move {
-        run(snapshot, task_link, shutdown_rx).await;
+        run(snapshot, refresh, task_link, shutdown_rx).await;
     });
     *guard = Some(Running {
         shutdown: shutdown_tx,
@@ -199,6 +205,7 @@ pub async fn reconcile_discord_presence(
     state: &DiscordPresenceState,
     desired_enabled: bool,
     initial: Snapshot,
+    refresh: Refresh,
 ) -> Result<(), String> {
     match (desired_enabled, state.is_running()) {
         (false, false) => Ok(()),
@@ -206,7 +213,7 @@ pub async fn reconcile_discord_presence(
             stop_discord_presence(state).await;
             Ok(())
         }
-        (true, false) => start_discord_presence(state, initial),
+        (true, false) => start_discord_presence(state, initial, refresh),
         (true, true) => {
             // Already running: the detail level changed, which the task
             // reads from the snapshot on its next poll.
@@ -266,6 +273,7 @@ enum Phase {
 
 async fn run(
     snapshot: Arc<Mutex<Snapshot>>,
+    refresh: Refresh,
     link: Arc<Mutex<LinkState>>,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) {
@@ -286,7 +294,10 @@ async fn run(
         }
 
         let status = {
-            let snap = snapshot.lock().unwrap_or_else(|p| p.into_inner());
+            let mut snap = snapshot.lock().unwrap_or_else(|p| p.into_inner());
+            // The project and connection come from live state every poll;
+            // only the channels arrive from the tick.
+            refresh(&mut snap);
             presence::build(
                 snap.channels.as_ref(),
                 snap.project.as_deref(),
@@ -461,13 +472,21 @@ mod tests {
         assert_eq!(a["assets"]["large_image"], "libretune");
     }
 
+    /// A refresher that changes nothing, for the lifecycle tests.
+    fn noop_refresh() -> Refresh {
+        Arc::new(|_: &mut Snapshot| {})
+    }
+
     #[tokio::test]
     async fn start_then_stop_is_clean_and_idempotent() {
         let state = DiscordPresenceState::default();
         assert!(!state.is_running());
-        start_discord_presence(&state, Snapshot::default()).unwrap();
+        start_discord_presence(&state, Snapshot::default(), noop_refresh()).unwrap();
         assert!(state.is_running());
-        assert!(start_discord_presence(&state, Snapshot::default()).is_err(), "no double start");
+        assert!(
+            start_discord_presence(&state, Snapshot::default(), noop_refresh()).is_err(),
+            "no double start"
+        );
         stop_discord_presence(&state).await;
         assert!(!state.is_running());
         stop_discord_presence(&state).await;
@@ -476,11 +495,17 @@ mod tests {
     #[tokio::test]
     async fn reconcile_follows_the_setting() {
         let state = DiscordPresenceState::default();
-        reconcile_discord_presence(&state, false, Snapshot::default()).await.unwrap();
+        reconcile_discord_presence(&state, false, Snapshot::default(), noop_refresh())
+            .await
+            .unwrap();
         assert!(!state.is_running());
-        reconcile_discord_presence(&state, true, Snapshot::default()).await.unwrap();
+        reconcile_discord_presence(&state, true, Snapshot::default(), noop_refresh())
+            .await
+            .unwrap();
         assert!(state.is_running());
-        reconcile_discord_presence(&state, false, Snapshot::default()).await.unwrap();
+        reconcile_discord_presence(&state, false, Snapshot::default(), noop_refresh())
+            .await
+            .unwrap();
         assert!(!state.is_running());
     }
 
@@ -491,12 +516,16 @@ mod tests {
             level: DetailLevel::Modest,
             ..Default::default()
         };
-        reconcile_discord_presence(&state, true, initial).await.unwrap();
+        reconcile_discord_presence(&state, true, initial, noop_refresh())
+            .await
+            .unwrap();
         let rich = Snapshot {
             level: DetailLevel::Rich,
             ..Default::default()
         };
-        reconcile_discord_presence(&state, true, rich).await.unwrap();
+        reconcile_discord_presence(&state, true, rich, noop_refresh())
+            .await
+            .unwrap();
         assert_eq!(state.snapshot().level, DetailLevel::Rich);
         stop_discord_presence(&state).await;
     }
