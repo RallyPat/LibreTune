@@ -11,6 +11,7 @@ use std::collections::HashMap;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -20,6 +21,7 @@ use crate::assets::icon;
 use crate::dash::prefs::{self as dash_prefs, DashPrefs};
 use crate::keys;
 use crate::layout::Side;
+use crate::log_prefs::{self, LogPrefs};
 use crate::look::{self, Density, Look, Lt, Mode, TextSize, Variant};
 use crate::notify::{self, Kind as Toast};
 use crate::settings_definitions::Definitions;
@@ -29,13 +31,15 @@ use crate::table_prefs::{self, TablePrefs};
 use crate::theme::{text, Colors};
 use crate::ui::motion::{appear, ring_in, sliding, Axis};
 use crate::ui::{
-    button, divided, group_heading, icon_button, keycaps, note, page_heading, search_field,
-    section_box, segmented, setting_row, tag, Tone,
+    button, divided, group_heading, icon_button, keycaps, menu_row, note, page_heading,
+    search_field, section_box, segmented, select_button, setting_row, switch, tag, Tone,
 };
 use crate::units::{self, Units};
 use crate::workspace::{ProjectLink, Workspace};
+use libretune_backend::data_logging::LoggedChannel;
 use libretune_backend::discord::presence::DetailLevel;
 use libretune_backend::discord::task::DiscordStatus;
+use libretune_backend::settings::RecordMode;
 use libretune_core::display_units::{Fuel, Mixture, Preset, Pressure, Speed, Temperature};
 use libretune_core::hotkeys::{self, Group};
 
@@ -83,6 +87,13 @@ pub struct SettingsView {
     /// link comes and goes with the Discord app.
     discord: Option<DiscordStatus>,
     _discord_poll: Task<()>,
+    /// The loaded definition's channels a recording can keep, each on or
+    /// off (Data logging); read when the section is shown.
+    log_channels: Option<Vec<LoggedChannel>>,
+    /// The filter over them.
+    log_channel_search: Entity<InputState>,
+    /// Where recordings go.
+    log_folder: Option<std::path::PathBuf>,
 }
 
 impl SettingsView {
@@ -114,6 +125,14 @@ impl SettingsView {
             }
         })
         .detach();
+        let log_channel_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Find a channel"));
+        cx.subscribe(&log_channel_search, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
         let key_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Find a shortcut"));
         cx.subscribe(&key_filter, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -130,6 +149,8 @@ impl SettingsView {
                 cx.stop_propagation();
             }
         });
+        // The Log page changes the same recording settings.
+        cx.observe_global::<LogPrefs>(|_, cx| cx.notify()).detach();
         // The sidebar's side can also change from the View menu.
         if let Some(workspace) = workspace.upgrade() {
             cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
@@ -197,12 +218,66 @@ impl SettingsView {
             open_last: None,
             discord: None,
             _discord_poll: discord_poll,
+            log_channels: None,
+            log_channel_search,
+            log_folder: None,
         }
+        .reading_logging(cx)
+    }
+
+    fn reading_logging(mut self, cx: &mut Context<Self>) -> Self {
+        self.read_logging(cx);
+        self
     }
 
     pub fn show(&mut self, section: Section, cx: &mut Context<Self>) {
         self.section = section;
+        if section == Section::DataLogging {
+            // The project (and its definition) may have changed since.
+            self.read_logging(cx);
+        }
         cx.notify();
+    }
+
+    /// Read the channels a recording can keep, and where logs go.
+    fn read_logging(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend(cx) else {
+            return;
+        };
+        let read = backend.run(|b| async move { (b.log_channels().await, b.log_folder().await) });
+        cx.spawn(async move |this, cx| {
+            if let Ok((channels, folder)) = read.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.log_channels = Some(channels);
+                    this.log_folder = Some(folder);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Turn channels on or off: shown at once, saved for this ECU.
+    fn set_log_channels(&mut self, edit: impl Fn(&mut LoggedChannel), cx: &mut Context<Self>) {
+        let Some(channels) = self.log_channels.as_mut() else {
+            return;
+        };
+        channels.iter_mut().for_each(edit);
+        let off: Vec<String> = channels
+            .iter()
+            .filter(|c| !c.on)
+            .map(|c| c.name.clone())
+            .collect();
+        cx.notify();
+        if let Some(backend) = self.backend(cx) {
+            let saved = backend.run(move |b| async move { b.set_log_channels_off(off).await });
+            cx.spawn(async move |_, _| {
+                if let Ok(Err(e)) = saved.await {
+                    eprintln!("could not save the logged channels: {e}");
+                }
+            })
+            .detach();
+        }
     }
 
     fn query(&self, cx: &App) -> String {
@@ -440,6 +515,11 @@ impl SettingsView {
             Setting::Definitions | Setting::IncludeFolders | Setting::IniTemperature => {
                 self.definitions_control(setting, lt, cx)
             }
+            Setting::RecordStart
+            | Setting::RecordRate
+            | Setting::LogChannels
+            | Setting::LogFolder
+            | Setting::CsvCopy => self.logging_control(setting, lt, cx),
         };
         setting_row(lt, topic.title, topic.hint, control, extra).into_any_element()
     }
@@ -887,6 +967,235 @@ impl SettingsView {
             }
             _ => unreachable!("{setting:?} is not shown by dash_control"),
         }
+    }
+
+    /// Data logging: how recordings start, what they keep, where they go.
+    fn logging_control(&self, setting: Setting, lt: &Lt, cx: &mut Context<Self>) -> Control {
+        let colors = lt.colors;
+        let backend = self.backend(cx);
+        let prefs = LogPrefs::get(cx);
+        let (Some(backend), Some(p)) = (backend, prefs) else {
+            return (div().into_any_element(), None);
+        };
+        match setting {
+            Setting::RecordStart => {
+                let choices = p.mode_choices();
+                let now = choices
+                    .iter()
+                    .find(|(m, _, _)| *m == p.mode)
+                    .map_or("", |(_, title, _)| *title);
+                let menu = {
+                    let (backend, lt) = (backend.clone(), lt.clone());
+                    select_button("set-record-start", now).dropdown_menu(move |popup, _, _| {
+                        choices.iter().fold(popup, |popup, (mode, title, _)| {
+                            let (backend, mode) = (backend.clone(), *mode);
+                            popup.item(menu_row(*title, &lt).on_click(move |_, _, cx| {
+                                log_prefs::change(&backend, cx, |p| p.mode = mode)
+                            }))
+                        })
+                    })
+                };
+                // When the engine counts as running, and as stopped.
+                let limits = (p.mode == RecordMode::Engine).then(|| {
+                    let (on, off) = log_prefs::engine_pickers("settings", p, &backend, lt);
+                    let labelled = |label: &'static str, picker: AnyElement| {
+                        h_flex()
+                            .gap(px(10.))
+                            .child(
+                                div()
+                                    .text_size(lt.text(text::SMALL))
+                                    .text_color(colors.muted)
+                                    .child(label),
+                            )
+                            .child(picker)
+                    };
+                    h_flex()
+                        .flex_wrap()
+                        .gap(px(20.))
+                        .child(labelled("Running above", on))
+                        .child(labelled("Stopped after", off))
+                        .into_any_element()
+                });
+                (div().w(px(260.)).child(menu).into_any_element(), limits)
+            }
+            Setting::RecordRate => (
+                log_prefs::rate_picker("set-record-rate", p, &backend, lt),
+                None,
+            ),
+            Setting::CsvCopy => (
+                segmented(
+                    "csv-copy",
+                    vec![("Off", false), ("On", true)],
+                    p.csv_copy,
+                    lt,
+                    move |on, cx| log_prefs::change(&backend, cx, |p| p.csv_copy = on),
+                )
+                .into_any_element(),
+                None,
+            ),
+            Setting::LogFolder => {
+                let folder = self.log_folder.clone();
+                let shown = folder
+                    .as_ref()
+                    .map(|f| f.display().to_string())
+                    .unwrap_or_default();
+                (
+                    h_flex()
+                        .gap(px(12.))
+                        .max_w(px(420.))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(lt.text(text::SMALL))
+                                .text_color(colors.muted)
+                                .child(shown.clone()),
+                        )
+                        .child(
+                            button("settings-log-folder", "Show Folder")
+                                .tooltip(SharedString::from(shown))
+                                .disabled(folder.is_none())
+                                .on_click(move |_, _, cx| {
+                                    if let Some(folder) = &folder {
+                                        // There before the first recording.
+                                        let _ = std::fs::create_dir_all(folder);
+                                        cx.open_with_system(folder);
+                                    }
+                                }),
+                        )
+                        .into_any_element(),
+                    None,
+                )
+            }
+            Setting::LogChannels => self.log_channels_control(lt, cx),
+            _ => unreachable!("{setting:?} is not shown by logging_control"),
+        }
+    }
+
+    /// How many channels are logged, with All On, and below it the list
+    /// with a switch each.
+    fn log_channels_control(&self, lt: &Lt, cx: &mut Context<Self>) -> Control {
+        let colors = lt.colors;
+        let Some(channels) = self.log_channels.as_ref() else {
+            return (div().into_any_element(), None);
+        };
+        if channels.is_empty() {
+            return (
+                div()
+                    .text_size(lt.text(text::CONTROL))
+                    .text_color(colors.muted)
+                    .child("Open a project or the demo first")
+                    .into_any_element(),
+                None,
+            );
+        }
+        let on = channels.iter().filter(|c| c.on).count();
+        let total = channels.len();
+        let control = h_flex()
+            .gap(px(12.))
+            .child(
+                div()
+                    .text_size(lt.text(text::CONTROL))
+                    .text_color(colors.muted)
+                    .child(if on == total {
+                        format!("All {total}")
+                    } else {
+                        format!("{on} of {total}")
+                    }),
+            )
+            .child(
+                button("log-channels-all", "All On")
+                    .disabled(on == total)
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.set_log_channels(|c| c.on = true, cx)),
+                    ),
+            )
+            .into_any_element();
+        let query = self.log_channel_search.read(cx).value().to_lowercase();
+        let shown: Vec<(usize, &LoggedChannel)> = channels
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                query.is_empty()
+                    || c.label.to_lowercase().contains(query.trim())
+                    || c.name.to_lowercase().contains(query.trim())
+            })
+            .collect();
+        let rows = shown.iter().map(|(i, c)| {
+            let (i, name, on) = (*i, c.name.clone(), c.on);
+            let detail = match (c.label != c.name, c.unit.is_empty()) {
+                (true, true) => c.name.clone(),
+                (true, false) => format!("{} · {}", c.name, c.unit),
+                (false, false) => c.unit.clone(),
+                (false, true) => String::new(),
+            };
+            h_flex()
+                .id(("log-channel", i))
+                .flex_shrink_0()
+                .h(px(40.))
+                .px(px(10.))
+                .gap(px(12.))
+                .rounded(px(6.))
+                .hover(|s| s.bg(colors.raised))
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(8.))
+                        .text_size(lt.text(text::BODY))
+                        .child(div().truncate().child(c.label.clone()))
+                        .when(!detail.is_empty(), |r| {
+                            r.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(lt.text(text::SMALL))
+                                    .text_color(colors.faint)
+                                    .child(detail),
+                            )
+                        }),
+                )
+                .child(switch(("log-channel-on", i), on, false, lt, {
+                    let me = cx.entity().downgrade();
+                    move |on: bool, _: &mut Window, cx: &mut App| {
+                        let name = name.clone();
+                        let _ = me.update(cx, |this, cx| {
+                            this.set_log_channels(
+                                move |c| {
+                                    if c.name == name {
+                                        c.on = on
+                                    }
+                                },
+                                cx,
+                            )
+                        });
+                    }
+                }))
+        });
+        let list = v_flex()
+            .gap(px(8.))
+            .child(
+                div()
+                    .max_w(px(360.))
+                    .child(search_field(&self.log_channel_search, lt)),
+            )
+            .child(
+                section_box(lt)
+                    .id("log-channel-list")
+                    .max_h(px(360.))
+                    .overflow_y_scrollbar()
+                    .p(px(4.))
+                    .children(rows)
+                    .when(shown.is_empty(), |l| {
+                        l.child(
+                            div()
+                                .p(px(10.))
+                                .text_color(colors.muted)
+                                .child("No channel matches the search."),
+                        )
+                    }),
+            )
+            .into_any_element();
+        (control, Some(list))
     }
 
     /// Connecting and starting up.

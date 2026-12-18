@@ -174,6 +174,76 @@ pub fn without_dead_channels(
     (lanes, extra.into_iter().filter(alive).collect())
 }
 
+/// A channel a recording can hold (Settings › Data logging).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LoggedChannel {
+    pub name: String,
+    /// The definition's label for it (the name when it has none).
+    pub label: String,
+    pub unit: String,
+    pub on: bool,
+}
+
+/// The channels a definition logs, with their labels: the ones its
+/// `[Datalog]` declares, in its order (other log tools key off those names
+/// and that order), or every output channel by name when it declares none.
+fn declared_channels(def: &libretune_core::ini::EcuDefinition) -> Vec<(String, String)> {
+    if def.datalog_entries.is_empty() {
+        let mut all: Vec<(String, String)> = def
+            .output_channels
+            .keys()
+            .map(|k| (k.clone(), k.clone()))
+            .collect();
+        all.sort();
+        all
+    } else {
+        def.datalog_entries
+            .iter()
+            .filter(|e| e.enabled)
+            .map(|e| {
+                let label = if e.label.trim().is_empty() {
+                    e.channel.clone()
+                } else {
+                    e.label.clone()
+                };
+                (e.channel.clone(), label)
+            })
+            .collect()
+    }
+}
+
+/// `all` less the channels turned `off`, in order. Turning every one off
+/// would make an empty log, so then all are kept.
+pub fn kept_channels(all: Vec<String>, off: &[String]) -> Vec<String> {
+    let kept: Vec<String> = all.iter().filter(|c| !off.contains(c)).cloned().collect();
+    if kept.is_empty() {
+        all
+    } else {
+        kept
+    }
+}
+
+/// Where a log's CSV copy goes: `csv/` beside it, so the logs folder lists
+/// each recording once.
+pub fn csv_copy_path(log: &std::path::Path) -> PathBuf {
+    let stem = log.file_stem().unwrap_or_default();
+    log.parent()
+        .unwrap_or(std::path::Path::new("."))
+        .join("csv")
+        .join(stem)
+        .with_extension("csv")
+}
+
+/// Write `log`'s CSV copy (see [`csv_copy_path`]).
+pub fn write_csv_copy(log: &std::path::Path) -> std::io::Result<PathBuf> {
+    let csv = csv_copy_path(log);
+    if let Some(dir) = csv.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    libretune_core::datalog::format::copy_as_csv(log, &csv)?;
+    Ok(csv)
+}
+
 /// Whether a log may be deleted from the Log page: one in the logs folder,
 /// in a format the page lists, and not the one being recorded.
 pub fn may_delete_log(
@@ -283,17 +353,14 @@ impl Backend {
         // themselves were raw channel names rather than the declared labels. Other
         // log tools key off those names and that order; the INI says so itself
         // ("programs like MSLVV and MSTweak key off specific column names").
-        let mut channels: Vec<String> = if def.datalog_entries.is_empty() {
-            let mut all: Vec<String> = def.output_channels.keys().cloned().collect();
-            all.sort();
-            all
-        } else {
-            def.datalog_entries
-                .iter()
-                .filter(|e| e.enabled)
-                .map(|e| e.channel.clone())
-                .collect()
-        };
+        let declared = declared_channels(def);
+        // Less the ones turned off in Settings › Data logging.
+        let off = self
+            .load_settings()
+            .log_channels_off
+            .remove(&def.signature)
+            .unwrap_or_default();
+        let mut channels = kept_channels(declared.into_iter().map(|(n, _)| n).collect(), &off);
 
         // Also log the canonical alias names (RPM, MAP, TPS, …) that the realtime
         // stream adds via apply_channel_aliases, so recorded logs
@@ -382,11 +449,68 @@ impl Backend {
         let mut logger = self.data_logger.lock().await;
         let was = logger.is_recording();
         logger.stop();
+        let finished = logger.log_path().map(|p| p.to_path_buf());
         crate::state::LOGGER_RECORDING.store(false, std::sync::atomic::Ordering::Relaxed);
         drop(logger);
         if was {
             self.host.emit(crate::events::Event::LoggingChanged(false));
+            if let Some(log) = finished.filter(|_| self.load_settings().log_csv_copy) {
+                let copied = tokio::task::spawn_blocking(move || write_csv_copy(&log)).await;
+                match copied {
+                    Ok(Ok(csv)) => tracing::info!("csv copy at {}", csv.display()),
+                    Ok(Err(e)) => tracing::warn!("csv copy of the log: {e}"),
+                    Err(e) => tracing::warn!("csv copy of the log: {e}"),
+                }
+            }
         }
+        Ok(())
+    }
+
+    /// The channels a recording can hold, each with whether it's on
+    /// (Settings › Data logging). Empty with no definition loaded.
+    pub async fn log_channels(&self) -> Vec<LoggedChannel> {
+        let def_guard = self.definition.lock().await;
+        let Some(def) = def_guard.as_ref() else {
+            return Vec::new();
+        };
+        let off = self
+            .load_settings()
+            .log_channels_off
+            .remove(&def.signature)
+            .unwrap_or_default();
+        declared_channels(def)
+            .into_iter()
+            .map(|(name, label)| LoggedChannel {
+                on: !off.contains(&name),
+                unit: def
+                    .output_channels
+                    .get(&name)
+                    .map(|o| o.units.clone())
+                    .unwrap_or_default(),
+                label,
+                name,
+            })
+            .collect()
+    }
+
+    /// Leave these channels out of the loaded definition's recordings
+    /// (all others are kept). Applies from the next recording.
+    pub async fn set_log_channels_off(&self, off: Vec<String>) -> BackendResult<()> {
+        let signature = {
+            let def_guard = self.definition.lock().await;
+            def_guard
+                .as_ref()
+                .ok_or("Definition not loaded")?
+                .signature
+                .clone()
+        };
+        self.with_settings(|s| {
+            if off.is_empty() {
+                s.log_channels_off.remove(&signature);
+            } else {
+                s.log_channels_off.insert(signature, off);
+            }
+        });
         Ok(())
     }
 
@@ -912,6 +1036,67 @@ mod tests {
         (2500.0, 60.0, 13.8),
         (4000.0, 95.0, 12.9),
     ];
+
+    #[tokio::test]
+    async fn channels_turned_off_are_left_out_and_a_csv_copy_is_kept() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, _dir) = session_with_project(AUTOTUNE_INI).await;
+
+        let all = session.log_channels().await;
+        assert_eq!(
+            all.iter()
+                .map(|c| (c.label.as_str(), c.on))
+                .collect::<Vec<_>>()[..3],
+            [("RPM", true), ("MAP", true), ("AFR", true)]
+        );
+        session
+            .set_log_channels_off(vec!["map".into()])
+            .await
+            .unwrap();
+        let now = session.log_channels().await;
+        assert!(!now.iter().find(|c| c.name == "map").unwrap().on);
+
+        session
+            .update_setting("log_csv_copy".into(), "true".into())
+            .await
+            .unwrap();
+        session.start_logging(Some(200.0)).await.unwrap();
+        let status = session.get_logging_status().await.unwrap();
+        assert!(
+            !status.channels.iter().any(|c| c == "map"),
+            "{:?}",
+            status.channels
+        );
+        assert_eq!(status.channels[..2], ["rpm", "afr"]);
+        record(&session, &DRIVE).await;
+        session.stop_logging().await.unwrap();
+
+        let log = std::path::PathBuf::from(status.stream_path.unwrap());
+        let csv = super::csv_copy_path(&log);
+        assert_eq!(csv.parent().unwrap().file_name().unwrap(), "csv");
+        let (channels, rows) = libretune_core::datalog::format::read_csv(&csv).unwrap();
+        assert_eq!(channels[..2], ["rpm", "afr"]);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(
+            session.recent_logs().await.len(),
+            1,
+            "the copy isn't listed"
+        );
+
+        // Back to every channel.
+        session.set_log_channels_off(Vec::new()).await.unwrap();
+        assert!(session.log_channels().await.iter().all(|c| c.on));
+    }
+
+    #[test]
+    fn turning_every_channel_off_keeps_them_all() {
+        let all = vec!["rpm".to_string(), "map".to_string()];
+        assert_eq!(super::kept_channels(all.clone(), &["map".into()]), ["rpm"]);
+        assert_eq!(
+            super::kept_channels(all.clone(), &["rpm".into(), "map".into()]),
+            all
+        );
+    }
 
     #[tokio::test]
     async fn a_recording_streams_the_declared_channels_into_the_project() {

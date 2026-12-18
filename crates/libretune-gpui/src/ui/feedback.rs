@@ -162,15 +162,24 @@ pub fn busy_badge(id: impl Into<ElementId>, what: &'static str, lt: &Lt) -> impl
 
 /// Numbered steps (`.steps`): each a number in a ring, a title and a line;
 /// the step `at` filled with the accent, the others quiet. For how a
-/// process goes, so where it is and what comes next shows.
-pub fn steps(items: &[(&'static str, &'static str)], at: usize, lt: &Lt) -> impl IntoElement {
+/// process goes, so where it is and what comes next shows. `action` puts a
+/// button at the end of one step's row.
+pub fn steps(
+    items: &[(&'static str, &'static str)],
+    at: usize,
+    mut action: Option<(usize, AnyElement)>,
+    lt: &Lt,
+) -> impl IntoElement {
     let colors = lt.colors;
     gpui_kit::component::v_flex().children(items.iter().enumerate().map(|(i, (title, body))| {
         let here = i == at;
+        let act = action
+            .take_if(|(step, _)| *step == i)
+            .map(|(_, el)| div().flex_shrink_0().child(el));
         h_flex()
             .items_start()
             .gap(px(10.))
-            .py(px(6.))
+            .py(px(5.))
             .child(
                 div()
                     .flex_shrink_0()
@@ -209,5 +218,6 @@ pub fn steps(items: &[(&'static str, &'static str)], at: usize, lt: &Lt) -> impl
                             .child(*body),
                     ),
             )
+            .children(act)
     }))
 }

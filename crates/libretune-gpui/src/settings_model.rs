@@ -78,8 +78,10 @@ impl Section {
             | Section::Tables
             | Section::Dashboards
             | Section::Keyboard => None,
-            Section::Definitions | Section::Connection | Section::General => None,
-            Section::DataLogging => Some("in M6"),
+            Section::Definitions
+            | Section::Connection
+            | Section::General
+            | Section::DataLogging => None,
             Section::AutoTune => Some("in M7"),
             Section::Assistant => Some("in M8"),
         }
@@ -124,6 +126,11 @@ pub enum Setting {
     Discord,
     DiscordDetail,
     Traffic,
+    RecordStart,
+    RecordRate,
+    LogChannels,
+    LogFolder,
+    CsvCopy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -383,17 +390,38 @@ pub const TOPICS: &[Topic] = &[
     ),
     topic(
         S::DataLogging,
-        "Log folder and format",
-        "",
-        "csv mlg datalog record",
-        None,
+        "How a recording starts",
+        "With Start, when the engine runs, or the whole time you're connected. The Log page has it too.",
+        "datalog record auto start stop key on off engine connected",
+        Some(Setting::RecordStart),
+    ),
+    topic(
+        S::DataLogging,
+        "Samples a second",
+        "More catch quick changes; fewer keep logs small.",
+        "datalog sample rate hz record",
+        Some(Setting::RecordRate),
     ),
     topic(
         S::DataLogging,
         "Channels to log",
-        "",
-        "datalog fields",
-        None,
+        "What a recording keeps of what the ECU sends. Kept for this ECU; used from the next recording.",
+        "datalog channels fields columns record",
+        Some(Setting::LogChannels),
+    ),
+    topic(
+        S::DataLogging,
+        "Log folder",
+        "Recordings go into the project's datalogs folder, where the Log page, the tables and AutoTune find them.",
+        "datalog folder directory path where",
+        Some(Setting::LogFolder),
+    ),
+    topic(
+        S::DataLogging,
+        "Also save a CSV",
+        "When a recording ends, a .csv copy goes into the folder's csv folder, for tools that don't read LibreTune logs (.ltlog).",
+        "datalog csv export format mlg megalogviewer spreadsheet excel copy",
+        Some(Setting::CsvCopy),
     ),
     topic(
         S::AutoTune,

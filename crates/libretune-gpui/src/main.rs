@@ -22,6 +22,7 @@ mod leaving;
 mod link_view;
 mod locks;
 mod log_link;
+mod log_prefs;
 mod log_tabs;
 mod log_timeline;
 mod log_view;

@@ -4,7 +4,6 @@
 
 use std::time::{Duration, SystemTime};
 
-use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -13,32 +12,16 @@ use libretune_backend::settings::RecordMode;
 
 use crate::assets::icon;
 use crate::bridge::BackendHandle;
+use crate::log_prefs::{self, rate_label, LogPrefs};
 use crate::log_tabs::LogTab;
 use crate::log_timeline::{Timeline, TimelineEvent};
 use crate::look::Lt;
 use crate::theme::text;
 use crate::ui::{
-    choice_row, field_row, icon_path_button, menu_row, note, page_heading, section_box,
-    section_header, select_button, tile, tile_card,
+    choice_row, field_row, icon_path_button, note, page_heading, section_box, section_header, tile,
+    tile_card,
 };
 use crate::workspace::Workspace;
-
-/// How recordings start, as the settings say.
-#[derive(Clone, Copy, PartialEq)]
-struct Recording {
-    mode: RecordMode,
-    rate_hz: f64,
-    key_on_rpm: f64,
-    key_off_s: u32,
-}
-
-/// The sample rates offered, in Hz.
-const RATES: [f64; 6] = [1.0, 5.0, 10.0, 20.0, 50.0, 100.0];
-/// The engine counts as running above this many rpm (settings allow
-/// 50–500).
-const KEY_ON_RPM: [f64; 5] = [50.0, 100.0, 200.0, 300.0, 500.0];
-/// And as stopped after this many seconds below it (1–10).
-const KEY_OFF_S: [u32; 5] = [1, 2, 3, 5, 10];
 
 pub struct LogView {
     backend: BackendHandle,
@@ -47,7 +30,6 @@ pub struct LogView {
     logs: Vec<LogFile>,
     /// Where recordings go (`Backend::log_folder`).
     folder: Option<std::path::PathBuf>,
-    recording: Option<Recording>,
     /// Whether the engine counts as running (above the key-on rpm).
     engine_on: bool,
     error: Option<String>,
@@ -71,24 +53,8 @@ impl LogView {
         workspace: WeakEntity<Workspace>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let read = backend.run(|b| async move {
-            let s = b.load_settings();
-            Recording {
-                mode: s.record_mode,
-                rate_hz: s.log_sample_rate_hz,
-                key_on_rpm: s.key_on_threshold_rpm,
-                key_off_s: s.key_off_timeout_sec,
-            }
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(recording) = read.await {
-                let _ = this.update(cx, |this, cx| {
-                    this.recording = Some(recording);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        // Settings › Data logging changes the same settings.
+        cx.observe_global::<LogPrefs>(|_, cx| cx.notify()).detach();
         Self::poll(backend.clone(), cx);
         Self {
             backend,
@@ -96,7 +62,6 @@ impl LogView {
             status: None,
             logs: Vec::new(),
             folder: None,
-            recording: None,
             engine_on: false,
             error: None,
             opened: None,
@@ -414,38 +379,6 @@ impl LogView {
         .detach();
     }
 
-    fn set_recording(&mut self, recording: Recording, cx: &mut Context<Self>) {
-        let old = self.recording.replace(recording);
-        cx.notify();
-        let mut changes = Vec::new();
-        if old.map(|o| o.mode) != Some(recording.mode) {
-            let mode = match recording.mode {
-                RecordMode::Button => "button",
-                RecordMode::Engine => "engine",
-                RecordMode::Connected => "connected",
-            };
-            changes.push(("record_mode", mode.to_string()));
-        }
-        if old.map(|o| o.rate_hz) != Some(recording.rate_hz) {
-            changes.push(("log_sample_rate_hz", recording.rate_hz.to_string()));
-        }
-        if old.map(|o| o.key_on_rpm) != Some(recording.key_on_rpm) {
-            changes.push(("key_on_threshold_rpm", recording.key_on_rpm.to_string()));
-        }
-        if old.map(|o| o.key_off_s) != Some(recording.key_off_s) {
-            changes.push(("key_off_timeout_sec", recording.key_off_s.to_string()));
-        }
-        for (key, value) in changes {
-            let saved = self
-                .backend
-                .run(move |b| async move { b.update_setting(key.into(), value).await });
-            cx.spawn(async move |_, _| {
-                let _ = saved.await;
-            })
-            .detach();
-        }
-    }
-
     fn connected(&self, cx: &App) -> bool {
         self.workspace
             .upgrade()
@@ -453,7 +386,8 @@ impl LogView {
     }
 
     fn start_tile(&self, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
-        let rate = self.recording.map_or(20.0, |r| r.rate_hz);
+        let prefs = LogPrefs::get(cx);
+        let rate = prefs.map_or(20.0, |r| r.rate_hz);
         let connected = self.connected(cx);
         let (path, title, hint, enabled) = match &self.status {
             Some(s) if s.is_recording => (
@@ -468,7 +402,7 @@ impl LogView {
                 true,
             ),
             _ => {
-                let engine = self.recording.filter(|r| r.mode == RecordMode::Engine);
+                let engine = prefs.filter(|r| r.mode == RecordMode::Engine);
                 let hint = if let (true, Some(r)) = (connected, engine) {
                     format!(
                         "Starts on its own when the engine runs above {} rpm, or now if you press it.",
@@ -672,56 +606,11 @@ impl LogView {
     }
 
     fn recording_panel(&self, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(rec) = self.recording else {
+        let Some(rec) = LogPrefs::get(cx) else {
             return section_box(lt).child(section_header("Recording", lt));
         };
         let colors = lt.colors;
-        let choices = [
-            (
-                RecordMode::Button,
-                "When I press Start",
-                "Start and Stop are yours. Each recording is one log.".to_string(),
-            ),
-            (
-                RecordMode::Engine,
-                "When the engine runs",
-                format!(
-                    "Starts above {} rpm and stops {} s after the engine stops.",
-                    rec.key_on_rpm.round(),
-                    rec.key_off_s
-                ),
-            ),
-            (
-                RecordMode::Connected,
-                "The whole time I'm connected",
-                "Never miss a moment: one log for each time you connect.".to_string(),
-            ),
-        ];
-        let me = cx.entity().downgrade();
-        let rates_menu = {
-            let me = me.clone();
-            let lt = lt.clone();
-            select_button("log-rate", format!("{} Hz", rate_label(rec.rate_hz))).dropdown_menu(
-                move |popup, _, _| {
-                    RATES.iter().fold(popup, |popup, &rate| {
-                        let me = me.clone();
-                        popup.item(menu_row(format!("{} Hz", rate_label(rate)), &lt).on_click(
-                            move |_, _, cx| {
-                                let _ = me.update(cx, |this, cx| {
-                                    this.set_recording(
-                                        Recording {
-                                            rate_hz: rate,
-                                            ..rec
-                                        },
-                                        cx,
-                                    )
-                                });
-                            },
-                        ))
-                    })
-                },
-            )
-        };
+        let rates_menu = log_prefs::rate_picker("log-rate", rec, &self.backend, lt);
         section_box(lt)
             .child(section_header("Recording", lt))
             .child(
@@ -733,7 +622,7 @@ impl LogView {
                     .text_color(colors.muted)
                     .child("Start recording"),
             )
-            .children(choices.into_iter().map(|(mode, title, hint)| {
+            .children(rec.mode_choices().into_iter().map(|(mode, title, hint)| {
                 let row = choice_row(
                     SharedString::from(format!("log-mode-{title}")),
                     rec.mode == mode,
@@ -742,7 +631,7 @@ impl LogView {
                     lt,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_recording(Recording { mode, ..rec }, cx)
+                    log_prefs::change(&this.backend, cx, |p| p.mode = mode)
                 }));
                 v_flex()
                     .child(row)
@@ -755,13 +644,7 @@ impl LogView {
                     .border_t_1()
                     .border_color(colors.border)
                     .py(px(6.))
-                    .child(field_row(
-                        "Sample rate",
-                        div().w(px(110.)).child(rates_menu),
-                        true,
-                        false,
-                        lt,
-                    )),
+                    .child(field_row("Sample rate", rates_menu, true, false, lt)),
             )
     }
 }
@@ -769,55 +652,9 @@ impl LogView {
 impl LogView {
     /// Under "When the engine runs": when the engine counts as running and
     /// as stopped, and whether it is running now.
-    fn engine_limits(&self, rec: Recording, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
+    fn engine_limits(&self, rec: LogPrefs, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = lt.colors;
-        let me = cx.entity().downgrade();
-        let pick = |id: &'static str, label: String, items: Vec<(String, Recording)>| {
-            let me = me.clone();
-            let lt = lt.clone();
-            div()
-                .w(px(110.))
-                .child(select_button(id, label).dropdown_menu(move |popup, _, _| {
-                    items.iter().fold(popup, |popup, (label, r)| {
-                        let (me, r) = (me.clone(), *r);
-                        popup.item(menu_row(label.clone(), &lt).on_click(move |_, _, cx| {
-                            let _ = me.update(cx, |this, cx| this.set_recording(r, cx));
-                        }))
-                    })
-                }))
-        };
-        let on = pick(
-            "log-key-on",
-            format!("{} rpm", rec.key_on_rpm.round()),
-            KEY_ON_RPM
-                .iter()
-                .map(|&v| {
-                    (
-                        format!("{v} rpm"),
-                        Recording {
-                            key_on_rpm: v,
-                            ..rec
-                        },
-                    )
-                })
-                .collect(),
-        );
-        let off = pick(
-            "log-key-off",
-            format!("{} s", rec.key_off_s),
-            KEY_OFF_S
-                .iter()
-                .map(|&v| {
-                    (
-                        format!("{v} s"),
-                        Recording {
-                            key_off_s: v,
-                            ..rec
-                        },
-                    )
-                })
-                .collect(),
-        );
+        let (on, off) = log_prefs::engine_pickers("log", rec, &self.backend, lt);
         let (dot, state) = match (self.connected(cx), self.engine_on) {
             (false, _) => (colors.faint, "Not connected".to_string()),
             (true, true) => (colors.ok, "The engine is running".to_string()),
@@ -983,15 +820,6 @@ fn tile_slot() -> Div {
         .min_w_0()
 }
 
-/// "20", "2.5": a rate without a trailing ".0".
-fn rate_label(hz: f64) -> String {
-    if hz.fract() == 0.0 {
-        format!("{hz:.0}")
-    } else {
-        format!("{hz}")
-    }
-}
-
 /// When a log was last written: "Today 14.02", "Yesterday 18.15",
 /// "12 Dec 16.20", or with the year when it isn't this one.
 fn when_label(modified: SystemTime, now: SystemTime) -> String {
@@ -1042,7 +870,7 @@ fn size_label(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{length_label, rate_label, recent_title, size_label, when_label};
+    use super::{length_label, recent_title, size_label, when_label};
     use chrono::{Local, TimeZone};
     use std::time::{Duration, SystemTime};
 
@@ -1067,9 +895,6 @@ mod tests {
         assert_eq!(size_label(6_300_000), "6.3 MB");
         assert_eq!(size_label(41_000_000), "41 MB");
         assert_eq!(size_label(2_500_000_000), "2.5 GB");
-
-        assert_eq!(rate_label(20.0), "20");
-        assert_eq!(rate_label(2.5), "2.5");
     }
 
     #[test]

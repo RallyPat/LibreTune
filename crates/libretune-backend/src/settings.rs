@@ -158,6 +158,15 @@ pub struct Settings {
     /// Samples a second a recording keeps (1-100).
     #[serde(default = "default_log_sample_rate")]
     pub log_sample_rate_hz: f64,
+    /// When a recording ends, also write it as a CSV in the logs folder's
+    /// `csv/`, for tools that don't read `.ltlog`.
+    #[serde(default = "default_false")]
+    pub log_csv_copy: bool,
+    /// Channels left out of recordings, by the ECU's signature: a
+    /// definition's channels are its own, and the demo has no project to
+    /// keep them in.
+    #[serde(default)]
+    pub log_channels_off: HashMap<String, Vec<String>>,
 
     // Alert rules settings
     #[serde(default = "default_true")]
@@ -494,6 +503,8 @@ fn default_settings() -> Settings {
         key_off_timeout_sec: default_key_off_timeout(),
         record_mode: RecordMode::default(),
         log_sample_rate_hz: default_log_sample_rate(),
+        log_csv_copy: default_false(),
+        log_channels_off: HashMap::new(),
         alert_large_change_enabled: default_true(),
         alert_large_change_abs: default_alert_large_change_abs(),
         alert_large_change_percent: default_alert_large_change_percent(),
@@ -905,6 +916,9 @@ fn apply_setting(settings: &mut Settings, key: &str, value: &str) -> Result<(), 
             let rate: f64 = value.parse().map_err(|_| "Invalid number value")?;
             settings.log_sample_rate_hz = rate.clamp(1.0, 100.0)
         }
+        "log_csv_copy" => {
+            settings.log_csv_copy = value.parse().map_err(|_| "Invalid boolean value")?
+        }
         _ => return Err(format!("Unknown setting: {}", key)),
     }
     Ok(())
@@ -1218,6 +1232,7 @@ mod command_tests {
             ("key_off_timeout_sec", "5", json!(5)),
             ("record_mode", "engine", json!("engine")),
             ("log_sample_rate_hz", "50", json!(50.0)),
+            ("log_csv_copy", "true", json!(true)),
         ]
     }
 

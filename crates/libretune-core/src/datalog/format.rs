@@ -115,6 +115,31 @@ pub fn write_csv<P: AsRef<Path>>(
     Ok(())
 }
 
+/// Write a log (any format [`visit_log`] reads) as a CSV that [`read_csv`]
+/// reads back: a `Time` column, then one per channel. An `.ltlog` is
+/// streamed, so a long log needs no more memory than a short one.
+pub fn copy_as_csv<P: AsRef<Path>, Q: AsRef<Path>>(src: P, dst: Q) -> io::Result<()> {
+    let src = src.as_ref();
+    let channels = match LogFormat::from_extension(src) {
+        Some(LogFormat::Ltlog) => super::ltlog::read_ltlog_schema(src)?.channel_names(),
+        _ => read_log(src)?.0,
+    };
+    let mut writer = BufWriter::new(File::create(dst)?);
+    write!(writer, "Time")?;
+    for channel in &channels {
+        write!(writer, ",{channel}")?;
+    }
+    writeln!(writer)?;
+    visit_log(src, |entry| {
+        write!(writer, "{:.3}", entry.timestamp.as_secs_f64())?;
+        for value in &entry.values {
+            write!(writer, ",{value:.4}")?;
+        }
+        writeln!(writer)
+    })?;
+    writer.flush()
+}
+
 /// Read a CSV log back into `(channels, entries)`.
 ///
 /// Accepts the files [`write_csv`] and the streaming recorder produce — a
@@ -323,6 +348,38 @@ fn parse_msl(raw: &str) -> io::Result<(Vec<String>, Vec<LogEntry>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_log_copies_as_a_csv_that_reads_back() {
+        use crate::datalog::ltlog::{write_ltlog, LtlogChannel, LtlogSchema};
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("drive.ltlog");
+        let schema = LtlogSchema {
+            created_utc: String::new(),
+            ini_signature: None,
+            sample_rate_hz: 20.0,
+            channels: ["rpm", "afr"]
+                .map(|name| LtlogChannel {
+                    name: name.into(),
+                    unit: String::new(),
+                    ini_type: String::new(),
+                })
+                .to_vec(),
+        };
+        let entries: Vec<LogEntry> = (0..300)
+            .map(|i| LogEntry::new(Duration::from_millis(i * 50), vec![800. + i as f64, 14.7]))
+            .collect();
+        write_ltlog(&src, &schema, &entries).unwrap();
+
+        let dst = dir.path().join("drive.csv");
+        copy_as_csv(&src, &dst).unwrap();
+        let (channels, read) = read_csv(&dst).unwrap();
+        assert_eq!(channels, ["rpm", "afr"]);
+        assert_eq!(read.len(), 300);
+        assert_eq!(read[299].values, [1099., 14.7]);
+        assert_eq!(read[299].timestamp, Duration::from_millis(299 * 50));
+    }
 
     #[test]
     fn a_text_log_with_a_preamble_and_units_row_is_read() {

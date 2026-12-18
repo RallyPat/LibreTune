@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::menu::DropdownMenu as _;
-use gpui_kit::component::{h_flex, v_flex, Disableable as _};
+use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use libretune_backend::autotune_misc::{AutoTuneHeatEntry, AutotuneStatus};
@@ -56,6 +56,9 @@ pub struct SavedAutoTune {
     pub showing_second: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picked: Option<(usize, usize)>,
+    /// "How AutoTune works" folded to its heading.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guide_folded: bool,
 }
 
 pub struct AutoTuneView {
@@ -87,6 +90,11 @@ pub struct AutoTuneView {
     /// When the user last scrolled the grid: it stops following the
     /// engine for a while.
     scrolled_by_hand: Option<Instant>,
+    /// "How AutoTune works" folded to its heading (saved).
+    guide_folded: bool,
+    /// For its Burn: connected, changes not burned yet, a burn running.
+    /// Asked with each status, as the workspace says.
+    burn: (bool, bool, bool),
     _poll: Task<()>,
 }
 
@@ -149,6 +157,8 @@ impl AutoTuneView {
             page_w: 0.0,
             scroll: ScrollHandle::new(),
             scrolled_by_hand: None,
+            guide_folded: saved.guide_folded,
+            burn: (false, false, false),
             _poll: poll,
         };
         me.read_tables(cx);
@@ -161,6 +171,7 @@ impl AutoTuneView {
             second: self.second.clone(),
             showing_second: self.showing_second,
             picked: self.picked,
+            guide_folded: self.guide_folded,
         }
     }
 
@@ -265,6 +276,15 @@ impl AutoTuneView {
             self.started = None;
             // The tables may have been sent to: read them again.
             self.read_tables(cx);
+        }
+        let burn = self.workspace.upgrade().map_or((false, false, false), |w| {
+            let w = w.read(cx);
+            let (unburned, burning) = w.burn_state();
+            (w.connected(), unburned, burning)
+        });
+        if burn != self.burn {
+            self.burn = burn;
+            cx.notify();
         }
         let read_heat = status.running || was_running || self.heat.is_empty();
         if self.status.as_ref() != Some(&status) {
@@ -1043,31 +1063,68 @@ impl AutoTuneView {
     }
 
     /// How a session goes, from watching to keeping the changes, with the
-    /// step it's at marked: so it's clear what reaches the ECU, when, and
-    /// that only a burn keeps it.
-    fn steps_card(&self, lt: &Lt) -> AnyElement {
+    /// step it's at marked, and Burn at its end: so it's clear what reaches
+    /// the ECU, when, and that only a burn keeps it. Folds to its heading
+    /// (Burn stays beside it) for those who know it.
+    fn steps_card(&self, lt: &Lt, cx: &mut Context<Self>) -> AnyElement {
+        let colors = lt.colors;
         // Review and Burn come with the review (M7 step 3).
         let at = 0;
         const STEPS: [(&str, &str); 3] = [
-            (
-                "Watch",
-                "Drive. AutoTune proposes each cell's value from the wideband. \
-                 Nothing in the ECU changes.",
-            ),
-            (
-                "Review",
-                "Accept the changes you want. They go to the ECU's memory and \
-                 work at once, until it powers off.",
-            ),
-            (
-                "Burn",
-                "Burn keeps them in the ECU for good. Until then, a power-off \
-                 brings back the values it had.",
-            ),
+            ("Watch", "Drive. The ECU is unchanged."),
+            ("Review", "Accepted changes work at once, until power-off."),
+            ("Burn", "Keeps them for good."),
         ];
+        let (connected, unburned, burning) = self.burn;
+        let workspace = self.workspace.clone();
+        let burn =
+            crate::workspace::burn_button("autotune-burn", true, connected, burning, unburned, lt)
+                .when(connected && !burning, |b| {
+                    b.on_click(move |_, _, cx| {
+                        // Not a click on the heading it may sit in.
+                        cx.stop_propagation();
+                        let _ = workspace.update(cx, |w, cx| w.burn(cx));
+                    })
+                })
+                .into_any_element();
+        let folded = self.guide_folded;
+        // Beside the heading when folded, else at the Burn step.
+        let (head_burn, step_burn) = if folded {
+            (Some(burn), None)
+        } else {
+            (None, Some((2, burn)))
+        };
+        let heading = section_header("How AutoTune works", lt)
+            .id("autotune-guide-fold")
+            .justify_between()
+            .gap(px(8.))
+            .cursor_pointer()
+            .when(folded, |h| h.border_b_0())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.guide_folded = !this.guide_folded;
+                cx.notify();
+            }))
+            .child(
+                h_flex().gap(px(8.)).children(head_burn).child(
+                    Icon::new(if folded {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronUp
+                    })
+                    .size(px(16.))
+                    .text_color(colors.muted),
+                ),
+            );
         section_box(lt)
-            .child(section_header("How AutoTune works", lt))
-            .child(div().px(px(16.)).py(px(10.)).child(steps(&STEPS, at, lt)))
+            .child(heading)
+            .when(!folded, |b| {
+                b.child(
+                    div()
+                        .px(px(16.))
+                        .py(px(8.))
+                        .child(steps(&STEPS, at, step_burn, lt)),
+                )
+            })
             .into_any_element()
     }
 
@@ -1164,7 +1221,7 @@ impl Render for AutoTuneView {
             .child(self.cell_card(&lt, cx))
             .child(self.reasons_card(&lt))
             .child(self.now_card(&lt, cx))
-            .child(self.steps_card(&lt));
+            .child(self.steps_card(&lt, cx));
         div().id("autotune-page").size_full().bg(colors.bg).child(
             h_flex()
                 .size_full()
@@ -1240,6 +1297,7 @@ mod tests {
             second: Some("veTable2Tbl".into()),
             showing_second: true,
             picked: Some((3, 4)),
+            guide_folded: true,
         };
         let json = serde_json::to_string(&saved).unwrap();
         assert_eq!(serde_json::from_str::<SavedAutoTune>(&json).unwrap(), saved);

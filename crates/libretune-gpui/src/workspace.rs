@@ -289,6 +289,7 @@ impl Workspace {
         Self::keep_view_states_saved(cx);
         Self::autosave(backend.clone(), cx);
         crate::table_prefs::load(&backend, cx);
+        crate::log_prefs::load(&backend, cx);
         Self::start(backend.clone(), layout.demo, cx);
         // The close button asks first, like Quit (#425).
         let this = cx.entity().downgrade();
@@ -1644,6 +1645,11 @@ impl Workspace {
     }
 
     /// A real ECU is connected (not the demo).
+    /// Changes the ECU would lose at key-off, and whether a burn runs.
+    pub(crate) fn burn_state(&self) -> (bool, bool) {
+        (self.unburned, self.burning)
+    }
+
     pub(crate) fn ecu_connected(&self) -> bool {
         self.status
             .as_ref()
@@ -2874,6 +2880,7 @@ impl Workspace {
                 .when(open, |row| {
                     row.child(
                         burn_button(
+                            "burn",
                             fit.burn_label,
                             self.connected(),
                             self.burning,
@@ -5207,7 +5214,8 @@ pub const BURN_WHY: &str = "Not burned yet. Your changes are in the ECU's memory
 /// The title bar's Burn: filled with the accent while there are changes
 /// the ECU would lose at key-off (`unburned`), a plain button otherwise;
 /// dimmed with no ECU or while burning.
-fn burn_button(
+pub(crate) fn burn_button(
+    id: &'static str,
     with_label: bool,
     connected: bool,
     burning: bool,
@@ -5231,7 +5239,7 @@ fn burn_button(
         (colors.raised, colors.overlay, colors.text)
     };
     h_flex()
-        .id("burn")
+        .id(id)
         .flex_shrink_0()
         .h(px(28.))
         .px(px(if with_label { 10. } else { 7. }))

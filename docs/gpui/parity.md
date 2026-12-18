@@ -515,6 +515,9 @@ dropped.
 - [x] Enable auto-record (`auto_record_enabled`) *(React: saved, never read)* *(changed: the Log page's three ways a recording starts (`record_mode`); built, hand-tested 2026-12-17)*
 - [x] Key-on threshold 50–500 RPM (`key_on_threshold_rpm`, 100) *(GPUI: under "When the engine runs" on the Log page: 50 / 100 / 200 / 300 / 500; built, hand-tested 2026-12-17)*
 - [x] Key-off timeout 1–10 s (`key_off_timeout_sec`, 2) *(React: half-second values fail to save; applies only after a stream restart)* *(GPUI: 1 / 2 / 3 / 5 / 10 s, applied at once; built, hand-tested 2026-12-17)*
+- [ ] *(new, asked 2026-12-18)* Settings › Data logging built: how a recording starts (with the engine limits), samples a second, the log folder with Show Folder; the same settings as the Log page, each showing the other's changes at once — *built, waiting for the hand test*
+- [ ] *(new)* Channels to log: the definition's channels with a switch each, a find field and All On; kept per ECU signature (the demo has no project), used from the next recording; turning all off keeps all — *built, waiting for the hand test*
+- [ ] *(new)* Also save a CSV (`log_csv_copy`, off): a finished recording is copied to `datalogs/csv/<name>.csv` (Time + channels, read back by Open a log file…), so the Log page lists it once — *built, waiting for the hand test*
 
 ## M7 — AutoTune and AFR delay test
 
@@ -532,7 +535,7 @@ dropped.
   - [ ] Transport delay: fitted model summary or hint, scale with flow, idle anchor, floor, "Use fitted" (`save_delay_model`)
   - [ ] Cancel / Start AutoTune / Start anyway
 - [ ] Controls: Start / Stop, Send to ECU (`send_autotune_recommendations`), Burn (`burn_autotune_recommendations`; no React button), Close
-- [ ] *(new, asked 2026-12-18)* Burning made plain: "How AutoTune works" (Watch → Review → Burn, the step it's at marked) in the AutoTune tab; a "Not burned" item in the status bar while the ECU has changes it would lose at power-off; the Burn button's tooltip says why and when — *built, waiting for the hand test*
+- [ ] *(new, asked 2026-12-18)* Burning made plain: "How AutoTune works" (Watch → Review → Burn, a line each, the step it's at marked, a Burn button at its Burn step; folds to its heading with Burn beside it, kept with the tab) in the AutoTune tab; a "Not burned" item in the status bar while the ECU has changes it would lose at power-off; the Burn button's tooltip says why and when — *built, waiting for the hand test*
 - [ ] Load Ref / Save Ref CSV *(React: the loaded reference is never used)*
 - [ ] Live counter: samples accepted, top rejection reasons ("count× reason", "+N more", tooltip), warning when nothing is accepted — *built, waiting for the hand test (M7 step 1): "N samples used, M left out" under the heading; "Why samples were left out" lists the reasons in plain words with bars (`AutoTuneState::rejection_label`)*
 - [ ] Heatmap modes: Hit Weighting, Change Magnitude (richer blue / leaner red, shows recommended value), Value Only; legends (`get_autotune_heatmap`) — *built, waiting for the hand test (M7 step 1): the grid shows the proposed values coloured by the change (−6 %…+6 %, blue richer, orange leaner), cells under 20 samples hatched, legend above. Coverage / Before views come with step 3 (review)*
