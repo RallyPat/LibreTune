@@ -299,6 +299,9 @@ pub struct Backend {
     pub agent_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// The local MCP server, while it runs.
     pub mcp_server: crate::mcp::server::McpServerState,
+    /// The Discord Rich Presence task, while it runs, and the snapshot of
+    /// live data it renders from.
+    pub discord_presence: crate::discord::task::DiscordPresenceState,
     /// Process-start epoch seconds for INI `timeNow()`.
     pub app_start_epoch: f64,
     /// Cached `.inc` table files for INI `table()` expressions.
@@ -432,6 +435,7 @@ impl Backend {
             stream_stats: Mutex::new(StreamStats::default()),
             agent_task: Mutex::new(None),
             mcp_server: Default::default(),
+            discord_presence: Default::default(),
             app_start_epoch: Self::process_start_epoch(),
             inc_table_cache: Self::new_inc_table_cache(),
         }
