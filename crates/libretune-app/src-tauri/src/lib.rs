@@ -6,6 +6,7 @@
 //! intentionally contains no business logic — only registration glue.
 
 mod commands;
+mod discord;
 mod host;
 mod mcp;
 mod state;
@@ -477,7 +478,11 @@ pub fn run() {
             mcp::mcp_set_enabled,
             mcp::mcp_set_port,
             mcp::mcp_get_token,
-            mcp::mcp_regenerate_token
+            mcp::mcp_regenerate_token,
+            // Discord Rich Presence
+            discord::discord_status,
+            discord::discord_set_enabled,
+            discord::discord_set_detail_level
         ])
         .setup(|app| {
             // Managed here rather than with `.manage()` above because the
@@ -494,6 +499,11 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = session.mcp_start_on_boot().await {
                     tracing::warn!("MCP server did not start on boot: {e}");
+                }
+                // Same for Rich Presence: a Discord client that is not
+                // running is not an error, the task retries on its own.
+                if let Err(e) = session.discord_start_on_boot().await {
+                    tracing::warn!("Discord Rich Presence did not start on boot: {e}");
                 }
             });
             Ok(())

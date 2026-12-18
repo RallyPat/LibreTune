@@ -164,6 +164,11 @@
     ]
   },
   {
+    "title": "Discord Rich Presence",
+    "path": "features/discord-rich-presence",
+    "children": []
+  },
+  {
     "title": "Tune Migration",
     "path": "features/tune-migration",
     "children": []

@@ -14,6 +14,7 @@ import { SUPPORTED_LANGUAGES, LANGUAGE_STORAGE_KEY, type SupportedLanguageCode }
 import ConnectionMetrics from '../../layout/ConnectionMetrics';
 import { ChatGptPlanSection } from './ChatGptPlanSection';
 import { McpServerSection } from './McpServerSection';
+import { DiscordPresenceSection } from './DiscordPresenceSection';
 import '../Dialogs.css';
 
 interface DialogProps {
@@ -1193,6 +1194,8 @@ export function SettingsDialog({ isOpen, onClose, theme, onThemeChange, onSettin
           </FormField>
 
           <McpServerSection />
+
+          <DiscordPresenceSection />
 
           <h3 style={{ marginTop: '1.5rem', marginBottom: '0.5rem' }}>Indicator Panel</h3>
           

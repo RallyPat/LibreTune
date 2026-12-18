@@ -14,6 +14,7 @@ LibreTune is a desktop application that allows you to:
 - **AutoTune** your engine using live AFR feedback
 - **Save and manage** multiple tune versions with Git-based history
 - **Log data** for later analysis and playback
+- **Share** what you're tuning on your Discord profile (opt-in Rich Presence)
 
 ## Key Features
 
@@ -59,4 +60,4 @@ Ready to start tuning? Head to the [Installation](./getting-started/installation
 
 ## License
 
-LibreTune is open-source software licensed under the [GPL-2.0 License](https://github.com/RallyPat/LibreTune/blob/main/LICENSE).
+LibreTune is open-source software licensed under the [GPL-3.0-or-later License](https://github.com/RallyPat/LibreTune/blob/main/LICENSE).

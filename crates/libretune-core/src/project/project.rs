@@ -4,7 +4,7 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use super::properties::Properties;
 use crate::tune::TuneFile;
@@ -502,22 +502,15 @@ impl Project {
     /// Resolve a restore-point filename received from the UI to the file it
     /// names inside `restorePoints/`.
     ///
-    /// The filename crosses the webview boundary unvalidated, and
-    /// `Path::join` happily follows `..`, nested segments and absolute paths
-    /// (an absolute argument replaces the base outright), so the raw join is
-    /// enough to read or delete any file the process can reach. Only a bare
-    /// filename is accepted, and the resolved file must really live in the
-    /// restore directory (this also catches a symlink planted there).
+    /// The filename arrives from the webview unvalidated, and `Path::join`
+    /// follows `..`, nested segments and absolute paths (an absolute argument
+    /// replaces the base outright), so a raw join could read or delete any
+    /// file the process can reach (#440). A name is accepted only if it is a
+    /// non-empty bare filename with no separator and no leading dot, and the
+    /// file it resolves to really sits in the restore directory, which also
+    /// rejects a symlink planted there.
     pub fn restore_point_path(&self, filename: &str) -> io::Result<PathBuf> {
-        let mut components = Path::new(filename).components();
-        let single_plain_name = matches!(
-            (components.next(), components.next()),
-            (Some(Component::Normal(_)), None)
-        );
-        // On Unix a backslash is an ordinary filename byte, so `..\x` would
-        // count as one Normal component there; refuse both separators
-        // explicitly so the rule is identical on every host.
-        if !single_plain_name || filename.contains(['/', '\\']) {
+        if !is_bare_filename(filename) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!("Invalid restore point name: {:?}", filename),
@@ -525,15 +518,16 @@ impl Project {
         }
 
         let restore_dir = self.restore_points_dir();
-        let restore_path = restore_dir.join(filename);
-        if !restore_path.is_file() {
+        let candidate = restore_dir.join(filename);
+        if !candidate.is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
                 format!("Restore point not found: {}", filename),
             ));
         }
 
-        let canonical_file = fs::canonicalize(&restore_path)?;
+        // Compare canonical forms so a symlink cannot point the name elsewhere.
+        let canonical_file = fs::canonicalize(&candidate)?;
         let canonical_dir = fs::canonicalize(&restore_dir)?;
         if canonical_file.parent() != Some(canonical_dir.as_path()) {
             return Err(io::Error::new(
@@ -545,7 +539,7 @@ impl Project {
             ));
         }
 
-        Ok(restore_path)
+        Ok(candidate)
     }
 
     /// Load a restore point as the current tune
@@ -645,6 +639,17 @@ pub struct RestorePointInfo {
     pub created: String,
     /// File size in bytes
     pub size_bytes: u64,
+}
+
+/// Whether `name` is a bare filename: non-empty, no path separator of either
+/// flavour, and not a relative `.`/`..` step. Checking the string directly
+/// (rather than parsing components) keeps the rule the same on every host,
+/// since a backslash is an ordinary byte on Unix.
+fn is_bare_filename(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && !name.contains(['/', '\\'])
+        && Path::new(name).file_name().is_some_and(|f| f == name)
 }
 
 /// Parse timestamp from restore point filename
@@ -854,12 +859,30 @@ mod tests {
     }
 
     #[test]
-    fn test_restore_point_filename_cannot_escape_restore_dir() {
-        // Fixture: restorePoints/ holds one real point and a second file sits
-        // one level up, standing in for CurrentTune.msq. The filename comes
-        // verbatim from the webview, and `Path::join` lets `..`, separators
-        // and absolute paths (which *replace* the base) straight through, so
-        // without the fence "delete" could remove any file on disk.
+    fn bare_filename_rule() {
+        for good in ["a.msq", "Proj_2026-08-09_10.00.00.msq", "with space.msq"] {
+            assert!(is_bare_filename(good), "{good:?} should be accepted");
+        }
+        for bad in [
+            "",
+            ".",
+            "..",
+            ".hidden.msq",
+            "a/b.msq",
+            "a\\b.msq",
+            "/abs.msq",
+            "C:\\abs.msq",
+        ] {
+            assert!(!is_bare_filename(bad), "{bad:?} should be refused");
+        }
+    }
+
+    /// The filename reaches us straight from the webview. Anything that is not
+    /// a bare name inside `restorePoints/` must be refused before any file is
+    /// touched, and a planted symlink must not let a well-formed name point
+    /// elsewhere (#440).
+    #[test]
+    fn restore_point_name_is_confined_to_its_directory() {
         let dir = tempfile::tempdir().unwrap();
         let mut project = Project {
             path: dir.path().to_path_buf(),
@@ -869,53 +892,53 @@ mod tests {
         };
         let restore_dir = project.restore_points_dir();
         fs::create_dir_all(&restore_dir).unwrap();
-        let inside = restore_dir.join("Proj_2026-08-09_10.00.00.msq");
-        fs::write(&inside, b"<msq/>").unwrap();
-        let outside = dir.path().join("CurrentTune.msq");
-        fs::write(&outside, b"<msq/>").unwrap();
-        let absolute = outside.to_str().unwrap();
+        let real = restore_dir.join("Proj_2026-08-09_10.00.00.msq");
+        fs::write(&real, b"<msq/>").unwrap();
+        let victim = dir.path().join("CurrentTune.msq");
+        fs::write(&victim, b"<msq/>").unwrap();
+        let absolute = victim.to_str().unwrap().to_string();
 
-        // Every escape form is refused as InvalidInput — not NotFound, not an
-        // OS error — and touches nothing. Backslash forms are listed as well:
-        // on Unix they parse as a single component, so the fence has to reject
-        // the separator itself rather than rely on `components()`.
-        for bad in [
-            absolute,
+        let escapes = [
+            absolute.as_str(),
             "../CurrentTune.msq",
             "..\\CurrentTune.msq",
             "sub/x.msq",
-            "sub\\x.msq",
             "..",
             ".",
             "",
-        ] {
-            let err = project.delete_restore_point(bad).unwrap_err();
-            assert_eq!(
-                err.kind(),
-                io::ErrorKind::InvalidInput,
-                "{bad:?} must be refused, got: {err}"
-            );
-            assert!(outside.exists(), "{bad:?} must not delete the outside file");
-            assert!(inside.exists(), "{bad:?} must not delete the real point");
+        ];
+        for name in escapes {
+            let err = project.delete_restore_point(name).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{name:?}");
+            let err = project.load_restore_point(name).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{name:?}");
         }
-
-        // The load side shares the fence: an existing file outside the
-        // directory is refused before anything is parsed or loaded.
-        let err = project.load_restore_point(absolute).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert!(victim.exists(), "nothing outside the directory was touched");
+        assert!(real.exists(), "the real restore point was untouched");
         assert!(project.current_tune.is_none());
 
-        // A well-formed but missing name is a plain NotFound, not a panic from
-        // canonicalizing a path that does not exist.
-        let err = project.delete_restore_point("missing.msq").unwrap_err();
+        // A name that is well-formed but absent is a plain NotFound.
+        let err = project.delete_restore_point("no_such.msq").unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
 
-        // A genuine restore-point name (what list_restore_points hands back)
-        // still deletes exactly that file.
+        // A symlink with a legitimate-looking name that points outside the
+        // directory is still refused.
+        #[cfg(unix)]
+        {
+            let link = restore_dir.join("Proj_2026-08-10_00.00.00.msq");
+            std::os::unix::fs::symlink(&victim, &link).unwrap();
+            let err = project
+                .delete_restore_point("Proj_2026-08-10_00.00.00.msq")
+                .unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            assert!(victim.exists(), "symlink target must survive");
+        }
+
+        // A genuine name deletes exactly that file.
         project
             .delete_restore_point("Proj_2026-08-09_10.00.00.msq")
             .unwrap();
-        assert!(!inside.exists());
-        assert!(outside.exists());
+        assert!(!real.exists());
+        assert!(victim.exists());
     }
 }

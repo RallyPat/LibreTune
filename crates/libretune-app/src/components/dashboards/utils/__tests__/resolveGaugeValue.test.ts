@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { resolveGaugeValue } from '../resolveGaugeValue';
 
-const gauge = { output_channel: 'rpm', min: 0, value: 6.833777777777774 };
+const gauge = { output_channel: 'rpm', min: 5, value: 6.833777777777774 };
 
 describe('resolveGaugeValue', () => {
-  it('falls back to gauge.min, not the stale design-time gauge.value, when there is no active preview', () => {
+  it('falls back to 0 (not gauge.min or the stale design-time gauge.value) when there is no active preview', () => {
     const result = resolveGaugeValue(gauge, {
       sweepActive: false,
       sweepValues: {},
@@ -31,7 +31,7 @@ describe('resolveGaugeValue', () => {
       gaugeDemoActive: false,
       demoValues: {},
     });
-    expect(result).toBe(0);
+    expect(result).toBe(5);
   });
 
   it('uses the demo value when demo mode is active', () => {

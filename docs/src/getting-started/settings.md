@@ -361,6 +361,20 @@ change anything — see [MCP Server](../features/mcp-server.md).
 These three apply the moment you use them, not on **OK**, because each one
 binds or releases a real socket.
 
+### Discord Rich Presence
+
+Shows what LibreTune is doing on your Discord profile — see
+[Discord Rich Presence](../features/discord-rich-presence.md). Off by default;
+talks only to the Discord desktop app on this computer, and never includes file
+paths or serial ports.
+
+- **Show LibreTune on my Discord profile** — starts/stops it. The label says
+  whether it is connected, or waiting for Discord to start.
+- **Detail level** — *Modest* (project and RPM, the default) or *Rich* (RPM,
+  MAP, AFR and coolant).
+
+Both apply immediately, not on **OK**.
+
 ---
 
 ## AutoTune Settings

@@ -39,6 +39,7 @@
 - [ECU Console](./features/ecu-console.md)
 - [AI Assistant](./features/ai-assistant.md)
   - [MCP Server](./features/mcp-server.md)
+- [Discord Rich Presence](./features/discord-rich-presence.md)
 - [Tune Migration](./features/tune-migration.md)
 - [Hardware Configuration](./technical/port-editor.md)
 - [Action Scripting](./reference/action-scripting.md)

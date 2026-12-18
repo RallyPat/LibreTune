@@ -7,7 +7,7 @@ import { emaStep, isSpike } from '../ema';
 import type { Painter } from './types';
 
 export const lineGraphPainter: Painter = (pctx) => {
-  const { ctx, width, height, value, config, getValueColor, getFontSpec } = pctx;
+  const { ctx, width, height, value, rawValue, config, getValueColor, getFontSpec } = pctx;
 
   const padding = 8;
   const titleHeight = height * 0.12;
@@ -35,7 +35,7 @@ export const lineGraphPainter: Painter = (pctx) => {
   ctx.fillStyle = tsColorToHex(config.font_color);
   ctx.font = getFontSpec(Math.max(10, titleHeight * 0.9), { bold: true, monospace: true });
   ctx.textAlign = 'right';
-  ctx.fillText(`${value.toFixed(config.value_digits)} ${config.units}`, width - padding, 3);
+  ctx.fillText(`${rawValue.toFixed(config.value_digits)} ${config.units}`, width - padding, 3);
   ctx.shadowColor = 'transparent';
 
   // Graph background with inset

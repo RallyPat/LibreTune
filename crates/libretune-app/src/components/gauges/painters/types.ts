@@ -25,6 +25,13 @@ export interface PainterContext {
   /** Smoothly-animated display value (lerp'd toward target). */
   value: number;
   /**
+   * The unclamped (true) channel value, in parallel with `value`. Painters
+   * use this for numeric readouts so a pegged/clamped needle (peg_limits)
+   * doesn't also clamp the displayed number (e.g. a 0 V battery must read
+   * "0.0 V", not the gauge's 5 V floor).
+   */
+  rawValue: number;
+  /**
    * Persistent peak (maximum) the gauge has observed since mount,
    * threaded through by `useGaugeRenderer`. Painters are free to ignore
    * it; analog/sweep painters render a small marker at this position

@@ -12,7 +12,7 @@ import { roundRect, lightenColor, darkenColor } from '../drawUtils';
 import type { Painter } from './types';
 
 export const basicReadoutPainter: Painter = (pctx) => {
-  const { ctx, width, height, value, config, legacyMode, bgImage, getValueColor, getFontSpec } = pctx;
+  const { ctx, width, height, rawValue, config, legacyMode, bgImage, getValueColor, getFontSpec } = pctx;
 
   const padding = 6;
   const innerWidth = width - padding * 2;
@@ -75,9 +75,10 @@ export const basicReadoutPainter: Painter = (pctx) => {
   ctx.textBaseline = 'top';
   ctx.fillText(config.title, width / 2, padding + 2);
 
-  // Value in center (large, LCD-style)
+  // Value in center (large, LCD-style). Use the unclamped raw value so a
+  // pegged needle (peg_limits) doesn't also clamp the displayed number.
   const valueColor = getValueColor();
-  const valueText = value.toFixed(config.value_digits);
+  const valueText = rawValue.toFixed(config.value_digits);
 
   // Value glow effect for active values
   if (valueColor !== config.font_color) {

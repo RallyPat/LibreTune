@@ -21,12 +21,14 @@ change, and what a PR needs to show.
 
 ## Rules (read first)
 
-1. **Reference only, never copy code.** LibreTune is **GPL-2.0-only**.
-   Speeduino is GPL-2.0, but rusEFI and FOME are **GPL-3.0**: their code cannot be
-   copied, translated or closely paraphrased into LibreTune. Read the code to
-   learn the *behaviour* and the *data format*, then write an original
-   implementation. Short quotations of INI lines in tests and PR descriptions,
-   as evidence of the input format, are fine.
+1. **Reference only, never copy code.** LibreTune is **GPL-3.0-or-later**
+   (relicensed from GPL-2.0-only in Dec 2026 so Apache-2.0-only dependencies
+   such as GPUI can be used). rusEFI and FOME are **GPL-3.0** and Speeduino is
+   **GPL-2.0**: as separate projects with their own copyright holders, their
+   code is not copied, translated or closely paraphrased into LibreTune —
+   read it to learn the *behaviour* and the *data format*, then write an
+   original implementation. Short quotations of INI lines in tests and PR
+   descriptions, as evidence of the input format, are fine.
 2. **Separate projects.** FOME, rusEFI and epicEFI (rusEFI-based boards) are
    distinct projects with diverging INIs. Name the one you mean, and check
    both rusEFI and FOME when a change touches shared syntax.

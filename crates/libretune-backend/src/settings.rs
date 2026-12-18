@@ -217,6 +217,22 @@ pub struct Settings {
     /// Loopback port for the MCP server.
     #[serde(default = "default_mcp_port")]
     pub mcp_port: u16,
+
+    // --- Discord Rich Presence (see `crate::discord`) ---
+    /// Show what LibreTune is doing on the user's Discord profile. Off by
+    /// default and opt-in: the status is visible to anyone who can see the
+    /// profile, and enabling it opens a pipe to the Discord client.
+    #[serde(default = "default_false")]
+    pub discord_rich_presence: bool,
+    /// How much the status shows: "modest" (project and RPM) or "rich"
+    /// (RPM, MAP, AFR, coolant). See `discord::presence::DetailLevel`.
+    #[serde(default = "default_discord_presence_detail")]
+    pub discord_presence_detail: String,
+}
+
+/// Default Discord Rich Presence detail level.
+pub fn default_discord_presence_detail() -> String {
+    "modest".to_string()
 }
 
 /// Default MCP port. Same 8765 OpenTune used, so a client config ported over
@@ -494,6 +510,8 @@ fn default_settings() -> Settings {
         ai_capability_tier: default_ai_capability(),
         mcp_enabled: false,
         mcp_port: default_mcp_port(),
+        discord_rich_presence: false,
+        discord_presence_detail: default_discord_presence_detail(),
     }
 }
 

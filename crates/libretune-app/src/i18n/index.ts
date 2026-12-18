@@ -40,11 +40,6 @@ import huHUMenu from './locales/hu-HU/menu.json';
 import huHUDialog from './locales/hu-HU/dialog.json';
 import huHUErrors from './locales/hu-HU/errors.json';
 
-import zhCNCommon from './locales/zh-CN/common.json';
-import zhCNMenu from './locales/zh-CN/menu.json';
-import zhCNDialog from './locales/zh-CN/dialog.json';
-import zhCNErrors from './locales/zh-CN/errors.json';
-
 export {
   SUPPORTED_LANGUAGES,
   LANGUAGE_STORAGE_KEY,
@@ -71,12 +66,6 @@ const resources = {
     dialog: huHUDialog,
     errors: huHUErrors,
   },
-  'zh-CN': {
-    common: zhCNCommon,
-    menu: zhCNMenu,
-    dialog: zhCNDialog,
-    errors: zhCNErrors,
-  },
 } as const;
 
 void i18n
@@ -85,7 +74,7 @@ void i18n
   .init({
     resources,
     fallbackLng: 'en',
-    supportedLngs: ['en', 'pt-BR', 'hu-HU', 'zh-CN'],
+    supportedLngs: ['en', 'pt-BR', 'hu-HU'],
     load: 'currentOnly',
     defaultNS: 'common',
     ns: ['common', 'menu', 'dialog', 'errors'],

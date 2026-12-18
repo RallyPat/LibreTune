@@ -12,7 +12,7 @@ LibreTune works with any ECU that uses the standard INI definition format:
 
 ### Is LibreTune free?
 
-Yes! LibreTune is open-source software licensed under GPL-2.0. You can use it for free, modify it, and distribute your modifications.
+Yes! LibreTune is open-source software licensed under GPL-3.0-or-later. You can use it for free, modify it, and distribute your modifications.
 
 ### Can I use my existing TunerStudio projects?
 
@@ -37,6 +37,16 @@ burning to the ECU is always a separate manual step. See
 No. The assistant is **bring-your-own-LLM**. You can use OpenAI, Anthropic,
 Google, or run a local model (e.g. via Ollama) so your data never leaves your
 machine. See [Providers](./features/ai-assistant.md#providers).
+
+### Does Discord Rich Presence send my tune or engine data to Discord?
+
+No. Rich Presence talks only to the Discord **desktop app on your own
+computer** over a local pipe — there is no bot, no token, and no internet
+API involved. What it shows is deliberately narrow and opt-in: the project
+name and RPM by default, or MAP/AFR/coolant if you pick the Rich detail
+level. It never includes file paths, serial ports, or tune contents, and
+anyone who can already see your Discord profile is the only audience. See
+[Discord Rich Presence](./features/discord-rich-presence.md).
 
 ## Connection Issues
 

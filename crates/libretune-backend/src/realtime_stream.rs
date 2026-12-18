@@ -837,6 +837,10 @@ impl Backend {
 
                         app_state.host.emit(Event::RealtimeUpdate(data.clone()));
 
+                        // Hand the tick to Discord Rich Presence (a cheap
+                        // snapshot write; a no-op while it is off).
+                        app_state.discord_feed_channels(&data);
+
                         // Check for RPM state transitions (key-on/off detection)
                         {
                             let rpm = data
@@ -1033,6 +1037,12 @@ impl Backend {
                                 .map(|(k, v)| (k.clone(), if v.is_finite() { *v } else { 0.0 }))
                                 .collect();
                             app_state.host.emit(Event::RealtimeUpdate(emit_data));
+
+                            // Hand the tick to Discord Rich Presence (a cheap
+                            // snapshot write; a no-op while it is off). The
+                            // raw map, not the emit copy: the presence
+                            // builder rejects non-finite values itself.
+                            app_state.discord_feed_channels(&data);
 
                             // Log parsed channel count — every tick for the first 30, then every 20th (~1/sec)
                             {

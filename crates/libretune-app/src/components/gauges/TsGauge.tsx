@@ -168,7 +168,7 @@ function TsGaugeInner({ config, value, embeddedImages, legacyMode = false, overr
    * renders does not restart the rAF loop.
    */
   const paint = useCallback(
-    (ctx: CanvasRenderingContext2D, cssW: number, cssH: number, displayValue: number, peakValue: number) => {
+    (ctx: CanvasRenderingContext2D, cssW: number, cssH: number, displayValue: number, peakValue: number, rawValue: number) => {
       const needleImage = getEmbeddedImage(config.needle_image_file_name);
       const bgImage = getEmbeddedImage(config.background_image_file_name);
 
@@ -181,6 +181,7 @@ function TsGaugeInner({ config, value, embeddedImages, legacyMode = false, overr
           height: cssH,
           value: displayValue,
           peakValue,
+          rawValue,
           config,
           legacyMode,
           bgImage,
@@ -203,6 +204,7 @@ function TsGaugeInner({ config, value, embeddedImages, legacyMode = false, overr
         height: cssH,
         value: displayValue,
         peakValue,
+        rawValue,
         config,
         legacyMode,
         bgImage,
