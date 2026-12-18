@@ -172,6 +172,11 @@ pub struct Settings {
     #[serde(default)]
     pub log_channels_off: HashMap<String, Vec<String>>,
 
+    /// The AutoTune set-up kept for each table, by definition signature:
+    /// where no project is open to keep it (see `autotune_setup`).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub autotune_setups: HashMap<String, HashMap<String, crate::autotune_setup::AutoTuneSetup>>,
+
     // Alert rules settings
     #[serde(default = "default_true")]
     pub alert_large_change_enabled: bool, // Warn when a cell change exceeds thresholds
@@ -510,6 +515,7 @@ fn default_settings() -> Settings {
         log_csv_copy: default_false(),
         log_name_on_stop: default_true(),
         log_channels_off: HashMap::new(),
+        autotune_setups: HashMap::new(),
         alert_large_change_enabled: default_true(),
         alert_large_change_abs: default_alert_large_change_abs(),
         alert_large_change_percent: default_alert_large_change_percent(),

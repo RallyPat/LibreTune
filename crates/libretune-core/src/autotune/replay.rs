@@ -253,11 +253,7 @@ pub fn replay(
         .collect();
     cells.sort_by_key(|c| (c.y, c.x));
 
-    let mut rejections: Vec<(String, u64)> = state
-        .rejection_counts()
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), v))
-        .collect();
+    let mut rejections: Vec<(String, u64)> = state.rejection_counts().into_iter().collect();
     rejections.sort_by_key(|r| std::cmp::Reverse(r.1));
 
     ReplayReport {

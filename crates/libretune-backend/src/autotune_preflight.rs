@@ -19,6 +19,15 @@ pub struct PreflightReport {
     pub candidate_target_tables: Vec<String>,
     /// The table that resolved, if any.
     pub resolved_target_table: Option<String>,
+    /// Its smallest and largest values, for saying what it aims for.
+    #[serde(default)]
+    pub target_range: Option<(f64, f64)>,
+    /// What the definition calls each candidate table, by name.
+    #[serde(default)]
+    pub target_titles: std::collections::HashMap<String, String>,
+    /// The definition reads temperatures in °C (the coolant filter's unit).
+    #[serde(default)]
+    pub celsius: bool,
 }
 
 impl Backend {
@@ -74,7 +83,28 @@ impl Backend {
         candidates.sort();
         candidates.dedup();
 
-        let celsius = def.symbol_is_active("CELSIUS");
+        let celsius = crate::autotune_setup::reads_celsius(def);
+        let target_titles = candidates
+            .iter()
+            .filter_map(|n| {
+                let t = def.tables.get(n)?;
+                let title = if t.title.trim().is_empty() {
+                    n
+                } else {
+                    &t.title
+                };
+                Some((n.clone(), title.trim().to_string()))
+            })
+            .collect();
+        let target_range = tables
+            .target_afr_table
+            .iter()
+            .flatten()
+            .copied()
+            .filter(|v| *v > 0.0 && v.is_finite())
+            .fold(None, |r: Option<(f64, f64)>, v| {
+                Some(r.map_or((v, v), |(lo, hi)| (lo.min(v), hi.max(v))))
+            });
 
         let input = PreflightInput {
             target_table: source.table_name(),
@@ -148,6 +178,10 @@ impl Backend {
                     "flow-scaled, floor {:.0} ms, anchor {:.0} ms",
                     f.floor_ms, f.anchor_ms
                 ));
+                entry.fix = Some(libretune_core::autotune::preflight::Fix::FlowDelay {
+                    anchor_ms: f.anchor_ms,
+                    floor_ms: f.floor_ms,
+                });
             }
         }
         tracing::info!(
@@ -166,7 +200,29 @@ impl Backend {
             findings,
             candidate_target_tables: candidates,
             resolved_target_table: source.table_name().map(str::to_string),
+            target_range: source.table_name().and(target_range),
+            target_titles,
+            celsius,
         })
+    }
+
+    /// [`Self::preflight_autotune`] for a set-up as a UI keeps it. Nothing
+    /// is written while the session is only collecting.
+    pub async fn preflight_setup(
+        &self,
+        table_name: String,
+        setup: crate::autotune_setup::AutoTuneSetup,
+    ) -> BackendResult<PreflightReport> {
+        self.preflight_autotune(
+            table_name,
+            setup.settings,
+            setup.filters,
+            setup.authority,
+            setup.target_table,
+            None,
+            Some(false),
+        )
+        .await
     }
 
     /// Save the delay model fitted from this session's measurements into the

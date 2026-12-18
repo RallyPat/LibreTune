@@ -24,6 +24,7 @@ use libretune_core::table_surface::bin_position;
 use serde::{Deserialize, Serialize};
 
 use crate::assets::icon;
+use crate::autotune_setup::{Row as SetupRow, SetupEvent, SetupPage};
 use crate::bridge::BackendHandle;
 use crate::look::Lt;
 use crate::table_prefs::TablePrefs;
@@ -66,6 +67,11 @@ pub struct SavedAutoTune {
     /// The cards' column.
     #[serde(default, skip_serializing_if = "SideColumn::is_default")]
     pub side: SideColumn,
+    /// "Before starting" was open, and which of its rows.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub setting_up: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_row: Option<SetupRow>,
 }
 
 pub struct AutoTuneView {
@@ -109,6 +115,13 @@ pub struct AutoTuneView {
     /// For its Burn: connected, changes not burned yet, a burn running.
     /// Asked with each status, as the workspace says.
     burn: (bool, bool, bool),
+    /// "Before starting", shown in place of the grid.
+    setup_page: Option<Entity<SetupPage>>,
+    /// Its row open (saved).
+    setup_row: Option<SetupRow>,
+    /// Open it once the tables are known (it was open when left).
+    setup_soon: bool,
+    _setup_sub: Option<Subscription>,
     _poll: Task<()>,
 }
 
@@ -176,6 +189,10 @@ impl AutoTuneView {
             side_drag: None,
             side_fold: SideFold::default(),
             burn: (false, false, false),
+            setup_page: None,
+            setup_row: saved.setup_row,
+            setup_soon: saved.setting_up,
+            _setup_sub: None,
             _poll: poll,
         };
         me.read_tables(cx);
@@ -198,6 +215,8 @@ impl AutoTuneView {
             picked: self.picked,
             guide_folded: self.guide_folded,
             side: self.side,
+            setting_up: self.setup_page.is_some(),
+            setup_row: self.setup_row,
         }
     }
 
@@ -277,6 +296,8 @@ impl AutoTuneView {
                         }
                         if std::mem::take(&mut this.start_soon) {
                             this.start(cx);
+                        } else if std::mem::take(&mut this.setup_soon) && !this.running() {
+                            this.open_setup(cx);
                         }
                         cx.notify();
                     });
@@ -288,6 +309,10 @@ impl AutoTuneView {
     /// The session's state; returns the tables whose proposals to read.
     fn take_status(&mut self, status: AutotuneStatus, cx: &mut Context<Self>) -> Vec<String> {
         let was_running = self.status.as_ref().is_some_and(|s| s.running);
+        if status.running && self.setup_page.take().is_some() {
+            // Started elsewhere (a debug hook): nothing left to set up.
+            self._setup_sub = None;
+        }
         if status.running {
             // A session found running decides what shows.
             if status.table_name.is_some() && status.table_name != self.table {
@@ -385,6 +410,59 @@ impl AutoTuneView {
         cx.notify();
     }
 
+    /// "Before starting" for the table picked, in place of the grid.
+    pub fn open_setup(&mut self, cx: &mut Context<Self>) {
+        let Some(table) = self.table.clone() else {
+            return;
+        };
+        if self.running() || self.setup_page.is_some() {
+            return;
+        }
+        let title = self.title_of(&table).to_string();
+        let units = self
+            .data
+            .get(&table)
+            .map(|d| d.z_format.units.clone())
+            .unwrap_or_default();
+        let second = self
+            .second
+            .clone()
+            .map(|s| (s.clone(), self.title_of(&s).to_string()));
+        let (backend, workspace, row) =
+            (self.backend.clone(), self.workspace.clone(), self.setup_row);
+        let page =
+            cx.new(|cx| SetupPage::new(backend, workspace, (table, title), units, second, row, cx));
+        self._setup_sub = Some(cx.subscribe(&page, |this, _, e: &SetupEvent, cx| {
+            match e {
+                SetupEvent::Cancel => {}
+                SetupEvent::Started => {
+                    this.started = Some(Instant::now());
+                    this.heat.clear();
+                }
+                SetupEvent::Opened(row) => {
+                    this.setup_row = *row;
+                    return;
+                }
+            }
+            this.setup_page = None;
+            this._setup_sub = None;
+            cx.notify();
+        }));
+        self.setup_page = Some(page);
+        self.problem = None;
+        cx.notify();
+    }
+
+    /// Opens "Before starting" once the tables are known.
+    pub fn setup_when_ready(&mut self, row: Option<SetupRow>, cx: &mut Context<Self>) {
+        self.setup_row = row.or(self.setup_row);
+        if self.tables.is_empty() {
+            self.setup_soon = true;
+        } else {
+            self.open_setup(cx);
+        }
+    }
+
     /// Starts once the tables are known.
     pub fn start_when_ready(&mut self, cx: &mut Context<Self>) {
         if self.tables.is_empty() {
@@ -406,7 +484,7 @@ impl AutoTuneView {
         cx.notify();
         let second = self.second.clone();
         let started = self.backend.run(move |b| async move {
-            let setup = b.autotune_defaults(table.clone()).await?;
+            let setup = b.autotune_setup(table.clone()).await?;
             b.start_autotune(
                 table,
                 second,
@@ -414,7 +492,7 @@ impl AutoTuneView {
                 setup.settings,
                 setup.filters,
                 setup.authority,
-                None,
+                setup.target_table,
                 None,
                 None,
             )
@@ -555,7 +633,8 @@ impl AutoTuneView {
         } else {
             "Drive, and AutoTune proposes each cell's value from the wideband.".to_string()
         };
-        let can_start = self.table.is_some() && self.connected(cx) && !self.starting;
+        // Not connected, the set-up can still be made.
+        let can_start = self.table.is_some() && !self.starting;
         let action = if running {
             button("autotune-stop", "Stop")
                 .icon(Icon::empty().path(icon::STOP))
@@ -572,7 +651,7 @@ impl AutoTuneView {
             )
             .icon(Icon::empty().path(icon::PLAY))
             .disabled(!can_start)
-            .on_click(cx.listener(|this, _, _, cx| this.start(cx)))
+            .on_click(cx.listener(|this, _, _, cx| this.open_setup(cx)))
             .into_any_element()
         };
         h_flex()
@@ -1212,6 +1291,14 @@ impl Render for AutoTuneView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lt = Lt::get(cx).clone();
         let colors = lt.colors;
+        if let Some(page) = &self.setup_page {
+            return div()
+                .id("autotune-page")
+                .size_full()
+                .bg(colors.bg)
+                .child(page.clone())
+                .into_any_element();
+        }
         // The grid scrolls inside the pane, under its headers; the page
         // itself doesn't.
         let mut main = v_flex()
@@ -1338,6 +1425,7 @@ impl Render for AutoTuneView {
                     .child(main)
                     .children(side),
             )
+            .into_any_element()
     }
 }
 
@@ -1394,6 +1482,8 @@ mod tests {
                 open: false,
                 width: 480.,
             },
+            setting_up: true,
+            setup_row: Some(crate::autotune_setup::Row::Delay),
         };
         let json = serde_json::to_string(&saved).unwrap();
         assert_eq!(serde_json::from_str::<SavedAutoTune>(&json).unwrap(), saved);

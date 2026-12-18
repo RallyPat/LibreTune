@@ -515,22 +515,39 @@ pub async fn feed_autotune_data(
         None => Some(data_point.clone()),
     };
 
+    // The definition's own filters test channels a sample doesn't carry
+    // (`engine`, `pulseWidth`), so they are asked here, of the raw values.
+    let declared = filters
+        .declared
+        .iter()
+        .find(|f| f.rejects(data))
+        .map(|f| f.reason().to_string());
+
     // Feed to AutoTune
     if let Some(point) = primary_point {
         let mut autotune_guard = app_state.autotune_state.lock().await;
-        autotune_guard.add_data_point(point, &x_bins, &y_bins, &settings, &filters, &authority);
+        match &declared {
+            Some(reason) => autotune_guard.reject_data_point(point, reason, &settings, &filters),
+            None => autotune_guard
+                .add_data_point(point, &x_bins, &y_bins, &settings, &filters, &authority),
+        }
     }
 
     if let (Some(sec_x_bins), Some(sec_y_bins)) = (secondary_x_bins, secondary_y_bins) {
         let mut secondary_guard = app_state.autotune_secondary_state.lock().await;
-        secondary_guard.add_data_point(
-            data_point,
-            &sec_x_bins,
-            &sec_y_bins,
-            &settings,
-            &filters,
-            &authority,
-        );
+        match &declared {
+            Some(reason) => {
+                secondary_guard.reject_data_point(data_point, reason, &settings, &filters)
+            }
+            None => secondary_guard.add_data_point(
+                data_point,
+                &sec_x_bins,
+                &sec_y_bins,
+                &settings,
+                &filters,
+                &authority,
+            ),
+        }
     }
 }
 
@@ -1595,6 +1612,39 @@ mod autotune_feed_tests {
         session.autotune_state.lock().await.start();
         feed_autotune_data(&session, &tick(&[], &[]), 0).await;
         assert_eq!(fed(&*session.autotune_state.lock().await), 0, "no config");
+    }
+
+    /// The definition's own filters are asked of the raw channels: a sample
+    /// with Speeduino's accel bit set in `engine` is left out under the
+    /// filter's label; one without it is kept; switched off, it keeps all.
+    #[tokio::test]
+    async fn the_definitions_filters_leave_out_samples_under_their_label() {
+        use libretune_core::autotune::declared_filters::{DeclaredFilterSpec, DeclaredOp};
+        let accel = |enabled| DeclaredFilterSpec {
+            name: "accelFilter".into(),
+            label: "Accel Flag".into(),
+            channel: "engine".into(),
+            operator: DeclaredOp::BitwiseAnd,
+            value: 16.0,
+            enabled,
+            adjustable: false,
+        };
+        for (enabled, engine, kept) in [(true, 24.0, false), (true, 1.0, true), (false, 24.0, true)]
+        {
+            let session = running(AutoTuneLoadSource::Map).await;
+            if let Some(config) = session.autotune_config.lock().await.as_mut() {
+                config.filters.declared = vec![accel(enabled)];
+            }
+            feed_autotune_data(&session, &tick(&[("engine", engine)], &[]), 0).await;
+            let state = session.autotune_state.lock().await;
+            assert_eq!(fed(&state), 1);
+            assert_eq!(state.total_samples() == 1, kept, "{enabled} {engine}");
+            assert_eq!(
+                rejected_for(&state, "Accel Flag"),
+                !kept,
+                "{enabled} {engine}"
+            );
+        }
     }
 
     /// A missing reading is not a zero: AFR, VE, and MAP on a speed-density

@@ -111,10 +111,7 @@ impl Backend {
         let rejections = state_guard
             .rejection_counts()
             .into_iter()
-            .map(|(reason, count)| AutotuneRejectionCount {
-                reason: reason.to_string(),
-                count,
-            })
+            .map(|(reason, count)| AutotuneRejectionCount { reason, count })
             .collect();
         let accepted_samples = state_guard.total_samples();
         Ok(match config_guard.as_ref() {

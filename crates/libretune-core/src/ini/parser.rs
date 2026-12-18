@@ -3975,12 +3975,36 @@ fn parse_analysis_filter(value: &str) -> Option<AnalysisFilter> {
     }
 
     // Full filter format: name, "displayName", channel, operator, defaultValue, userAdjustable
+    //
+    // Shipping rusEFI-family INIs leave out the comma between the channel and
+    // the operator on some lines:
+    //
+    //   filter = deltaTps, "dTPS", deltaTps		>		, 50,		, true
+    //
+    // Read as written, that is a channel named "deltaTps >" compared with
+    // `=` against the blank after 50, which left out every sample whose
+    // deltaTps was 0: nearly all steady driving. A channel field ending in an
+    // operator is split, and the fields after it move up by one.
+    let mut parts: Vec<String> = parts.iter().map(|p| p.to_string()).collect();
+    if parts.len() >= 4 {
+        let field = parts[2].trim().to_string();
+        let joined_op = field
+            .rsplit_once(char::is_whitespace)
+            .filter(|(_, op)| FilterOperator::from_str(op).is_some())
+            .map(|(ch, op)| (ch.trim().to_string(), op.to_string()));
+        if let Some((channel, op)) = joined_op {
+            parts[2] = channel;
+            parts.insert(3, op);
+        }
+    }
     if parts.len() >= 5 {
         let name = parts[0].trim().to_string();
         let display_name = parts[1].trim().trim_matches('"').to_string();
         let channel = parts[2].trim().to_string();
-        let operator = FilterOperator::from_str(parts[3].trim()).unwrap_or(FilterOperator::Equal);
-        let default_value = parts[4].trim().parse().unwrap_or(0.0);
+        // An operator or value that can't be read is not `= 0`: a filter
+        // made up that way silently leaves out samples it was never meant to.
+        let operator = FilterOperator::from_str(parts[3].trim())?;
+        let default_value = parts[4].trim().parse().ok()?;
         // The documented form is six fields, but the real one is seven: a blank
         // slot sits between the default value and the flag.
         //
@@ -5800,6 +5824,30 @@ mod analysis_filter_tests {
     fn a_false_flag_is_honoured_in_both_shapes() {
         assert!(!parse(r#"accelFilter, "Accel Flag", engine, &, 16, , false"#).user_adjustable);
         assert!(!parse(r#"accelFilter, "Accel Flag", engine, &, 16, false"#).user_adjustable);
+    }
+
+    /// The rusEFI-family lines with no comma between the channel and the
+    /// operator read as written meant, not as "channel 'deltaTps >' = 0".
+    #[test]
+    fn a_channel_run_into_its_operator_is_split() {
+        let f = parse("deltaTps, \"dTPS\", deltaTps\t\t>\t\t, 50,\t\t, true");
+        assert_eq!(f.channel, "deltaTps");
+        assert_eq!(f.operator, FilterOperator::GreaterThan);
+        assert_eq!(f.default_value, 50.0);
+        assert!(f.user_adjustable);
+        let v = parse("VBatt, \"VBatt\", VBatt\t\t<\t\t, 12,\t\t, true");
+        assert_eq!(
+            (v.channel.as_str(), v.operator, v.default_value),
+            ("VBatt", FilterOperator::LessThan, 12.0)
+        );
+    }
+
+    /// An operator or value that can't be read leaves the filter out
+    /// rather than inventing `= 0`.
+    #[test]
+    fn an_unreadable_filter_is_left_out() {
+        assert!(parse_analysis_filter(r#"f, "F", coolant, ~, 1, , true"#).is_none());
+        assert!(parse_analysis_filter(r#"f, "F", coolant, <, warm, , true"#).is_none());
     }
 
     /// parse_ini_bool accepts the other spellings an INI may use, and strips a

@@ -2,7 +2,9 @@
 //!
 //! Each case here is a real failure from a car session, not an invented one.
 
-use libretune_core::autotune::preflight::{check, has_blocker, PreflightInput, Severity};
+use libretune_core::autotune::preflight::{
+    check, has_blocker, Fix, PreflightInput, Severity, Topic,
+};
 use libretune_core::autotune::{AutoTuneAuthorityLimits, AutoTuneFilters, AutoTuneSettings};
 
 /// A session with nothing wrong with it, to subtract from.
@@ -143,7 +145,66 @@ fn the_fahrenheit_clt_default_blocks_a_celsius_project() {
         "above boiling means zero samples"
     );
     assert!(f.detail.contains("boiling"), "{}", f.detail);
-    assert_eq!(f.suggested.as_deref(), Some("60 C"));
+    // The fix lands where a fresh set-up starts on a Celsius definition.
+    assert_eq!(f.suggested.as_deref(), Some("71 C"));
+    assert_eq!(f.topic, Topic::Samples);
+    assert_eq!(f.fix, Some(Fix::MinClt { value: 71.0 }));
+}
+
+/// Each finding names the part of the set-up it is about, and those that
+/// can be settled by one change carry it.
+#[test]
+fn findings_name_their_part_and_carry_their_fix() {
+    let (t, v) = (afr_target(), ve_table());
+    let filters = AutoTuneFilters {
+        min_rpm: 7000.0,
+        max_rpm: 1000.0,
+        max_tps_rate: 0.0,
+        ..celsius_filters()
+    };
+    let authority = AutoTuneAuthorityLimits {
+        max_cell_value_change: 0.0,
+        max_cell_percentage_change: 15.0,
+        min_cell_value: 200.0,
+        max_cell_value: 0.0,
+    };
+    let mut input = healthy(&t, &v);
+    input.target_table = None;
+    let out = check(&input, &AutoTuneSettings::default(), &filters, &authority);
+    let defaults = AutoTuneFilters::default();
+    let expect = [
+        ("target_table_missing", Topic::Target, None),
+        (
+            "rpm_window_empty",
+            Topic::Samples,
+            Some(Fix::RpmWindow {
+                min: defaults.min_rpm,
+                max: defaults.max_rpm,
+            }),
+        ),
+        (
+            "tps_rate_inert",
+            Topic::Samples,
+            Some(Fix::TpsRate {
+                value: defaults.max_tps_rate,
+            }),
+        ),
+        // The limit that was set is kept; only the zero one is replaced.
+        (
+            "authority_zero",
+            Topic::Limits,
+            Some(Fix::Authority {
+                abs: 10.0,
+                pct: 15.0,
+            }),
+        ),
+        ("rails_reversed", Topic::Limits, Some(Fix::SwapRails)),
+        ("delay_default_curve", Topic::Delay, None),
+    ];
+    for (code, topic, fix) in expect {
+        let f = find(&out, code).unwrap_or_else(|| panic!("{code} missing: {out:#?}"));
+        assert_eq!((f.topic, f.fix.clone()), (topic, fix), "{code}");
+    }
 }
 
 #[test]

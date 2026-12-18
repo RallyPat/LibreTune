@@ -133,7 +133,7 @@ pub struct AutoTuneRecommendation {
 }
 
 /// AutoTune settings
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AutoTuneSettings {
     pub target_afr: f64,
@@ -323,7 +323,7 @@ impl Default for AutoTuneSettings {
 }
 
 /// Authority limits to restrict VE changes
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AutoTuneAuthorityLimits {
     /// Largest single-update change, in **absolute table units** (not percent).
@@ -387,7 +387,7 @@ impl Default for AutoTuneAuthorityLimits {
 }
 
 /// Data filters for VE Analyze
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AutoTuneFilters {
     pub min_rpm: f64,
@@ -413,6 +413,11 @@ pub struct AutoTuneFilters {
     /// and roughly halved the largest proposed change - at the cost of covering
     /// 52 cells instead of 131, since a sample must now earn its place.
     pub min_steady_ms: u64,
+    /// The definition's own filters (`[VeAnalyze]` `filter = ...`), checked
+    /// against the raw channels before a sample is made: they test channels
+    /// a sample doesn't carry (`engine`, `pulseWidth`). See
+    /// [`AutoTuneState::reject_data_point`].
+    pub declared: Vec<declared_filters::DeclaredFilterSpec>,
 }
 
 /// Widest rpm and load excursion still counted as steady, for
@@ -455,6 +460,7 @@ impl Default for AutoTuneFilters {
             // Off by default: it changes which samples an existing session
             // accepts, and that is the tuner's call to make.
             min_steady_ms: 0,
+            declared: Vec::new(),
         }
     }
 }
@@ -549,7 +555,7 @@ pub struct AutoTuneState {
     // a broken one, and the counts say which filter is eating the data
     // (a warm-up CLT below min_clt and a tip-in TPS rate above max_tps_rate
     // are the usual culprits).
-    rejected_by_reason: HashMap<&'static str, u64>,
+    rejected_by_reason: HashMap<String, u64>,
 }
 
 impl Default for AutoTuneState {
@@ -931,14 +937,37 @@ impl AutoTuneState {
     /// frequent first. Empty when nothing has been rejected. Lets the UI say
     /// *why* a session is not accumulating data instead of looking dead
     /// (issue #132).
-    pub fn rejection_counts(&self) -> Vec<(&'static str, u64)> {
-        let mut counts: Vec<(&'static str, u64)> = self
+    pub fn rejection_counts(&self) -> Vec<(String, u64)> {
+        let mut counts: Vec<(String, u64)> = self
             .rejected_by_reason
             .iter()
-            .map(|(k, v)| (*k, *v))
+            .map(|(k, v)| (k.clone(), *v))
             .collect();
-        counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         counts
+    }
+
+    /// A sample one of the definition's own filters left out (`reason`, its
+    /// label): counted under that, and still kept for the delay, as a
+    /// sample the session's filters leave out is.
+    pub fn reject_data_point(
+        &mut self,
+        point: VEDataPoint,
+        reason: &str,
+        settings: &AutoTuneSettings,
+        filters: &AutoTuneFilters,
+    ) {
+        if !self.is_running {
+            return;
+        }
+        self.buffer_max_age_ms = self.required_buffer_ms(settings, filters);
+        let now = point.timestamp_ms;
+        self.data_buffer.push_back(point);
+        self.prune_data_buffer(now);
+        *self
+            .rejected_by_reason
+            .entry(reason.to_string())
+            .or_insert(0) += 1;
     }
 
     /// Which filter rejected a sample, for the diagnostic log. Mirrors the
@@ -1052,7 +1081,10 @@ impl AutoTuneState {
         if let Err(reason) = self.classify(&point, filters) {
             // Count per reason for the UI's rejection indicator (issue #132):
             // a session that accepts nothing looks exactly like a broken one.
-            *self.rejected_by_reason.entry(reason).or_insert(0) += 1;
+            *self
+                .rejected_by_reason
+                .entry(reason.to_string())
+                .or_insert(0) += 1;
             // Throttled so a full drive doesn't flood the log, but enough to
             // show *why* AutoTune "does nothing": compare these against the
             // active filter thresholds (a warm-up CLT below min_clt and a
@@ -2034,13 +2066,24 @@ mod tests {
         );
         state.add_data_point(good, &bins_x, &bins_y, &settings, &filters, &authority);
 
+        // One the definition's own filter left out: counted under its label,
+        // and kept for the delay like any other.
+        let buffered = state.data_buffer.len();
+        let mut flagged = VEDataPoint::default();
+        flagged.rpm = 2000.0;
+        flagged.timestamp_ms = 1;
+        state.reject_data_point(flagged, "Accel Flag", &settings, &filters);
+        assert_eq!(state.data_buffer.len(), buffered + 1);
+
         let counts = state.rejection_counts();
+        let count = |reason: &str, n: u64| (reason.to_string(), n);
         assert_eq!(
             counts[0],
-            ("clt below min_clt", 2),
+            count("clt below min_clt", 2),
             "sorted most frequent first"
         );
-        assert_eq!(counts[1], ("tps_rate above max_tps_rate", 1));
+        assert_eq!(counts[1], count("Accel Flag", 1));
+        assert_eq!(counts[2], count("tps_rate above max_tps_rate", 1));
         assert_eq!(state.total_samples(), 1, "accepted sample is counted too");
 
         // Restarting the session clears the tallies.
@@ -2100,7 +2143,7 @@ mod tests {
             1,
             "one rejected sample should record exactly one reason, got {counts:?}"
         );
-        let (reason, n) = counts[0];
+        let (reason, n) = counts[0].clone();
         assert_eq!(n, 1);
         assert!(
             reason.contains("clt"),

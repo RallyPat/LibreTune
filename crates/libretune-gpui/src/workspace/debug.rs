@@ -348,6 +348,17 @@ impl Workspace {
                     })
                     .detach();
                 }
+            } else if let Some(rest) = label.strip_prefix("AutoTune:setup") {
+                // The AutoTune tab, "Before starting" open, and a row of it
+                // (`AutoTune:setup:Samples`).
+                let row = serde_json::from_value(serde_json::Value::String(
+                    rest.trim_start_matches(':').to_string(),
+                ))
+                .ok();
+                self.open_tool(views::AUTOTUNE_TAB, cx);
+                if let Some(view) = &self.views.autotune {
+                    view.update(cx, |v, cx| v.setup_when_ready(row, cx));
+                }
             } else if label == "AutoTune:start" {
                 // The AutoTune tab, a session started once its tables load.
                 self.open_tool(views::AUTOTUNE_TAB, cx);

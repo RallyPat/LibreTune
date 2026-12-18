@@ -527,13 +527,13 @@ dropped.
 - [x] Secondary table: enable + picker (other fuel tables incl. numbered siblings; "No other fuel tables"); Primary/Secondary view switch — *built, hand-tested 2026-12-18 (M7 step 1): "and" picker with None / the other fuel tables / "No other fuel tables", and a switch between the two tables' grids*
 - [ ] Table change mid-session reconfigures live; "Unsent recommendations" prompt: Cancel / Discard & Switch / Send & Switch
 - [x] Re-attaches to a running session when the tab reopens (`get_autotune_status`) — *built, hand-tested 2026-12-18 (M7 step 1): the session lives in the backend; the tab polls it twice a second and takes its tables when found running. The tables picked and the picked cell are saved with the view*
-- [ ] Preflight before Start (`preflight_autotune`) — dialog:
-  - [ ] Verdict (won't work / worth checking / ready), resolved AFR target table and picker
-  - [ ] Hit weighting None / Soft / Medium / Hard; base weight; min change
-  - [ ] INI-declared filters with editable session values and "Use INI value" (`get_declared_analyze_filters`)
-  - [ ] Findings by severity with now → suggested; "Apply & re-check" for fixable ones
-  - [ ] Transport delay: fitted model summary or hint, scale with flow, idle anchor, floor, "Use fitted" (`save_delay_model`)
-  - [ ] Cancel / Start AutoTune / Start anyway
+- [ ] Preflight before Start (`preflight_autotune`) — dialog: — *built, waiting for the hand test (M7 step 2): Start opens "Start AutoTune on …" in place of the grid (not a dialog), as the mockup; it reopens if left open (with its open row). Checked again a moment after each change*
+  - [ ] Verdict (won't work / worth checking / ready), resolved AFR target table and picker — *built, waiting for the hand test (M7 step 2): "Won't work yet" / "Worth checking" with "N to fix" / "N worth checking" tags, nothing shown when ready; each row of "What AutoTune will do" marked ✓ / ⚠ / ✕ by its findings; "Aim for" names the table and its range, picked from the candidates; no table: one target everywhere*
+  - [ ] Hit weighting None / Soft / Medium / Hard; base weight; min change — *built, waiting for the hand test (M7 step 2): "Weighting": every sample alike / nearer the centre / much more near / only near the centre (the four core modes, not None…Hard), full say after N samples, changes under N left alone*
+  - [ ] INI-declared filters with editable session values and "Use INI value" (`get_declared_analyze_filters`) — *built, waiting for the hand test (M7 step 2): the definition's `[VeAnalyze]` filters, each a switch, on (the flag after a value means adjustable, not on); its coolant floor is the session's coolant filter. Now applied: before, no session used them. Values other than the coolant floor are not editable yet. Parser: a channel run into its operator (rusEFI family, `deltaTps  >  , 50`) is split, and an unreadable filter is left out, not read as `= 0`*
+  - [ ] Findings by severity with now → suggested; "Apply & re-check" for fixable ones — *built, waiting for the hand test (M7 step 2): each in plain words with now → after, its fix one button ("Use 71 °C"), else Edit opens its row. Fixes are worked out by core and applied by the backend*
+  - [ ] Transport delay: fitted model summary or hint, scale with flow, idle anchor, floor, "Use fitted" (`save_delay_model`) — *built, waiting for the hand test (M7 step 2): "Delay": Built in / Fixed / By flow, at idle + falling toward; "Use the Measured Delay" when a model is saved or measured (saving one is the delay test's, step 6)*
+  - [ ] Cancel / Start AutoTune / Start anyway — *built, waiting for the hand test (M7 step 2): Cancel / Start Anyway / "Fix It (Both, N) and Start" or Start; not connected: Connect…, the set-up can be made offline*
 - [ ] Controls: Start / Stop, Send to ECU (`send_autotune_recommendations`), Burn (`burn_autotune_recommendations`; no React button), Close
 - [x] *(new, asked 2026-12-18)* Side panels on AutoTune, Trigger and CAN bus: drag the left edge to resize (260–720 px, double-click for the default), a toggle at the heading's or toolbar's end hides it for a full-width view, sliding in and out as the tune sidebar does (the Log timeline's panel too, and its overview strip drops the "Whole" label); both kept with the tab (`ui::side`). Start/Stop (AutoTune) and Clear (CAN bus) get leading icons — *built, hand-tested 2026-12-18*
 - [x] *(new, asked 2026-12-18)* Chrome's tab keys: ⌘1–⌘8 a tab, ⌘9 the last; next/previous on Ctrl+Tab / Ctrl+Shift+Tab, ⌥⌘→/← and ⌘}/⌘{ (macOS) or Ctrl+PgDn/PgUp (elsewhere); Ctrl+Shift+PgUp/PgDn moves the tab; ⌘⇧T reopens closed tabs in their places (kept with the layout, last 25). Next/previous pane moved to ⌃⌥→/← on macOS to free ⌥⌘→/← — *built, hand-tested 2026-12-18*
@@ -550,10 +550,10 @@ dropped.
 - [ ] Lock / Unlock cells sent to the backend (`lock_autotune_cells`, `unlock_autotune_cells`) *(React: lock is local only; buttons always disabled)*
 - [ ] Statistics: total hits, cells with data, average change, locked cells
 - [ ] Target: Target AFR (10–20), algorithm Simple / Weighted Average / PID, load source MAP / MAF / TPS with auto-detection hint
-- [ ] Filters: min/max RPM, min coolant (in project units), custom expression, max TPS rate, exclude accel enrich, require steady state + steady ms
-- [ ] Authority: max change per cell (absolute and %), min/max cell value
+- [ ] Filters: min/max RPM, min coolant (in project units), custom expression, max TPS rate, exclude accel enrich, require steady state + steady ms — *built, waiting for the hand test (M7 step 2): in "Samples kept". The coolant unit now follows the coolant channel on a definition that never tests CELSIUS (rusEFI family read °C as °F, a 160 floor no warm engine passes)*
+- [ ] Authority: max change per cell (absolute and %), min/max cell value — *built, waiting for the hand test (M7 step 2): in "At most"*
 - [ ] Reference tables: target AFR table, lambda delay table; lambda delay ms (idle delay when flow-scaled), flow-scale + floor, strict delay match with warning
-- [ ] Settings remembered per table
+- [ ] Settings remembered per table — *built, waiting for the hand test (M7 step 2): kept in the project (`autotune.json`), or by definition signature with none open (the demo)*
 - [ ] Tune health card: grade and score, coverage, anomaly/prediction badges, Refresh; tabs Regions (coverage, smoothness, monotonicity, recommendations) / Anomalies (type, cell, severity) / Predictions (method, confidence, current → predicted) (`get_tune_health_report`) — `components/tuner-ui/TuneHealth.tsx`
 
 ### AFR delay test — `components/dialogs/AfrDelayTestDialog.tsx`

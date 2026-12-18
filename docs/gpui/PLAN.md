@@ -140,6 +140,7 @@ TCP stands in for an ECU.
      fix; target, samples kept (with the definition's own filters),
      weighting, limits and delay as rows to edit, kept per table; the
      disconnected state.
+     *Built 2026-12-18, waiting for the hand test.*
   3. Review: changes accepted or rejected one by one or all, Changes /
      Coverage / Before, smoothing the changes, locked cells; accepting
      writes to the ECU's memory as one undoable step, Burn keeps it.
