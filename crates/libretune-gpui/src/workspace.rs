@@ -3521,7 +3521,7 @@ impl Workspace {
                 )
                 .child(tab.label())
                 .when_some(busy[i], |t, what| {
-                    t.child(crate::ui::busy_badge(("tab-busy", i), what, &lt))
+                    t.child(crate::ui::busy_badge(("tab-busy", i), what, lt))
                 })
                 // A pinned tab shows a pin where the × would be; it unpins.
                 .when(pinned, |t| {
