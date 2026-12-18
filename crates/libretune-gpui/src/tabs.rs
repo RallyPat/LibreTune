@@ -49,10 +49,6 @@ impl Tab {
         }
     }
 
-    pub fn closable(&self) -> bool {
-        self.content != Content::Dashboard
-    }
-
     /// Whether a second copy is any use: a table, to see it twice (grid
     /// and 3D, or two parts of it), or the Log, for two logs side by side.
     pub fn duplicable(&self) -> bool {
@@ -150,18 +146,19 @@ impl Tabs {
         }
     }
 
-    /// Close tab `index`. The dashboard can't be closed. Closing the active
-    /// tab activates its right neighbour, or its left one at the end.
-    /// Returns whether a tab closed.
+    /// Close tab `index`; any tab closes, the dashboard too (the title
+    /// bar's Dashboard opens it again). Closing the active tab activates
+    /// its right neighbour, or its left one at the end. Returns whether a
+    /// tab closed.
     pub fn close(&mut self, index: usize) -> bool {
-        if !self.tabs.get(index).is_some_and(Tab::closable) {
+        if index >= self.tabs.len() {
             return false;
         }
         self.remove(index);
         true
     }
 
-    /// Take tab `index` out (closable or not), to put it in another pane.
+    /// Take tab `index` out, to put it in another pane.
     pub fn take(&mut self, index: usize) -> Option<Tab> {
         (index < self.tabs.len()).then(|| self.remove(index))
     }
@@ -229,10 +226,10 @@ impl Tabs {
         self.tabs
             .iter()
             .enumerate()
-            .any(|(i, t)| i != keep && t.closable() && !t.pinned)
+            .any(|(i, t)| i != keep && !t.pinned)
     }
 
-    /// Close every tab but `keep` that can close and isn't pinned; `keep`
+    /// Close every tab but `keep` that isn't pinned; `keep`
     /// becomes active. Returns whether a tab closed.
     pub fn close_others(&mut self, keep: usize) -> bool {
         if keep >= self.tabs.len() || !self.can_close_others(keep) {
@@ -241,7 +238,7 @@ impl Tabs {
         let kept = self.tabs[keep].clone();
         let mut i = 0;
         self.tabs.retain(|t| {
-            let stay = i == keep || !t.closable() || t.pinned;
+            let stay = i == keep || t.pinned;
             i += 1;
             stay
         });
@@ -385,11 +382,11 @@ mod tests {
     }
 
     #[test]
-    fn the_dashboard_never_closes() {
+    fn the_dashboard_closes_like_any_tab() {
         let mut tabs = Tabs::default();
-        assert!(!tabs.close(tabs.active_index()));
         assert!(!tabs.close(7));
-        assert_eq!(titles(&tabs), ["Dashboard"]);
+        assert!(tabs.close(tabs.active_index()));
+        assert!(tabs.is_empty() && tabs.active().is_none());
     }
 
     #[test]
@@ -558,7 +555,7 @@ mod tests {
     }
 
     #[test]
-    fn closing_the_others_spares_the_pinned_tabs_and_the_dashboard() {
+    fn closing_the_others_spares_the_pinned_tabs() {
         let mut tabs = Tabs::default();
         for n in ["A", "B", "C", "D"] {
             tabs.open(ini(n), n);
@@ -566,10 +563,10 @@ mod tests {
         tabs.set_pinned(4, true);
         // D, Dashboard, A, B, C
         assert!(tabs.close_others(3));
-        assert_eq!(titles(&tabs), ["D", "Dashboard", "B"]);
+        assert_eq!(titles(&tabs), ["D", "B"]);
         assert_eq!(tabs.active().unwrap().title, "B");
-        assert!(!tabs.can_close_others(2), "nothing left to close");
-        assert!(!tabs.close_others(2));
+        assert!(!tabs.can_close_others(1), "nothing left to close");
+        assert!(!tabs.close_others(1));
     }
 
     #[test]

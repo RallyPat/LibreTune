@@ -117,7 +117,7 @@ The GPUI migration is done when every box in this file is ticked
 
 ### Tabs — `components/tuner-ui/TabBar.tsx`, `App.tsx`
 - [x] Tab strip with per-type icon and title; the active tab scrolls into view
-- [x] Close with × or middle-click; Dashboard can't be closed; closing the active tab activates the last one
+- [x] Close with × or middle-click; Dashboard can't be closed; closing the active tab activates the last one *(changed 2026-12-18, asked by the user: every tab closes, the Dashboard too; a closed Dashboard stays closed after a restart and opens again from the title bar, the sidebar or New Tab; with nothing open the pane says how to open something. Built, waiting for the hand test)*
 - [x] Drag to reorder, with a drop-target highlight
 - [x] *(GPUI only)* Right-click menu: Duplicate (tables, and dialogs showing a table: each copy has its own view, numbered "(2)", and reads again when another copy writes), Pin / Unpin (pinned tabs first, with a pin for ×; ×, middle-click, ⌘W and Close Other Tabs leave them), Move Left / Right (not across the pinned edge), Move to New Pane, Close, Close Other Tabs *(built, hand-tested 2026-12-14)*
 - [x] Overflow "▾" list of all tabs, each with a close button *(GPUI: built per pane, shown only when the tabs overflow; hand-tested 2026-12-14)*
@@ -339,7 +339,7 @@ dropped.
 
 
 ### Dashboard tab — `components/dashboards/TsDashboard.tsx`
-- [x] Dashboard tab (not closable); starting dashboard: last selected (`selected_dashboard`) → Telemetry Live → Basic → first LibreTune → first *(GPUI: built, hand-tested 2026-12-14)*
+- [x] Dashboard tab (not closable *(changed 2026-12-18: closable, see the tabs row)*); starting dashboard: last selected (`selected_dashboard`) → Telemetry Live → Basic → first LibreTune → first *(GPUI: built, hand-tested 2026-12-14)*
 - [x] Loading, error (with "Select Dashboard") and empty states *(GPUI: a message in place of the grid for each; the header's switcher stays, so another dashboard can be picked from an error; built, hand-tested 2026-12-14)*
 - [x] Header: title and "Change ▼" — `components/dashboards/components/DashboardHeader.tsx` *(GPUI: the title is the switcher; a ⋯ menu beside it holds New, Duplicate, Rename, Delete, Import, Export, Reset; built, hand-tested 2026-12-14)*
 - [x] Selector grouped by category (User, Reference, A–Z) with counts, current highlighted, path tooltip, "Import TS Dashboard Files…" — `components/DashboardSelectorOverlay.tsx` *(GPUI: a menu under the title: LibreTune, then Imported from TS, by name, the current one ticked, Import Dashboards… last; changed: no counts or path tooltips; built, hand-tested 2026-12-14)*

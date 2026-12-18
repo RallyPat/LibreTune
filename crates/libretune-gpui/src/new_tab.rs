@@ -134,6 +134,19 @@ pub fn rows(
             ));
         }
     }
+    // The dashboard closes like any tab: it can be found again here.
+    if let Some((score, marks)) = rank(query, "Dashboard", "", None) {
+        named.push((
+            score,
+            Row {
+                icon: icon::DASHBOARD.into(),
+                title: "Dashboard".into(),
+                marks,
+                detail: "Gauges".into(),
+                pick: Pick::Again(Content::Dashboard, "Dashboard".into()),
+            },
+        ));
+    }
     if let Some((score, marks)) = rank(query, "Settings", "", None) {
         named.push((
             score,
@@ -449,6 +462,11 @@ mod tests {
         assert_eq!(tooth[0].detail, "Tools · opens the Trigger tab");
         let settings = rows(&tree(), &index, &[], &tools, "sett", icon_for);
         assert_eq!(settings[0].pick, Pick::Settings);
+        let dash = rows(&tree(), &index, &[], &tools, "dash", icon_for);
+        assert_eq!(
+            dash[0].pick,
+            Pick::Again(Content::Dashboard, "Dashboard".into())
+        );
         // The matched letters are marked.
         let marked = rows(&tree(), &index, &[], &tools, "vetab", icon_for);
         assert_eq!(marked[0].marks, [0..2, 3..6]);

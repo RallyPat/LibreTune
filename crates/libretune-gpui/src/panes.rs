@@ -499,14 +499,10 @@ impl Panes {
     }
 
     /// Keep the tabs `keep` says to, with the titles it gives, in every pane
-    /// (for a restored layout or a new INI). The dashboard always stays;
-    /// panes left empty close.
+    /// (for a restored layout or a new INI); panes left empty close.
     pub fn retain_retitle(&mut self, mut keep: impl FnMut(&Tab) -> Option<String>) {
         for tabs in self.panes.values_mut() {
-            tabs.retain_retitle(|t| match keep(t) {
-                None if t.content == Content::Dashboard => Some(t.title.clone()),
-                other => other,
-            });
+            tabs.retain_retitle(&mut keep);
         }
         for pane in self.order() {
             self.close_if_empty(pane);
@@ -554,8 +550,8 @@ impl Panes {
     }
 
     /// A loaded layout made consistent: every pane in the tree has tabs and
-    /// every set of tabs a pane, no content is open twice, the dashboard is
-    /// open once, ratios are in range and the focus is on a pane.
+    /// every set of tabs a pane, no content is open twice (a closed
+    /// dashboard stays closed), ratios are in range and the focus is on a pane.
     fn repair(mut self) -> Self {
         let order = self.order();
         let mut seen = std::collections::HashSet::new();
@@ -577,13 +573,6 @@ impl Panes {
                     .then(|| t.title.clone())
             });
             tabs.repair();
-        }
-        if !seen
-            .iter()
-            .any(|(content, _)| *content == Content::Dashboard)
-        {
-            let first = self.panes.get_mut(&order[0]).expect("checked");
-            first.insert(0, Tabs::default().take(0).expect("the dashboard"));
         }
         for pane in order {
             self.close_if_empty(pane);
@@ -763,13 +752,12 @@ mod tests {
     }
 
     #[test]
-    fn command_w_closes_tabs_then_the_empty_pane_but_never_the_last_or_the_dashboard() {
+    fn command_w_closes_tabs_then_the_empty_pane_but_never_the_last_pane() {
         let mut panes = with_tabs(&["VE"]);
         panes.split_active(Edge::Right);
         assert_eq!(shape(&panes), ["Dashboard", "*VE"]);
         assert!(panes.close_active());
         assert_eq!(shape(&panes), ["*Dashboard"], "the emptied pane closed");
-        assert!(!panes.close_active());
         panes.split_active(Edge::Bottom);
         assert_eq!(
             shape(&panes),
@@ -778,6 +766,9 @@ mod tests {
         );
         assert!(panes.close_active());
         assert_eq!(shape(&panes), ["*Dashboard"]);
+        assert!(panes.close_active(), "the dashboard closes too");
+        assert_eq!(shape(&panes), ["*"]);
+        assert!(!panes.close_active(), "never the last pane");
     }
 
     #[test]
@@ -930,8 +921,8 @@ mod tests {
         );
         assert_eq!(Panes::load(&dir, "other"), Panes::default());
 
-        // Tabs open twice, a missing dashboard, an empty pane, a bad ratio,
-        // a focus on no pane.
+        // Tabs open twice, a missing dashboard (left closed), an empty
+        // pane, a bad ratio, a focus on no pane.
         let mut a = Tabs::empty();
         a.open(ini("VE"), "VE");
         let mut b = Tabs::empty();
@@ -953,8 +944,9 @@ mod tests {
             next_id: 0,
         };
         let fixed = broken.repair();
-        assert_eq!(shape(&fixed), ["*Dashboard,VE"]);
+        assert_eq!(shape(&fixed), ["*VE"]);
         let mut next = fixed.clone();
+        next.open(ini("AFR"), "AFR");
         next.split((3, 1), 3, Edge::Right);
         assert!(
             next.focused() != 3 && next.count() == 2,
@@ -977,15 +969,20 @@ mod tests {
     }
 
     #[test]
-    fn restoring_drops_gone_items_and_renames_the_rest_but_keeps_the_dashboard() {
+    fn restoring_drops_gone_items_and_renames_the_rest() {
         let mut panes = with_tabs(&["VE", "Old"]);
         panes.split((0, 2), 0, Edge::Right);
         panes.retain_retitle(|t| match &t.content {
             Content::Ini { target, .. } if target == "Old" => None,
             Content::Ini { .. } => Some("VE Table".into()),
-            _ => None,
+            _ => Some(t.title.clone()),
         });
         assert_eq!(shape(&panes), ["*Dashboard,VE Table"]);
+        // A closed dashboard isn't brought back.
+        let mut closed = with_tabs(&["VE"]);
+        closed.close(closed.focused(), 0);
+        let closed = closed.repair();
+        assert_eq!(shape(&closed), ["*VE"]);
     }
 
     #[test]
@@ -1021,7 +1018,7 @@ mod tests {
         let mut panes = with_tabs(&["A", "B", "C"]);
         assert!(panes.split((0, 3), 0, Edge::Right));
         assert!(panes.close_others(0, 1));
-        assert_eq!(shape(&panes), ["*Dashboard,A", "C"]);
+        assert_eq!(shape(&panes), ["*A", "C"]);
     }
 
     #[test]

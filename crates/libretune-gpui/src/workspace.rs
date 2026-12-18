@@ -3398,7 +3398,7 @@ impl Workspace {
         let workspace = cx.entity().downgrade();
         let items = tabs.iter().enumerate().map(|(i, tab)| {
             let is_active = i == active;
-            let closable = tab.closable() && !tab.pinned;
+            let closable = !tab.pinned;
             let pinned = tab.pinned;
             let menu = TabMenu {
                 duplicate: self.duplicable(tab),
@@ -3406,7 +3406,7 @@ impl Workspace {
                 left: strip.can_shift(i, false),
                 right: strip.can_shift(i, true),
                 new_pane: tabs.len() >= 2,
-                close: tab.closable(),
+                close: true,
                 close_others: strip.can_close_others(i),
             };
             let workspace = workspace.clone();
@@ -3710,6 +3710,16 @@ impl Workspace {
             {
                 self.no_tune(&tab.title, lt, cx)
             }
+            // The last pane can't close, so ⌘W is said only with others.
+            None if self.panes.count() < 2 => v_flex()
+                .gap(px(12.))
+                .max_w(px(640.))
+                .child(page_heading(
+                    "Nothing open",
+                    "Open something from the sidebar, the Dashboard from the title bar, or a new tab with +.",
+                    lt,
+                ))
+                .into_any_element(),
             None => v_flex()
                 .gap(px(12.))
                 .max_w(px(640.))
@@ -5263,25 +5273,23 @@ fn tab_list_rows(
                         }),
                 )
                 .child(div().flex_1().min_w_0().truncate().child(tab.label()))
-                .when(tab.closable(), |r| {
-                    r.child(
-                        div()
-                            .id(("tab-list-close", i))
-                            .flex()
-                            .rounded(px(4.))
-                            .text_color(colors.faint)
-                            .hover(|s| s.bg(colors.raised).text_color(colors.text))
-                            .child(Icon::empty().path(icon::CLOSE).size(px(13.)))
-                            .on_click(move |_, _, cx| {
-                                cx.stop_propagation();
-                                let _ = close.update(cx, |w, cx| {
-                                    if w.panes.close(pane, i) {
-                                        w.panes_changed(cx);
-                                    }
-                                });
-                            }),
-                    )
-                })
+                .child(
+                    div()
+                        .id(("tab-list-close", i))
+                        .flex()
+                        .rounded(px(4.))
+                        .text_color(colors.faint)
+                        .hover(|s| s.bg(colors.raised).text_color(colors.text))
+                        .child(Icon::empty().path(icon::CLOSE).size(px(13.)))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            let _ = close.update(cx, |w, cx| {
+                                if w.panes.close(pane, i) {
+                                    w.panes_changed(cx);
+                                }
+                            });
+                        }),
+                )
                 .on_click(move |_, window, cx| {
                     let _ = pick.update(cx, |w, cx| {
                         w.panes.activate(pane, i);
