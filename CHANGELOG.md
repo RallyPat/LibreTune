@@ -26,9 +26,9 @@ relevant.
   or waiting for Discord. New `discord` module in `libretune-backend`
   (`ipc.rs`, `presence.rs`, `task.rs`, `control.rs`); a four-second throttle
   stays inside Discord's 15-updates-a-minute limit, and the task reconnects
-  with a backoff when Discord restarts. The Application ID is a placeholder
-  (`DISCORD_APPLICATION_ID`) until the maintainer creates the Discord
-  application; see the new manual page for the steps.
+  with a backoff when Discord restarts. Rich Presence is attributed to the
+  LibreTune Discord application (`DISCORD_APPLICATION_ID`); see the new
+  manual page for the asset upload and the steps to recreate it.
 
 ### 2026-12-15 — Relicensed to GPL-3.0-or-later
 

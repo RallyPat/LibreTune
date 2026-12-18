@@ -33,16 +33,16 @@ use tokio::task::JoinHandle;
 use super::ipc::{self, FrameError};
 use super::presence::{self, DetailLevel};
 
-/// Discord's Application ID for LibreTune. Create the application once at
-/// <https://discord.com/developers/applications> (name it "LibreTune") and
-/// paste its **Application ID** here. The Rich Presence art asset the
-/// status refers to (`assets.large_image`) is uploaded on the same page
-/// under Rich Presence → Art Assets, with the key `libretune`.
+/// Discord's Application ID for LibreTune, from
+/// <https://discord.com/developers/applications> (the application named
+/// "LibreTune"). The Rich Presence art asset the status refers to
+/// (`assets.large_image`) is uploaded on that application's page under
+/// Rich Presence → Art Assets, with the key `libretune`.
 ///
-/// Until a real id is set, a handshake against a running Discord is
-/// refused, and the task reports `connected: false` with the reason —
-/// which is the right outcome for a build that has not been configured.
-pub const DISCORD_APPLICATION_ID: &str = "PLACEHOLDER";
+/// This is an identifier, not a secret: it is sent in the clear to the
+/// local Discord client and is visible to anyone who inspects the
+/// application. It grants nothing on its own.
+pub const DISCORD_APPLICATION_ID: &str = "1583334665295761590";
 
 /// The asset key of the large icon, as uploaded in the Developer Portal.
 const LARGE_IMAGE_KEY: &str = "libretune";
@@ -514,8 +514,14 @@ mod tests {
     }
 
     #[test]
-    fn the_application_id_is_the_developer_portal_one_or_a_placeholder() {
-        // Pins that nobody mistakes an empty string for a valid id.
-        assert!(!DISCORD_APPLICATION_ID.is_empty());
+    fn the_application_id_is_a_numeric_snowflake() {
+        // A Discord Application ID is all digits. Pinning that here catches
+        // a paste with a stray space or quote at compile-time test, rather
+        // than as an opaque handshake refusal at runtime.
+        assert!(
+            !DISCORD_APPLICATION_ID.is_empty()
+                && DISCORD_APPLICATION_ID.bytes().all(|b| b.is_ascii_digit()),
+            "DISCORD_APPLICATION_ID must be a numeric snowflake, got {DISCORD_APPLICATION_ID:?}"
+        );
     }
 }

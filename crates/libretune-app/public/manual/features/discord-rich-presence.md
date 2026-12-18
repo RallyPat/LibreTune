@@ -82,15 +82,23 @@ The implementation lives in `crates/libretune-backend/src/discord/`:
 
 Rich Presence is attributed to a Discord **application** identified by its
 Application ID, compiled into LibreTune as `DISCORD_APPLICATION_ID` in
-`task.rs`. To create it:
+`task.rs`. LibreTune's application is the one named "LibreTune" at
+<https://discord.com/developers/applications>; its ID is an identifier,
+not a secret, and is sent in the clear to the local client.
+
+If it ever has to be recreated (a new owner, a deleted application), the
+steps are:
 
 1. Go to <https://discord.com/developers/applications> and click **New
    Application**. Name it "LibreTune".
 2. Copy the **Application ID** from the General Information page and paste it
-   into the constant.
+   into the constant. A test pins that it is all digits, so a stray space
+   or quote in the paste is caught before it can masquerade as a handshake
+   refusal at runtime.
 3. On the same application, open **Rich Presence → Art Assets** and upload
    the LibreTune logo (`branding/libretune-logo.png`) with the key
-   `libretune`. The status refers to that key for its large icon.
+   `libretune`. The status refers to that key for its large icon. Until
+   the asset is uploaded the status still works, just without an icon.
 
 No approval process is needed: Discord's tester restriction applies to the
 authenticated RPC commands (reading guilds, posting messages and so on), not
