@@ -26,8 +26,8 @@ use crate::look::Lt;
 use crate::theme::text;
 use crate::trigger_view::group;
 use crate::ui::{
-    button, menu_row, note, pill, search_field, select_button, side_edge, side_toggle,
-    toolbar_divider, warn_note, SideColumn, SideDrag,
+    button, fold_side, menu_row, note, pill, search_field, select_button, side_edge, side_toggle,
+    toolbar_divider, warn_note, SideColumn, SideDrag, SideFold,
 };
 
 /// How the tab was left (`ViewState.can`).
@@ -93,6 +93,8 @@ pub struct CanView {
     side: SideColumn,
     /// Its edge being dragged.
     side_drag: Option<SideDrag>,
+    /// It sliding in or out.
+    side_fold: SideFold,
     _subs: Vec<Subscription>,
 }
 
@@ -139,6 +141,7 @@ impl CanView {
             held: None,
             side: saved.side.restored(),
             side_drag: None,
+            side_fold: SideFold::default(),
             _subs: subs,
         };
         view.list_ports(cx);
@@ -477,8 +480,12 @@ impl CanView {
             .child(
                 side_toggle("can-side-toggle", self.side.open).on_click(cx.listener(
                     |this, _, _, cx| {
-                        this.side.open = !this.side.open;
-                        cx.notify();
+                        fold_side(
+                            &mut this.side,
+                            &mut this.side_fold,
+                            |v: &mut Self| &mut v.side_fold,
+                            cx,
+                        )
                     },
                 )),
             )
@@ -853,13 +860,13 @@ impl Render for CanView {
             _ => {}
         }
         let rows = self.rows(cx);
-        let panel = self.side.open.then(|| {
+        let panel = self.side_fold.drawn(&self.side).then(|| {
             let me = cx.entity().downgrade();
             let reset = me.clone();
-            div()
+            let column = div()
                 .relative()
                 .w(px(self.side.width))
-                .max_w(relative(0.6))
+                .when(!self.side_fold.moving(), |c| c.max_w(relative(0.6)))
                 .flex_shrink_0()
                 .h_full()
                 .border_l_1()
@@ -888,7 +895,9 @@ impl Render for CanView {
                             cx.notify();
                         });
                     },
-                ))
+                ));
+            self.side_fold
+                .wrap("can-side-reveal", self.side.width, column)
         });
         v_flex()
             .size_full()

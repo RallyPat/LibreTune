@@ -5,7 +5,9 @@
 //!
 //! The view holds a [`SideColumn`] (saved) and, while its edge is dragged,
 //! a [`SideDrag`]; the page's root follows the pointer with
-//! [`SideDrag::width_at`] (the pointer may leave the edge).
+//! [`SideDrag::width_at`] (the pointer may leave the edge). Showing and
+//! hiding slide like the tune sidebar ([`motion::reveal`]): [`SideFold`]
+//! tracks the slide, and [`fold_side`] starts one.
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::Selectable as _;
@@ -15,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::assets::icon;
 use crate::look::Lt;
+use crate::ui::motion;
 
 /// The width a side column starts at.
 pub const SIDE_DEFAULT: f32 = 340.0;
@@ -79,6 +82,72 @@ impl SideDrag {
     }
 }
 
+/// A side column sliding in or out: drawn while it closes, through a
+/// clip that grows or shrinks, as the tune sidebar does.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SideFold {
+    /// (opening, run) while it slides.
+    motion: Option<(bool, usize)>,
+    run: usize,
+}
+
+impl SideFold {
+    /// Whether to draw the column: shown, or still sliding away.
+    pub fn drawn(&self, side: &SideColumn) -> bool {
+        side.open || matches!(self.motion, Some((false, _)))
+    }
+
+    /// Whether it is sliding (a narrow pane's limit on its width waits).
+    pub fn moving(&self) -> bool {
+        self.motion.is_some()
+    }
+
+    /// `column` (as wide as `width`), in a clip that slides while it
+    /// moves. `id` names the column.
+    pub fn wrap(&self, id: &'static str, width: f32, column: impl IntoElement) -> AnyElement {
+        match self.motion {
+            Some((opening, run)) => motion::reveal(
+                ElementId::NamedInteger(id.into(), run as u64),
+                motion::Axis::Horizontal,
+                width,
+                opening,
+                // On the right: it slides out to the right.
+                false,
+                column,
+            ),
+            None => column.into_any_element(),
+        }
+    }
+}
+
+/// Show or hide `V`'s side column, sliding; `fold` finds the view's
+/// [`SideFold`] again when the slide ends.
+pub fn fold_side<V: 'static>(
+    side: &mut SideColumn,
+    this: &mut SideFold,
+    fold: fn(&mut V) -> &mut SideFold,
+    cx: &mut Context<V>,
+) {
+    side.open = !side.open;
+    this.run += 1;
+    let run = this.run;
+    this.motion = Some((side.open, run));
+    cx.notify();
+    cx.spawn(async move |view, cx| {
+        cx.background_executor()
+            .timer(motion::paced(motion::PANEL))
+            .await;
+        let _ = view.update(cx, |v, cx| {
+            let f = fold(v);
+            if f.motion.is_some_and(|(_, r)| r == run) {
+                f.motion = None;
+                cx.notify();
+            }
+        });
+    })
+    .detach();
+}
+
 /// The column's left edge, laid over it: press to drag (`on_press` gets
 /// the pointer's x), double-click to put the width back.
 pub fn side_edge(
@@ -127,7 +196,25 @@ pub fn side_toggle(id: impl Into<ElementId>, open: bool) -> Button {
 
 #[cfg(test)]
 mod tests {
-    use super::{SideColumn, SideDrag, SIDE_DEFAULT, SIDE_MAX, SIDE_MIN};
+    use super::{SideColumn, SideDrag, SideFold, SIDE_DEFAULT, SIDE_MAX, SIDE_MIN};
+
+    #[test]
+    fn a_closing_column_is_drawn_until_it_has_slid_away() {
+        let shut = SideColumn {
+            open: false,
+            ..SideColumn::default()
+        };
+        let still = SideFold::default();
+        assert!(still.drawn(&SideColumn::default()));
+        assert!(!still.drawn(&shut));
+        assert!(!still.moving());
+        let closing = SideFold {
+            motion: Some((false, 1)),
+            run: 1,
+        };
+        assert!(closing.drawn(&shut), "still sliding out");
+        assert!(closing.moving());
+    }
     use gpui_kit::px;
 
     #[test]

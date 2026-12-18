@@ -121,43 +121,48 @@ impl TriggerView {
                     )
                     .child(x_axis(shot, cursor, lt)),
             )
-            .when(self.side.open, |page| {
+            .when(self.side_fold.drawn(&self.side), |page| {
                 let me = cx.entity().downgrade();
                 let reset = me.clone();
                 page.child(
-                    div()
-                        .relative()
-                        .w(px(self.side.width))
-                        .max_w(relative(0.6))
-                        .flex_shrink_0()
-                        .h_full()
-                        .border_l_1()
-                        .border_color(colors.border)
-                        .bg(colors.panel)
-                        .child(
-                            div()
-                                .id("trigger-panel")
-                                .size_full()
-                                .overflow_y_scroll()
-                                .child(self.panel(logger, shot, lt, cx)),
-                        )
-                        .child(side_edge(
-                            "trigger-side-edge",
-                            matches!(self.press, Some(Press::Side(_))),
-                            lt,
-                            move |x, _, cx| {
-                                let _ = me.update(cx, |this, cx| {
-                                    this.press = Some(Press::Side(SideDrag::start(x, &this.side)));
-                                    cx.notify();
-                                });
-                            },
-                            move |_, cx| {
-                                let _ = reset.update(cx, |this, cx| {
-                                    this.side.width = SideColumn::default().width;
-                                    cx.notify();
-                                });
-                            },
-                        )),
+                    self.side_fold.wrap(
+                        "trigger-side-reveal",
+                        self.side.width,
+                        div()
+                            .relative()
+                            .w(px(self.side.width))
+                            .when(!self.side_fold.moving(), |c| c.max_w(relative(0.6)))
+                            .flex_shrink_0()
+                            .h_full()
+                            .border_l_1()
+                            .border_color(colors.border)
+                            .bg(colors.panel)
+                            .child(
+                                div()
+                                    .id("trigger-panel")
+                                    .size_full()
+                                    .overflow_y_scroll()
+                                    .child(self.panel(logger, shot, lt, cx)),
+                            )
+                            .child(side_edge(
+                                "trigger-side-edge",
+                                matches!(self.press, Some(Press::Side(_))),
+                                lt,
+                                move |x, _, cx| {
+                                    let _ = me.update(cx, |this, cx| {
+                                        this.press =
+                                            Some(Press::Side(SideDrag::start(x, &this.side)));
+                                        cx.notify();
+                                    });
+                                },
+                                move |_, cx| {
+                                    let _ = reset.update(cx, |this, cx| {
+                                        this.side.width = SideColumn::default().width;
+                                        cx.notify();
+                                    });
+                                },
+                            )),
+                    ),
                 )
             })
             .into_any_element()
@@ -519,18 +524,22 @@ impl TriggerView {
                     .child(self.grip(false, shot, lt, cx)),
             )
             // Above the side panel, as wide; hidden with it.
-            .when(self.side.open, |strip| {
+            .when(self.side_fold.drawn(&self.side), |strip| {
                 strip.child(
-                    h_flex()
-                        .w(px(self.side.width))
-                        .max_w(relative(0.6))
-                        .flex_shrink_0()
-                        .h_full()
-                        .px(px(12.))
-                        .gap(px(8.))
-                        .border_l_1()
-                        .border_color(colors.border)
-                        .child(right),
+                    self.side_fold.wrap(
+                        "trigger-strip-reveal",
+                        self.side.width,
+                        h_flex()
+                            .w(px(self.side.width))
+                            .when(!self.side_fold.moving(), |c| c.max_w(relative(0.6)))
+                            .flex_shrink_0()
+                            .h_full()
+                            .px(px(12.))
+                            .gap(px(8.))
+                            .border_l_1()
+                            .border_color(colors.border)
+                            .child(right),
+                    ),
                 )
             })
     }

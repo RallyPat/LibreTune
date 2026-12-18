@@ -30,10 +30,10 @@ use crate::table_prefs::TablePrefs;
 use crate::table_view::{axis_title, Shown};
 use crate::theme::text;
 use crate::ui::{
-    button, grid_cell, grid_corner, grid_frame, grid_head, grid_row, keep_cell_in_view, menu_row,
-    note, page_heading, primary_button, section_box, section_header, segmented, select_button,
-    side_edge, side_toggle, steps, warn_note, CellLook, SideColumn, SideDrag, CELL_MAX_W,
-    CELL_MIN_W, HAND_SCROLL_HOLD, HEAD_W,
+    button, fold_side, grid_cell, grid_corner, grid_frame, grid_head, grid_row, keep_cell_in_view,
+    menu_row, note, page_heading, primary_button, section_box, section_header, segmented,
+    select_button, side_edge, side_toggle, steps, warn_note, CellLook, SideColumn, SideDrag,
+    SideFold, CELL_MAX_W, CELL_MIN_W, HAND_SCROLL_HOLD, HEAD_W,
 };
 use crate::units::Units;
 use crate::workspace::Workspace;
@@ -46,6 +46,8 @@ const SCALE_PCT: f64 = 6.0;
 const QUIET_PCT: f64 = 0.5;
 /// How often the session is asked how it's doing.
 const POLL: Duration = Duration::from_millis(500);
+/// The room between the main column and the cards.
+const GAP: f32 = 24.0;
 
 /// How the tab was left.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -102,6 +104,8 @@ pub struct AutoTuneView {
     side: SideColumn,
     /// Its edge being dragged.
     side_drag: Option<SideDrag>,
+    /// It sliding in or out.
+    side_fold: SideFold,
     /// For its Burn: connected, changes not burned yet, a burn running.
     /// Asked with each status, as the workspace says.
     burn: (bool, bool, bool),
@@ -170,6 +174,7 @@ impl AutoTuneView {
             guide_folded: saved.guide_folded,
             side: saved.side.restored(),
             side_drag: None,
+            side_fold: SideFold::default(),
             burn: (false, false, false),
             _poll: poll,
         };
@@ -600,8 +605,12 @@ impl AutoTuneView {
                     .child(
                         side_toggle("autotune-side-toggle", self.side.open).on_click(cx.listener(
                             |this, _, _, cx| {
-                                this.side.open = !this.side.open;
-                                cx.notify();
+                                fold_side(
+                                    &mut this.side,
+                                    &mut this.side_fold,
+                                    |v: &mut Self| &mut v.side_fold,
+                                    cx,
+                                )
                             },
                         )),
                     ),
@@ -1235,15 +1244,18 @@ impl Render for AutoTuneView {
             }
             None => {}
         }
-        let side = self.side.open.then(|| {
+        let side = self.side_fold.drawn(&self.side).then(|| {
             let me = cx.entity().downgrade();
             let reset = me.clone();
-            div()
+            // The gap before the cards is the column's own, so it slides
+            // with it.
+            let column = div()
                 .relative()
-                .w(px(self.side.width))
-                .max_w(relative(0.6))
+                .w(px(self.side.width + GAP))
+                .when(!self.side_fold.moving(), |c| c.max_w(relative(0.6)))
                 .h_full()
                 .flex_shrink_0()
+                .pl(px(GAP))
                 .child(
                     v_flex()
                         .id("autotune-side")
@@ -1274,8 +1286,10 @@ impl Render for AutoTuneView {
                             });
                         },
                     )
-                    .left(px(-14.)),
-                )
+                    .left(px(10.)),
+                );
+            self.side_fold
+                .wrap("autotune-side-reveal", self.side.width + GAP, column)
         });
         div()
             .id("autotune-page")
@@ -1305,7 +1319,6 @@ impl Render for AutoTuneView {
                 h_flex()
                     .size_full()
                     .items_start()
-                    .gap(px(24.))
                     .px(px(24.))
                     .py(px(18.))
                     // The main column's width, for the cell widths.

@@ -43,8 +43,8 @@ use crate::bridge::BackendHandle;
 use crate::look::Lt;
 use crate::theme::text;
 use crate::ui::{
-    button, number_field, page_heading, pill, segmented, side_toggle, tag, text_field, tool_button,
-    toolbar_divider, warn_note, SideColumn, SideDrag, Tone,
+    button, fold_side, number_field, page_heading, pill, segmented, side_toggle, tag, text_field,
+    tool_button, toolbar_divider, warn_note, SideColumn, SideDrag, SideFold, Tone,
 };
 
 /// How the tab was left (`ViewState.trigger`).
@@ -191,6 +191,8 @@ pub struct TriggerView {
     press: Option<Press>,
     /// The panel beside the capture: shown or hidden, its width (saved).
     side: SideColumn,
+    /// It sliding in or out (the overview strip's end with it).
+    side_fold: SideFold,
     /// Debug builds: the rpm the page is told, in place of the live one.
     debug_rpm: Option<f64>,
     _subs: Vec<Subscription>,
@@ -219,6 +221,7 @@ impl TriggerView {
                 .as_ref()
                 .map(|s| s.side.restored())
                 .unwrap_or_default(),
+            side_fold: SideFold::default(),
             saved,
             limit: None,
             rpm: None,
@@ -928,8 +931,12 @@ impl TriggerView {
             .child(
                 side_toggle("trigger-side-toggle", self.side.open).on_click(cx.listener(
                     |this, _, _, cx| {
-                        this.side.open = !this.side.open;
-                        cx.notify();
+                        fold_side(
+                            &mut this.side,
+                            &mut this.side_fold,
+                            |v: &mut Self| &mut v.side_fold,
+                            cx,
+                        )
                     },
                 )),
             )
