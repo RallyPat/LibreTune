@@ -423,6 +423,19 @@ pub struct AutoTuneFilters {
 pub const STEADY_RPM_TOLERANCE: f64 = 100.0;
 pub const STEADY_LOAD_TOLERANCE: f64 = 3.0;
 
+impl AutoTuneFilters {
+    /// The defaults with the coolant floor in the definition's own unit:
+    /// 160 °F, or the same 71 °C. The default alone is in °F, and on a
+    /// definition that reads °C it is above boiling, so nothing passes.
+    pub fn for_units(celsius: bool) -> Self {
+        let mut filters = Self::default();
+        if celsius {
+            filters.min_clt = 71.0;
+        }
+        filters
+    }
+}
+
 impl Default for AutoTuneFilters {
     fn default() -> Self {
         Self {
@@ -894,6 +907,24 @@ impl AutoTuneState {
     /// (e.g. logging how much data a session actually accepted).
     pub fn total_samples(&self) -> u64 {
         self.total_samples
+    }
+
+    /// A rejection reason from [`Self::rejection_counts`] in the user's
+    /// words, for a list of why samples were left out; a reason this
+    /// doesn't know is passed through.
+    pub fn rejection_label(reason: &str) -> &str {
+        match reason {
+            "rpm out of range" => "RPM outside the range",
+            "clt below min_clt" => "Engine not warm",
+            "load below min_y_axis" | "load above max_y_axis" => "Load outside the range",
+            "overrun fuel cut" => "Fuel cut (overrun)",
+            "afr at sensor rail" => "Wideband at its limit",
+            "tps_rate above max_tps_rate" => "Throttle moving",
+            "accel enrichment active" => "Accel enrichment",
+            "custom_filter" => "Your own rule",
+            "rpm/load not steady" => "RPM or load not steady",
+            other => other,
+        }
     }
 
     /// Per-reason counts of filter-rejected samples this session, most
@@ -1719,6 +1750,33 @@ pub fn compute_flow_scaled_delay_table(
 mod tests {
     #![allow(clippy::field_reassign_with_default)]
     use super::*;
+
+    #[test]
+    fn rejection_reasons_read_plainly() {
+        assert_eq!(
+            AutoTuneState::rejection_label("clt below min_clt"),
+            "Engine not warm"
+        );
+        assert_eq!(
+            AutoTuneState::rejection_label("overrun fuel cut"),
+            "Fuel cut (overrun)"
+        );
+        assert_eq!(
+            AutoTuneState::rejection_label("something new"),
+            "something new"
+        );
+    }
+
+    #[test]
+    fn the_coolant_floor_is_in_the_definitions_unit() {
+        assert_eq!(AutoTuneFilters::for_units(false).min_clt, 160.0);
+        assert_eq!(AutoTuneFilters::for_units(true).min_clt, 71.0);
+        // Nothing else moves.
+        assert_eq!(
+            AutoTuneFilters::for_units(true).max_rpm,
+            AutoTuneFilters::default().max_rpm
+        );
+    }
 
     /// The accel-enrich filter must only reject when the flag is known-true.
     /// During overrun the injectors are off: the wideband reads full lean

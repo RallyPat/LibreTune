@@ -54,7 +54,9 @@ impl ChannelValues {
         Some(match name {
             "secl" => f64::from(self.secl),
             "rpm" | "RPMValue" => f64::from(self.rpm),
-            "map" | "MAPValue" => f64::from(self.map_kpa),
+            // The rusEFI family's fuel load and VE table axis: on the demo's
+            // speed-density tune, manifold pressure.
+            "map" | "MAPValue" | "fuelingLoad" | "veTableYAxis" => f64::from(self.map_kpa),
             "baro" | "baroPressure" => f64::from(self.baro_kpa),
             // Raw temperature sensors carry the firmware's +40 °C offset
             // (the INI pairs them with `{ raw - 40 }` computed channels).
@@ -68,7 +70,9 @@ impl ChannelValues {
             "batteryVoltage" | "VBatt" => f64::from(self.battery_dv) / 10.0,
             "advance" | "ignitionAdvance" => f64::from(self.advance_deg),
             "afrTarget" => self.afr_target,
-            "afr" => self.afr,
+            // The rusEFI family's wideband in AFR, beside its lambda: an
+            // unfilled `AFRValue` reads 0, which is what AFR looks for first.
+            "afr" | "AFRValue" | "AFRValue2" => self.afr,
             // The rusEFI family reports lambda, not AFR.
             "lambdaValue" => self.afr / STOICH_AFR,
             "targetLambda" | "lambdaTarget" => self.afr_target / STOICH_AFR,

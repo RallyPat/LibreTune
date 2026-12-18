@@ -41,7 +41,7 @@ fn check_definition_matches(
 /// The session runs in the backend and survives the AutoTune view unmounting
 /// (e.g. switching to the dashboard and back). The view calls this on mount to
 /// re-attach instead of assuming no session exists.
-#[derive(serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutotuneStatus {
     pub running: bool,
@@ -62,14 +62,14 @@ pub struct AutotuneStatus {
 }
 
 /// One row of the rejection tally exposed by [`AutotuneStatus`].
-#[derive(serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutotuneRejectionCount {
     pub reason: String,
     pub count: u64,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AutoTuneHeatEntry {
     pub cell_x: usize,
     pub cell_y: usize,

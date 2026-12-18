@@ -130,6 +130,12 @@ TCP stands in for an ECU.
      second fuel table), the grid coloured by the proposed change with
      few-sample cells hatched, the selected cell, why samples were left out,
      the engine now; it finds a session already running when reopened.
+     *Built 2026-12-18, waiting for the hand test.* Starts with the
+     backend's `autotune_defaults` (the coolant floor in the definition's
+     unit: the 160 default is °F and blocked every sample on a °C INI; the
+     cell limits from the table's range) until step 2 lets them be edited.
+     The demo simulator now fills `AFRValue` and `veTableYAxis`, which it
+     left at 0, so AutoTune works on the demo ECU.
   2. Before starting: the preflight as a checklist, each problem with its
      fix; target, samples kept (with the definition's own filters),
      weighting, limits and delay as rows to edit, kept per table; the

@@ -518,11 +518,11 @@ dropped.
 ## M7 — AutoTune and AFR delay test
 
 ### AutoTune tab — `components/tuner-ui/AutoTune.tsx`
-- [ ] DISCONNECTED badge; Start blocked offline with a toast
-- [ ] Primary table picker (`list_tunable_tables`, trims labelled "per-cylinder trim"; picks the INI VeAnalyze table first)
-- [ ] Secondary table: enable + picker (other fuel tables incl. numbered siblings; "No other fuel tables"); Primary/Secondary view switch
+- [ ] DISCONNECTED badge; Start blocked offline with a toast — *built, waiting for the hand test (M7 step 1): not connected, the heading says AutoTune needs the ECU and Start is disabled (no toast needed)*
+- [ ] Primary table picker (`list_tunable_tables`, trims labelled "per-cylinder trim"; picks the INI VeAnalyze table first) — *built, waiting for the hand test (M7 step 1): the "Tune" picker, the definition's own first; locked while a session runs. Trim labels come with step 2*
+- [ ] Secondary table: enable + picker (other fuel tables incl. numbered siblings; "No other fuel tables"); Primary/Secondary view switch — *built, waiting for the hand test (M7 step 1): "and" picker with None / the other fuel tables / "No other fuel tables", and a switch between the two tables' grids*
 - [ ] Table change mid-session reconfigures live; "Unsent recommendations" prompt: Cancel / Discard & Switch / Send & Switch
-- [ ] Re-attaches to a running session when the tab reopens (`get_autotune_status`)
+- [ ] Re-attaches to a running session when the tab reopens (`get_autotune_status`) — *built, waiting for the hand test (M7 step 1): the session lives in the backend; the tab polls it twice a second and takes its tables when found running. The tables picked and the picked cell are saved with the view*
 - [ ] Preflight before Start (`preflight_autotune`) — dialog:
   - [ ] Verdict (won't work / worth checking / ready), resolved AFR target table and picker
   - [ ] Hit weighting None / Soft / Medium / Hard; base weight; min change
@@ -532,10 +532,10 @@ dropped.
   - [ ] Cancel / Start AutoTune / Start anyway
 - [ ] Controls: Start / Stop, Send to ECU (`send_autotune_recommendations`), Burn (`burn_autotune_recommendations`; no React button), Close
 - [ ] Load Ref / Save Ref CSV *(React: the loaded reference is never used)*
-- [ ] Live counter: samples accepted, top rejection reasons ("count× reason", "+N more", tooltip), warning when nothing is accepted
-- [ ] Heatmap modes: Hit Weighting, Change Magnitude (richer blue / leaner red, shows recommended value), Value Only; legends (`get_autotune_heatmap`)
-- [ ] Y-axis flip; trace line overlay; live current-cell highlight from the axis channels
-- [ ] Cell hit-count badge (99+) and tooltip (beginning value, recommended, hits)
+- [ ] Live counter: samples accepted, top rejection reasons ("count× reason", "+N more", tooltip), warning when nothing is accepted — *built, waiting for the hand test (M7 step 1): "N samples used, M left out" under the heading; "Why samples were left out" lists the reasons in plain words with bars (`AutoTuneState::rejection_label`)*
+- [ ] Heatmap modes: Hit Weighting, Change Magnitude (richer blue / leaner red, shows recommended value), Value Only; legends (`get_autotune_heatmap`) — *built, waiting for the hand test (M7 step 1): the grid shows the proposed values coloured by the change (−6 %…+6 %, blue richer, orange leaner), cells under 20 samples hatched, legend above. Coverage / Before views come with step 3 (review)*
+- [ ] Y-axis flip; trace line overlay; live current-cell highlight from the axis channels — *built, waiting for the hand test (M7 step 1): follows the table setting for the first Y bin; the live cell from the table's axis channels (RPM and MAP when none). The trace line comes with step 4*
+- [ ] Cell hit-count badge (99+) and tooltip (beginning value, recommended, hits) — *built, waiting for the hand test (M7 step 1): instead of a badge and tooltip, the side panel's Cell card shows the picked cell: proposed, was, change %, samples, weight*
 - [ ] Lock / Unlock cells sent to the backend (`lock_autotune_cells`, `unlock_autotune_cells`) *(React: lock is local only; buttons always disabled)*
 - [ ] Statistics: total hits, cells with data, average change, locked cells
 - [ ] Target: Target AFR (10–20), algorithm Simple / Weighted Average / PID, load source MAP / MAF / TPS with auto-detection hint

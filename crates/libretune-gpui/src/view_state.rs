@@ -54,6 +54,9 @@ pub struct ViewState {
     /// The CAN bus tab: its adapter and filter.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub can: Option<crate::can_view::SavedCan>,
+    /// The AutoTune tab: the tables picked and the picked cell.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autotune: Option<crate::autotune_view::SavedAutoTune>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -26,6 +26,15 @@ pub(super) fn link_tab() -> Content {
     }
 }
 
+/// The AutoTune tab's id (Tools › AutoTune, the title bar's AutoTune).
+pub(super) const AUTOTUNE_TAB: &str = "autotune";
+
+pub(super) fn autotune_tab() -> Content {
+    Content::Tool {
+        id: AUTOTUNE_TAB.into(),
+    }
+}
+
 pub(super) fn can_tab() -> Content {
     Content::Tool { id: CAN_TAB.into() }
 }
@@ -54,6 +63,8 @@ pub(super) struct TabViews {
     pub(super) can: Option<Entity<crate::can_view::CanView>>,
     /// The Data link tab (Output Channel Status).
     pub(super) link: Option<Entity<crate::link_view::LinkView>>,
+    /// The AutoTune tab.
+    pub(super) autotune: Option<Entity<crate::autotune_view::AutoTuneView>>,
     /// Each Log tab's page, by its copy number, while it is open, and
     /// what saves it when it changes.
     pub(super) logs: HashMap<u32, Entity<crate::log_view::LogView>>,
@@ -84,6 +95,7 @@ pub(super) struct Wanted {
     pub(super) trigger: bool,
     pub(super) can: bool,
     pub(super) link: bool,
+    pub(super) autotune: bool,
     /// The Log tabs' copy numbers.
     pub(super) logs: HashSet<u32>,
 }
@@ -115,6 +127,7 @@ impl Wanted {
                 Content::Tool { id } if id == TRIGGER_TAB => wanted.trigger = true,
                 Content::Tool { id } if id == CAN_TAB => wanted.can = true,
                 Content::Tool { id } if id == LINK_TAB => wanted.link = true,
+                Content::Tool { id } if id == AUTOTUNE_TAB => wanted.autotune = true,
                 Content::Log => {
                     wanted.logs.insert(tab.copy);
                 }
@@ -187,6 +200,16 @@ impl Workspace {
         } else if self.views.link.is_none() {
             let (backend, me) = (backend.clone(), cx.entity().downgrade());
             self.views.link = Some(cx.new(|cx| crate::link_view::LinkView::new(backend, me, cx)));
+        }
+        if !wanted.autotune {
+            self.views.autotune = None;
+        } else if self.views.autotune.is_none() {
+            let (backend, me) = (backend.clone(), cx.entity().downgrade());
+            let saved = self
+                .saved_view(&view_key("autotune", "", 0))
+                .and_then(|v| v.autotune);
+            self.views.autotune =
+                Some(cx.new(|cx| crate::autotune_view::AutoTuneView::new(backend, me, saved, cx)));
         }
         if !wanted.can {
             self.views.can = None;
@@ -709,6 +732,9 @@ impl Workspace {
             }
             Content::Tool { id } if id == LINK_TAB => {
                 self.views.link.clone().map(|v| v.into_any_element())
+            }
+            Content::Tool { id } if id == AUTOTUNE_TAB => {
+                self.views.autotune.clone().map(|v| v.into_any_element())
             }
             _ => None,
         }

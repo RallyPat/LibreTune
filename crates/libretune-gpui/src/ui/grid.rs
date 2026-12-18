@@ -24,6 +24,9 @@ pub const HEAD_W: f32 = 64.0;
 pub struct CellLook {
     /// Heat step 0–7 (`.h0`–`.h7`); `None` for no colour.
     pub heat: Option<usize>,
+    /// A change or an error on the diverging ramp, 0–7 (`.d0`–`.d7`):
+    /// down (blue, richer) to up (orange, leaner). Wins over `heat`.
+    pub change: Option<usize>,
     pub selected: bool,
     /// Where the engine is now (`.live`).
     pub live: bool,
@@ -139,9 +142,10 @@ pub fn grid_editor(input: &Entity<InputState>, lt: &Lt) -> Div {
 /// A value cell (`.grid td`).
 pub fn grid_cell(label: impl Into<SharedString>, look: CellLook, lt: &Lt) -> Div {
     let colors = lt.colors;
-    let bg = match look.heat {
-        Some(step) => colors.heat[step.min(colors.heat.len() - 1)],
-        None => colors.panel,
+    let bg = match (look.change, look.heat) {
+        (Some(step), _) => colors.div[step.min(colors.div.len() - 1)],
+        (None, Some(step)) => colors.heat[step.min(colors.heat.len() - 1)],
+        (None, None) => colors.panel,
     };
     div()
         .relative()

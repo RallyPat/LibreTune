@@ -323,6 +323,12 @@ impl Workspace {
                 if rest == ":record" {
                     self.toggle_logging(cx);
                 }
+            } else if label == "AutoTune:start" {
+                // The AutoTune tab, a session started once its tables load.
+                self.open_tool(views::AUTOTUNE_TAB, cx);
+                if let Some(view) = &self.views.autotune {
+                    view.update(cx, |v, cx| v.start_when_ready(cx));
+                }
             } else if let Some(id) = label.strip_prefix("Tool:") {
                 let tool = libretune_core::tools_menu::all()
                     .into_iter()

@@ -2341,6 +2341,7 @@ impl TableView {
                     pending: pending.is_some(),
                     bad: value < data.z_format.min || value > data.z_format.max,
                     few: false,
+                    change: None,
                 };
                 let label = match pending {
                     Some(text) => text.to_string(),

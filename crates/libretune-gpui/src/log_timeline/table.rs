@@ -829,15 +829,13 @@ impl TableLens {
                 });
                 let look = CellLook {
                     heat: if diverging { None } else { heat },
+                    change: if diverging { heat } else { None },
                     selected: picked == Some((c, r)),
                     few: cell.is_some_and(|c| c.count < self.few),
                     ..CellLook::default()
                 };
                 let label = v.map(|v| self.format(v, range)).unwrap_or_default();
                 grid_cell(label, look, lt)
-                    .when_some(heat.filter(|_| diverging), |d, step| {
-                        d.bg(colors.div[step.min(colors.div.len() - 1)])
-                    })
                     .when(cell.is_none(), |d| d.bg(colors.bg))
                     .id(("lens-cell", i))
                     .w(px(CELL_W))

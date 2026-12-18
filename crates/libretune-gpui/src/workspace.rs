@@ -485,6 +485,9 @@ impl Workspace {
                 if let Some(trigger) = &self.views.trigger {
                     trigger.update(cx, |t, cx| t.set_live(&self.values, cx));
                 }
+                if let Some(autotune) = &self.views.autotune {
+                    autotune.update(cx, |a, cx| a.set_live(&self.values, cx));
+                }
                 return;
             }
             UiEvent::Backend(libretune_backend::Event::ToothLogRecords(records)) => {
@@ -1428,6 +1431,18 @@ impl Workspace {
         } else if let Some(left) = self.saved_view(&view_key("can", "", 0)) {
             put(view_key("can", "", 0), left);
         }
+        if let Some(view) = &self.views.autotune {
+            let autotune = Some(view.read(cx).saved_state());
+            put(
+                view_key("autotune", "", 0),
+                crate::view_state::ViewState {
+                    autotune,
+                    ..Default::default()
+                },
+            );
+        } else if let Some(left) = self.saved_view(&view_key("autotune", "", 0)) {
+            put(view_key("autotune", "", 0), left);
+        }
         if let Some(view) = &self.settings {
             put("settings".into(), view.read(cx).view_state());
         }
@@ -1860,6 +1875,12 @@ impl Workspace {
         if id == views::LINK_TAB {
             self.leave_settings_window(cx);
             self.panes.open(views::link_tab(), "Data link");
+            self.panes_changed(cx);
+            return;
+        }
+        if id == views::AUTOTUNE_TAB {
+            self.leave_settings_window(cx);
+            self.panes.open(views::autotune_tab(), "AutoTune");
             self.panes_changed(cx);
             return;
         }
@@ -2318,6 +2339,11 @@ impl Workspace {
     }
 
     /// Every channel the INI defines, for choosing status-bar channels.
+    /// A channel's unit, from a gauge that shows it or its INI entry.
+    pub fn channel_units_of(&self, name: &str) -> String {
+        channel_units(name, &self.gauges, &self.channel_info).to_string()
+    }
+
     pub fn channel_info(&self) -> &[ChannelInfo] {
         &self.channel_info
     }
@@ -2833,14 +2859,17 @@ impl Workspace {
                             this.panes_changed(cx);
                         })),
                     )
-                    .child(bar_button(
-                        "autotune",
-                        icon::AUTOTUNE,
-                        label(fit.view_labels, "AutoTune"),
-                        "AutoTune (M7)",
-                        false,
-                        &lt,
-                    ))
+                    .child(
+                        bar_button(
+                            "autotune",
+                            icon::AUTOTUNE,
+                            label(fit.view_labels, "AutoTune"),
+                            "AutoTune: tune the fuel table from the wideband",
+                            true,
+                            &lt,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.open_tool("autotune", cx))),
+                    )
                     .child(
                         bar_button(
                             "log",
@@ -3652,7 +3681,7 @@ impl Workspace {
         }
         // The Trigger and CAN bus tabs too.
         if let Some(t) = tab.as_ref().filter(|t| {
-            matches!(&t.content, Content::Tool { id } if id == views::TRIGGER_TAB || id == views::CAN_TAB || id == views::LINK_TAB)
+            matches!(&t.content, Content::Tool { id } if id == views::TRIGGER_TAB || id == views::CAN_TAB || id == views::LINK_TAB || id == views::AUTOTUNE_TAB)
         }) {
             return self
                 .tab_view(t)
@@ -5384,7 +5413,7 @@ fn tool_tab(id: &str) -> (Option<&'static str>, &'static str, &'static str) {
 fn tool_arrives(id: &str) -> &'static str {
     match id {
         "datalog" | "datalog_viewer" => "Logging arrives in M6.",
-        "autotune" | "afr_delay_test" => "AutoTune and the AFR delay test arrive in M7.",
+        "afr_delay_test" => "The AFR delay test arrives later in M7.",
         _ => "This tool arrives in M8.",
     }
 }
