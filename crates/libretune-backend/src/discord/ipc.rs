@@ -17,6 +17,10 @@
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+// Only the Unix socket path needs a duration (its read timeout); the
+// Windows named-pipe client has none that `std` can set.
+#[cfg(unix)]
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
