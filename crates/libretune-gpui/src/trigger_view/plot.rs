@@ -2,13 +2,13 @@
 //! screen, the lanes for that window, and the time (or sample) axis.
 
 use super::*;
+use crate::ui::side_edge;
 use libretune_core::datalog::view::{axis_range, axis_ticks, pan_window, trace, zoom_window};
 
 /// The lanes' left axis column and the gap on their right.
 pub(super) const AXIS_W: f32 = 56.;
 const RIGHT_W: f32 = 16.;
 const STRIP_H: f32 = 64.;
-pub(super) const PANEL_W: f32 = 340.;
 
 /// A bar: x from, x to, value, colour.
 type Bar = (f64, f64, f64, Hsla);
@@ -121,18 +121,45 @@ impl TriggerView {
                     )
                     .child(x_axis(shot, cursor, lt)),
             )
-            .child(
-                div()
-                    .id("trigger-panel")
-                    .w(px(PANEL_W))
-                    .flex_shrink_0()
-                    .h_full()
-                    .overflow_y_scroll()
-                    .border_l_1()
-                    .border_color(colors.border)
-                    .bg(colors.panel)
-                    .child(self.panel(logger, shot, lt, cx)),
-            )
+            .when(self.side.open, |page| {
+                let me = cx.entity().downgrade();
+                let reset = me.clone();
+                page.child(
+                    div()
+                        .relative()
+                        .w(px(self.side.width))
+                        .max_w(relative(0.6))
+                        .flex_shrink_0()
+                        .h_full()
+                        .border_l_1()
+                        .border_color(colors.border)
+                        .bg(colors.panel)
+                        .child(
+                            div()
+                                .id("trigger-panel")
+                                .size_full()
+                                .overflow_y_scroll()
+                                .child(self.panel(logger, shot, lt, cx)),
+                        )
+                        .child(side_edge(
+                            "trigger-side-edge",
+                            matches!(self.press, Some(Press::Side(_))),
+                            lt,
+                            move |x, _, cx| {
+                                let _ = me.update(cx, |this, cx| {
+                                    this.press = Some(Press::Side(SideDrag::start(x, &this.side)));
+                                    cx.notify();
+                                });
+                            },
+                            move |_, cx| {
+                                let _ = reset.update(cx, |this, cx| {
+                                    this.side.width = SideColumn::default().width;
+                                    cx.notify();
+                                });
+                            },
+                        )),
+                )
+            })
             .into_any_element()
     }
 
@@ -491,17 +518,21 @@ impl TriggerView {
                     .child(self.grip(true, shot, lt, cx))
                     .child(self.grip(false, shot, lt, cx)),
             )
-            .child(
-                h_flex()
-                    .w(px(PANEL_W))
-                    .flex_shrink_0()
-                    .h_full()
-                    .px(px(12.))
-                    .gap(px(8.))
-                    .border_l_1()
-                    .border_color(colors.border)
-                    .child(right),
-            )
+            // Above the side panel, as wide; hidden with it.
+            .when(self.side.open, |strip| {
+                strip.child(
+                    h_flex()
+                        .w(px(self.side.width))
+                        .max_w(relative(0.6))
+                        .flex_shrink_0()
+                        .h_full()
+                        .px(px(12.))
+                        .gap(px(8.))
+                        .border_l_1()
+                        .border_color(colors.border)
+                        .child(right),
+                )
+            })
     }
 
     /// Beside the strip: the odd teeth to step through, or the extent.
@@ -767,6 +798,11 @@ impl TriggerView {
             return;
         }
         let grab = match press {
+            Press::Side(drag) => {
+                self.side.width = drag.width_at(e.position.x);
+                cx.notify();
+                return;
+            }
             Press::Overview { grab } => grab,
             Press::Grip { start } => {
                 let (Some(at), Some(shot)) = (self.overview_x(e.position.x), self.shot()) else {

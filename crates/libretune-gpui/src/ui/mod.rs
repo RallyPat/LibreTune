@@ -21,6 +21,7 @@
 //! | `surface.rs` | [`table_surface`] ([`SurfaceLook`]), [`surface_marks`] ([`Picked`]), [`surface_info`] | `.surface`, `.surface-info` |
 //! | `motion.rs` | [`motion::sliding`], [`motion::reveal`], [`motion::appear`], [`motion::fade_in`], [`motion::fade_text`], [`motion::ring_in`] | motion: `.slide`, `.reveal`, `.appear`, `.fade` |
 //! | `data.rs` | [`chip`], [`data_head`], [`data_number`], [`link_chip`], [`spread_bars`] | `.chip.page`, `.dt th`, `.dt td.num`, `.linkchip`, `.spread` |
+//! | `side.rs` | [`side_edge`], [`side_toggle`] ([`SideColumn`], [`SideDrag`]) | `.side`, `.side .edge` |
 //! | `chrome.rs` | [`bar_button`], [`bar_separator`], [`menu_row`], [`menu_row_keyed`], [`menu_heading`] | the title bar's `.bt`, `.menu-item`, `.menu-head` |
 //!
 //! Toasts and the error dialog are in `notify.rs`: they are app services
@@ -44,6 +45,7 @@ mod menu;
 pub mod motion;
 pub mod pen;
 mod plot;
+mod side;
 mod surface;
 
 pub use button::*;
@@ -57,4 +59,5 @@ pub use keycap::*;
 pub use layout::*;
 pub use menu::*;
 pub use plot::*;
+pub use side::*;
 pub use surface::*;

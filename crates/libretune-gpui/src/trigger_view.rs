@@ -43,8 +43,8 @@ use crate::bridge::BackendHandle;
 use crate::look::Lt;
 use crate::theme::text;
 use crate::ui::{
-    button, number_field, page_heading, pill, segmented, tag, text_field, tool_button,
-    toolbar_divider, warn_note, Tone,
+    button, number_field, page_heading, pill, segmented, side_toggle, tag, text_field, tool_button,
+    toolbar_divider, warn_note, SideColumn, SideDrag, Tone,
 };
 
 /// How the tab was left (`ViewState.trigger`).
@@ -62,6 +62,9 @@ pub struct SavedTrigger {
     /// Lanes switched off, by field name.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hidden: Vec<String>,
+    /// The side panel.
+    #[serde(skip_serializing_if = "SideColumn::is_default")]
+    pub side: SideColumn,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -156,6 +159,8 @@ enum Press {
     Grip { start: bool },
     /// The lanes, dragged sideways from `x` with the window as it was.
     Lanes { x: Pixels, window: (f64, f64) },
+    /// The side panel's edge.
+    Side(SideDrag),
 }
 
 pub struct TriggerView {
@@ -184,6 +189,8 @@ pub struct TriggerView {
     plot: Rc<Cell<Option<Bounds<Pixels>>>>,
     overview: Rc<Cell<Option<Bounds<Pixels>>>>,
     press: Option<Press>,
+    /// The panel beside the capture: shown or hidden, its width (saved).
+    side: SideColumn,
     /// Debug builds: the rpm the page is told, in place of the live one.
     debug_rpm: Option<f64>,
     _subs: Vec<Subscription>,
@@ -207,6 +214,10 @@ impl TriggerView {
             hidden: saved
                 .as_ref()
                 .map(|s| s.hidden.iter().cloned().collect())
+                .unwrap_or_default(),
+            side: saved
+                .as_ref()
+                .map(|s| s.side.restored())
                 .unwrap_or_default(),
             saved,
             limit: None,
@@ -657,6 +668,7 @@ impl TriggerView {
                 h.sort();
                 h
             },
+            side: self.side,
         }
     }
 
@@ -911,6 +923,15 @@ impl TriggerView {
                 tool_button("trigger-export", icon::DOWNLOAD, "Export…")
                     .disabled(self.shot().and_then(|s| s.path.as_ref()).is_none())
                     .on_click(cx.listener(|this, _, _, cx| this.export(cx))),
+            )
+            .child(toolbar_divider(lt))
+            .child(
+                side_toggle("trigger-side-toggle", self.side.open).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.side.open = !this.side.open;
+                        cx.notify();
+                    },
+                )),
             )
     }
 
@@ -1179,6 +1200,10 @@ mod tests {
             )]
             .into(),
             hidden: vec!["channel2".into()],
+            side: crate::ui::SideColumn {
+                open: false,
+                width: 400.,
+            },
         };
         let json = serde_json::to_string(&saved).unwrap();
         assert_eq!(serde_json::from_str::<SavedTrigger>(&json).unwrap(), saved);

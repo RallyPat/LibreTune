@@ -535,6 +535,7 @@ dropped.
   - [ ] Transport delay: fitted model summary or hint, scale with flow, idle anchor, floor, "Use fitted" (`save_delay_model`)
   - [ ] Cancel / Start AutoTune / Start anyway
 - [ ] Controls: Start / Stop, Send to ECU (`send_autotune_recommendations`), Burn (`burn_autotune_recommendations`; no React button), Close
+- [ ] *(new, asked 2026-12-18)* Side panels on AutoTune, Trigger and CAN bus: drag the left edge to resize (260–720 px, double-click for the default), a toggle at the heading's or toolbar's end hides it for a full-width view; both kept with the tab (`ui::side`). Start/Stop (AutoTune) and Clear (CAN bus) get leading icons — *built, waiting for the hand test*
 - [ ] *(new, asked 2026-12-18)* Burning made plain: "How AutoTune works" (Watch → Review → Burn, a line each, the step it's at marked, a Burn button at its Burn step; folds to its heading with Burn beside it, kept with the tab) in the AutoTune tab; a "Not burned" item in the status bar while the ECU has changes it would lose at power-off; the Burn button's tooltip says why and when — *built, waiting for the hand test*
 - [ ] Load Ref / Save Ref CSV *(React: the loaded reference is never used)*
 - [ ] Live counter: samples accepted, top rejection reasons ("count× reason", "+N more", tooltip), warning when nothing is accepted — *built, waiting for the hand test (M7 step 1): "N samples used, M left out" under the heading; "Why samples were left out" lists the reasons in plain words with bars (`AutoTuneState::rejection_label`)*

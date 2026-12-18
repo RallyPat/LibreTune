@@ -67,6 +67,23 @@ show; scroll positions; a table's view mode and selection.
   that would mislead, a half-typed search); write the reason next to it and
   in `docs/gpui/PLAN.md` ("The app reopens as it was left").
 
+### Buttons and actions carry a leading icon
+A button that does something (Start, Stop, Capture, Burn, Export, Clear,
+Connect…) shows a leading icon before its label, as the title bar's and the
+toolbars' buttons do: `.icon(Icon::empty().path(icon::PLAY))` on a
+`ui::button` / `ui::primary_button`, or `ui::tool_button` for toolbars. Pick
+the icon that says the action (`PLAY` start, `STOP` stop, `RECORD` capture,
+`DOWNLOAD` export, `DELETE` clear); add a Lucide SVG to `assets/icons` and
+`assets.rs` when none fits. Icon-only buttons have a tooltip. A dialog's
+Cancel / OK and the like stay text only.
+
+### Side panels resize and hide
+A page with a panel beside its main content (AutoTune, Trigger, CAN bus)
+builds it from `ui::side` (`SideColumn`, `side_edge`, `side_toggle`), as the
+Log tab's own panel behaves: its left edge drags to resize (double-click puts the width
+back) and a toggle in the page's toolbar or heading hides it for a full-width
+view. Both are saved with the tab.
+
 ## Tuning Goals
 The project aims to provide professional ECU tuning workflow and functionality while:
 - Using modern UI patterns (glass-card styling, smooth animations)

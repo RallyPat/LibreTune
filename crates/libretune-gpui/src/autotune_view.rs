@@ -23,6 +23,7 @@ use libretune_core::table_grid;
 use libretune_core::table_surface::bin_position;
 use serde::{Deserialize, Serialize};
 
+use crate::assets::icon;
 use crate::bridge::BackendHandle;
 use crate::look::Lt;
 use crate::table_prefs::TablePrefs;
@@ -31,7 +32,8 @@ use crate::theme::text;
 use crate::ui::{
     button, grid_cell, grid_corner, grid_frame, grid_head, grid_row, keep_cell_in_view, menu_row,
     note, page_heading, primary_button, section_box, section_header, segmented, select_button,
-    steps, warn_note, CellLook, CELL_MAX_W, CELL_MIN_W, HAND_SCROLL_HOLD, HEAD_W,
+    side_edge, side_toggle, steps, warn_note, CellLook, SideColumn, SideDrag, CELL_MAX_W,
+    CELL_MIN_W, HAND_SCROLL_HOLD, HEAD_W,
 };
 use crate::units::Units;
 use crate::workspace::Workspace;
@@ -59,6 +61,9 @@ pub struct SavedAutoTune {
     /// "How AutoTune works" folded to its heading.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub guide_folded: bool,
+    /// The cards' column.
+    #[serde(default, skip_serializing_if = "SideColumn::is_default")]
+    pub side: SideColumn,
 }
 
 pub struct AutoTuneView {
@@ -85,13 +90,18 @@ pub struct AutoTuneView {
     /// Start as soon as the tables are known (a debug hook).
     start_soon: bool,
     problem: Option<String>,
-    page_w: f32,
+    /// The main column's width, for the cell widths.
+    main_w: f32,
     scroll: ScrollHandle,
     /// When the user last scrolled the grid: it stops following the
     /// engine for a while.
     scrolled_by_hand: Option<Instant>,
     /// "How AutoTune works" folded to its heading (saved).
     guide_folded: bool,
+    /// The cards' column: shown or hidden, its width (saved).
+    side: SideColumn,
+    /// Its edge being dragged.
+    side_drag: Option<SideDrag>,
     /// For its Burn: connected, changes not burned yet, a burn running.
     /// Asked with each status, as the workspace says.
     burn: (bool, bool, bool),
@@ -154,10 +164,12 @@ impl AutoTuneView {
             starting: false,
             start_soon: false,
             problem: None,
-            page_w: 0.0,
+            main_w: 0.0,
             scroll: ScrollHandle::new(),
             scrolled_by_hand: None,
             guide_folded: saved.guide_folded,
+            side: saved.side.restored(),
+            side_drag: None,
             burn: (false, false, false),
             _poll: poll,
         };
@@ -180,6 +192,7 @@ impl AutoTuneView {
             showing_second: self.showing_second,
             picked: self.picked,
             guide_folded: self.guide_folded,
+            side: self.side,
         }
     }
 
@@ -440,17 +453,13 @@ impl AutoTuneView {
     }
 
     fn cell_w(&self, cols: usize) -> f32 {
-        let side = SIDE_W + 24.;
         if cols == 0 {
             CELL_MIN_W
         } else {
-            ((self.page_w - side - HEAD_W - 2.) / cols as f32).clamp(CELL_MIN_W, CELL_MAX_W)
+            ((self.main_w - HEAD_W - 2.) / cols as f32).clamp(CELL_MIN_W, CELL_MAX_W)
         }
     }
 }
-
-/// The side column's width.
-const SIDE_W: f32 = 330.0;
 
 /// Where the engine is on `data`, as its nearest cell: from the table's own
 /// axis channels, or RPM and MAP when its INI names none.
@@ -544,6 +553,7 @@ impl AutoTuneView {
         let can_start = self.table.is_some() && self.connected(cx) && !self.starting;
         let action = if running {
             button("autotune-stop", "Stop")
+                .icon(Icon::empty().path(icon::STOP))
                 .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
                 .into_any_element()
         } else {
@@ -555,6 +565,7 @@ impl AutoTuneView {
                     "Start"
                 },
             )
+            .icon(Icon::empty().path(icon::PLAY))
             .disabled(!can_start)
             .on_click(cx.listener(|this, _, _, cx| this.start(cx)))
             .into_any_element()
@@ -585,7 +596,15 @@ impl AutoTuneView {
                                 .child("Watching"),
                         )
                     })
-                    .child(action),
+                    .child(action)
+                    .child(
+                        side_toggle("autotune-side-toggle", self.side.open).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.side.open = !this.side.open;
+                                cx.notify();
+                            },
+                        )),
+                    ),
             )
     }
 
@@ -1216,41 +1235,96 @@ impl Render for AutoTuneView {
             }
             None => {}
         }
-        let side = v_flex()
-            .id("autotune-side")
-            .w(px(SIDE_W))
-            .h_full()
-            .overflow_y_scroll()
-            .flex_shrink_0()
-            .gap(px(14.))
-            .child(self.cell_card(&lt, cx))
-            .child(self.reasons_card(&lt))
-            .child(self.now_card(&lt, cx))
-            .child(self.steps_card(&lt, cx));
-        div().id("autotune-page").size_full().bg(colors.bg).child(
-            h_flex()
-                .size_full()
-                .items_start()
-                .gap(px(24.))
-                .px(px(24.))
-                .py(px(18.))
-                // The page's width, for the cell widths.
-                .on_children_prepainted({
-                    let this = cx.entity().downgrade();
-                    move |bounds, _, cx| {
-                        let Some(first) = bounds.first() else { return };
-                        let w = f32::from(first.size.width) + SIDE_W + 24.;
-                        let _ = this.update(cx, |this, cx| {
-                            if (this.page_w - w).abs() > 0.5 {
-                                this.page_w = w;
+        let side = self.side.open.then(|| {
+            let me = cx.entity().downgrade();
+            let reset = me.clone();
+            div()
+                .relative()
+                .w(px(self.side.width))
+                .max_w(relative(0.6))
+                .h_full()
+                .flex_shrink_0()
+                .child(
+                    v_flex()
+                        .id("autotune-side")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .gap(px(14.))
+                        .child(self.cell_card(&lt, cx))
+                        .child(self.reasons_card(&lt))
+                        .child(self.now_card(&lt, cx))
+                        .child(self.steps_card(&lt, cx)),
+                )
+                .child(
+                    // In the gap left of the cards.
+                    side_edge(
+                        "autotune-side-edge",
+                        self.side_drag.is_some(),
+                        &lt,
+                        move |x, _, cx| {
+                            let _ = me.update(cx, |this, cx| {
+                                this.side_drag = Some(SideDrag::start(x, &this.side));
                                 cx.notify();
-                            }
-                        });
-                    }
-                })
-                .child(main)
-                .child(side),
-        )
+                            });
+                        },
+                        move |_, cx| {
+                            let _ = reset.update(cx, |this, cx| {
+                                this.side.width = SideColumn::default().width;
+                                cx.notify();
+                            });
+                        },
+                    )
+                    .left(px(-14.)),
+                )
+        });
+        div()
+            .id("autotune-page")
+            .size_full()
+            .bg(colors.bg)
+            // Dragging the side column's edge: the pointer may be anywhere.
+            .when(self.side_drag.is_some(), |page| {
+                page.cursor(CursorStyle::ResizeLeftRight)
+                    .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                        let Some(drag) = this.side_drag else { return };
+                        if e.pressed_button != Some(MouseButton::Left) {
+                            this.side_drag = None;
+                        } else {
+                            this.side.width = drag.width_at(e.position.x);
+                        }
+                        cx.notify();
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.side_drag = None;
+                            cx.notify();
+                        }),
+                    )
+            })
+            .child(
+                h_flex()
+                    .size_full()
+                    .items_start()
+                    .gap(px(24.))
+                    .px(px(24.))
+                    .py(px(18.))
+                    // The main column's width, for the cell widths.
+                    .on_children_prepainted({
+                        let this = cx.entity().downgrade();
+                        move |bounds, _, cx| {
+                            let Some(first) = bounds.first() else { return };
+                            let w = f32::from(first.size.width);
+                            let _ = this.update(cx, |this, cx| {
+                                if (this.main_w - w).abs() > 0.5 {
+                                    this.main_w = w;
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    })
+                    .child(main)
+                    .children(side),
+            )
     }
 }
 
@@ -1303,6 +1377,10 @@ mod tests {
             showing_second: true,
             picked: Some((3, 4)),
             guide_folded: true,
+            side: crate::ui::SideColumn {
+                open: false,
+                width: 480.,
+            },
         };
         let json = serde_json::to_string(&saved).unwrap();
         assert_eq!(serde_json::from_str::<SavedAutoTune>(&json).unwrap(), saved);

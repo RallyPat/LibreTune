@@ -26,7 +26,8 @@ use crate::look::Lt;
 use crate::theme::text;
 use crate::trigger_view::group;
 use crate::ui::{
-    button, menu_row, note, pill, search_field, select_button, toolbar_divider, warn_note,
+    button, menu_row, note, pill, search_field, select_button, side_edge, side_toggle,
+    toolbar_divider, warn_note, SideColumn, SideDrag,
 };
 
 /// How the tab was left (`ViewState.can`).
@@ -45,6 +46,9 @@ pub struct SavedCan {
     /// The one ID shown ("0x360"), if narrowed to one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// The panel of IDs heard.
+    #[serde(skip_serializing_if = "SideColumn::is_default")]
+    pub side: SideColumn,
 }
 
 /// The serial speeds SLCAN adapters take.
@@ -57,7 +61,6 @@ const ROW_H: f32 = 28.;
 
 /// A dropdown's choice: what picking it sets.
 type Choice = Box<dyn Fn(&mut CanView)>;
-const PANEL_W: f32 = 340.;
 
 /// Column widths: time, ID, DLC, data, since last.
 const COLS: [f32; 5] = [104., 112., 56., 300., 136.];
@@ -86,6 +89,10 @@ pub struct CanView {
     /// Scrolled away from the top: the list shows only frames up to this
     /// number, so it holds still.
     held: Option<u64>,
+    /// The panel of IDs heard: shown or hidden, its width (saved).
+    side: SideColumn,
+    /// Its edge being dragged.
+    side_drag: Option<SideDrag>,
     _subs: Vec<Subscription>,
 }
 
@@ -130,6 +137,8 @@ impl CanView {
             ticker: None,
             scroll: UniformListScrollHandle::new(),
             held: None,
+            side: saved.side.restored(),
+            side_drag: None,
             _subs: subs,
         };
         view.list_ports(cx);
@@ -293,6 +302,7 @@ impl CanView {
             bitrate: Some(self.bitrate.clone()),
             filter: self.filter.read(cx).value().to_string(),
             id: self.id.clone(),
+            side: self.side,
         }
     }
 
@@ -454,6 +464,7 @@ impl CanView {
             .child(div().flex_1())
             .child(
                 button("can-clear", "Clear")
+                    .icon(gpui_kit::component::Icon::empty().path(icon::DELETE))
                     .disabled(self.monitor.total == 0)
                     .on_click(cx.listener(|this, _, _, cx| this.clear(cx))),
             )
@@ -461,6 +472,15 @@ impl CanView {
                 crate::ui::tool_button("can-save", icon::DOWNLOAD, "Save as Text…")
                     .disabled(self.monitor.kept().is_empty())
                     .on_click(cx.listener(|this, _, _, cx| this.save_text(cx))),
+            )
+            .child(toolbar_divider(lt))
+            .child(
+                side_toggle("can-side-toggle", self.side.open).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.side.open = !this.side.open;
+                        cx.notify();
+                    },
+                )),
             )
     }
 
@@ -833,9 +853,66 @@ impl Render for CanView {
             _ => {}
         }
         let rows = self.rows(cx);
+        let panel = self.side.open.then(|| {
+            let me = cx.entity().downgrade();
+            let reset = me.clone();
+            div()
+                .relative()
+                .w(px(self.side.width))
+                .max_w(relative(0.6))
+                .flex_shrink_0()
+                .h_full()
+                .border_l_1()
+                .border_color(lt.colors.border)
+                .bg(lt.colors.panel)
+                .child(
+                    div()
+                        .id("can-panel")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .child(self.panel(&lt, cx)),
+                )
+                .child(side_edge(
+                    "can-side-edge",
+                    self.side_drag.is_some(),
+                    &lt,
+                    move |x, _, cx| {
+                        let _ = me.update(cx, |this, cx| {
+                            this.side_drag = Some(SideDrag::start(x, &this.side));
+                            cx.notify();
+                        });
+                    },
+                    move |_, cx| {
+                        let _ = reset.update(cx, |this, cx| {
+                            this.side.width = SideColumn::default().width;
+                            cx.notify();
+                        });
+                    },
+                ))
+        });
         v_flex()
             .size_full()
             .bg(lt.colors.bg)
+            // Dragging the panel's edge: the pointer may be anywhere.
+            .when(self.side_drag.is_some(), |page| {
+                page.cursor(CursorStyle::ResizeLeftRight)
+                    .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                        let Some(drag) = this.side_drag else { return };
+                        if e.pressed_button != Some(MouseButton::Left) {
+                            this.side_drag = None;
+                        } else {
+                            this.side.width = drag.width_at(e.position.x);
+                        }
+                        cx.notify();
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.side_drag = None;
+                            cx.notify();
+                        }),
+                    )
+            })
             .child(self.toolbar(&lt, cx))
             .child(
                 h_flex()
@@ -843,18 +920,7 @@ impl Render for CanView {
                     .min_h_0()
                     .items_start()
                     .child(self.table(rows, &lt, cx))
-                    .child(
-                        div()
-                            .id("can-panel")
-                            .w(px(PANEL_W))
-                            .flex_shrink_0()
-                            .h_full()
-                            .overflow_y_scroll()
-                            .border_l_1()
-                            .border_color(lt.colors.border)
-                            .bg(lt.colors.panel)
-                            .child(self.panel(&lt, cx)),
-                    ),
+                    .children(panel),
             )
     }
 }
@@ -927,6 +993,10 @@ mod tests {
             bitrate: Some("500".into()),
             filter: "36".into(),
             id: Some("0x360".into()),
+            side: crate::ui::SideColumn {
+                open: false,
+                width: 420.,
+            },
         };
         let json = serde_json::to_string(&saved).unwrap();
         assert_eq!(serde_json::from_str::<SavedCan>(&json).unwrap(), saved);
