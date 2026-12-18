@@ -143,6 +143,12 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .pill.sm{height:20px;padding:0 8px;gap:6px}
 .note{display:flex;gap:10px;padding:10px 14px;border-radius:var(--r-lg);background:var(--raised);font-size:12.5px;color:var(--muted);line-height:1.5}
 .note > svg{flex-shrink:0;margin-top:2px;color:var(--faint)}
+/* Numbered steps: how a process goes, the step it's at filled. */
+.steps .step{display:flex;gap:10px;padding:6px 0}
+.steps .n{flex-shrink:0;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:11.5px;font-weight:600;border:1px solid var(--border-strong);color:var(--muted)}
+.steps .step.on .n{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.steps .t{font-size:12.5px;font-weight:600;color:var(--muted)} .steps .step.on .t{color:var(--text)}
+.steps .d{font-size:11.5px;color:var(--muted);line-height:1.45}
 .note b{color:var(--text)}
 .note.warn{flex-wrap:wrap;align-items:center;background:var(--warn-tint);color:var(--text)}
 .note.warn{background:var(--warn-tint)} .note.warn > svg{color:var(--warn)}
@@ -175,6 +181,9 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .tab.dirty::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--muted)}
 /* A pinned tab: a 13px pin (--faint, --text on hover) where the × would be; pinned tabs come first. A copy's title ends " (2)". Right-click: the kit's popup menu (Duplicate, Pin, Move Left/Right, Move to New Pane, Close, Close Other Tabs) */
 .tab .pin{width:13px;height:13px;color:var(--faint)}
+/* A tab busy out of sight (AutoTune watching, a recording, a capture): a
+   dot after the title, saying what on hover. */
+.tab .busy{width:7px;height:7px;border-radius:50%;background:var(--danger)}
 /* Menu rows in the app (ui::menu_item, ui/menu.rs) are .mi inside the kit's menu, min 200px wide: an icon only on rows that make or copy something (New…, Duplicate…, Edit Layout), then one thing at the right: a shortcut (.mi kbd), a faint hint ("sync") or a count (.tag). Rows that delete or reset are red (.mi.danger) and come last, after a separator. Group names over rows are .mgroup; what the menu is about (a table's cell) is .menu-head */
 .mi.danger{color:var(--danger)}
 .menu-head{height:26px;padding:0 4px;font:12px var(--font-num);color:var(--muted);display:flex;align-items:center}

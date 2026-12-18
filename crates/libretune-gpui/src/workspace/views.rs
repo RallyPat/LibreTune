@@ -65,6 +65,8 @@ pub(super) struct TabViews {
     pub(super) link: Option<Entity<crate::link_view::LinkView>>,
     /// The AutoTune tab.
     pub(super) autotune: Option<Entity<crate::autotune_view::AutoTuneView>>,
+    /// The views watched for their tabs' busy badges, by kind.
+    pub(super) busy_watch: HashMap<&'static str, (EntityId, Subscription)>,
     /// Each Log tab's page, by its copy number, while it is open, and
     /// what saves it when it changes.
     pub(super) logs: HashMap<u32, Entity<crate::log_view::LogView>>,
@@ -226,6 +228,7 @@ impl Workspace {
                     let _ = this.update(cx, |w, cx| {
                         if w.views.can.is_none() && w.panes.find(&can_tab()).is_some() {
                             w.views.can = Some(view);
+                            w.watch_busy(cx);
                         }
                         cx.notify();
                     });
@@ -284,6 +287,41 @@ impl Workspace {
                 }
             });
             self.views.tps = Some((view, events));
+        }
+        self.watch_busy(cx);
+    }
+
+    /// Watches the views that work out of sight (AutoTune, Trigger, CAN
+    /// bus) so their tabs' busy badges redraw as they start and stop.
+    pub(super) fn watch_busy(&mut self, cx: &mut Context<Self>) {
+        let autotune = self.views.autotune.clone();
+        let trigger = self.views.trigger.clone();
+        let can = self.views.can.clone();
+        self.watch_one("autotune", autotune, cx);
+        self.watch_one("trigger", trigger, cx);
+        self.watch_one("can", can, cx);
+        self.check_busy(cx);
+    }
+
+    fn watch_one<V: 'static>(
+        &mut self,
+        kind: &'static str,
+        view: Option<Entity<V>>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(view) = view else {
+            self.views.busy_watch.remove(kind);
+            return;
+        };
+        let id = view.entity_id();
+        if self
+            .views
+            .busy_watch
+            .get(kind)
+            .is_none_or(|(watched, _)| *watched != id)
+        {
+            let watch = cx.observe(&view, |w, _, cx| w.check_busy(cx));
+            self.views.busy_watch.insert(kind, (id, watch));
         }
     }
 

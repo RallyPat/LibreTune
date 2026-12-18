@@ -281,6 +281,11 @@ impl CanView {
         cx.notify();
     }
 
+    /// Whether it is listening on the bus (the tab's busy badge).
+    pub fn listening(&self) -> bool {
+        self.listening.is_some()
+    }
+
     pub fn saved_state(&self, cx: &App) -> SavedCan {
         SavedCan {
             port: self.port.clone(),

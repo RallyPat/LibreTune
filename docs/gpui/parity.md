@@ -118,6 +118,7 @@ The GPUI migration is done when every box in this file is ticked
 ### Tabs — `components/tuner-ui/TabBar.tsx`, `App.tsx`
 - [x] Tab strip with per-type icon and title; the active tab scrolls into view
 - [x] Close with × or middle-click; Dashboard can't be closed; closing the active tab activates the last one *(changed 2026-12-18, asked by the user: every tab closes, the Dashboard too; a closed Dashboard stays closed after a restart and opens again from the title bar, the sidebar or New Tab; with nothing open the pane says how to open something. Built, waiting for the hand test)*
+- [ ] *(new, asked 2026-12-18)* A tab busy out of sight shows a dot after its title, saying what on hover: AutoTune watching, a log recording (on the first Log tab), a trigger capture, the CAN bus listening — *built, waiting for the hand test*
 - [x] Drag to reorder, with a drop-target highlight
 - [x] *(GPUI only)* Right-click menu: Duplicate (tables, and dialogs showing a table: each copy has its own view, numbered "(2)", and reads again when another copy writes), Pin / Unpin (pinned tabs first, with a pin for ×; ×, middle-click, ⌘W and Close Other Tabs leave them), Move Left / Right (not across the pinned edge), Move to New Pane, Close, Close Other Tabs *(built, hand-tested 2026-12-14)*
 - [x] Overflow "▾" list of all tabs, each with a close button *(GPUI: built per pane, shown only when the tabs overflow; hand-tested 2026-12-14)*
@@ -531,6 +532,7 @@ dropped.
   - [ ] Transport delay: fitted model summary or hint, scale with flow, idle anchor, floor, "Use fitted" (`save_delay_model`)
   - [ ] Cancel / Start AutoTune / Start anyway
 - [ ] Controls: Start / Stop, Send to ECU (`send_autotune_recommendations`), Burn (`burn_autotune_recommendations`; no React button), Close
+- [ ] *(new, asked 2026-12-18)* Burning made plain: "How AutoTune works" (Watch → Review → Burn, the step it's at marked) in the AutoTune tab; a "Not burned" item in the status bar while the ECU has changes it would lose at power-off; the Burn button's tooltip says why and when — *built, waiting for the hand test*
 - [ ] Load Ref / Save Ref CSV *(React: the loaded reference is never used)*
 - [ ] Live counter: samples accepted, top rejection reasons ("count× reason", "+N more", tooltip), warning when nothing is accepted — *built, waiting for the hand test (M7 step 1): "N samples used, M left out" under the heading; "Why samples were left out" lists the reasons in plain words with bars (`AutoTuneState::rejection_label`)*
 - [ ] Heatmap modes: Hit Weighting, Change Magnitude (richer blue / leaner red, shows recommended value), Value Only; legends (`get_autotune_heatmap`) — *built, waiting for the hand test (M7 step 1): the grid shows the proposed values coloured by the change (−6 %…+6 %, blue richer, orange leaner), cells under 20 samples hatched, legend above. Coverage / Before views come with step 3 (review)*

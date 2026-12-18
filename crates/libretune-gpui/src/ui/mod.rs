@@ -12,7 +12,7 @@
 //! | `button.rs` | [`button()`], [`primary_button`], [`icon_button`], [`icon_path_button`], [`tile`], [`tile_card`] | `.btn.page`, `.btn.primary.page`, `.btn.ghost.icon.page`, `.tile`, `.tile.static` |
 //! | `field.rs` | [`search_field`], [`number_field`], [`text_field`], [`segmented`], [`switch`], [`select_button`], [`slider_field`], [`choice_row`] | `.search`, `.field`, `.seg`, `.switch`, `.select`, `.slider`, `.choice` |
 //! | `layout.rs` | [`page_heading`], [`group_heading`], [`section_box`], [`divided`], [`list_row`], [`setting_row`], [`section_header`], [`field_row`], [`toolbar_row`], [`toolbar_divider`] | `h1`, `.group-h`, `.sec`, `.sec > .row`, `.lrow`, `.sec > header`, `.fr`, `.toolbar`, `.toolbar .vsep` |
-//! | `feedback.rs` | [`note`], [`warn_note`], [`tag`] ([`Tone`]), [`dot`], [`light`] | `.note`, `.note.warn`, `.tag.lg`, `.light` |
+//! | `feedback.rs` | [`note`], [`warn_note`], [`tag`] ([`Tone`]), [`dot`], [`light`], [`busy_badge`], [`steps`] | `.note`, `.note.warn`, `.tag.lg`, `.light`, `.tab .busy`, `.steps` |
 //! | `keycap.rs` | [`keycaps`] | `.kbd-key.lg` |
 //! | `grid.rs` | [`grid_frame`], [`grid_row`], [`grid_head`], [`grid_corner`], [`grid_cell`] ([`CellLook`]), [`grid_editor`], [`grid_trail`] | `.grid`, `.trail`, `th`, `td.sel/.live/.lock/.mod/.bad/.pending/.editing`, `.h0`–`.h7` |
 //! | `gauge.rs` | [`number_card`], [`missing_card`], [`bar_card`], [`dial_card`], [`graph_card`], [`trend_card`] ([`Reading`], [`Scale`], [`History`], [`TrendLine`], [`Level`]), [`indicator`] | `.gauge`, `.gauge .bar/.dial/.spark/.trend`, `.gauge-light` |

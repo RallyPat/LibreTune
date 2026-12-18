@@ -148,6 +148,8 @@ pub struct Workspace {
     tree_run: u64,
     /// Data logging: (recording, how long in ms), from `poll_logging`.
     logging: Option<(bool, u64)>,
+    /// The tabs busy out of sight (see `tab_busy`), as last drawn.
+    busy_tabs: Vec<(PaneId, usize)>,
     /// Open sidebar folders (saved per project).
     open_folders: BTreeSet<String>,
     /// A layout save waiting for the window to stop moving.
@@ -326,6 +328,7 @@ impl Workspace {
             filter,
             open_folders: BTreeSet::new(),
             logging: None,
+            busy_tabs: Vec::new(),
             busy: Some(("Initializing LibreTune…".into(), Instant::now())),
             sidebar_motion: None,
             sidebar_run: 0,
@@ -420,6 +423,65 @@ impl Workspace {
         }
     }
 
+    /// What a tab is doing out of sight, for the badge on it (its tooltip
+    /// says what); `None` while it's idle. A recording shows on the first
+    /// Log tab.
+    pub(super) fn tab_busy(&self, tab: &Tab, cx: &App) -> Option<&'static str> {
+        match &tab.content {
+            Content::Tool { id } if id == views::AUTOTUNE_TAB => self
+                .views
+                .autotune
+                .as_ref()
+                .filter(|v| v.read(cx).running())
+                .map(|_| "AutoTune is watching the engine"),
+            Content::Tool { id } if id == views::TRIGGER_TAB => self
+                .views
+                .trigger
+                .as_ref()
+                .filter(|v| v.read(cx).capturing())
+                .map(|_| "Capturing"),
+            Content::Tool { id } if id == views::CAN_TAB => self
+                .views
+                .can
+                .as_ref()
+                .filter(|v| v.read(cx).listening())
+                .map(|_| "Listening on the CAN bus"),
+            Content::Log
+                if self.logging.is_some_and(|(recording, _)| recording)
+                    && self.views.logs.keys().min() == Some(&tab.copy) =>
+            {
+                Some("Recording a log")
+            }
+            _ => None,
+        }
+    }
+
+    /// Which tabs are busy, to redraw the tab strips (drawn apart from the
+    /// views) when that changes.
+    pub(super) fn check_busy(&mut self, cx: &mut Context<Self>) {
+        let busy: Vec<(PaneId, usize)> = self
+            .panes
+            .order()
+            .into_iter()
+            .flat_map(|pane| {
+                let tabs = self
+                    .panes
+                    .tabs(pane)
+                    .map(|t| t.all().to_vec())
+                    .unwrap_or_default();
+                tabs.into_iter()
+                    .enumerate()
+                    .filter(|(_, t)| self.tab_busy(t, cx).is_some())
+                    .map(move |(i, _)| (pane, i))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        if busy != self.busy_tabs {
+            self.busy_tabs = busy;
+            self.regions.panes.update(cx, |_, cx| cx.notify());
+        }
+    }
+
     /// Whether a data log is recording, and for how long: asked once a
     /// second for the status bar.
     fn poll_logging(backend: BackendHandle, cx: &mut Context<Self>) {
@@ -434,6 +496,7 @@ impl Workspace {
             let updated = this.update(cx, |w, cx| {
                 if w.logging != logging {
                     w.logging = logging;
+                    w.check_busy(cx);
                     cx.notify();
                 }
             });
@@ -2426,6 +2489,7 @@ impl Workspace {
     /// The pane layout changed: keep it and redraw.
     fn panes_changed(&mut self, cx: &mut Context<Self>) {
         self.note_recent();
+        // Also checks which tabs are busy, by their new places.
         self.sync_views(cx);
         self.reload_brought_forward(cx);
         if let (Some(key), Some(AppData(dir))) = (&self.project_key, cx.try_global::<AppData>()) {
@@ -3364,6 +3428,7 @@ impl Workspace {
         let colors = lt.colors;
         let strip = self.panes.tabs(pane).cloned().unwrap_or_else(Tabs::empty);
         let (tabs, active) = (strip.all().to_vec(), strip.active_index());
+        let busy: Vec<Option<&'static str>> = tabs.iter().map(|t| self.tab_busy(t, cx)).collect();
         // The focused pane's active tab has the accent underline; with
         // several panes, the others' is quieter.
         let underline = if self.panes.focused() == pane {
@@ -3455,6 +3520,9 @@ impl Workspace {
                         }),
                 )
                 .child(tab.label())
+                .when_some(busy[i], |t, what| {
+                    t.child(crate::ui::busy_badge(("tab-busy", i), what, &lt))
+                })
                 // A pinned tab shows a pin where the × would be; it unpins.
                 .when(pinned, |t| {
                     t.child(
@@ -3850,6 +3918,16 @@ impl Workspace {
                     .font_family(text::NUM_FONT)
                     .child(format!("{rate} Hz")),
             )
+            // Changes the ECU would lose at power-off: said where it's
+            // seen, with why to burn on hover.
+            .when(self.unburned && self.ecu_connected(), |bar| {
+                bar.child(
+                    pill(colors.warn, "Not burned", true, &lt)
+                        .text_color(colors.text)
+                        .id("status-unburned")
+                        .tooltip(|window, cx| Tooltip::new(BURN_WHY).build(window, cx)),
+                )
+            })
             .child({
                 // A pill like the connection's: a faint dot when idle, a
                 // blinking red one while recording.
@@ -5121,8 +5199,11 @@ fn tree_item(node: &Node, open: &BTreeSet<String>, filtering: bool) -> TreeItem 
         .children(node.children.iter().map(|n| tree_item(n, open, filtering)))
 }
 
-/// The title bar's Burn: dimmed while there is no ECU to burn to, and
-/// while a burn is under way.
+/// Why and when to burn, said where it matters (the Burn button and the
+/// status bar's "Not burned").
+pub const BURN_WHY: &str = "Not burned yet. Your changes are in the ECU's memory: they work now, \
+     but are lost when the ECU powers off. Burn keeps them.";
+
 /// The title bar's Burn: filled with the accent while there are changes
 /// the ECU would lose at key-off (`unburned`), a plain button otherwise;
 /// dimmed with no ECU or while burning.
@@ -5137,11 +5218,11 @@ fn burn_button(
     let tip: SharedString = if burning {
         "Burning…".into()
     } else if !connected {
-        "Burn to ECU (connect first)".into()
+        "Burn: connect to the ECU first".into()
     } else if unburned {
-        "Changes not burned yet: burn to keep them after the next key-off".into()
+        BURN_WHY.into()
     } else {
-        "Burn to ECU: nothing new since the last burn".into()
+        "Burn: nothing to burn. The ECU keeps every change so far.".into()
     };
     let live = connected && !burning;
     let (bg, hover, fg) = if unburned {
@@ -5227,11 +5308,13 @@ fn tab_list_rows(
     cx: &mut Context<PopoverState>,
 ) -> AnyElement {
     let colors = lt.colors;
-    let Some((tabs, active, icons)) = workspace.upgrade().and_then(|w| {
+    let Some((tabs, active, (icons, busy))) = workspace.upgrade().and_then(|w| {
         let w = w.read(cx);
         w.panes.tabs(pane).map(|t| {
             let icons: Vec<SharedString> = t.all().iter().map(|tab| w.tab_icon(tab)).collect();
-            (t.all().to_vec(), t.active_index(), icons)
+            let busy: Vec<Option<&'static str>> =
+                t.all().iter().map(|tab| w.tab_busy(tab, cx)).collect();
+            (t.all().to_vec(), t.active_index(), (icons, busy))
         })
     }) else {
         return div().into_any_element();
@@ -5273,6 +5356,9 @@ fn tab_list_rows(
                         }),
                 )
                 .child(div().flex_1().min_w_0().truncate().child(tab.label()))
+                .when_some(busy[i], |r, what| {
+                    r.child(crate::ui::busy_badge(("tab-list-busy", i), what, lt))
+                })
                 .child(
                     div()
                         .id(("tab-list-close", i))

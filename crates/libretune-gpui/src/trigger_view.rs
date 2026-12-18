@@ -612,6 +612,11 @@ impl TriggerView {
     }
 
     /// How the tab is, to save.
+    /// Whether a capture is running (the tab's busy badge).
+    pub fn capturing(&self) -> bool {
+        self.running.is_some()
+    }
+
     pub fn saved_state(&self, cx: &App) -> SavedTrigger {
         let typed = self
             .wheel

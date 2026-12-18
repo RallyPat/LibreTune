@@ -3,6 +3,7 @@
 use gpui_kit::component::h_flex;
 use gpui_kit::*;
 
+use crate::assets::icon;
 use crate::look::Lt;
 use crate::theme::text;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -11,7 +12,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 /// `.slider` has): by day `raised` is lighter than the page background, so
 /// the fill alone vanishes there.
 pub fn note(body: impl Into<SharedString>, lt: &Lt) -> impl IntoElement {
-    div()
+    h_flex()
+        .items_start()
+        .gap(px(10.))
         .px(px(14.))
         .py(px(10.))
         .rounded(px(8.))
@@ -21,7 +24,23 @@ pub fn note(body: impl Into<SharedString>, lt: &Lt) -> impl IntoElement {
         .text_size(lt.text(text::CONTROL))
         .text_color(lt.colors.muted)
         .line_height(relative(1.5))
-        .child(body.into())
+        .child(mark(icon::INFO, lt.colors.faint, lt))
+        .child(div().flex_1().min_w_0().child(body.into()))
+}
+
+/// A note's mark (`.note > svg`): 14 px, level with the first line.
+fn mark(path: &'static str, color: Hsla, lt: &Lt) -> impl IntoElement {
+    div()
+        .flex_shrink_0()
+        .h(lt.text(text::CONTROL) * 1.5)
+        .flex()
+        .items_center()
+        .child(
+            gpui_kit::component::Icon::empty()
+                .path(path)
+                .size(px(14.))
+                .text_color(color),
+        )
 }
 
 /// A note that asks for attention (`.note.warn`): the warn tint, full
@@ -37,6 +56,7 @@ pub fn warn_note(body: impl Into<SharedString>, lt: &Lt) -> Div {
         .bg(lt.colors.warn_tint)
         .text_size(lt.text(text::CONTROL))
         .line_height(relative(1.5))
+        .child(mark(icon::ALERT, lt.colors.warn, lt))
         .child(div().flex_1().min_w(px(240.)).child(body.into()))
 }
 
@@ -125,4 +145,69 @@ pub fn light(label: impl Into<SharedString>, fill: Option<(Hsla, Hsla)>, lt: &Lt
                 .bg(if fill.is_some() { fg } else { c.faint }),
         )
         .child(div().min_w(px(0.)).child(label.into()))
+}
+
+/// A tab's busy badge (`.tab .busy`): a dot saying, on hover, what the tab
+/// is doing out of sight (AutoTune watching, a recording, a capture).
+pub fn busy_badge(id: impl Into<ElementId>, what: &'static str, lt: &Lt) -> impl IntoElement {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .child(dot(lt.colors.danger))
+        .tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(what).build(window, cx)
+        })
+}
+
+/// Numbered steps (`.steps`): each a number in a ring, a title and a line;
+/// the step `at` filled with the accent, the others quiet. For how a
+/// process goes, so where it is and what comes next shows.
+pub fn steps(items: &[(&'static str, &'static str)], at: usize, lt: &Lt) -> impl IntoElement {
+    let colors = lt.colors;
+    gpui_kit::component::v_flex().children(items.iter().enumerate().map(|(i, (title, body))| {
+        let here = i == at;
+        h_flex()
+            .items_start()
+            .gap(px(10.))
+            .py(px(6.))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .size(px(20.))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(lt.text(text::SMALL))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .when(here, |d| d.bg(colors.accent).text_color(colors.on_accent))
+                    .when(!here, |d| {
+                        d.border_1()
+                            .border_color(colors.border_strong)
+                            .text_color(colors.muted)
+                    })
+                    .child((i + 1).to_string()),
+            )
+            .child(
+                gpui_kit::component::v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .text_size(lt.text(text::CONTROL))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if here { colors.text } else { colors.muted })
+                            .child(*title),
+                    )
+                    .child(
+                        div()
+                            .text_size(lt.text(text::SMALL))
+                            .text_color(colors.muted)
+                            .line_height(relative(1.45))
+                            .child(*body),
+                    ),
+            )
+    }))
 }

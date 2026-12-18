@@ -31,7 +31,7 @@ use crate::theme::text;
 use crate::ui::{
     button, grid_cell, grid_corner, grid_frame, grid_head, grid_row, keep_cell_in_view, menu_row,
     note, page_heading, primary_button, section_box, section_header, segmented, select_button,
-    warn_note, CellLook, CELL_MAX_W, CELL_MIN_W, HAND_SCROLL_HOLD, HEAD_W,
+    steps, warn_note, CellLook, CELL_MAX_W, CELL_MIN_W, HAND_SCROLL_HOLD, HEAD_W,
 };
 use crate::units::Units;
 use crate::workspace::Workspace;
@@ -292,7 +292,8 @@ impl AutoTuneView {
         }
     }
 
-    fn running(&self) -> bool {
+    /// Whether a session is watching the engine (the tab's busy badge).
+    pub fn running(&self) -> bool {
         self.status.as_ref().is_some_and(|s| s.running)
     }
 
@@ -1041,6 +1042,35 @@ impl AutoTuneView {
             .into_any_element()
     }
 
+    /// How a session goes, from watching to keeping the changes, with the
+    /// step it's at marked: so it's clear what reaches the ECU, when, and
+    /// that only a burn keeps it.
+    fn steps_card(&self, lt: &Lt) -> AnyElement {
+        // Review and Burn come with the review (M7 step 3).
+        let at = 0;
+        const STEPS: [(&str, &str); 3] = [
+            (
+                "Watch",
+                "Drive. AutoTune proposes each cell's value from the wideband. \
+                 Nothing in the ECU changes.",
+            ),
+            (
+                "Review",
+                "Accept the changes you want. They go to the ECU's memory and \
+                 work at once, until it powers off.",
+            ),
+            (
+                "Burn",
+                "Burn keeps them in the ECU for good. Until then, a power-off \
+                 brings back the values it had.",
+            ),
+        ];
+        section_box(lt)
+            .child(section_header("How AutoTune works", lt))
+            .child(div().px(px(16.)).py(px(10.)).child(steps(&STEPS, at, lt)))
+            .into_any_element()
+    }
+
     fn now_card(&self, lt: &Lt, cx: &App) -> AnyElement {
         let colors = lt.colors;
         let prefs = Units::get(cx);
@@ -1134,10 +1164,7 @@ impl Render for AutoTuneView {
             .child(self.cell_card(&lt, cx))
             .child(self.reasons_card(&lt))
             .child(self.now_card(&lt, cx))
-            .child(note(
-                "Nothing is sent to the ECU while AutoTune watches: the proposals are reviewed first.",
-                &lt,
-            ));
+            .child(self.steps_card(&lt));
         div().id("autotune-page").size_full().bg(colors.bg).child(
             h_flex()
                 .size_full()

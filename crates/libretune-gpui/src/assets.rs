@@ -12,6 +12,7 @@ const EXTRA: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/equal.svg"),
     ),
     ("icons/x.svg", include_bytes!("../assets/icons/x.svg")),
+    ("icons/info.svg", include_bytes!("../assets/icons/info.svg")),
     (
         "icons/grid-3x3.svg",
         include_bytes!("../assets/icons/grid-3x3.svg"),
@@ -161,6 +162,9 @@ pub mod icon {
     pub const GAUGE: &str = "icons/gauge.svg";
     pub const HELP: &str = "icons/circle-question-mark.svg";
     pub const BURN: &str = "icons/flame.svg";
+    /// A note's mark (`.note > svg`), and a warning note's.
+    pub const INFO: &str = "icons/info.svg";
+    pub const ALERT: &str = "icons/circle-alert.svg";
     pub const AUTOTUNE: &str = "icons/wand-sparkles.svg";
     pub const LOG: &str = "icons/activity.svg";
     /// Play and pause a log (gpui-kit's set).
