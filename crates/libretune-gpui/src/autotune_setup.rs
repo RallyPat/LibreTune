@@ -218,9 +218,11 @@ fn parse(text: &str) -> Option<f64> {
         .filter(|v| v.is_finite())
 }
 
-/// The primary button: start, or fix what can be fixed first.
-fn start_label(fixable: usize) -> String {
+/// The primary button: fix what can be fixed first, or start, "anyway"
+/// when something that can't be fixed here stops it working.
+fn start_label(fixable: usize, blocked: bool) -> String {
     match fixable {
+        0 if blocked => "Start Anyway".into(),
         0 => "Start".into(),
         1 => "Fix It and Start".into(),
         2 => "Fix Both and Start".into(),
@@ -845,7 +847,10 @@ impl SetupPage {
     fn heading(&self, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
         let connected = self.connected(cx);
         let fixable = self.fixes().len();
-        let has_findings = !self.findings().is_empty();
+        let blocked = self
+            .findings()
+            .iter()
+            .any(|f| f.severity == Severity::Blocker);
         let ready = self.setup.is_some() && self.report.is_some() && !self.starting;
         let title = match &self.second {
             Some((_, second)) => format!("Start AutoTune on {} and {second}", self.title),
@@ -865,7 +870,7 @@ impl SetupPage {
                 if self.starting {
                     "Starting…".to_string()
                 } else {
-                    start_label(fixable)
+                    start_label(fixable, blocked)
                 },
             )
             .icon(Icon::empty().path(icon::PLAY))
@@ -890,7 +895,8 @@ impl SetupPage {
                         button("autotune-setup-cancel", "Cancel")
                             .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                     )
-                    .when(connected && has_findings, |row| {
+                    // Only beside "Fix … and Start": starting without the fixes.
+                    .when(connected && fixable > 0, |row| {
                         row.child(
                             button("autotune-setup-anyway", "Start Anyway")
                                 .disabled(!ready)
@@ -1533,10 +1539,11 @@ mod tests {
 
     #[test]
     fn the_start_button_says_how_many_it_fixes() {
-        assert_eq!(start_label(0), "Start");
-        assert_eq!(start_label(1), "Fix It and Start");
-        assert_eq!(start_label(2), "Fix Both and Start");
-        assert_eq!(start_label(3), "Fix 3 and Start");
+        assert_eq!(start_label(0, false), "Start");
+        assert_eq!(start_label(0, true), "Start Anyway");
+        assert_eq!(start_label(1, true), "Fix It and Start");
+        assert_eq!(start_label(2, false), "Fix Both and Start");
+        assert_eq!(start_label(3, false), "Fix 3 and Start");
     }
 
     /// Every field reads back what it writes.
