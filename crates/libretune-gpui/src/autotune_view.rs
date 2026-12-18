@@ -29,9 +29,9 @@ use crate::table_prefs::TablePrefs;
 use crate::table_view::{axis_title, Shown};
 use crate::theme::text;
 use crate::ui::{
-    button, grid_cell, grid_corner, grid_frame, grid_head, grid_row, menu_row, note, page_heading,
-    primary_button, section_box, section_header, segmented, select_button, warn_note, CellLook,
-    CELL_MAX_W, CELL_MIN_W, HEAD_W,
+    button, grid_cell, grid_corner, grid_frame, grid_head, grid_row, keep_cell_in_view, menu_row,
+    note, page_heading, primary_button, section_box, section_header, segmented, select_button,
+    warn_note, CellLook, CELL_MAX_W, CELL_MIN_W, HAND_SCROLL_HOLD, HEAD_W,
 };
 use crate::units::Units;
 use crate::workspace::Workspace;
@@ -84,6 +84,9 @@ pub struct AutoTuneView {
     problem: Option<String>,
     page_w: f32,
     scroll: ScrollHandle,
+    /// When the user last scrolled the grid: it stops following the
+    /// engine for a while.
+    scrolled_by_hand: Option<Instant>,
     _poll: Task<()>,
 }
 
@@ -145,6 +148,7 @@ impl AutoTuneView {
             problem: None,
             page_w: 0.0,
             scroll: ScrollHandle::new(),
+            scrolled_by_hand: None,
             _poll: poll,
         };
         me.read_tables(cx);
@@ -163,8 +167,48 @@ impl AutoTuneView {
     /// New live values: the engine's cell on the grid and the "Now"
     /// numbers, which change on every update.
     pub fn set_live(&mut self, values: &HashMap<String, f64>, cx: &mut Context<Self>) {
+        let before = self.live_cell();
         self.values = values.clone();
+        if self.running() && self.live_cell() != before {
+            self.keep_live_in_view(cx);
+        }
         cx.notify();
+    }
+
+    /// While a session runs, the engine's cell is kept in view (a table may
+    /// not fit), unless the user scrolled the grid in the last few seconds.
+    fn keep_live_in_view(&self, cx: &App) {
+        let by_hand = self
+            .scrolled_by_hand
+            .is_some_and(|t| t.elapsed() < HAND_SCROLL_HOLD);
+        let (Some((c, r)), Some(data)) = (
+            self.live_cell(),
+            self.shown_table().and_then(|t| self.data.get(t)),
+        ) else {
+            return;
+        };
+        let rows = data.z_values.len().min(data.y_bins.len());
+        let cols = data
+            .z_values
+            .first()
+            .map_or(0, Vec::len)
+            .min(data.x_bins.len());
+        if by_hand || cols == 0 || rows == 0 {
+            return;
+        }
+        let (c, r) = (c.min(cols - 1), r.min(rows - 1));
+        let shown = if TablePrefs::get(cx).zero_at_bottom {
+            rows - 1 - r
+        } else {
+            r
+        };
+        keep_cell_in_view(
+            &self.scroll,
+            (c, shown),
+            (cols, rows),
+            self.cell_w(cols),
+            Lt::get(cx).metrics.row,
+        );
     }
 
     /// The tunable tables, and each one's layout.
@@ -782,7 +826,10 @@ impl AutoTuneView {
             .h_full()
             .overflow_scroll()
             .track_scroll(&self.scroll)
-            .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+            .on_scroll(cx.listener(|this, _, _, cx| {
+                this.scrolled_by_hand = Some(Instant::now());
+                cx.notify()
+            }))
             .child(v_flex().w(px(cell_w * cols as f32)).children(body_rows));
         grid_frame(lt)
             .w(px(HEAD_W + cell_w * cols as f32 + 2.))

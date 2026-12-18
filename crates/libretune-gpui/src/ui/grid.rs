@@ -6,7 +6,8 @@
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    canvas, div, point, px, Bounds, Div, Entity, Hsla, PathBuilder, Pixels, Point, SharedString,
+    canvas, div, point, px, Bounds, Div, Entity, Hsla, PathBuilder, Pixels, Point, ScrollHandle,
+    SharedString,
 };
 
 use crate::look::Lt;
@@ -284,4 +285,99 @@ pub fn grid_trail(points: Vec<((f32, f32), f64)>, color: Hsla) -> impl IntoEleme
     .top_0()
     .left_0()
     .size_full()
+}
+
+/// How long a grid that follows the live cell leaves the scrolling to
+/// the user after they scroll it.
+pub const HAND_SCROLL_HOLD: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Where to scroll one axis so a cell at `start..start + len` shows with
+/// `margin` around it, moving as little as possible; `None` when it shows
+/// already or nothing scrolls. `offset` is how far the axis is scrolled
+/// (0 or more), `view` how much of the `content` shows.
+pub fn scroll_to_show(
+    offset: f32,
+    view: f32,
+    content: f32,
+    start: f32,
+    len: f32,
+    margin: f32,
+) -> Option<f32> {
+    if view <= 0. || content <= view {
+        return None;
+    }
+    // A view too small for the margins still gets the cell itself.
+    let margin = margin.min(((view - len) / 2.).max(0.));
+    let (lo, hi) = (start - margin, start + len + margin);
+    let to = if lo < offset {
+        lo
+    } else if hi > offset + view {
+        hi - view
+    } else {
+        return None;
+    };
+    let to = to.clamp(0., content - view);
+    ((to - offset).abs() > 0.5).then_some(to)
+}
+
+/// Scrolls a grid's values (tracked by `scroll`) just enough that the
+/// cell at (`col`, `row`), counted as drawn, shows with a cell to spare
+/// around it: for the live cell while it is followed. Returns whether it
+/// scrolled.
+pub fn keep_cell_in_view(
+    scroll: &ScrollHandle,
+    (col, row): (usize, usize),
+    (cols, rows): (usize, usize),
+    cell_w: f32,
+    row_h: f32,
+) -> bool {
+    let view = scroll.bounds().size;
+    let offset = scroll.offset();
+    let (view_w, view_h) = (f32::from(view.width), f32::from(view.height));
+    let x = scroll_to_show(
+        -f32::from(offset.x),
+        view_w,
+        cell_w * cols as f32,
+        cell_w * col as f32,
+        cell_w,
+        cell_w,
+    );
+    let y = scroll_to_show(
+        -f32::from(offset.y),
+        view_h,
+        row_h * rows as f32,
+        row_h * row as f32,
+        row_h,
+        row_h,
+    );
+    if x.is_none() && y.is_none() {
+        return false;
+    }
+    let x = x.unwrap_or(-f32::from(offset.x));
+    let y = y.unwrap_or(-f32::from(offset.y));
+    scroll.set_offset(point(px(-x), px(-y)));
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scroll_to_show;
+
+    #[test]
+    fn a_cell_is_scrolled_to_as_little_as_needed() {
+        // 100 shown of 400; cells 20 wide, a cell's margin.
+        // Already showing: no scroll.
+        assert_eq!(scroll_to_show(0., 100., 400., 40., 20., 20.), None);
+        // Past the right edge: just enough to show it and its margin.
+        assert_eq!(scroll_to_show(0., 100., 400., 200., 20., 20.), Some(140.));
+        // Before the left edge: the same, the other way.
+        assert_eq!(scroll_to_show(200., 100., 400., 100., 20., 20.), Some(80.));
+        // Never past either end.
+        assert_eq!(scroll_to_show(200., 100., 400., 0., 20., 20.), Some(0.));
+        assert_eq!(scroll_to_show(0., 100., 400., 380., 20., 20.), Some(300.));
+        // All of it shows: nothing scrolls.
+        assert_eq!(scroll_to_show(0., 400., 300., 280., 20., 20.), None);
+        // A view barely wider than a cell still gets the cell.
+        assert_eq!(scroll_to_show(0., 24., 400., 200., 20., 20.), Some(198.));
+    }
 }

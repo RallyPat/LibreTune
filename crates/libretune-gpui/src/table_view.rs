@@ -42,9 +42,10 @@ use crate::look::{AppData, Lt};
 use crate::theme::text;
 use crate::ui::{
     button, grid_cell, grid_corner, grid_editor, grid_frame, grid_head, grid_row, grid_trail,
-    menu_heading, menu_row_keyed, note, number_field, page_heading, primary_button, segmented,
-    surface_info, surface_marks, table_surface, tool_button, toolbar_divider, toolbar_row,
-    CellLook, Picked, SurfaceLook, CELL_MAX_W, CELL_MIN_W, HEAD_W,
+    keep_cell_in_view, menu_heading, menu_row_keyed, note, number_field, page_heading,
+    primary_button, segmented, surface_info, surface_marks, table_surface, tool_button,
+    toolbar_divider, toolbar_row, CellLook, Picked, SurfaceLook, CELL_MAX_W, CELL_MIN_W,
+    HAND_SCROLL_HOLD, HEAD_W,
 };
 use crate::units::Units;
 use gpui_kit::component::tooltip::Tooltip;
@@ -140,6 +141,9 @@ pub struct TableView {
     scroll: ScrollHandle,
     /// The same, kept with the app's state.
     kept_scroll: crate::view_state::KeptScroll,
+    /// When the user last scrolled the values: following leaves the
+    /// scrolling to them for a while.
+    scrolled_by_hand: Option<Instant>,
     /// How wide the page was last drawn, to share out over the columns.
     page_w: f32,
     focus: FocusHandle,
@@ -293,6 +297,7 @@ impl TableView {
             dragging: false,
             scroll: scroll.clone(),
             kept_scroll: crate::view_state::KeptScroll::on(scroll),
+            scrolled_by_hand: None,
             page_w: 0.0,
             focus: cx.focus_handle(),
             edit: None,
@@ -451,7 +456,41 @@ impl TableView {
         }
         self.live = live;
         self.live_drawn = Instant::now();
+        self.keep_live_in_view(cx);
         cx.notify();
+    }
+
+    /// Following, the live cell is kept in view as the engine moves (a
+    /// table may not fit), unless a cell is being typed in or the user
+    /// scrolled the values in the last few seconds.
+    fn keep_live_in_view(&self, cx: &App) {
+        let Some((c, r)) = self.live else {
+            return;
+        };
+        let by_hand = self
+            .scrolled_by_hand
+            .is_some_and(|t| t.elapsed() < HAND_SCROLL_HOLD);
+        if self.mode != Mode::Grid || self.edit.is_some() || by_hand {
+            return;
+        }
+        let (cols, rows) = self.cols_rows();
+        if cols == 0 || rows == 0 {
+            return;
+        }
+        let col = (c.round().max(0.0) as usize).min(cols - 1);
+        let row = (r.round().max(0.0) as usize).min(rows - 1);
+        let shown = if self.zero_at_bottom {
+            rows - 1 - row
+        } else {
+            row
+        };
+        keep_cell_in_view(
+            &self.scroll,
+            (col, shown),
+            (cols, rows),
+            self.cell_w(cols),
+            Lt::get(cx).metrics.row,
+        );
     }
 
     pub fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
@@ -2379,7 +2418,10 @@ impl TableView {
             .overflow_scroll()
             .track_scroll(&self.scroll)
             // The headers follow the offset: draw again as it moves.
-            .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+            .on_scroll(cx.listener(|this, _, _, cx| {
+                this.scrolled_by_hand = Some(Instant::now());
+                cx.notify()
+            }))
             .child(
                 div()
                     .w(px(cell_w * cols as f32))
