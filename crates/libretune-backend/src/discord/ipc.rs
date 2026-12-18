@@ -397,9 +397,14 @@ fn open_stream(path: &Path) -> Result<Stream, FrameError> {
     let stream = UnixStream::connect(path).map_err(|e| FrameError {
         message: format!("{}: {e}", path.display()),
     })?;
-    stream.set_read_timeout(Some(READ_TIMEOUT)).map_err(|e| FrameError {
-        message: format!("{}: could not set the socket read timeout: {e}", path.display()),
-    })?;
+    stream
+        .set_read_timeout(Some(READ_TIMEOUT))
+        .map_err(|e| FrameError {
+            message: format!(
+                "{}: could not set the socket read timeout: {e}",
+                path.display()
+            ),
+        })?;
     Ok(Box::new(stream))
 }
 
@@ -476,7 +481,10 @@ pub(crate) mod tests {
 
     #[test]
     fn read_frame_round_trips() {
-        let bytes = wire(OP_FRAME, &json!({"cmd": "DISPATCH", "evt": "READY", "data": {"v": 1}}));
+        let bytes = wire(
+            OP_FRAME,
+            &json!({"cmd": "DISPATCH", "evt": "READY", "data": {"v": 1}}),
+        );
         let mut cursor = io::Cursor::new(bytes);
         let frame = read_frame(&mut cursor).unwrap().unwrap();
         assert_eq!(frame.opcode, OP_FRAME);
@@ -598,7 +606,10 @@ pub(crate) mod tests {
         ]
         .concat();
         let (mut client, _) = ready_client(frames);
-        assert!(client.drain().is_empty(), "the ERROR is not this command's reply");
+        assert!(
+            client.drain().is_empty(),
+            "the ERROR is not this command's reply"
+        );
     }
 
     #[test]
@@ -634,7 +645,11 @@ pub(crate) mod tests {
             _ => None,
         };
         let paths = socket_candidates(&env);
-        assert_eq!(paths.len(), 10, "TMPDIR=/tmp and the /tmp fallback are one directory");
+        assert_eq!(
+            paths.len(),
+            10,
+            "TMPDIR=/tmp and the /tmp fallback are one directory"
+        );
     }
 
     #[test]
@@ -645,7 +660,9 @@ pub(crate) mod tests {
             _ => None,
         };
         let paths = socket_candidates(&env);
-        assert!(paths.iter().all(|p| p.parent().unwrap() == Path::new("/tmp")));
+        assert!(paths
+            .iter()
+            .all(|p| p.parent().unwrap() == Path::new("/tmp")));
         assert_eq!(paths.len(), 10, "one directory, ten pipe numbers");
     }
 
