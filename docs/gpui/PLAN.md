@@ -152,7 +152,7 @@ TCP stands in for an ECU.
      cell, else the engine's; shown at first in AutoTune, hidden at first
      in the table editor (a toggle beside Grid / 3D), kept either way.
   5. AutoTune from a log, with the strip of where samples came from.
-     *Built 2026-12-19, waiting for the hand test.* "From a Log…" on the
+     *Built 2026-12-19, hand-tested 2026-12-19.* "From a Log…" on the
      AutoTune heading, or AutoTune on a finished log in the Log tab, runs
      the log through the live session's set-up and filters (the same
      sample reading as live, in the backend). Its page shows the numbers

@@ -493,13 +493,13 @@ dropped.
 - [x] Hide a pane (store has it, no UI) *(GPUI: a lane goes when its last channel is removed; hand-tested 2026-12-17)*
 
 ### Datalog viewer (offline log analysis) — `components/tuner-ui/DatalogViewer.tsx`
-- [ ] Open `.ltlog` / `.csv` / `.msl` / `.mlg` / `.txt`; table picker; Analyse; Apply N cells (`analyse_log_file`, `update_table_data`) *(GPUI: AutoTune › From a Log…, or AutoTune on a log in the Log tab: any format, the tune's or second table; the review applies the cells as one undoable step; built 2026-12-19, waiting for the hand test)*
+- [x] Open `.ltlog` / `.csv` / `.msl` / `.mlg` / `.txt`; table picker; Analyse; Apply N cells (`analyse_log_file`, `update_table_data`) *(GPUI: AutoTune › From a Log…, or AutoTune on a log in the Log tab: any format, the tune's or second table; the review applies the cells as one undoable step; built, hand-tested 2026-12-19)*
 - [x] Missing rpm/load/AFR channel warning; channel names mapped from aliases *(GPUI: the Table lens names a missing or never-changing axis channel; built, hand-tested 2026-12-17)*
-- [ ] Sub-tabs Analyse / Traces (graph log) / Explore *(GPUI: AutoTune's log page, the Log tab's Graph and Table/Scatter/Stats lenses; built 2026-12-19, waiting for the hand test)*
-- [ ] Settings: weighting, confidence weight, smallest change, steady ms, min coolant, max throttle rate, exhaust delay *(React: target AFR, rpm range, authority hardcoded)* *(GPUI: the log runs with AutoTune's own set-up and filters, Settings… re-runs it; built 2026-12-19, waiting for the hand test)*
-- [ ] Unseen-sample score (gain %, % worse, folds); "Why samples were dropped" table *(GPUI: "Checked on held-back samples" tile, per cell on the cell card, "Why samples were left out" card; built 2026-12-19, waiting for the hand test)*
+- [x] Sub-tabs Analyse / Traces (graph log) / Explore *(GPUI: AutoTune's log page, the Log tab's Graph and Table/Scatter/Stats lenses; built, hand-tested 2026-12-19)*
+- [x] Settings: weighting, confidence weight, smallest change, steady ms, min coolant, max throttle rate, exhaust delay *(React: target AFR, rpm range, authority hardcoded)* *(GPUI: the log runs with AutoTune's own set-up and filters, Settings… re-runs it; built, hand-tested 2026-12-19)*
+- [x] Unseen-sample score (gain %, % worse, folds); "Why samples were dropped" table *(GPUI: "Checked on held-back samples" tile, per cell on the cell card, "Why samples were left out" card; built, hand-tested 2026-12-19)*
 - [x] Result grid in Change or Coverage mode; cell details (VE now/proposed/change, samples, confidence, measured/target AFR) *(GPUI: the Table lens: any two-axis table, AFR or lambda − target or any channel, mean/min/max/samples, few-sample cells hatched, lambda delay; cell panel with spread, VE now → corrected, visits marked on the timeline; built, hand-tested 2026-12-17. Sending the cells as proposals comes with M7's proposals in the table)*
-- [ ] Timeline strip coloured by accept/reject reason, legend, hover, ticks for the selected cell *(GPUI: the strip on AutoTune's log page, with % per reason; built 2026-12-19, waiting for the hand test)*
+- [x] Timeline strip coloured by accept/reject reason, legend, hover, ticks for the selected cell *(GPUI: the strip on AutoTune's log page, with % per reason; built, hand-tested 2026-12-19)*
 - [x] Explore: histogram channel and bins (1–200); scatter X/Y; filter expression; histogram stats (min, max, mean, median, p05–p95); scatter counts; "N of M samples" (`analyse_datalog`) — `components/tuner-ui/LogExplore.tsx` *(GPUI: the Scatter and Stats lenses under one filter bar: steady throttle, warm, no fuel cut, an expression; built, hand-tested 2026-12-17)*
 
 ### Diagnostics loggers — `components/diagnostics/`
