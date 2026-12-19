@@ -193,7 +193,7 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [x] Error state "Table Data Error" with Go Back — `tables/TableEditor2D.tsx` *(GPUI: the reason and Try again, in the tab; built, hand-tested 2026-12-14)*
 - [x] Open tables reload on `tune:loaded` and when their tab is activated — `hooks/useTableCurveRefresh.ts` *(GPUI: tables and curves read again on TuneLoaded and when the page cache finishes loading, and when their tab comes to the front; built, hand-tested 2026-12-14)*
 
-- [ ] *(new, M7 step 4)* The slice under the grid: the cell's row and column as lines, with the rows and columns either side faint; through the picked cell, else where the engine is; a toggle beside Grid / 3D shows it (off at first), kept with the view — *built, waiting for the hand test*
+- [ ] *(new, M7 step 4)* The slice under the grid: the cell's row and column as lines, with the rows and columns either side faint and the values when the table opened dashed ("When opened", where they differ, so edits show); through the picked cell, else where the engine is; a toggle beside Grid / 3D shows it (off at first), kept with the view — *built, waiting for the hand test*
 
 ### Selection and editing
 - [x] Click; drag a rectangle; Shift+click extends from the anchor — `tables/TableGrid.tsx` *(GPUI: built, hand-tested 2026-12-14)*

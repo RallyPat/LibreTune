@@ -11,7 +11,7 @@ use gpui_kit::*;
 use libretune_backend::table_internals::TableData;
 use libretune_core::display_units::UnitPrefs;
 use libretune_core::table_grid;
-use libretune_core::table_slice::{self, SlicePlot};
+use libretune_core::table_slice::{self, Second, SlicePlot};
 
 use crate::look::Lt;
 use crate::table_view::{axis_title, Shown};
@@ -22,12 +22,12 @@ use crate::ui::{line_key, line_plot, section_box, section_header, LineLook, Line
 const PLOT_H: f32 = 160.0;
 
 /// The slice through `cell` (column, row), or a line saying to pick one
-/// when there is none. `after` is the table with proposals taken (the same
-/// shape), called `after_word` in the key ("Proposed", "After").
+/// when there is none. `second` is a second line where it differs (the
+/// same shape as the table): proposals taken, or the values before, with
+/// its name in the key ("Proposed", "After", "When opened").
 pub fn slice_section(
     data: &TableData,
-    after: Option<&[Vec<f64>]>,
-    after_word: &'static str,
+    second: Option<(&[Vec<f64>], Second, &'static str)>,
     cell: Option<(usize, usize)>,
     prefs: &UnitPrefs,
     lt: &Lt,
@@ -41,11 +41,19 @@ pub fn slice_section(
             .collect()
     };
     let values = shown(&data.z_values);
-    let after = after.map(shown);
+    let other = second.map(|(grid, kind, _)| (shown(grid), kind));
+    let second_word = second.map_or("", |(_, _, word)| word);
     let x_bins: Vec<f64> = data.x_bins.iter().map(|b| x.value(*b)).collect();
     let y_bins: Vec<f64> = data.y_bins.iter().map(|b| y.value(*b)).collect();
     let slice = cell.and_then(|cell| {
-        table_slice::slice(&values, after.as_deref(), &x_bins, &y_bins, cell).map(|s| (cell, s))
+        table_slice::slice(
+            &values,
+            other.as_ref().map(|(g, k)| (g.as_slice(), *k)),
+            &x_bins,
+            &y_bins,
+            cell,
+        )
+        .map(|s| (cell, s))
     });
     let Some(((c, r), slice)) = slice else {
         return section_box(lt).child(section_header("Slice", lt)).child(
@@ -66,12 +74,12 @@ pub fn slice_section(
     };
     let x_at = with_units(table_grid::bin_label(x_bins[c], x.digits), &x.units);
     let y_at = with_units(table_grid::bin_label(y_bins[r], y.digits), &y.units);
-    let has_after = slice.row.after.is_some() || slice.column.after.is_some();
+    let has_second = slice.row.second.is_some() || slice.column.second.is_some();
     let key = h_flex()
         .gap(px(14.))
         .child(line_key("Now", LineLook::Now, lt))
-        .when(has_after, |k| {
-            k.child(line_key(after_word, LineLook::After, lt))
+        .when(has_second, |k| {
+            k.child(line_key(second_word, LineLook::After, lt))
         })
         .child(line_key("Either side", LineLook::Faint, lt));
     let header = section_header(format!("Slice through {x_at} × {y_at}"), lt)
@@ -139,9 +147,9 @@ fn lines_of(plot: &SlicePlot, y_ticks: &[(f32, SharedString)], x_digits: u8) -> 
         points: plot.now.clone(),
         look: LineLook::Now,
     });
-    if let Some(after) = &plot.after {
+    if let Some(second) = &plot.second {
         lines.push(PlotLine {
-            points: after.clone(),
+            points: second.clone(),
             look: LineLook::After,
         });
     }

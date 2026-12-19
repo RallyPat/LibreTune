@@ -2991,7 +2991,15 @@ impl Render for TableView {
                     .filter(|_| self.follow)
                     .map(|(c, r)| (c.round() as usize, r.round() as usize))
             };
-            crate::table_slice_view::slice_section(&data, None, "", cell, &prefs, &lt)
+            // What it was when the table opened, dashed, so edits show.
+            let opened = self.opened.as_deref().map(|o| {
+                (
+                    o,
+                    libretune_core::table_slice::Second::Before,
+                    "When opened",
+                )
+            });
+            crate::table_slice_view::slice_section(&data, opened, cell, &prefs, &lt)
         });
         let slice_toggle = (self.mode == Mode::Grid).then(|| {
             crate::ui::slice_toggle("table-slice-toggle", self.slice).on_click(cx.listener(

@@ -20,6 +20,7 @@ use libretune_backend::autotune_misc::{AutoTuneHeatEntry, AutotuneStatus};
 use libretune_backend::table_internals::TableData;
 use libretune_core::autotune::AutoTuneState;
 use libretune_core::table_grid;
+use libretune_core::table_slice::Second;
 use libretune_core::table_surface::bin_position;
 use serde::{Deserialize, Serialize};
 
@@ -788,12 +789,15 @@ impl AutoTuneView {
         }
         crate::table_slice_view::slice_section(
             data,
-            Some(&after),
-            if review.is_some() {
-                "After"
-            } else {
-                "Proposed"
-            },
+            Some((
+                &after,
+                Second::Proposed,
+                if review.is_some() {
+                    "After"
+                } else {
+                    "Proposed"
+                },
+            )),
             self.picked.or_else(|| self.live_cell()),
             &Units::get(cx),
             lt,
