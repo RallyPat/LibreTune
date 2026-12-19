@@ -563,12 +563,12 @@ dropped.
 - [ ] Tune health card: grade and score, coverage, anomaly/prediction badges, Refresh; tabs Regions (coverage, smoothness, monotonicity, recommendations) / Anomalies (type, cell, severity) / Predictions (method, confidence, current → predicted) (`get_tune_health_report`) — `components/tuner-ui/TuneHealth.tsx`
 
 ### AFR delay test — `components/dialogs/AfrDelayTestDialog.tsx`
-- [ ] Intro and safety box (enrich only, RAM only, WUE slot restored)
-- [ ] Step size 3–20 %, hold 500–5000 ms, settle 500–10000 ms, repeats 1–200, run until stopped; time estimate
-- [ ] Live progress: bar, phase, message, WUE baseline → applied, measured ms @ rpm/load, rejection reason
-- [ ] Delay table rpm × load (mean · n, spread tooltip) with Clear (`get_afr_delay_table`, `clear_afr_delay_samples`)
-- [ ] AFR response overlay: per-step traces, median, half-excursion marker, "N usable of M" — `components/dialogs/DelayTraceOverlay.tsx`
-- [ ] Start / Stop and restore / Close (`run_afr_delay_test`, `abort_afr_delay_test`)
+- [ ] Intro and safety box (enrich only, RAM only, WUE slot restored) *(GPUI: the side column's "What happens" (warm, steady, fuel steps, somewhere else, use in AutoTune, ticked as it goes), the safety note and the closed-road warning)* — *built 2026-12-19, waiting for the hand test*
+- [ ] Step size 3–20 %, hold 500–5000 ms, settle 500–10000 ms, repeats 1–200, run until stopped; time estimate *(GPUI: "Each test", kept with the tab; typed values held to the same limits)* — *built 2026-12-19, waiting for the hand test*
+- [ ] Live progress: bar, phase, message, WUE baseline → applied, measured ms @ rpm/load, rejection reason *(GPUI: "Step N of M · rpm, kPa" with the phase or why the step was left out; the WUE values aren't shown, the safety note says what is borrowed)* — *built 2026-12-19, waiting for the hand test*
+- [ ] Delay table rpm × load (mean · n, spread tooltip) with Clear (`get_afr_delay_table`, `clear_afr_delay_samples`) *(GPUI: "Measured so far", the engine's cell outlined, Clear asks once; the tests are kept with the project; the fit to them with "Use in AutoTune")* — *built 2026-12-19, waiting for the hand test*
+- [ ] AFR response overlay: per-step traces, median, half-excursion marker, "N usable of M" — `components/dialogs/DelayTraceOverlay.tsx` *(GPUI: the step now over the last six faint, the fuel step as a band, "Half-way: N ms" marked; the end says how many steps measured a delay)* — *built 2026-12-19, waiting for the hand test*
+- [ ] Start / Stop and restore / Close (`run_afr_delay_test`, `abort_afr_delay_test`) *(GPUI: Start the Test, disabled with the reason when it can't run; Stop the Test; the tab is busy while it runs, closing or quitting asks, and stops it)* — *built 2026-12-19, waiting for the hand test*
 
 ## M8 — the rest
 

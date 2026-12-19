@@ -278,7 +278,7 @@ pub struct DelayCell {
 }
 
 /// rpm × load grid of aggregated delay measurements.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DelayTable {
     /// Upper edges of the rpm bins; the last bin is open-ended.
     pub rpm_edges: Vec<f64>,

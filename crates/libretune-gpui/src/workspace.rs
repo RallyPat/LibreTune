@@ -440,6 +440,12 @@ impl Workspace {
                 .as_ref()
                 .filter(|v| v.read(cx).running())
                 .map(|_| Busy::AutoTune),
+            Content::Tool { id } if id == views::DELAY_TAB => self
+                .views
+                .delay
+                .as_ref()
+                .filter(|v| v.read(cx).running())
+                .map(|_| Busy::DelayTest),
             Content::Tool { id } if id == views::TRIGGER_TAB => self
                 .views
                 .trigger
@@ -490,6 +496,9 @@ impl Workspace {
         if views.can.as_ref().is_some_and(|v| v.read(cx).listening()) {
             busy.push(Busy::Listening);
         }
+        if views.delay.as_ref().is_some_and(|v| v.read(cx).running()) {
+            busy.push(Busy::DelayTest);
+        }
         busy
     }
 
@@ -509,6 +518,11 @@ impl Workspace {
                 }
                 Busy::Listening => {
                     if let Some(v) = &self.views.can {
+                        v.update(cx, |v, cx| v.stop(cx));
+                    }
+                }
+                Busy::DelayTest => {
+                    if let Some(v) = &self.views.delay {
                         v.update(cx, |v, cx| v.stop(cx));
                     }
                 }
@@ -659,11 +673,20 @@ impl Workspace {
                 if let Some(autotune) = &self.views.autotune {
                     autotune.update(cx, |a, cx| a.set_live(&self.values, cx));
                 }
+                if let Some(delay) = &self.views.delay {
+                    delay.update(cx, |d, cx| d.set_live(&self.values, cx));
+                }
                 return;
             }
             UiEvent::Backend(libretune_backend::Event::ToothLogRecords(records)) => {
                 if let Some(trigger) = &self.views.trigger {
                     trigger.update(cx, |t, _| t.add_records(records));
+                }
+                return;
+            }
+            UiEvent::Backend(libretune_backend::Event::AfrDelayTestProgress(progress)) => {
+                if let Some(delay) = &self.views.delay {
+                    delay.update(cx, |d, cx| d.on_progress(progress, cx));
                 }
                 return;
             }
@@ -1604,6 +1627,18 @@ impl Workspace {
         } else if let Some(left) = self.saved_view(&view_key("can", "", 0)) {
             put(view_key("can", "", 0), left);
         }
+        if let Some(view) = &self.views.delay {
+            let delay = Some(view.read(cx).saved_state());
+            put(
+                view_key("delay", "", 0),
+                crate::view_state::ViewState {
+                    delay,
+                    ..Default::default()
+                },
+            );
+        } else if let Some(left) = self.saved_view(&view_key("delay", "", 0)) {
+            put(view_key("delay", "", 0), left);
+        }
         if let Some(view) = &self.views.autotune {
             let autotune = Some(view.read(cx).saved_state());
             put(
@@ -2191,6 +2226,12 @@ impl Workspace {
         if id == views::AUTOTUNE_TAB {
             self.leave_settings_window(cx);
             self.panes.open(views::autotune_tab(), "AutoTune");
+            self.panes_changed(cx);
+            return;
+        }
+        if id == views::DELAY_TAB {
+            self.leave_settings_window(cx);
+            self.panes.open(views::delay_tab(), "AFR delay test");
             self.panes_changed(cx);
             return;
         }
@@ -4038,7 +4079,7 @@ impl Workspace {
         }
         // The Trigger and CAN bus tabs too.
         if let Some(t) = tab.as_ref().filter(|t| {
-            matches!(&t.content, Content::Tool { id } if id == views::TRIGGER_TAB || id == views::CAN_TAB || id == views::LINK_TAB || id == views::AUTOTUNE_TAB)
+            matches!(&t.content, Content::Tool { id } if id == views::TRIGGER_TAB || id == views::CAN_TAB || id == views::LINK_TAB || id == views::AUTOTUNE_TAB || id == views::DELAY_TAB)
         }) {
             return self
                 .tab_view(t)
@@ -5791,6 +5832,7 @@ fn content_icon(content: &Content) -> &'static str {
         Content::Dashboard => icon::DASHBOARD,
         Content::Ini { kind, .. } => kind_icon(*kind),
         Content::Tool { id } if id == "autotune" => icon::AUTOTUNE,
+        Content::Tool { id } if id == views::DELAY_TAB => icon::DELAY_TEST,
         Content::Tool { id } if id == views::TRIGGER_TAB => icon::COMPOSITE_LOG,
         Content::Tool { id } if id == views::CAN_TAB => icon::CAN_BUS,
         Content::Tool { id } if id == views::LINK_TAB => icon::LINK,
@@ -5812,6 +5854,11 @@ fn tool_tab(id: &str) -> (Option<&'static str>, &'static str, &'static str) {
         id if id == views::LINK_TAB => (Some("Data link"), "Output Channel Status", icon::LINK),
         "datalog" | "datalog_viewer" => (Some("Log"), "", icon::LOG),
         "autotune" => (None, "", icon::AUTOTUNE),
+        "afr_delay_test" => (
+            Some("AFR delay test"),
+            "wideband lambda transport",
+            icon::DELAY_TEST,
+        ),
         _ => (None, "", icon::TOOL),
     }
 }
@@ -5820,7 +5867,6 @@ fn tool_tab(id: &str) -> (Option<&'static str>, &'static str, &'static str) {
 fn tool_arrives(id: &str) -> &'static str {
     match id {
         "datalog" | "datalog_viewer" => "Logging arrives in M6.",
-        "afr_delay_test" => "The AFR delay test arrives later in M7.",
         _ => "This tool arrives in M8.",
     }
 }

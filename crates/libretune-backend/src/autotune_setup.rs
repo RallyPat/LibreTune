@@ -73,6 +73,14 @@ impl AutoTuneSetup {
     }
 }
 
+/// The set-up change that takes `fit`'s delay.
+fn flow_delay(fit: &libretune_core::autotune::delay_measure::FlowDelayFit) -> Fix {
+    Fix::FlowDelay {
+        anchor_ms: fit.anchor_ms,
+        floor_ms: fit.floor_ms,
+    }
+}
+
 /// Is this the definition's coolant floor (`coolant < 71`)? That one is the
 /// session's own coolant filter, so it sets it instead of being a second.
 fn is_coolant_floor(f: &DeclaredFilterSpec) -> bool {
@@ -175,12 +183,28 @@ impl Backend {
             (reads_celsius(def), declared_filters(def).to_vec())
         };
         let table = get_table_data_internal(self, &table_name).await?;
-        Ok(defaults_for(
-            celsius,
-            table.z_format.min,
-            table.z_format.max,
-            &declared,
-        ))
+        let mut setup = defaults_for(celsius, table.z_format.min, table.z_format.max, &declared);
+        // The delay measured on this engine, when the project keeps one.
+        if let Some(fit) = self.saved_delay_model().await {
+            setup.apply(&flow_delay(&fit));
+        }
+        Ok(setup)
+    }
+
+    /// Set every kept set-up to a delay that falls with flow, as `fit`
+    /// models it (the AFR delay test's "Use in AutoTune").
+    pub(crate) async fn put_delay_in_setups(
+        &self,
+        fit: &libretune_core::autotune::delay_measure::FlowDelayFit,
+    ) -> BackendResult<()> {
+        let (shelf, mut kept) = self.kept_setups().await?;
+        if kept.is_empty() {
+            return Ok(());
+        }
+        for setup in kept.values_mut() {
+            setup.apply(&flow_delay(fit));
+        }
+        self.keep_setups(shelf, kept)
     }
 
     async fn setup_shelf(&self) -> BackendResult<Shelf> {

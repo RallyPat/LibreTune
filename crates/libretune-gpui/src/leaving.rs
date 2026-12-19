@@ -69,6 +69,8 @@ pub enum Busy {
     Recording,
     Capturing,
     Listening,
+    /// The AFR delay test stepping the fuel.
+    DelayTest,
 }
 
 impl Busy {
@@ -80,6 +82,7 @@ impl Busy {
             Busy::Recording => "A log is recording",
             Busy::Capturing => "A trigger capture is running",
             Busy::Listening => "Listening on the CAN bus",
+            Busy::DelayTest => "The AFR delay test is running",
         }
     }
 
@@ -91,13 +94,17 @@ impl Busy {
             Busy::Recording => "Recording a log",
             Busy::Capturing => "Capturing",
             Busy::Listening => "Listening on the CAN bus",
+            Busy::DelayTest => "Stepping the fuel",
         }
     }
 
     /// Whether closing its tab stops it (a recording carries on without
     /// the Log tab).
     pub fn ends_with_tab(self) -> bool {
-        matches!(self, Busy::AutoTune | Busy::Capturing | Busy::Listening)
+        matches!(
+            self,
+            Busy::AutoTune | Busy::Capturing | Busy::Listening | Busy::DelayTest
+        )
     }
 
     /// What stopping it now loses.
@@ -111,6 +118,7 @@ impl Busy {
             Busy::Recording => "The log is kept up to now.",
             Busy::Capturing => "The capture is cut short and not saved.",
             Busy::Listening => "The frames heard aren't saved.",
+            Busy::DelayTest => "The step under way is put back; the tests so far are kept.",
         }
     }
 }

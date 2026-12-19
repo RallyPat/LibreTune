@@ -868,7 +868,8 @@ impl SetupPage {
                 _ => (
                     "Using the built-in delay".into(),
                     "A curve by RPM alone, 200 ms falling to 50 ms; a real exhaust is often \
-                     slower, which credits readings to cells the engine has left."
+                     slower, which credits readings to cells the engine has left. Tools › \
+                     AFR Delay Test measures this car's."
                         .into(),
                     None,
                 ),

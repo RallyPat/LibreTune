@@ -285,6 +285,8 @@ pub struct Backend {
     pub autotune_secondary_state: Mutex<AutoTuneState>,
     pub connection_factory: Mutex<Option<Arc<ConnectionFactory>>>,
     pub autotune_config: Mutex<Option<AutoTuneConfig>>,
+    /// The AFR delay test's measurements, kept with the open project.
+    pub(crate) delay_measurements: Mutex<crate::afr_delay_test::Measurements>,
     pub streaming_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     #[allow(dead_code)]
     pub autotune_send_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -431,6 +433,7 @@ impl Backend {
             autotune_state: Mutex::new(AutoTuneState::new()),
             autotune_secondary_state: Mutex::new(AutoTuneState::new()),
             autotune_config: Mutex::new(None),
+            delay_measurements: Mutex::new(Default::default()),
             streaming_task: Mutex::new(None),
             autotune_send_task: Mutex::new(None),
             metrics_task: Mutex::new(None),

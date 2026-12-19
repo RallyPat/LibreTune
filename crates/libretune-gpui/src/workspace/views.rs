@@ -35,6 +35,15 @@ pub(super) fn autotune_tab() -> Content {
     }
 }
 
+/// The AFR delay test's tab id (Tools › AFR Delay Test).
+pub(super) const DELAY_TAB: &str = "afr_delay_test";
+
+pub(super) fn delay_tab() -> Content {
+    Content::Tool {
+        id: DELAY_TAB.into(),
+    }
+}
+
 pub(super) fn can_tab() -> Content {
     Content::Tool { id: CAN_TAB.into() }
 }
@@ -65,6 +74,8 @@ pub(super) struct TabViews {
     pub(super) link: Option<Entity<crate::link_view::LinkView>>,
     /// The AutoTune tab.
     pub(super) autotune: Option<Entity<crate::autotune_view::AutoTuneView>>,
+    /// The AFR delay test tab.
+    pub(super) delay: Option<Entity<crate::afr_delay_view::AfrDelayView>>,
     /// The views watched for their tabs' busy badges, by kind.
     pub(super) busy_watch: HashMap<&'static str, (EntityId, Subscription)>,
     /// Each Log tab's page, by its copy number, while it is open, and
@@ -98,6 +109,7 @@ pub(super) struct Wanted {
     pub(super) can: bool,
     pub(super) link: bool,
     pub(super) autotune: bool,
+    pub(super) delay: bool,
     /// The Log tabs' copy numbers.
     pub(super) logs: HashSet<u32>,
 }
@@ -130,6 +142,7 @@ impl Wanted {
                 Content::Tool { id } if id == CAN_TAB => wanted.can = true,
                 Content::Tool { id } if id == LINK_TAB => wanted.link = true,
                 Content::Tool { id } if id == AUTOTUNE_TAB => wanted.autotune = true,
+                Content::Tool { id } if id == DELAY_TAB => wanted.delay = true,
                 Content::Log => {
                     wanted.logs.insert(tab.copy);
                 }
@@ -212,6 +225,16 @@ impl Workspace {
                 .and_then(|v| v.autotune);
             self.views.autotune =
                 Some(cx.new(|cx| crate::autotune_view::AutoTuneView::new(backend, me, saved, cx)));
+        }
+        if !wanted.delay {
+            self.views.delay = None;
+        } else if self.views.delay.is_none() {
+            let backend = backend.clone();
+            let saved = self
+                .saved_view(&view_key("delay", "", 0))
+                .and_then(|v| v.delay);
+            self.views.delay =
+                Some(cx.new(|cx| crate::afr_delay_view::AfrDelayView::new(backend, saved, cx)));
         }
         if !wanted.can {
             self.views.can = None;
@@ -298,6 +321,8 @@ impl Workspace {
         let autotune = self.views.autotune.clone();
         let trigger = self.views.trigger.clone();
         let can = self.views.can.clone();
+        let delay = self.views.delay.clone();
+        self.watch_one("delay", delay, cx);
         self.watch_one("autotune", autotune, cx);
         self.watch_one("trigger", trigger, cx);
         self.watch_one("can", can, cx);
@@ -772,6 +797,9 @@ impl Workspace {
                 .map(|(v, _)| v.clone().into_any_element()),
             Content::Tool { id } if id == TRIGGER_TAB => {
                 self.views.trigger.clone().map(|v| v.into_any_element())
+            }
+            Content::Tool { id } if id == DELAY_TAB => {
+                self.views.delay.clone().map(|v| v.into_any_element())
             }
             Content::Tool { id } if id == CAN_TAB => {
                 self.views.can.clone().map(|v| v.into_any_element())

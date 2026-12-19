@@ -189,6 +189,33 @@ impl Workspace {
                 self.load_tune(cx);
                 continue;
             }
+            // "Delay" or "Delay:running": the AFR delay test, with made-up
+            // tests (no engine needed), a run playing when "running".
+            if let Some(rest) = label.strip_prefix("Delay") {
+                let running = rest == ":running";
+                self.open_tool(views::DELAY_TAB, cx);
+                let backend = self.backend.clone();
+                cx.spawn(async move |this, cx| {
+                    let _ = backend
+                        .run(|b| async move { b.debug_delay_measurements(debug_tests()).await })
+                        .await;
+                    if !running {
+                        return;
+                    }
+                    for p in crate::afr_delay_view::debug_run(3) {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(300))
+                            .await;
+                        let _ = this.update(cx, |w, cx| {
+                            if let Some(v) = &w.views.delay {
+                                v.update(cx, |v, cx| v.on_progress(p, cx));
+                            }
+                        });
+                    }
+                })
+                .detach();
+                continue;
+            }
             if label == "BaseMap" {
                 self.open_tool("base_map", cx);
                 continue;
@@ -416,4 +443,36 @@ impl Workspace {
             }
         }
     }
+}
+
+/// Made-up delay tests across the table: long at idle, short with flow.
+fn debug_tests() -> Vec<(f64, f64, f64)> {
+    let mut out = Vec::new();
+    let points = [
+        (900.0, 32.0, 6),
+        (950.0, 48.0, 3),
+        (1600.0, 35.0, 7),
+        (1500.0, 52.0, 8),
+        (1700.0, 70.0, 4),
+        (1800.0, 90.0, 1),
+        (2500.0, 36.0, 3),
+        (2400.0, 50.0, 11),
+        (2600.0, 72.0, 9),
+        (2700.0, 88.0, 5),
+        (2800.0, 105.0, 2),
+        (3500.0, 52.0, 5),
+        (3600.0, 70.0, 7),
+        (3800.0, 90.0, 6),
+        (3900.0, 110.0, 4),
+        (5000.0, 75.0, 1),
+        (5200.0, 92.0, 2),
+        (5400.0, 112.0, 3),
+    ];
+    for (i, (rpm, load, n)) in points.into_iter().enumerate() {
+        for k in 0..n {
+            let ms = 74.0 + 6_400_000.0 / (rpm * load) + ((i * 7 + k * 13) % 21) as f64 - 10.0;
+            out.push((rpm + k as f64 * 15.0, load, ms));
+        }
+    }
+    out
 }

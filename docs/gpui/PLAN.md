@@ -162,7 +162,21 @@ TCP stands in for an ECU.
      Changes…" opens the usual review (Log Summary goes back). Settings…
      re-runs it; Close lets the proposals go. Kept with the tab.
   6. The AFR delay test: set-up, running, its rpm × load table, and using
-     the fitted delay in AutoTune.
+     the fitted delay in AutoTune. Built 2026-12-19, waiting for the hand
+     test: Tools › AFR Delay Test opens a tab (`afr_delay_view.rs`). "Each
+     test" (fuel %, for, then wait, tests or until stopped, with the time it
+     takes); while running, the step drawn over the earlier ones (fuel-step
+     band, half-way mark, the step's rpm and load, left-out reasons);
+     "Measured so far" by rpm × load (mean · tests, spread on hover, the
+     engine's cell outlined, Clear asks once); the fit to every test with
+     "Use in AutoTune", which saves the model and puts it in every kept
+     AutoTune set-up (new ones start with it). A side column says what
+     happens, ticked as it goes. The tests are kept with the project
+     (backend `afr_delay_tests.json`), so there is no "save" step; the
+     backend says why the test can't run (demo, no project, no warm-up
+     curve, not connected, not read). The tab shows as busy and is asked
+     about before closing or quitting; closing stops the test, which puts
+     the step back.
 - **M6 done (2026-12-16 – 2026-12-17)**, in five steps, each hand-tested:
   1. The Log tab and recording (built): the title bar's Log, Tools › Data
      Logging and ⌘L (ECU › Start/Stop Logging). Start/Stop tile; how a

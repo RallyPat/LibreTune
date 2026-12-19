@@ -175,6 +175,11 @@ pub mod icon {
     pub const RECORD: &str = "icons/circle-dot.svg";
     /// Stop a recording (gpui-kit's set).
     pub const STOP: &str = "icons/square.svg";
+    /// The AFR delay test's tab; its steps done, under way, waiting.
+    pub const DELAY_TEST: &str = "icons/timer.svg";
+    pub const CHECK: &str = "icons/check.svg";
+    pub const STEP_NOW: &str = "icons/loader-circle.svg";
+    pub const STEP_WAITING: &str = "icons/circle.svg";
     /// The Trigger tab's loggers, and the tab itself.
     pub const TOOTH_LOG: &str = "icons/chart-column.svg";
     pub const COMPOSITE_LOG: &str = "icons/square-activity.svg";
@@ -349,8 +354,16 @@ const DIAGNOSTICS: &[(&str, &[u8])] = icon_files!(
 /// AutoTune's review: locking a cell, the values before.
 const REVIEW: &[(&str, &[u8])] = icon_files!("lock", "lock-open", "history");
 
+/// The AFR delay test: its tab, and its steps done, under way, waiting.
+const DELAY: &[(&str, &[u8])] = icon_files!("timer", "check", "loader-circle", "circle");
+
 fn own() -> impl Iterator<Item = &'static (&'static str, &'static [u8])> {
-    EXTRA.iter().chain(SIDEBAR).chain(DIAGNOSTICS).chain(REVIEW)
+    EXTRA
+        .iter()
+        .chain(SIDEBAR)
+        .chain(DIAGNOSTICS)
+        .chain(REVIEW)
+        .chain(DELAY)
 }
 
 impl AssetSource for AppAssets {

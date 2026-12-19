@@ -60,6 +60,9 @@ pub struct ViewState {
     /// The AutoTune tab: the tables picked and the picked cell.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub autotune: Option<crate::autotune_view::SavedAutoTune>,
+    /// The AFR delay test tab: the test's set-up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delay: Option<crate::afr_delay_view::SavedDelay>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -233,6 +233,8 @@ pub enum LineLook {
     After,
     /// Context (rows either side): thin and faint.
     Faint,
+    /// A reading as it comes in: the accent, firm.
+    Live,
 }
 
 /// One line of a [`line_plot`], its points as fractions.
@@ -255,7 +257,6 @@ pub struct LinePlot {
 /// ticks, labels outside, Y on the left and X below. For reading a shape,
 /// not editing it (the slice under a grid).
 pub fn line_plot(data: LinePlot, lt: &Lt) -> Div {
-    let c = lt.colors;
     let LinePlot {
         lines,
         marker,
@@ -263,8 +264,30 @@ pub fn line_plot(data: LinePlot, lt: &Lt) -> Div {
         y_ticks,
     } = data;
     let y_lines: Vec<f32> = y_ticks.iter().map(|(f, _)| *f).collect();
+    labelled(
+        div()
+            .flex_1()
+            .min_w_0()
+            .relative()
+            .child(line_paint(lines, marker, y_lines, lt)),
+        x_ticks,
+        y_ticks,
+        LINE_GUTTER_W,
+        lt,
+    )
+}
+
+/// The drawing of a [`line_plot`]: grid lines at `y_lines`, the lines,
+/// the marker.
+fn line_paint(
+    lines: Vec<PlotLine>,
+    marker: Option<(f32, f32)>,
+    y_lines: Vec<f32>,
+    lt: &Lt,
+) -> impl IntoElement {
+    let c = lt.colors;
     let (grid, now, after, faint) = (c.border, c.text, c.accent, c.faint);
-    let paint = canvas(
+    canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
             let at = |(fx, fy): (f32, f32)| -> Point<Pixels> {
@@ -297,6 +320,7 @@ pub fn line_plot(data: LinePlot, lt: &Lt) -> Div {
                     LineLook::Now => (1.75, now, false),
                     LineLook::After => (2.0, after, true),
                     LineLook::Faint => (1.0, faint.opacity(0.55), false),
+                    LineLook::Live => (2.0, after, false),
                 };
                 let mut path = PathBuilder::stroke(px(width));
                 if dashed {
@@ -322,14 +346,7 @@ pub fn line_plot(data: LinePlot, lt: &Lt) -> Div {
             }
         },
     )
-    .size_full();
-    labelled(
-        div().flex_1().min_w_0().relative().child(paint),
-        x_ticks,
-        y_ticks,
-        LINE_GUTTER_W,
-        lt,
-    )
+    .size_full()
 }
 
 /// A [`line_plot`]'s Y labels' gutter: narrower than a curve's, as its
@@ -408,6 +425,7 @@ pub fn line_key(label: impl Into<SharedString>, look: LineLook, lt: &Lt) -> Div 
         LineLook::Now => mark.border_t_2().border_color(c.text),
         LineLook::After => mark.border_t_2().border_dashed().border_color(c.accent),
         LineLook::Faint => mark.border_t_1().border_color(c.faint),
+        LineLook::Live => mark.border_t_2().border_color(c.accent),
     };
     div()
         .flex()
@@ -418,5 +436,103 @@ pub fn line_key(label: impl Into<SharedString>, look: LineLook, lt: &Lt) -> Div 
         .text_color(c.muted)
         .whitespace_nowrap()
         .child(mark)
+        .child(label.into())
+}
+
+/// What a [`step_plot`] shows: lines over time, a shaded stretch of it and
+/// a labelled moment.
+pub struct StepPlot {
+    /// Drawn in order: the faint ones first.
+    pub lines: Vec<PlotLine>,
+    /// A stretch of X to shade (from, to), as fractions: the step.
+    pub band: Option<(f32, f32)>,
+    /// A moment to mark: a vertical accent line, its label at the top.
+    pub mark: Option<(f32, SharedString)>,
+    pub x_ticks: Vec<(f32, SharedString)>,
+    pub y_ticks: Vec<(f32, SharedString)>,
+}
+
+/// A response over time (`.stepplot`): a [`line_plot`] with the stretch
+/// something was applied shaded, and the moment it showed marked.
+pub fn step_plot(data: StepPlot, lt: &Lt) -> Div {
+    let c = lt.colors;
+    let StepPlot {
+        lines,
+        band,
+        mark,
+        x_ticks,
+        y_ticks,
+    } = data;
+    let y_lines: Vec<f32> = y_ticks.iter().map(|(f, _)| *f).collect();
+    let plain = line_paint(lines, None, y_lines, lt);
+    let mut over = div().absolute().inset_0();
+    if let Some((from, to)) = band {
+        let (from, to) = (from.clamp(0.0, 1.0), to.clamp(0.0, 1.0));
+        over = over.child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(relative(from))
+                .w(relative((to - from).max(0.0)))
+                .bg(c.accent.opacity(0.10)),
+        );
+    }
+    if let Some((at, label)) = mark {
+        let at = at.clamp(0.0, 1.0);
+        over = over.child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(relative(at))
+                .w(px(1.5))
+                .bg(c.accent),
+        );
+        over = over.child(
+            div()
+                .absolute()
+                .top(px(2.))
+                .left(relative(at))
+                .ml(px(6.))
+                .text_size(lt.text(text::SMALL))
+                .font_family(text::NUM_FONT)
+                .text_color(c.accent)
+                .whitespace_nowrap()
+                .child(label),
+        );
+    }
+    labelled(
+        div()
+            .flex_1()
+            .min_w_0()
+            .relative()
+            .child(over)
+            .child(div().absolute().inset_0().child(plain)),
+        x_ticks,
+        y_ticks,
+        LINE_GUTTER_W,
+        lt,
+    )
+}
+
+/// A key for a [`step_plot`]'s shaded stretch: a swatch and what it is.
+pub fn band_key(label: impl Into<SharedString>, lt: &Lt) -> Div {
+    let c = lt.colors;
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.))
+        .text_size(lt.text(text::SMALL))
+        .text_color(c.muted)
+        .whitespace_nowrap()
+        .child(
+            div()
+                .w(px(12.))
+                .h(px(10.))
+                .rounded(px(2.))
+                .bg(c.accent.opacity(0.22)),
+        )
         .child(label.into())
 }
