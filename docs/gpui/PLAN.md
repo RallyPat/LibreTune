@@ -124,7 +124,7 @@ TCP stands in for an ECU.
   dialogs, dashboard, project and connection flows. `parity.md` has their
   rows ticked; the ones still open are not built yet, belong to a later
   milestone, can't be tried on macOS, or are left out pending a decision.
-- **M7 in progress (2026-12-18)**: mockups agreed 2026-12-18 (the
+- **M7 done (2026-12-18 – 2026-12-19)**: mockups agreed 2026-12-18 (the
   "AutoTune (M7)" row of the canvas). In six steps, each hand-tested:
   1. The AutoTune tab, watching: Start/Stop, the table picker (with a
      second fuel table), the grid coloured by the proposed change with
@@ -162,8 +162,9 @@ TCP stands in for an ECU.
      Changes…" opens the usual review (Log Summary goes back). Settings…
      re-runs it; Close lets the proposals go. Kept with the tab.
   6. The AFR delay test: set-up, running, its rpm × load table, and using
-     the fitted delay in AutoTune. Built 2026-12-19, waiting for the hand
-     test: Tools › AFR Delay Test opens a tab (`afr_delay_view.rs`). "Each
+     the fitted delay in AutoTune. Built 2026-12-19, hand-tested
+     2026-12-19 from screenshots (a real run waits for a car whose
+     definition has wueRates): Tools › AFR Delay Test opens a tab (`afr_delay_view.rs`). "Each
      test" (fuel %, for, then wait, tests or until stopped, with the time it
      takes); while running, the step drawn over the earlier ones (fuel-step
      band, half-way mark, the step's rpm and load, left-out reasons);
