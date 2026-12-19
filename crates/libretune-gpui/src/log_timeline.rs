@@ -610,11 +610,15 @@ impl Timeline {
                         self.visits = Some(("1 129 RPM × 20 kPa".into(), spans, 0));
                     }
                 }
-                // "pick=1.0": lane 1's first chip's picker, open.
+                // "pick=1.0": lane 1's first chip's picker, open; "pick=1+":
+                // lane 1's + picker.
                 Some(("pick", v)) => {
-                    self.debug_pick = v
-                        .split_once('.')
-                        .and_then(|(a, b)| Some(Slot::Replace(a.parse().ok()?, b.parse().ok()?)))
+                    self.debug_pick = match v.strip_suffix('+') {
+                        Some(lane) => lane.parse().ok().map(Slot::Add),
+                        None => v.split_once('.').and_then(|(a, b)| {
+                            Some(Slot::Replace(a.parse().ok()?, b.parse().ok()?))
+                        }),
+                    }
                 }
                 _ => {}
             }
@@ -995,21 +999,6 @@ impl Timeline {
         cx.set_global(panel);
         cx.emit(TimelineEvent::Changed);
         cx.notify();
-    }
-
-    /// The Channels tab, open, with its search box focused (a lane's +).
-    fn show_channels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_panel(
-            PanelState {
-                open: true,
-                tab: PanelTab::Channels,
-                ..self.panel
-            },
-            cx,
-        );
-        if let Some(search) = &self.search {
-            search.update(cx, |s, cx| s.focus(window, cx));
-        }
     }
 
     fn press_grip(&mut self, start: bool) {
@@ -1775,17 +1764,19 @@ impl Timeline {
                 .into_any_element()
             }))
             .when(lane.len() < LANE_MOST, |c| {
-                c.child(
-                    Button::new(("lane-add", i))
-                        .ghost()
-                        .h(px(22.))
-                        .px(px(6.))
-                        .icon(Icon::empty().path(icon::ADD))
-                        .tooltip("Add channels: the side panel's Channels tab")
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.show_channels(window, cx)),
-                        ),
-                )
+                let add = Button::new(("lane-add", i))
+                    .ghost()
+                    .h(px(22.))
+                    .px(px(6.))
+                    .icon(Icon::empty().path(icon::ADD))
+                    .tooltip("Add a channel to this lane");
+                c.child(self.picker(
+                    ElementId::from(("lane-add-pick", i)),
+                    Slot::Add(i),
+                    add,
+                    lt,
+                    cx,
+                ))
             });
         h_flex()
             .flex_1()
