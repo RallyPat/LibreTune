@@ -148,6 +148,9 @@ TCP stands in for an ECU.
      every change down (each can be taken back); then "Done" lets them
      go. Locks are kept with the table's set-up.
   4. The slice view under the grid, in AutoTune and the table editor.
+     *Built 2026-12-19, waiting for the hand test.* Through the picked
+     cell, else the engine's; shown at first in AutoTune, hidden at first
+     in the table editor (a toggle beside Grid / 3D), kept either way.
   5. AutoTune from a log, with the strip of where samples came from.
   6. The AFR delay test: set-up, running, its rpm × load table, and using
      the fitted delay in AutoTune.

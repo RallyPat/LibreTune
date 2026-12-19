@@ -223,3 +223,200 @@ pub fn window_grip(
                 .group_hover(group, |s| s.h(px(32.))),
         )
 }
+
+/// How a [`line_plot`]'s line looks (`.lplot`, `.lkey`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineLook {
+    /// The values as they are: the text colour, firm.
+    Now,
+    /// Values proposed: the accent, dashed.
+    After,
+    /// Context (rows either side): thin and faint.
+    Faint,
+}
+
+/// One line of a [`line_plot`], its points as fractions.
+pub struct PlotLine {
+    pub points: Vec<(f32, f32)>,
+    pub look: LineLook,
+}
+
+/// What a [`line_plot`] shows.
+pub struct LinePlot {
+    /// Drawn in order: the faint ones first, so the others lie over them.
+    pub lines: Vec<PlotLine>,
+    /// A point to mark (a cell): a vertical accent line with a dot.
+    pub marker: Option<(f32, f32)>,
+    pub x_ticks: Vec<(f32, SharedString)>,
+    pub y_ticks: Vec<(f32, SharedString)>,
+}
+
+/// Lines through a table's values (`.lplot`): no frame, grid lines at Y's
+/// ticks, labels outside, Y on the left and X below. For reading a shape,
+/// not editing it (the slice under a grid).
+pub fn line_plot(data: LinePlot, lt: &Lt) -> Div {
+    let c = lt.colors;
+    let LinePlot {
+        lines,
+        marker,
+        x_ticks,
+        y_ticks,
+    } = data;
+    let y_lines: Vec<f32> = y_ticks.iter().map(|(f, _)| *f).collect();
+    let (grid, now, after, faint) = (c.border, c.text, c.accent, c.faint);
+    let paint = canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let at = |(fx, fy): (f32, f32)| -> Point<Pixels> {
+                point(
+                    bounds.origin.x + bounds.size.width * fx,
+                    bounds.origin.y + bounds.size.height * (1.0 - fy),
+                )
+            };
+            for &f in &y_lines {
+                let mut path = PathBuilder::stroke(px(1.0));
+                path.move_to(at((0.0, f)));
+                path.line_to(at((1.0, f)));
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, grid);
+                }
+            }
+            if let Some((fx, _)) = marker {
+                let mut path = PathBuilder::stroke(px(1.0));
+                path.move_to(at((fx, 0.0)));
+                path.line_to(at((fx, 1.0)));
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, after.opacity(0.5));
+                }
+            }
+            for line in &lines {
+                if line.points.len() < 2 {
+                    continue;
+                }
+                let (width, color, dashed) = match line.look {
+                    LineLook::Now => (1.75, now, false),
+                    LineLook::After => (2.0, after, true),
+                    LineLook::Faint => (1.0, faint.opacity(0.55), false),
+                };
+                let mut path = PathBuilder::stroke(px(width));
+                if dashed {
+                    path = path.dash_array(&[px(5.0), px(4.0)]);
+                }
+                path.move_to(at(line.points[0]));
+                for &p in &line.points[1..] {
+                    path.line_to(at(p));
+                }
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, color);
+                }
+            }
+            if let Some(m) = marker {
+                let (c, r) = (at(m), px(3.5));
+                window.paint_quad(
+                    gpui_kit::fill(
+                        Bounds::new(point(c.x - r, c.y - r), gpui_kit::size(r * 2., r * 2.)),
+                        after,
+                    )
+                    .corner_radii(r),
+                );
+            }
+        },
+    )
+    .size_full();
+    labelled(
+        div().flex_1().min_w_0().relative().child(paint),
+        x_ticks,
+        y_ticks,
+        LINE_GUTTER_W,
+        lt,
+    )
+}
+
+/// A [`line_plot`]'s Y labels' gutter: narrower than a curve's, as its
+/// values are a table's (a few digits).
+const LINE_GUTTER_W: f32 = 40.0;
+
+/// A plot with its tick labels: Y's in a gutter on the left, X's in a row
+/// below, each centred on its tick.
+fn labelled(
+    plot: Div,
+    x_ticks: Vec<(f32, SharedString)>,
+    y_ticks: Vec<(f32, SharedString)>,
+    gutter: f32,
+    lt: &Lt,
+) -> Div {
+    let c = lt.colors;
+    let label = |s: SharedString| {
+        div()
+            .text_size(lt.text(text::SMALL))
+            .font_family(text::NUM_FONT)
+            .text_color(c.faint)
+            .whitespace_nowrap()
+            .child(s)
+    };
+    let y_labels = div()
+        .w(px(gutter))
+        .h_full()
+        .relative()
+        .children(y_ticks.into_iter().map(|(f, s)| {
+            div()
+                .absolute()
+                .right(px(6.))
+                .bottom(relative(f))
+                .h(px(0.))
+                .flex()
+                .items_center()
+                .child(label(s))
+        }));
+    let x_labels =
+        div()
+            .ml(px(gutter))
+            .h(px(LABELS_H))
+            .relative()
+            .children(x_ticks.into_iter().map(|(f, s)| {
+                div()
+                    .absolute()
+                    .top(px(4.))
+                    .left(relative(f))
+                    .w(px(0.))
+                    .flex()
+                    .justify_center()
+                    .child(label(s))
+            }));
+    div()
+        .flex()
+        .flex_col()
+        .size_full()
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_1()
+                .min_h_0()
+                .child(y_labels)
+                .child(plot),
+        )
+        .child(x_labels)
+}
+
+/// A line plot's key (`.lkey`): a short line drawn as the plot draws it,
+/// and what it is.
+pub fn line_key(label: impl Into<SharedString>, look: LineLook, lt: &Lt) -> Div {
+    let c = lt.colors;
+    let mark = div().w(px(16.)).h(px(0.));
+    let mark = match look {
+        LineLook::Now => mark.border_t_2().border_color(c.text),
+        LineLook::After => mark.border_t_2().border_dashed().border_color(c.accent),
+        LineLook::Faint => mark.border_t_1().border_color(c.faint),
+    };
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.))
+        .text_size(lt.text(text::SMALL))
+        .text_color(c.muted)
+        .whitespace_nowrap()
+        .child(mark)
+        .child(label.into())
+}

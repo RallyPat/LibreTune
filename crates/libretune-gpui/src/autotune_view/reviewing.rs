@@ -27,7 +27,7 @@ use crate::table_view::Shown;
 use crate::theme::text;
 use crate::ui::{
     button, icon_button, icon_path_button, keep_cell_in_view, note, page_heading, primary_button,
-    section_box, section_header, segmented, side_toggle, tag, Tone,
+    section_box, section_header, segmented, tag, Tone,
 };
 use crate::units::Units;
 
@@ -413,18 +413,7 @@ impl AutoTuneView {
                     .gap(px(12.))
                     .child(lens)
                     .child(smooth)
-                    .child(
-                        side_toggle("autotune-side-toggle", self.side.open).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                crate::ui::fold_side(
-                                    &mut this.side,
-                                    &mut this.side_fold,
-                                    |v: &mut Self| &mut v.side_fold,
-                                    cx,
-                                )
-                            },
-                        )),
-                    ),
+                    .child(self.view_toggles(cx)),
             )
             .into_any_element()
     }

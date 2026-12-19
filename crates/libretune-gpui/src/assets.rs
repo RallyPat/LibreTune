@@ -189,6 +189,8 @@ pub mod icon {
     pub const COMPARE: &str = "icons/diff.svg";
     pub const COLLAPSE_ALL: &str = "icons/chevrons-down-up.svg";
     pub const SIDEBAR_RIGHT: &str = "icons/panel-right.svg";
+    /// The slice under a grid: its row and column as lines.
+    pub const SLICE: &str = "icons/chart-line.svg";
     pub const BACK: &str = "icons/arrow-left.svg";
     pub const TAB_LIST: &str = "icons/chevron-down.svg";
     // Settings sections.

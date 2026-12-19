@@ -69,6 +69,7 @@ pub mod simulator;
 pub mod table_file;
 pub mod table_grid;
 pub mod table_ops;
+pub mod table_slice;
 pub mod table_surface;
 pub mod tools_menu;
 pub mod tune;

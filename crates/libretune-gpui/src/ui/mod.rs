@@ -17,11 +17,11 @@
 //! | `grid.rs` | [`grid_frame`], [`grid_row`], [`grid_head`], [`grid_corner`], [`grid_cell`] ([`CellLook`]), [`grid_editor`], [`grid_trail`] | `.grid`, `.trail`, `th`, `td.sel/.live/.lock/.mod/.bad/.pending/.editing/.few/.rej`, `.h0`–`.h7` |
 //! | `gauge.rs` | [`number_card`], [`missing_card`], [`bar_card`], [`dial_card`], [`graph_card`], [`trend_card`] ([`Reading`], [`Scale`], [`History`], [`TrendLine`], [`Level`]), [`indicator`] | `.gauge`, `.gauge .bar/.dial/.spark/.trend`, `.gauge-light` |
 //! | `pen.rs` | [`pen::Pen`]: canvas drawing (boxes, arcs, bands, lines, text) for the graphics above | — |
-//! | `plot.rs` | [`curve_plot`] ([`PlotData`]), [`window_grip`] | `.plot`, `.grip` |
+//! | `plot.rs` | [`curve_plot`] ([`PlotData`]), [`line_plot`] ([`LinePlot`], [`PlotLine`], [`LineLook`]), [`line_key`], [`window_grip`] | `.plot`, `.lplot`, `.lkey`, `.grip` |
 //! | `surface.rs` | [`table_surface`] ([`SurfaceLook`]), [`surface_marks`] ([`Picked`]), [`surface_info`] | `.surface`, `.surface-info` |
 //! | `motion.rs` | [`motion::sliding`], [`motion::reveal`], [`motion::appear`], [`motion::fade_in`], [`motion::fade_text`], [`motion::ring_in`] | motion: `.slide`, `.reveal`, `.appear`, `.fade` |
 //! | `data.rs` | [`chip`], [`data_head`], [`data_number`], [`link_chip`], [`spread_bars`] | `.chip.page`, `.dt th`, `.dt td.num`, `.linkchip`, `.spread` |
-//! | `side.rs` | [`side_edge`], [`side_toggle`] ([`SideColumn`], [`SideDrag`]) | `.side`, `.side .edge` |
+//! | `side.rs` | [`side_edge`], [`side_toggle`], [`slice_toggle`] ([`SideColumn`], [`SideDrag`]) | `.side`, `.side .edge` |
 //! | `chrome.rs` | [`bar_button`], [`bar_separator`], [`menu_row`], [`menu_row_keyed`], [`menu_heading`] | the title bar's `.bt`, `.menu-item`, `.menu-head` |
 //!
 //! Toasts and the error dialog are in `notify.rs`: they are app services

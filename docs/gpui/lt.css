@@ -212,6 +212,10 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 /* Curve plot (ui/plot.rs): framed area, grid lines at round ticks, the curve in the accent, points hollow (selected: filled accent with a halo), live X as a line + dot in --live-ring; tick labels outside, muted mono */
 .plot{background:var(--panel);border:1px solid var(--border-strong);border-radius:var(--r-lg)}
 .plot .tick{font:500 var(--fs-small) var(--font-num);color:var(--muted)}
+/* Line plot (ui/plot.rs `line_plot`, the slice under a grid): no frame, grid lines at Y's ticks, Now in --text 1.75px, proposed in --accent 2px dashed 5 4, rows either side --faint 1px at 55 %; the cell as an accent line at 50 % and a 3.5px dot; tick labels faint mono, Y in a 40px gutter */
+.lplot .tick{font:500 var(--fs-small) var(--font-num);color:var(--faint)}
+/* A line plot's key: a 16px line as the plot draws it, then its name. */
+.lkey{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-small);color:var(--muted)} .lkey i{display:inline-block;width:16px;height:0;border-top:2px solid currentColor} .lkey i.dash{border-top-style:dashed} .lkey i.faint{border-top-width:1px}
 .grip{position:absolute;top:8px;bottom:8px;width:12px;margin-left:-6px;display:flex;align-items:center;justify-content:center;cursor:ew-resize} .grip > i{width:8px;height:26px;border-radius:4px;background:var(--accent);border:1px solid var(--chrome)} .grip:hover > i{height:32px}
 .grid td.pending{color:var(--accent)}
 .grid td.editing{padding:0 6px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--accent);text-align:left}

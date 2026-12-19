@@ -193,6 +193,8 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [x] Error state "Table Data Error" with Go Back — `tables/TableEditor2D.tsx` *(GPUI: the reason and Try again, in the tab; built, hand-tested 2026-12-14)*
 - [x] Open tables reload on `tune:loaded` and when their tab is activated — `hooks/useTableCurveRefresh.ts` *(GPUI: tables and curves read again on TuneLoaded and when the page cache finishes loading, and when their tab comes to the front; built, hand-tested 2026-12-14)*
 
+- [ ] *(new, M7 step 4)* The slice under the grid: the cell's row and column as lines, with the rows and columns either side faint; through the picked cell, else where the engine is; a toggle beside Grid / 3D shows it (off at first), kept with the view — *built, waiting for the hand test*
+
 ### Selection and editing
 - [x] Click; drag a rectangle; Shift+click extends from the anchor — `tables/TableGrid.tsx` *(GPUI: built, hand-tested 2026-12-14)*
 - [x] Click a row/column header selects the row/column; drag across headers; Shift+click extends — `tables/TableGrid.tsx` *(GPUI: Shift+click or Shift+drag adds a cell, block, row or column to the selection instead of stretching it (the user's choice; Shift+arrows still stretch); dragging across headers not yet; hand-tested 2026-12-14)*
@@ -556,6 +558,7 @@ dropped.
 - [ ] Settings remembered per table — *built, waiting for the hand test (M7 step 2): kept in the project (`autotune.json`), or by definition signature with none open (the demo)*
 - [ ] *(new, M7 step 3)* Smooth the changes: each change evened with its neighbours' (weighted by their samples) before taking them, the table's own shape kept; a toggle in the review's heading (core `autotune::review::smooth`) — *built, waiting for the hand test*
 - [ ] *(new, M7 step 3)* The review's side panel: the changes largest first (cell, before → after, the change), ‹ › through them with "N of M", a picked one shown on the grid; the review (view, smoothing, the ones rejected, the drive's length) reopens as left — *built, waiting for the hand test*
+- [ ] *(new, M7 step 4)* The slice under the grid: the cell's row across X and its column across Y as lines, side by side on one Y scale, with the rows and columns either side faint and the proposed values dashed ("Proposed" while watching, "After" in the review: the changes still to take); through the picked cell, else the engine's; a toggle beside the side panel's hides it, kept with the tab (core `table_slice`, `table_slice_view.rs`) — *built, waiting for the hand test*
 - [ ] *(fix, M7 step 3)* After a stop, the second table's proposals were read from the first's (the session's config, gone at the stop, said which was which) — *built, waiting for the hand test*
 - [ ] Tune health card: grade and score, coverage, anomaly/prediction badges, Refresh; tabs Regions (coverage, smoothness, monotonicity, recommendations) / Anomalies (type, cell, severity) / Predictions (method, confidence, current → predicted) (`get_tune_health_report`) — `components/tuner-ui/TuneHealth.tsx`
 

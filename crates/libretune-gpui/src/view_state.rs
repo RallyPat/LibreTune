@@ -34,6 +34,9 @@ pub struct ViewState {
     /// A table shown as a 3D surface (else the grid).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub surface: Option<bool>,
+    /// A table's slice under its grid shown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slice: Option<bool>,
     /// The surface's angle: yaw, pitch (radians) and zoom.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub camera: Option<(f64, f64, f64)>,

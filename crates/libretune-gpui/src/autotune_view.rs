@@ -33,8 +33,8 @@ use crate::theme::text;
 use crate::ui::{
     button, fold_side, grid_cell, grid_corner, grid_frame, grid_head, grid_row, keep_cell_in_view,
     menu_row, note, page_heading, primary_button, section_box, section_header, segmented,
-    select_button, side_edge, side_toggle, warn_note, CellLook, SideColumn, SideDrag, SideFold,
-    CELL_MAX_W, CELL_MIN_W, HAND_SCROLL_HOLD, HEAD_W,
+    select_button, side_edge, side_toggle, slice_toggle, warn_note, CellLook, SideColumn, SideDrag,
+    SideFold, CELL_MAX_W, CELL_MIN_W, HAND_SCROLL_HOLD, HEAD_W,
 };
 use crate::units::Units;
 use crate::workspace::Workspace;
@@ -65,6 +65,9 @@ pub struct SavedAutoTune {
     pub showing_second: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picked: Option<(usize, usize)>,
+    /// The slice under the grid hidden.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub slice_hidden: bool,
     /// The cards' column.
     #[serde(default, skip_serializing_if = "SideColumn::is_default")]
     pub side: SideColumn,
@@ -117,6 +120,8 @@ pub struct AutoTuneView {
     scrolled_by_hand: Option<Instant>,
     /// A session just stopped: its review opens on the largest change.
     pick_first: bool,
+    /// The slice under the grid shown (saved).
+    slice: bool,
     /// The cards' column: shown or hidden, its width (saved).
     side: SideColumn,
     /// Its edge being dragged.
@@ -205,6 +210,7 @@ impl AutoTuneView {
             scroll: ScrollHandle::new(),
             scrolled_by_hand: None,
             pick_first: false,
+            slice: !saved.slice_hidden,
             side: saved.side.restored(),
             side_drag: None,
             side_fold: SideFold::default(),
@@ -235,6 +241,7 @@ impl AutoTuneView {
             second: self.second.clone(),
             showing_second: self.showing_second,
             picked: self.picked,
+            slice_hidden: !self.slice,
             side: self.side,
             setting_up: self.setup_page.is_some(),
             setup_row: self.setup_row,
@@ -716,19 +723,82 @@ impl AutoTuneView {
                         )
                     })
                     .child(action)
-                    .child(
-                        side_toggle("autotune-side-toggle", self.side.open).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                fold_side(
-                                    &mut this.side,
-                                    &mut this.side_fold,
-                                    |v: &mut Self| &mut v.side_fold,
-                                    cx,
-                                )
-                            },
-                        )),
-                    ),
+                    .child(self.view_toggles(cx)),
             )
+    }
+
+    /// What shows beside the grid: the slice under it, the side column.
+    fn view_toggles(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        h_flex()
+            .gap(px(4.))
+            .child(
+                slice_toggle("autotune-slice-toggle", self.slice).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.slice = !this.slice;
+                        cx.notify();
+                    },
+                )),
+            )
+            .child(
+                side_toggle("autotune-side-toggle", self.side.open).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        fold_side(
+                            &mut this.side,
+                            &mut this.side_fold,
+                            |v: &mut Self| &mut v.side_fold,
+                            cx,
+                        )
+                    },
+                )),
+            )
+    }
+
+    /// The slice under the grid through the picked cell (else the engine's):
+    /// the values now, and what this session proposes (in the review, the
+    /// changes still to take).
+    fn slice_view(
+        &self,
+        data: &TableData,
+        name: &str,
+        review: Option<&Review>,
+        lt: &Lt,
+        cx: &App,
+    ) -> AnyElement {
+        let mut after = data.z_values.clone();
+        let mut put = |(c, r): (usize, usize), v: f64| {
+            if let Some(cell) = after.get_mut(r).and_then(|row| row.get_mut(c)) {
+                *cell = v;
+            }
+        };
+        match review {
+            Some(rv) => {
+                for p in &rv.changes {
+                    if rv.choice(self, p.cell()) == Choice::Pending {
+                        put(p.cell(), p.after);
+                    }
+                }
+            }
+            None => {
+                for (&cell, e) in self.heat.get(name).into_iter().flatten() {
+                    if e.hit_count > 0 {
+                        put(cell, e.recommended_value);
+                    }
+                }
+            }
+        }
+        crate::table_slice_view::slice_section(
+            data,
+            Some(&after),
+            if review.is_some() {
+                "After"
+            } else {
+                "Proposed"
+            },
+            self.picked.or_else(|| self.live_cell()),
+            &Units::get(cx),
+            lt,
+        )
+        .into_any_element()
     }
 
     /// The tables: what is tuned, a second table, which of them shows.
@@ -1394,7 +1464,10 @@ impl Render for AutoTuneView {
                 };
                 main = main
                     .child(legend)
-                    .child(self.grid(name, &data, review.as_ref(), &lt, cx));
+                    .child(self.grid(name, &data, review.as_ref(), &lt, cx))
+                    .when(self.slice, |m| {
+                        m.child(self.slice_view(&data, name, review.as_ref(), &lt, cx))
+                    });
             }
             None if self.tables.is_empty() => {
                 main = main.child(note(
@@ -1554,6 +1627,7 @@ mod tests {
             second: Some("veTable2Tbl".into()),
             showing_second: true,
             picked: Some((3, 4)),
+            slice_hidden: true,
             side: crate::ui::SideColumn {
                 open: false,
                 width: 480.,

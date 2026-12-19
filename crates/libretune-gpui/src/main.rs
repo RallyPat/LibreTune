@@ -43,6 +43,7 @@ mod settings_view;
 mod status_channels;
 mod table_dialogs;
 mod table_prefs;
+mod table_slice_view;
 mod table_view;
 mod tabs;
 mod temp_cal_view;

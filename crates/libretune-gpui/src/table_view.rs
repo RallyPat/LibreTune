@@ -86,11 +86,16 @@ pub struct TableView {
     /// hides it (nothing is selected), a click or an arrow key brings it
     /// back. The keys that change values need it.
     selected: bool,
+    /// A cell was picked (clicked, moved to, restored), not just the
+    /// first one a table opens on: the slice follows it, else the engine.
+    picked: bool,
     _focus_out: Option<Subscription>,
     /// The values before each change, for undo and redo.
     history: History,
     /// Shown as numbers or as a surface.
     mode: Mode,
+    /// The slice under the grid shown: the cell's row and column as lines.
+    slice: bool,
     /// Where the surface is seen from.
     camera: Camera,
     /// A drag turning the surface: where the pointer was last.
@@ -271,9 +276,13 @@ impl TableView {
             zero_at_bottom: false,
             selection: Selection::cell((0, 0)),
             selected: true,
+            picked: false,
             _focus_out: None,
             history: History::default(),
             mode: Mode::Grid,
+            // LIBRETUNE_DEBUG_TABLE_SLICE: tables open with the slice shown.
+            slice: cfg!(debug_assertions)
+                && std::env::var_os("LIBRETUNE_DEBUG_TABLE_SLICE").is_some(),
             camera: Camera::default(),
             turning: None,
             live: None,
@@ -695,6 +704,7 @@ impl TableView {
         if clicks == 2 && !shift {
             self.selection = Selection::cell(cell);
             self.selected = true;
+            self.picked = true;
             self.start_edit(None, window, cx);
             return;
         }
@@ -702,6 +712,7 @@ impl TableView {
         // Shift adds a block to what is selected; a drag stretches it.
         let shift = shift && self.selected;
         self.selected = true;
+        self.picked = true;
         self.selection = if shift {
             self.selection.clone().add_block(Selection::cell(cell))
         } else {
@@ -997,6 +1008,7 @@ impl TableView {
             self.selection = Selection::cell(cell);
         }
         self.selected = true;
+        self.picked = true;
         cx.notify();
     }
 
@@ -1150,6 +1162,7 @@ impl TableView {
         );
         self.selection = Selection::cell(cell);
         self.selected = true;
+        self.picked = true;
         self.problem = None;
         window.focus(&self.focus, cx);
         // Centre it in the values' view, as far as they scroll.
@@ -2047,6 +2060,7 @@ impl TableView {
             pick
         };
         self.selected = true;
+        self.picked = true;
         cx.notify();
     }
 
@@ -2181,6 +2195,7 @@ impl TableView {
             // Back where it was, before moving on.
             cx.stop_propagation();
             self.selected = true;
+            self.picked = true;
             cx.notify();
             return;
         }
@@ -2196,6 +2211,7 @@ impl TableView {
         if next != self.selection || !self.selected {
             self.selection = next;
             self.selected = true;
+            self.picked = true;
             cx.notify();
         }
     }
@@ -2966,6 +2982,25 @@ impl Render for TableView {
             Mode::Grid => self.grid(&data, &prefs, &lt, cx).into_any_element(),
             Mode::Surface => self.surface_view(&data, &prefs, &lt, cx).into_any_element(),
         };
+        // The slice: through the selected cell, else where the engine is.
+        let slice = (self.slice && self.mode == Mode::Grid && !self.in_dialog).then(|| {
+            let cell = if self.selected && self.picked {
+                Some(self.selection.focus)
+            } else {
+                self.live
+                    .filter(|_| self.follow)
+                    .map(|(c, r)| (c.round() as usize, r.round() as usize))
+            };
+            crate::table_slice_view::slice_section(&data, None, "", cell, &prefs, &lt)
+        });
+        let slice_toggle = (self.mode == Mode::Grid).then(|| {
+            crate::ui::slice_toggle("table-slice-toggle", self.slice).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.slice = !this.slice;
+                    cx.notify();
+                },
+            ))
+        });
         page.when(!self.in_dialog, |page| {
             page.child(
                 div()
@@ -2979,13 +3014,22 @@ impl Render for TableView {
                         format!("Table · {}", data.name),
                         &lt,
                     ))
-                    .child(div().flex_shrink_0().child(switch)),
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .children(slice_toggle)
+                            .child(switch),
+                    ),
             )
         })
         .children(self.log_strip(&lt, cx))
         .children(self.log_note.clone().map(|n| note(n, &lt)))
         .child(self.toolbar(&data, &prefs, &lt, window, cx))
         .child(body)
+        .children(slice)
         .child(self.status(&data, &prefs, &lt))
         .into_any_element()
     }
@@ -3093,6 +3137,7 @@ impl TableView {
         crate::view_state::ViewState {
             scroll: self.kept_scroll.saved(),
             surface: Some(self.mode == Mode::Surface),
+            slice: Some(self.slice),
             camera: Some((yaw, pitch, zoom)),
             selection: self.selected.then(|| crate::view_state::SavedSelection {
                 anchor: self.selection.anchor,
@@ -3109,6 +3154,9 @@ impl TableView {
         if let Some(surface) = state.surface {
             self.mode = if surface { Mode::Surface } else { Mode::Grid };
         }
+        if let Some(slice) = state.slice {
+            self.slice = slice;
+        }
         if let Some((yaw, pitch, zoom)) = state.camera {
             if yaw.is_finite() && pitch.is_finite() && zoom.is_finite() && zoom > 0.0 {
                 self.camera = Camera { yaw, pitch, zoom };
@@ -3122,6 +3170,7 @@ impl TableView {
                     kept: s.kept,
                 };
                 self.selected = true;
+                self.picked = true;
             }
             None => self.selected = false,
         }

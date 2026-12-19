@@ -211,6 +211,21 @@ pub fn side_toggle(id: impl Into<ElementId>, open: bool) -> Button {
     .selected(open)
 }
 
+/// A toolbar button showing or hiding the slice under a grid (its row and
+/// column as lines), selected while it shows.
+pub fn slice_toggle(id: impl Into<ElementId>, open: bool) -> Button {
+    crate::ui::icon_path_button(
+        id,
+        icon::SLICE,
+        if open {
+            "Hide the slice"
+        } else {
+            "Show the slice: the cell's row and column as lines"
+        },
+    )
+    .selected(open)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{SideColumn, SideDrag, SideFold, SIDE_DEFAULT, SIDE_MAX, SIDE_MIN};
