@@ -230,6 +230,17 @@ fn start_label(fixable: usize, blocked: bool) -> String {
     }
 }
 
+/// The primary button for a log: fix first, or run on it.
+fn run_label(fixable: usize, blocked: bool) -> String {
+    match fixable {
+        0 if blocked => "Run Anyway".into(),
+        0 => "Run on the Log".into(),
+        1 => "Fix It and Run".into(),
+        2 => "Fix Both and Run".into(),
+        n => format!("Fix {n} and Run"),
+    }
+}
+
 fn weighting_name(w: HitWeighting) -> &'static str {
     match w {
         HitWeighting::Uniform => "Every sample alike",
@@ -262,6 +273,8 @@ pub enum SetupEvent {
     Started,
     /// A row was opened or closed (kept with the tab).
     Opened(Option<Row>),
+    /// The set-up kept, to run the log on again.
+    RunLog,
 }
 
 pub struct SetupPage {
@@ -284,6 +297,8 @@ pub struct SetupPage {
     unsaved: bool,
     starting: bool,
     problem: Option<String>,
+    /// The set-up for running a log (its name), not for a drive.
+    for_log: Option<String>,
     _check: Task<()>,
     _save: Task<()>,
     _subs: Vec<Subscription>,
@@ -334,10 +349,18 @@ impl SetupPage {
             unsaved: false,
             starting: false,
             problem: None,
+            for_log: None,
             _check: Task::ready(()),
             _save: Task::ready(()),
             _subs: Vec::new(),
         }
+    }
+
+    /// The set-up for running the log `name` again: kept as it's edited,
+    /// and its button runs the log, connected or not.
+    pub fn for_log(mut self, name: String) -> Self {
+        self.for_log = Some(name);
+        self
     }
 
     fn connected(&self, cx: &App) -> bool {
@@ -553,6 +576,27 @@ impl SetupPage {
         let Some(setup) = self.setup.clone() else {
             return;
         };
+        if self.for_log.is_some() {
+            let table = self.table.clone();
+            let saved = self
+                .backend
+                .run(move |b| async move { b.save_autotune_setup(table, setup).await });
+            self.unsaved = false;
+            self.starting = true;
+            cx.spawn(async move |this, cx| {
+                let result = saved.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.starting = false;
+                    match result.and_then(|r| r.map_err(|e| e.to_string())) {
+                        Ok(()) => cx.emit(SetupEvent::RunLog),
+                        Err(e) => this.problem = Some(format!("The set-up wasn't kept: {e}")),
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
         self.unsaved = true;
         self.save_now();
         self.starting = true;
@@ -844,11 +888,35 @@ impl SetupPage {
             .iter()
             .any(|f| f.severity == Severity::Blocker);
         let ready = self.setup.is_some() && self.report.is_some() && !self.starting;
-        let title = match &self.second {
-            Some((_, second)) => format!("Start AutoTune on {} and {second}", self.title),
-            None => format!("Start AutoTune on {}", self.title),
+        let for_log = self.for_log.is_some();
+        let title = match (&self.for_log, &self.second) {
+            (Some(log), _) => format!("Settings for AutoTune on {log}"),
+            (None, Some((_, second))) => format!("Start AutoTune on {} and {second}", self.title),
+            (None, None) => format!("Start AutoTune on {}", self.title),
         };
-        let primary = if !connected {
+        let subtitle = if for_log {
+            format!(
+                "Kept with {}, for driving too. The log is run again with them.",
+                self.title
+            )
+        } else {
+            "Checked against this tune before you drive. Nothing is sent to the ECU \
+             until you review the changes."
+                .to_string()
+        };
+        let primary = if for_log {
+            primary_button(
+                "autotune-setup-run-log",
+                if self.starting {
+                    "Running…".to_string()
+                } else {
+                    run_label(fixable, blocked)
+                },
+            )
+            .icon(Icon::empty().path(icon::PLAY))
+            .disabled(!ready)
+            .on_click(cx.listener(move |this, _, window, cx| this.start(fixable > 0, window, cx)))
+        } else if !connected {
             primary_button("autotune-setup-connect", "Connect…")
                 .icon(Icon::empty().path(icon::CONNECTION))
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -873,12 +941,12 @@ impl SetupPage {
             .w_full()
             .items_start()
             .gap(px(12.))
-            .child(div().flex_1().min_w_0().child(page_heading(
-                title,
-                "Checked against this tune before you drive. Nothing is sent to the ECU \
-                 until you review the changes.",
-                lt,
-            )))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(page_heading(title, subtitle, lt)),
+            )
             .child(
                 h_flex()
                     .flex_shrink_0()
@@ -888,15 +956,20 @@ impl SetupPage {
                             .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                     )
                     // Only beside "Fix … and Start": starting without the fixes.
-                    .when(connected && fixable > 0, |row| {
+                    .when((connected || for_log) && fixable > 0, |row| {
                         row.child(
-                            button("autotune-setup-anyway", "Start Anyway")
-                                .disabled(!ready)
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| {
-                                        this.start(false, window, cx)
-                                    }),
-                                ),
+                            button(
+                                "autotune-setup-anyway",
+                                if for_log {
+                                    "Run Anyway"
+                                } else {
+                                    "Start Anyway"
+                                },
+                            )
+                            .disabled(!ready)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.start(false, window, cx)),
+                            ),
                         )
                     })
                     .child(primary),
@@ -1514,7 +1587,7 @@ impl Render for SetupPage {
 
 #[cfg(test)]
 mod tests {
-    use super::{num, parse, start_label, DelayMode, Field};
+    use super::{num, parse, run_label, start_label, DelayMode, Field};
     use libretune_backend::autotune_setup::defaults_for;
 
     #[test]
@@ -1533,6 +1606,8 @@ mod tests {
     fn the_start_button_says_how_many_it_fixes() {
         assert_eq!(start_label(0, false), "Start");
         assert_eq!(start_label(0, true), "Start Anyway");
+        assert_eq!(run_label(0, false), "Run on the Log");
+        assert_eq!(run_label(3, false), "Fix 3 and Run");
         assert_eq!(start_label(1, true), "Fix It and Start");
         assert_eq!(start_label(2, false), "Fix Both and Start");
         assert_eq!(start_label(3, false), "Fix 3 and Start");

@@ -10,6 +10,8 @@
 //! backend's.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::menu::DropdownMenu as _;
@@ -18,7 +20,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use libretune_backend::autotune_misc::{AutoTuneHeatEntry, AutotuneStatus};
 use libretune_backend::table_internals::TableData;
-use libretune_core::autotune::AutoTuneState;
 use libretune_core::table_grid;
 use libretune_core::table_slice::Second;
 use libretune_core::table_surface::bin_position;
@@ -40,6 +41,7 @@ use crate::ui::{
 use crate::units::Units;
 use crate::workspace::Workspace;
 
+mod from_log;
 mod reviewing;
 
 /// A cell with fewer samples than this is hatched: too few to go by.
@@ -87,6 +89,11 @@ pub struct SavedAutoTune {
     pub rejected: HashMap<String, Vec<(usize, usize)>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drove_secs: Option<u64>,
+    /// The log AutoTune was run on, and its changes being reviewed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub log_reviewing: bool,
 }
 
 pub struct AutoTuneView {
@@ -148,6 +155,20 @@ pub struct AutoTuneView {
     accepting: bool,
     /// The review's list of changes.
     list_scroll: ScrollHandle,
+    /// A log AutoTune ran on: its proposals are the review's (step 5).
+    log: Option<from_log::FromLog>,
+    /// Its changes being reviewed, in place of its summary (saved).
+    log_reviewing: bool,
+    /// Run on this log once the tables are known (it was open when left).
+    log_soon: Option<PathBuf>,
+    /// The folder's logs, for "From a Log…".
+    logs: Rc<Vec<libretune_backend::data_logging::LogFile>>,
+    /// Where the pointer is along the log's strip, and the strip's place.
+    strip_hover: Option<f32>,
+    strip_bounds: Option<Bounds<Pixels>>,
+    /// Bumped when the proposals are replaced: proposals read before are
+    /// stale.
+    heat_gen: u64,
     _poll: Task<()>,
 }
 
@@ -170,10 +191,10 @@ impl AutoTuneView {
                     continue;
                 };
                 // Proposals change only while it runs, or when it stops.
-                let tables = this
-                    .update(cx, |this, cx| this.take_status(status, cx))
+                let asked = this
+                    .update(cx, |this, cx| (this.take_status(status, cx), this.heat_gen))
                     .ok();
-                let Some(tables) = tables else { return };
+                let Some((tables, gen)) = asked else { return };
                 for table in tables {
                     let name = table.clone();
                     let heat = backend
@@ -181,7 +202,7 @@ impl AutoTuneView {
                         .await;
                     if let Ok(Ok(heat)) = heat {
                         let alive = this
-                            .update(cx, |this, cx| this.take_heat(table, heat, cx))
+                            .update(cx, |this, cx| this.take_heat(table, heat, gen, cx))
                             .is_ok();
                         if !alive {
                             return;
@@ -230,9 +251,17 @@ impl AutoTuneView {
             locked: HashMap::new(),
             accepting: false,
             list_scroll: ScrollHandle::new(),
+            log: None,
+            log_reviewing: saved.log_reviewing && saved.log.is_some(),
+            log_soon: saved.log,
+            logs: Rc::default(),
+            strip_hover: None,
+            strip_bounds: None,
+            heat_gen: 0,
             _poll: poll,
         };
         me.read_tables(cx);
+        me.read_logs(cx);
         me
     }
 
@@ -259,6 +288,12 @@ impl AutoTuneView {
                 })
                 .collect(),
             drove_secs: self.drove.map(|d| d.as_secs()),
+            log: self
+                .log
+                .as_ref()
+                .map(|l| l.path.clone())
+                .or_else(|| self.log_soon.clone()),
+            log_reviewing: self.log_reviewing,
         }
     }
 
@@ -343,8 +378,13 @@ impl AutoTuneView {
                         }
                         if std::mem::take(&mut this.start_soon) {
                             this.start(cx);
-                        } else if std::mem::take(&mut this.setup_soon) && !this.running() {
-                            this.open_setup(cx);
+                        } else {
+                            if let Some(log) = this.log_soon.take() {
+                                this.run_log(log, cx);
+                            }
+                            if std::mem::take(&mut this.setup_soon) && !this.running() {
+                                this.open_setup(cx);
+                            }
                         }
                         cx.notify();
                     });
@@ -365,6 +405,10 @@ impl AutoTuneView {
         if status.running && self.setup_page.take().is_some() {
             // Started elsewhere (a debug hook): nothing left to set up.
             self._setup_sub = None;
+        }
+        if status.running && self.log.take().is_some() {
+            // Started elsewhere: the log's review is over.
+            self.log_reviewing = false;
         }
         if status.running {
             // A session found running decides what shows.
@@ -398,15 +442,34 @@ impl AutoTuneView {
             .collect()
     }
 
-    fn take_heat(&mut self, table: String, heat: Vec<AutoTuneHeatEntry>, cx: &mut Context<Self>) {
+    /// Proposals polled: kept unless they were read before the proposals
+    /// were replaced, or a log is being run.
+    fn take_heat(
+        &mut self,
+        table: String,
+        heat: Vec<AutoTuneHeatEntry>,
+        gen: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if gen != self.heat_gen || self.log.as_ref().is_some_and(|l| l.run.is_none()) {
+            return;
+        }
+        if self.put_heat(table, heat) {
+            cx.notify();
+        }
+    }
+
+    /// Keeps `table`'s proposals; whether they changed.
+    fn put_heat(&mut self, table: String, heat: Vec<AutoTuneHeatEntry>) -> bool {
         let cells: HashMap<(usize, usize), AutoTuneHeatEntry> = heat
             .into_iter()
             .map(|e| ((e.cell_x, e.cell_y), e))
             .collect();
-        if self.heat.get(&table) != Some(&cells) {
-            self.heat.insert(table, cells);
-            cx.notify();
+        if self.heat.get(&table) == Some(&cells) {
+            return false;
         }
+        self.heat.insert(table, cells);
+        true
     }
 
     /// Whether a session is watching the engine (the tab's busy badge).
@@ -479,8 +542,14 @@ impl AutoTuneView {
             .map(|s| (s.clone(), self.title_of(&s).to_string()));
         let (backend, workspace, row) =
             (self.backend.clone(), self.workspace.clone(), self.setup_row);
-        let page =
-            cx.new(|cx| SetupPage::new(backend, workspace, (table, title), units, second, row, cx));
+        let log = self.log.as_ref().map(|l| l.name.clone());
+        let page = cx.new(|cx| {
+            let page = SetupPage::new(backend, workspace, (table, title), units, second, row, cx);
+            match log {
+                Some(name) => page.for_log(name),
+                None => page,
+            }
+        });
         self._setup_sub = Some(cx.subscribe(&page, |this, _, e: &SetupEvent, cx| {
             match e {
                 SetupEvent::Cancel => {}
@@ -488,6 +557,14 @@ impl AutoTuneView {
                 SetupEvent::Opened(row) => {
                     this.setup_row = *row;
                     return;
+                }
+                SetupEvent::RunLog => {
+                    if let Some(path) = this.log.as_ref().map(|l| l.path.clone()) {
+                        this.setup_page = None;
+                        this._setup_sub = None;
+                        this.run_log(path, cx);
+                        return;
+                    }
                 }
             }
             this.setup_page = None;
@@ -549,6 +626,9 @@ impl AutoTuneView {
 
     /// A session this tab started began: the last one's review is gone.
     fn session_began(&mut self) {
+        self.log = None;
+        self.log_reviewing = false;
+        self.heat_gen += 1;
         self.started = Some(Instant::now());
         self.heat.clear();
         self.rejected.clear();
@@ -665,7 +745,8 @@ impl AutoTuneView {
                 count(left_out)
             )
         } else if !self.connected(cx) {
-            "Not connected. AutoTune watches the engine, so it needs the ECU.".to_string()
+            "Not connected. AutoTune needs the ECU to watch the engine, or a log to run on."
+                .to_string()
         } else if self.heat.values().any(|h| !h.is_empty()) {
             format!(
                 "Stopped · {} samples used. The proposals stay until the next start.",
@@ -723,6 +804,7 @@ impl AutoTuneView {
                                 .child("Watching"),
                         )
                     })
+                    .when(!running, |row| row.child(self.log_picker(lt, cx)))
                     .child(action)
                     .child(self.view_toggles(cx)),
             )
@@ -1265,8 +1347,18 @@ impl AutoTuneView {
                                     .child(format!("{pct:+.1} %")),
                             ),
                     )
-                    .child(kv("Samples", count(e.hit_count as u64)))
-                    .child(kv("Weight", format!("{:.2}", e.hit_weighting)))
+                    .map(|b| match self.log_cell_rows((c, r), cx) {
+                        Some(rows) => b.children(rows.into_iter().map(|(k, v)| kv(&k, v))).child(
+                            div()
+                                .mt(px(4.))
+                                .text_size(lt.text(text::SMALL))
+                                .text_color(colors.faint)
+                                .child("Its visits are the ticks on the strip."),
+                        ),
+                        None => b
+                            .child(kv("Samples", count(e.hit_count as u64)))
+                            .child(kv("Weight", format!("{:.2}", e.hit_weighting))),
+                    })
                     .when(e.hit_count < FEW, |b| {
                         b.child(
                             div()
@@ -1314,14 +1406,22 @@ impl AutoTuneView {
 
     fn reasons_card(&self, lt: &Lt) -> AnyElement {
         let colors = lt.colors;
-        let reasons = self
-            .status
-            .as_ref()
-            .map(|s| s.rejections.clone())
-            .unwrap_or_default();
-        let most = reasons.iter().map(|r| r.count).max().unwrap_or(0).max(1);
-        let rows = reasons.iter().take(6).map(|r| {
-            let share = r.count as f32 / most as f32;
+        let reasons: Vec<(String, u64)> = match self.log_reasons() {
+            Some(r) => r,
+            None => self
+                .status
+                .as_ref()
+                .map(|s| {
+                    s.rejections
+                        .iter()
+                        .map(|r| (r.reason.clone(), r.count))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        };
+        let most = reasons.iter().map(|r| r.1).max().unwrap_or(0).max(1);
+        let rows = reasons.iter().take(6).map(|(reason, n)| {
+            let share = *n as f32 / most as f32;
             v_flex()
                 .w_full()
                 .py(px(4.))
@@ -1331,12 +1431,12 @@ impl AutoTuneView {
                         .w_full()
                         .justify_between()
                         .text_size(lt.text(text::CONTROL))
-                        .child(AutoTuneState::rejection_label(&r.reason).to_string())
+                        .child(from_log::reason_label(reason).to_string())
                         .child(
                             div()
                                 .font_family(text::NUM_FONT)
                                 .text_color(colors.muted)
-                                .child(count(r.count)),
+                                .child(count(*n)),
                         ),
                 )
                 .child(
@@ -1440,18 +1540,35 @@ impl Render for AutoTuneView {
                 self.show_cell(first.cell(), cx);
             }
         }
-        let heading = match &review {
-            Some(rv) => self.review_heading(rv, &lt, cx),
-            None => self.heading(&lt, cx).into_any_element(),
+        // A log's summary, before its review.
+        let log_page = self.log.is_some() && !self.log_reviewing;
+        let heading = match (&self.log, &review) {
+            (Some(log), rv) if log_page => self.log_heading(log, rv.as_ref(), &lt, cx),
+            (_, Some(rv)) => self.review_heading(rv, &lt, cx),
+            (_, None) => self.heading(&lt, cx).into_any_element(),
         };
         let mut main = v_flex()
             .flex_1()
             .min_w_0()
-            .h_full()
-            .min_h_0()
+            .map(|m| {
+                // The log's summary scrolls, so the grid keeps room for its
+                // rows under the numbers and the strip.
+                if log_page {
+                    m.min_h_full()
+                } else {
+                    m.h_full().min_h_0()
+                }
+            })
             .gap(px(14.))
-            .child(heading)
-            .child(self.tables_row(review.is_some(), &lt, cx));
+            .child(heading);
+        if let Some(run) = self.log.as_ref().and_then(|l| l.run.as_ref()) {
+            if log_page {
+                main = main
+                    .child(self.log_stats(run, review.as_ref(), &lt))
+                    .child(self.log_strip(run, &lt, cx));
+            }
+        }
+        main = main.child(self.tables_row(review.is_some() || log_page, &lt, cx));
         if let Some(problem) = self.problem.clone() {
             main = main.child(warn_note(problem, &lt));
         }
@@ -1463,12 +1580,27 @@ impl Render for AutoTuneView {
             Some((name, data)) => {
                 let data = data.clone();
                 let legend = match &review {
+                    Some(_) if log_page => self.log_legend(&data, &lt, cx),
                     Some(_) => self.review_legend(&data, &lt),
                     None => self.legend(&data, &lt).into_any_element(),
                 };
+                let rows_room = lt.metrics.row * 11.0;
                 main = main
                     .child(legend)
-                    .child(self.grid(name, &data, review.as_ref(), &lt, cx))
+                    .child({
+                        let grid = self.grid(name, &data, review.as_ref(), &lt, cx);
+                        if log_page {
+                            // The page scrolls: the grid gets a height of its own.
+                            v_flex()
+                                .w_full()
+                                .flex_none()
+                                .h(px(rows_room))
+                                .child(grid)
+                                .into_any_element()
+                        } else {
+                            grid.into_any_element()
+                        }
+                    })
                     .when(self.slice, |m| {
                         m.child(self.slice_view(&data, name, review.as_ref(), &lt, cx))
                     });
@@ -1494,6 +1626,16 @@ impl Render for AutoTuneView {
                 .flex_shrink_0()
                 .pl(px(GAP))
                 .child(match &review {
+                    // The log's summary: the cell, why samples were left
+                    // out, the held-back check.
+                    _ if log_page => v_flex()
+                        .id("autotune-side")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .gap(px(14.))
+                        .child(self.cell_card(&lt, cx))
+                        .child(self.reasons_card(&lt))
+                        .child(self.held_back_note(&lt)),
                     // The changes fill the column; their list scrolls.
                     Some(rv) => v_flex()
                         .id("autotune-side")
@@ -1534,6 +1676,7 @@ impl Render for AutoTuneView {
         });
         div()
             .id("autotune-page")
+            .relative()
             .size_full()
             .bg(colors.bg)
             // Dragging the side column's edge: the pointer may be anywhere.
@@ -1557,8 +1700,12 @@ impl Render for AutoTuneView {
                     )
             })
             .child(
+                // Placed over the page, not sizing it: the pane scrolls
+                // what is taller than it, and a long change list would
+                // make the page as tall as itself.
                 h_flex()
-                    .size_full()
+                    .absolute()
+                    .inset_0()
                     .items_start()
                     .px(px(24.))
                     .py(px(18.))
@@ -1576,7 +1723,18 @@ impl Render for AutoTuneView {
                             });
                         }
                     })
-                    .child(main)
+                    .child(if log_page {
+                        div()
+                            .id("autotune-log-main")
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .overflow_y_scroll()
+                            .child(main)
+                            .into_any_element()
+                    } else {
+                        main.into_any_element()
+                    })
                     .children(side),
             )
             .into_any_element()
@@ -1637,6 +1795,8 @@ mod tests {
                 width: 480.,
             },
             setting_up: true,
+            log: Some("drive.csv".into()),
+            log_reviewing: true,
             setup_row: Some(crate::autotune_setup::Row::Delay),
             lens: super::Lens::Coverage,
             smoothed: true,

@@ -1923,6 +1923,22 @@ impl Workspace {
         self.panes_changed(cx);
     }
 
+    /// The Log tab, showing the log at `path` ("Open in the Log Tab").
+    pub fn show_log_file(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        self.open_log(cx);
+        if let Some(view) = self.log_view_in_front() {
+            view.update(cx, |v, cx| v.open(path, cx));
+        }
+    }
+
+    /// The AutoTune tab, run on the log at `path` (the Log tab's AutoTune).
+    pub fn autotune_log(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        self.open_tool(views::AUTOTUNE_TAB, cx);
+        if let Some(view) = &self.views.autotune {
+            view.update(cx, |v, cx| v.run_log_when_ready(path, cx));
+        }
+    }
+
     /// The Log tab to act in: the focused pane's, if it shows one, else the
     /// first.
     fn log_view_in_front(&self) -> Option<Entity<crate::log_view::LogView>> {

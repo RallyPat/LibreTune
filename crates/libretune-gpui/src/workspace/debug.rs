@@ -375,6 +375,25 @@ impl Workspace {
                     })
                     .detach();
                 }
+            } else if let Some(rest) = label.strip_prefix("AutoTune:log") {
+                // The AutoTune tab run on a log: the one named
+                // (`AutoTune:log:/path/to.csv`), else the newest finished.
+                let named = rest.strip_prefix(':').map(std::path::PathBuf::from);
+                let newest = self.backend.run(|b| async move { b.recent_logs().await });
+                cx.spawn(async move |this, cx| {
+                    let path = match named {
+                        Some(p) => Some(p),
+                        None => newest
+                            .await
+                            .ok()
+                            .and_then(|logs| logs.into_iter().find(|l| !l.recording))
+                            .map(|l| l.path),
+                    };
+                    if let Some(path) = path {
+                        let _ = this.update(cx, |w, cx| w.autotune_log(path, cx));
+                    }
+                })
+                .detach();
             } else if label == "AutoTune:start" {
                 // The AutoTune tab, a session started once its tables load.
                 self.open_tool(views::AUTOTUNE_TAB, cx);

@@ -152,6 +152,15 @@ TCP stands in for an ECU.
      cell, else the engine's; shown at first in AutoTune, hidden at first
      in the table editor (a toggle beside Grid / 3D), kept either way.
   5. AutoTune from a log, with the strip of where samples came from.
+     *Built 2026-12-19, waiting for the hand test.* "From a Log…" on the
+     AutoTune heading, or AutoTune on a finished log in the Log tab, runs
+     the log through the live session's set-up and filters (the same
+     sample reading as live, in the backend). Its page shows the numbers
+     (samples, used, left out, cells changing, the held-back check), the
+     strip of where in the log the samples came from (hover, the picked
+     cell's visits as ticks), the reasons, and the grid; "Review N
+     Changes…" opens the usual review (Log Summary goes back). Settings…
+     re-runs it; Close lets the proposals go. Kept with the tab.
   6. The AFR delay test: set-up, running, its rpm × load table, and using
      the fitted delay in AutoTune.
 - **M6 done (2026-12-16 – 2026-12-17)**, in five steps, each hand-tested:

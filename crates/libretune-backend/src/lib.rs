@@ -16,6 +16,7 @@ pub mod annotations;
 pub mod apply_base_map;
 pub mod autosave;
 pub mod autotune_export;
+pub mod autotune_log;
 pub mod autotune_misc;
 pub mod autotune_preflight;
 pub mod autotune_review;

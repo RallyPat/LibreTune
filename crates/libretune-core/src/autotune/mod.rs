@@ -499,9 +499,10 @@ pub struct AutoTuneReferenceTables {
 ///
 /// Defaults to VE, which is what every existing session is.
 // Not `Eq`: the trim range is `f64`, and `f64` is only `PartialEq`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum TuneTableKind {
     /// A volumetric-efficiency table (absolute, positive).
+    #[default]
     Ve,
     /// A per-cylinder fuel trim table: a signed percent correction whose
     /// valid range the INI declares (MegaSquirt 3: −12.7…12.7, Speeduino:

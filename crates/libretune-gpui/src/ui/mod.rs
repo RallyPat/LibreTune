@@ -20,7 +20,7 @@
 //! | `plot.rs` | [`curve_plot`] ([`PlotData`]), [`line_plot`] ([`LinePlot`], [`PlotLine`], [`LineLook`]), [`line_key`], [`window_grip`] | `.plot`, `.lplot`, `.lkey`, `.grip` |
 //! | `surface.rs` | [`table_surface`] ([`SurfaceLook`]), [`surface_marks`] ([`Picked`]), [`surface_info`] | `.surface`, `.surface-info` |
 //! | `motion.rs` | [`motion::sliding`], [`motion::reveal`], [`motion::appear`], [`motion::fade_in`], [`motion::fade_text`], [`motion::ring_in`] | motion: `.slide`, `.reveal`, `.appear`, `.fade` |
-//! | `data.rs` | [`chip`], [`data_head`], [`data_number`], [`link_chip`], [`spread_bars`] | `.chip.page`, `.dt th`, `.dt td.num`, `.linkchip`, `.spread` |
+//! | `data.rs` | [`chip`], [`data_head`], [`data_number`], [`link_chip`], [`spread_bars`], [`stat_tile`], [`stretch_strip`] ([`Stretch`]) | `.chip.page`, `.dt th`, `.dt td.num`, `.linkchip`, `.spread`, `.stat`, `.strip` |
 //! | `side.rs` | [`side_edge`], [`side_toggle`], [`slice_toggle`] ([`SideColumn`], [`SideDrag`]) | `.side`, `.side .edge` |
 //! | `chrome.rs` | [`bar_button`], [`bar_separator`], [`menu_row`], [`menu_row_keyed`], [`menu_heading`] | the title bar's `.bt`, `.menu-item`, `.menu-head` |
 //!

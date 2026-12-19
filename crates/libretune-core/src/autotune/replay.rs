@@ -19,9 +19,10 @@
 
 use super::{
     AutoTuneAuthorityLimits, AutoTuneFilters, AutoTuneReferenceTables, AutoTuneSettings,
-    AutoTuneState, VEDataPoint, STEADY_LOAD_TOLERANCE, STEADY_RPM_TOLERANCE,
+    AutoTuneState, TuneTableKind, VEDataPoint, STEADY_LOAD_TOLERANCE, STEADY_RPM_TOLERANCE,
 };
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// A recorded drive, one array per channel.
@@ -53,6 +54,12 @@ pub struct LogChannels {
     pub fuel_cut: Vec<f64>,
     #[serde(default)]
     pub accel_enrich: Vec<f64>,
+    /// Each sample's verdict from the definition's own filters, asked by the
+    /// caller of the raw values (they read channels a sample here doesn't
+    /// carry): `Some(reason)` leaves it out under that reason. Empty: the
+    /// definition declares none.
+    #[serde(default)]
+    pub declared: Vec<Option<String>>,
 }
 
 impl LogChannels {
@@ -119,6 +126,12 @@ pub struct ReplayConfig {
     /// Also score the proposal against samples it never saw.
     #[serde(default = "default_true")]
     pub validate: bool,
+    /// Cells AutoTune leaves alone.
+    #[serde(default)]
+    pub locked: Vec<(usize, usize)>,
+    /// What the table is: a per-cylinder trim is corrected differently.
+    #[serde(skip)]
+    pub table_kind: TuneTableKind,
 }
 
 fn default_true() -> bool {
@@ -133,6 +146,8 @@ impl Default for ReplayConfig {
             authority: AutoTuneAuthorityLimits::default(),
             strict_lambda_match: true,
             validate: true,
+            locked: Vec::new(),
+            table_kind: TuneTableKind::Ve,
         }
     }
 }
@@ -167,7 +182,7 @@ pub struct CellResult {
 #[derive(Debug, Clone, Serialize)]
 pub struct SampleVerdict {
     /// `None` when the sample was accepted.
-    pub rejected_because: Option<&'static str>,
+    pub rejected_because: Option<Cow<'static, str>>,
     /// Cell the sample was attributed to, once accepted.
     pub cell: Option<(usize, usize)>,
 }
@@ -182,6 +197,22 @@ pub struct ValidationScore {
     pub worsened_pct: f64,
     pub scored: usize,
     pub folds: u64,
+    /// Each scored cell's held-back samples.
+    pub cells: Vec<CellScore>,
+    /// Percent of scored cells the proposal moves further from target, on
+    /// average.
+    pub cells_worse_pct: f64,
+}
+
+/// One cell's held-back samples: their mean distance from the target, in
+/// AFR, as measured and as the proposal would have made it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CellScore {
+    pub x: usize,
+    pub y: usize,
+    pub before: f64,
+    pub after: f64,
+    pub scored: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -204,7 +235,20 @@ pub fn replay(
     tables: &AutoTuneReferenceTables,
     config: &ReplayConfig,
 ) -> ReplayReport {
-    let (state, verdicts, coverage) = run(log, x_bins, y_bins, tables, config, |_| true);
+    replay_session(log, x_bins, y_bins, tables, config).0
+}
+
+/// [`replay`], and the stopped session it leaves: its proposals reviewed and
+/// taken as a live session's are.
+pub fn replay_session(
+    log: &LogChannels,
+    x_bins: &[f64],
+    y_bins: &[f64],
+    tables: &AutoTuneReferenceTables,
+    config: &ReplayConfig,
+) -> (ReplayReport, AutoTuneState) {
+    let (mut state, verdicts, coverage) = run(log, x_bins, y_bins, tables, config, |_| true);
+    state.stop();
 
     // Mean measured AFR of the samples that actually counted, per cell. Taken
     // from the verdicts so it covers exactly the samples AutoTune used — a mean
@@ -256,7 +300,7 @@ pub fn replay(
     let mut rejections: Vec<(String, u64)> = state.rejection_counts().into_iter().collect();
     rejections.sort_by_key(|r| std::cmp::Reverse(r.1));
 
-    ReplayReport {
+    let report = ReplayReport {
         validation: config
             .validate
             .then(|| validate(log, x_bins, y_bins, tables, config))
@@ -266,7 +310,8 @@ pub fn replay(
         rejections,
         verdicts,
         coverage,
-    }
+    };
+    (report, state)
 }
 
 /// Feed the samples `include` selects into a fresh state.
@@ -281,7 +326,9 @@ fn run(
     let mut state = AutoTuneState::new();
     state.set_reference_tables(tables.clone());
     state.set_strict_lambda_match(config.strict_lambda_match);
+    state.set_table_kind(config.table_kind);
     state.start();
+    state.locked_cells = config.locked.iter().copied().collect();
 
     let mut coverage = vec![vec![0u32; x_bins.len()]; y_bins.len()];
     let mut verdicts = Vec::with_capacity(log.len());
@@ -289,12 +336,20 @@ fn run(
     for i in 0..log.len() {
         if !include(i) {
             verdicts.push(SampleVerdict {
-                rejected_because: Some("not in this fold"),
+                rejected_because: Some(Cow::Borrowed("not in this fold")),
                 cell: None,
             });
             continue;
         }
         let point = log.point(i);
+        if let Some(Some(reason)) = log.declared.get(i) {
+            verdicts.push(SampleVerdict {
+                rejected_because: Some(Cow::Owned(reason.clone())),
+                cell: None,
+            });
+            state.reject_data_point(point, reason, &config.settings, &config.filters);
+            continue;
+        }
         // Ask before adding: `classify` reads the same buffer `add_data_point`
         // is about to push onto, and a sample is not evidence of its own
         // steadiness.
@@ -310,7 +365,7 @@ fn run(
             }
         }
         verdicts.push(SampleVerdict {
-            rejected_because: verdict.err(),
+            rejected_because: verdict.err().map(Cow::Borrowed),
             cell,
         });
 
@@ -371,6 +426,7 @@ pub fn validate(
     let steady_flags = steady_mask(log);
 
     let (mut before, mut after, mut scored, mut worse) = (0.0, 0.0, 0usize, 0usize);
+    let mut per_cell: HashMap<(usize, usize), (f64, f64, usize)> = HashMap::new();
 
     for fold in 0..FOLDS {
         let (state, _, _) = run(log, x_bins, y_bins, tables, config, |i| {
@@ -412,17 +468,35 @@ pub fn validate(
             before += e0;
             after += e1;
             scored += 1;
+            let c = per_cell.entry((x, y)).or_insert((0.0, 0.0, 0));
+            c.0 += e0;
+            c.1 += e1;
+            c.2 += 1;
             if e1 > e0 + 1e-9 {
                 worse += 1;
             }
         }
     }
 
+    let mut cells: Vec<CellScore> = per_cell
+        .into_iter()
+        .map(|((x, y), (b, a, n))| CellScore {
+            x,
+            y,
+            before: b / n as f64,
+            after: a / n as f64,
+            scored: n,
+        })
+        .collect();
+    cells.sort_by_key(|c| (c.y, c.x));
+    let cells_worse = cells.iter().filter(|c| c.after > c.before + 1e-9).count();
     (scored > 0 && before > 0.0).then(|| ValidationScore {
         gain_pct: 100.0 * (before - after) / before,
         worsened_pct: 100.0 * worse as f64 / scored as f64,
         scored,
         folds: FOLDS,
+        cells_worse_pct: 100.0 * cells_worse as f64 / cells.len().max(1) as f64,
+        cells,
     })
 }
 
@@ -480,6 +554,82 @@ fn steady_mask(log: &LogChannels) -> Vec<bool> {
     out
 }
 
+/// A stretch of the log on the strip of where the samples came from: its
+/// start and end as fractions of the log's time, and why most of its samples
+/// were left out (`None`: most were used).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StripRun {
+    pub from: f64,
+    pub to: f64,
+    pub reason: Option<String>,
+}
+
+/// The log cut into `buckets` equal stretches of time, each called by what
+/// most of its samples were (used, or left out for one reason), and
+/// neighbours alike joined. A stretch with no samples (a gap in the log)
+/// is left out.
+pub fn strip(time_ms: &[f64], verdicts: &[SampleVerdict], buckets: usize) -> Vec<StripRun> {
+    let n = time_ms.len().min(verdicts.len());
+    if n == 0 || buckets == 0 {
+        return Vec::new();
+    }
+    let (t0, t1) = (time_ms[0], time_ms[n - 1]);
+    let span = (t1 - t0).max(1e-9);
+    let mut tallies: Vec<HashMap<Option<&str>, usize>> = vec![HashMap::new(); buckets];
+    for i in 0..n {
+        let b = (((time_ms[i] - t0) / span * buckets as f64) as usize).min(buckets - 1);
+        *tallies[b]
+            .entry(verdicts[i].rejected_because.as_deref())
+            .or_insert(0) += 1;
+    }
+    let mut out: Vec<StripRun> = Vec::new();
+    for (b, tally) in tallies.iter().enumerate() {
+        // The most; a tie goes to "used", then by name, so it doesn't
+        // flicker between runs.
+        let Some((reason, _)) = tally.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0))) else {
+            continue;
+        };
+        let (from, to) = (b as f64 / buckets as f64, (b + 1) as f64 / buckets as f64);
+        match out.last_mut() {
+            Some(last) if last.reason.as_deref() == *reason && (last.to - from).abs() < 1e-12 => {
+                last.to = to;
+            }
+            _ => out.push(StripRun {
+                from,
+                to,
+                reason: reason.map(str::to_string),
+            }),
+        }
+    }
+    out
+}
+
+/// Samples further apart than this, in ms, are two visits to a cell.
+pub const VISIT_GAP_MS: f64 = 1_000.0;
+
+/// When the samples used for `cell` came: each visit's first and last
+/// sample time (ms) and how many it gave.
+pub fn visits(
+    time_ms: &[f64],
+    cells: &[Option<(usize, usize)>],
+    cell: (usize, usize),
+) -> Vec<(f64, f64, usize)> {
+    let mut out: Vec<(f64, f64, usize)> = Vec::new();
+    for (t, c) in time_ms.iter().zip(cells) {
+        if *c != Some(cell) {
+            continue;
+        }
+        match out.last_mut() {
+            Some(last) if t - last.1 <= VISIT_GAP_MS => {
+                last.1 = *t;
+                last.2 += 1;
+            }
+            _ => out.push((*t, *t, 1)),
+        }
+    }
+    out
+}
+
 fn nearest(bins: &[f64], v: f64) -> usize {
     bins.iter()
         .enumerate()
@@ -512,6 +662,7 @@ mod tests {
             tps_rate: vec![0.0; n],
             fuel_cut: vec![0.0; n],
             accel_enrich: vec![0.0; n],
+            declared: Vec::new(),
         }
     }
 
@@ -586,6 +737,81 @@ mod tests {
         assert!(report.validation.is_none());
     }
 
+    fn verdict(reason: Option<&'static str>, cell: Option<(usize, usize)>) -> SampleVerdict {
+        SampleVerdict {
+            rejected_because: reason.map(Cow::Borrowed),
+            cell,
+        }
+    }
+
+    /// The definition's own filters leave samples out under their label,
+    /// and a locked cell gets no proposal.
+    #[test]
+    fn declared_filters_and_locks_are_kept() {
+        let mut log = steady_lean_log(200);
+        log.declared = (0..200)
+            .map(|i| (i < 50).then(|| "Accel Flag".to_string()))
+            .collect();
+        let report = replay(&log, &X, &Y, &tables(), &config());
+        assert_eq!(
+            report.verdicts[10].rejected_because.as_deref(),
+            Some("Accel Flag")
+        );
+        assert!(report
+            .rejections
+            .iter()
+            .any(|(r, n)| r == "Accel Flag" && *n == 50));
+
+        let locked = ReplayConfig {
+            locked: vec![(1, 1)],
+            ..config()
+        };
+        let (report, state) = replay_session(&steady_lean_log(200), &X, &Y, &tables(), &locked);
+        assert!(report.cells.iter().all(|c| (c.x, c.y) != (1, 1)));
+        assert!(!state.is_running, "the session is left stopped");
+    }
+
+    /// The strip calls each stretch by most of its samples and joins
+    /// neighbours alike.
+    #[test]
+    fn the_strip_follows_the_verdicts() {
+        let time: Vec<f64> = (0..10).map(|i| i as f64 * 100.0).collect();
+        let mut v: Vec<SampleVerdict> = (0..10).map(|_| verdict(None, Some((0, 0)))).collect();
+        for x in v.iter_mut().skip(5) {
+            *x = verdict(Some("clt below min_clt"), None);
+        }
+        let runs = strip(&time, &v, 10);
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].reason, None);
+        assert_eq!(runs[1].reason.as_deref(), Some("clt below min_clt"));
+        assert!((runs[0].to - runs[1].from).abs() < 1e-12);
+        assert_eq!(runs[1].to, 1.0);
+        assert!(strip(&[], &[], 10).is_empty());
+    }
+
+    /// Samples a second or more apart are separate visits.
+    #[test]
+    fn visits_to_a_cell_are_counted() {
+        let time = [0.0, 100.0, 200.0, 5_000.0, 5_100.0, 9_000.0];
+        let v = [
+            verdict(None, Some((1, 1))),
+            verdict(None, Some((1, 1))),
+            verdict(None, Some((0, 0))),
+            verdict(None, Some((1, 1))),
+            verdict(Some("rpm/load not steady"), None),
+            verdict(None, Some((1, 1))),
+        ];
+        let cells: Vec<_> = v.iter().map(|v| v.cell).collect();
+        assert_eq!(
+            visits(&time, &cells, (1, 1)),
+            vec![
+                (0.0, 100.0, 2),
+                (5_000.0, 5_000.0, 1),
+                (9_000.0, 9_000.0, 1)
+            ]
+        );
+    }
+
     /// Ragged channels are truncated to what is complete rather than read past
     /// the end of the shortest.
     #[test]
@@ -625,6 +851,7 @@ mod audit_regression_tests {
             tps_rate: vec![0.0; n],
             fuel_cut: vec![0.0; n],
             accel_enrich: vec![0.0; n],
+            declared: Vec::new(),
         };
 
         let began = std::time::Instant::now();
@@ -659,6 +886,7 @@ mod audit_regression_tests {
             tps_rate: vec![0.0; n],
             fuel_cut: vec![0.0; n],
             accel_enrich: vec![0.0; n],
+            declared: Vec::new(),
         };
 
         let mask = steady_mask(&log);

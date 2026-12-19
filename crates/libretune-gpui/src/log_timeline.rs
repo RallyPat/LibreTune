@@ -209,6 +209,8 @@ pub enum TimelineEvent {
     Back,
     /// The lanes, the stretch on screen or the panel changed: worth saving.
     Changed,
+    /// Run AutoTune on this log.
+    AutoTune(PathBuf),
 }
 
 impl EventEmitter<TimelineEvent> for Timeline {}
@@ -1327,7 +1329,17 @@ impl Timeline {
                         .on_click(cx.listener(|this, _, _, cx| this.jump_to_newest(cx))),
                 )
             })
-            .when(!self.recording, |t| t.child(self.compare_button(lt, cx)))
+            .when(!self.recording, |t| {
+                t.child(
+                    button("log-autotune", "AutoTune")
+                        .icon(Icon::empty().path(icon::AUTOTUNE))
+                        .tooltip("Run AutoTune on this log, with the same settings as driving")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.emit(TimelineEvent::AutoTune(this.path.clone()))
+                        })),
+                )
+                .child(self.compare_button(lt, cx))
+            })
             .child(
                 icon_path_button(
                     "log-play",

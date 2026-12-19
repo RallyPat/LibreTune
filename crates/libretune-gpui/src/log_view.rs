@@ -187,6 +187,12 @@ impl LogView {
                 this.keep_left(&timeline, cx);
                 cx.emit(LogViewChanged);
             }
+            TimelineEvent::AutoTune(path) => {
+                let path = path.clone();
+                if let Some(w) = this.workspace.upgrade() {
+                    w.update(cx, |w, cx| w.autotune_log(path, cx));
+                }
+            }
         });
         self.opened = Some((timeline, sub));
         cx.emit(LogViewChanged);

@@ -175,3 +175,109 @@ pub fn link_chip(label: impl Into<SharedString>, detail: Option<String>, lt: &Lt
             )
         })
 }
+
+/// A number that sums something up (`.stat`): a label, the number large in
+/// the numbers' font, and a line under it saying what it's of.
+pub fn stat_tile(
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    hint: impl Into<SharedString>,
+    lt: &Lt,
+) -> Div {
+    use gpui_kit::component::v_flex;
+    let colors = lt.colors;
+    let hint: SharedString = hint.into();
+    v_flex()
+        .flex_basis(px(150.))
+        .flex_grow(1.)
+        .flex_shrink(1.)
+        .min_w_0()
+        .gap(px(6.))
+        .px(px(14.))
+        .py(px(12.))
+        .rounded(px(10.))
+        .border_1()
+        .border_color(colors.border)
+        .bg(colors.panel)
+        .child(
+            div()
+                .text_size(lt.text(text::CONTROL))
+                .text_color(colors.muted)
+                .child(label.into()),
+        )
+        .child(
+            div()
+                .font_family(text::NUM_FONT)
+                .text_size(lt.text(text::NUM_LG))
+                .line_height(relative(1.15))
+                .child(value.into()),
+        )
+        .when(!hint.is_empty(), |t| {
+            t.child(
+                div()
+                    .text_size(lt.text(text::SMALL))
+                    .text_color(colors.faint)
+                    .child(hint),
+            )
+        })
+}
+
+/// A stretch of a [`stretch_strip`]: from and to as fractions of its
+/// width, and its colour.
+pub type Stretch = (f32, f32, Hsla);
+
+/// A long thin band of coloured stretches (`.strip`), a time line coloured
+/// by what happened when, with tick marks above it at `ticks` (fractions of
+/// its width) and a line at `cursor`. `height` is the band's; the ticks
+/// stand above it.
+pub fn stretch_strip(
+    stretches: Vec<Stretch>,
+    ticks: Vec<f32>,
+    cursor: Option<f32>,
+    height: f32,
+    lt: &Lt,
+) -> impl IntoElement {
+    use gpui_kit::component::v_flex;
+    const TICK: f32 = 7.0;
+    let mark = lt.colors.text.to_rgb();
+    let ticks = canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            let w = f32::from(bounds.size.width);
+            let mut pen = Pen::new(bounds, window, cx);
+            for t in &ticks {
+                let x = (t.clamp(0.0, 1.0) * w).round();
+                pen.fill_rect(x - 0.5, 0.0, 1.5, TICK, mark);
+            }
+        },
+    )
+    .w_full()
+    .h(px(TICK));
+    let band = canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            let w = f32::from(bounds.size.width);
+            let h = f32::from(bounds.size.height);
+            let mut pen = Pen::new(bounds, window, cx);
+            for (from, to, color) in &stretches {
+                let x = from.clamp(0.0, 1.0) * w;
+                let x1 = to.clamp(0.0, 1.0) * w;
+                pen.fill_rect(x, 0.0, (x1 - x).max(1.0), h, color.to_rgb());
+            }
+            if let Some(c) = cursor {
+                let x = (c.clamp(0.0, 1.0) * w).round();
+                pen.fill_rect(x - 0.75, 0.0, 1.5, h, mark);
+            }
+        },
+    )
+    .size_full();
+    v_flex().w_full().gap(px(3.)).child(ticks).child(
+        div()
+            .w_full()
+            .h(px(height))
+            .rounded(px(4.))
+            .overflow_hidden()
+            .bg(lt.colors.raised)
+            .child(band),
+    )
+}

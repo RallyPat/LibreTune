@@ -121,10 +121,11 @@ pub fn coverage_step(hits: u32, steps: usize) -> Option<usize> {
     Some(((t * (steps - 1) as f64).round() as usize).min(steps - 1))
 }
 
-/// "+4.8 %", "−2.0 %".
+/// "+4.8 %", "−2.0 %"; the space doesn't break, so a wrapping line
+/// keeps the "%" with its number.
 pub fn pct_text(pct: f64) -> String {
     let sign = if pct < 0.0 { '−' } else { '+' };
-    format!("{sign}{:.1} %", pct.abs())
+    format!("{sign}{:.1}\u{a0}%", pct.abs())
 }
 
 /// "Accept 40 changes".
@@ -265,8 +266,11 @@ impl AutoTuneView {
                     Ok((_, heat)) => {
                         if finish {
                             this.rejected.remove(&table);
+                            // The log's review is over too.
+                            this.log = None;
+                            this.log_reviewing = false;
                         }
-                        this.take_heat(table, heat, cx);
+                        this.put_heat(table, heat);
                         this.read_tables(cx);
                     }
                     Err(e) => this.problem = Some(format!("The changes weren't taken: {e}")),
@@ -337,7 +341,9 @@ impl AutoTuneView {
         let title = format!("Review changes to {}", self.title_of(&rv.table));
         let s = rv.summary;
         let mut parts = Vec::new();
-        if let Some(d) = self.drove {
+        if let Some(log) = &self.log {
+            parts.push(format!("From {}", log.name));
+        } else if let Some(d) = self.drove {
             let min = (d.as_secs() + 30) / 60;
             parts.push(if min < 1 {
                 "From under a minute of driving".to_string()
@@ -411,6 +417,20 @@ impl AutoTuneView {
                     .flex_shrink_0()
                     .items_center()
                     .gap(px(12.))
+                    .when(self.log.is_some(), |row| {
+                        row.child(
+                            button("autotune-log-summary", "Log Summary")
+                                .icon(Icon::empty().path(icon::BACK))
+                                .tooltip("Back to what the log showed")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.log_reviewing = false;
+                                    if this.lens == Lens::Before {
+                                        this.lens = Lens::Changes;
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                    })
                     .child(lens)
                     .child(smooth)
                     .child(self.view_toggles(cx)),
@@ -750,8 +770,8 @@ mod tests {
 
     #[test]
     fn the_words_read_well() {
-        assert_eq!(pct_text(4.84), "+4.8 %");
-        assert_eq!(pct_text(-2.0), "−2.0 %");
+        assert_eq!(pct_text(4.84), "+4.8\u{a0}%");
+        assert_eq!(pct_text(-2.0), "−2.0\u{a0}%");
         assert_eq!(accept_label(1), "Accept 1 Change");
         assert_eq!(accept_label(40), "Accept 40 Changes");
     }

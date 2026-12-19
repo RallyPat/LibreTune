@@ -150,6 +150,7 @@ impl Backend {
             tps_rate: take(columns.tps_rate.as_deref().unwrap_or("")),
             fuel_cut: take(columns.fuel_cut.as_deref().unwrap_or("")),
             accel_enrich: take(columns.accel_enrich.as_deref().unwrap_or("")),
+            declared: Vec::new(),
         };
         analyse_channels(
             self,
