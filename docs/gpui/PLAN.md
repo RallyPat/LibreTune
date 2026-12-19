@@ -140,15 +140,15 @@ TCP stands in for an ECU.
      fix; target, samples kept (with the definition's own filters),
      weighting, limits and delay as rows to edit, kept per table; the
      disconnected state.
-     *Built 2026-12-18, waiting for the hand test.*
+     *Built 2026-12-18, hand-tested 2026-12-19.*
   3. Review: changes accepted or rejected one by one or all, Changes /
      Coverage / Before, smoothing the changes, locked cells; accepting
      writes to the ECU's memory as one undoable step, Burn keeps it.
-     *Built 2026-12-18, waiting for the hand test.* "Reject All" turns
+     *Built 2026-12-18, hand-tested 2026-12-19.* "Reject All" turns
      every change down (each can be taken back); then "Done" lets them
      go. Locks are kept with the table's set-up.
   4. The slice view under the grid, in AutoTune and the table editor.
-     *Built 2026-12-19, waiting for the hand test.* Through the picked
+     *Built 2026-12-19, hand-tested 2026-12-19.* Through the picked
      cell, else the engine's; shown at first in AutoTune, hidden at first
      in the table editor (a toggle beside Grid / 3D), kept either way.
   5. AutoTune from a log, with the strip of where samples came from.
