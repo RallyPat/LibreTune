@@ -63,6 +63,9 @@ pub struct ViewState {
     /// The AFR delay test tab: the test's set-up.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delay: Option<crate::afr_delay_view::SavedDelay>,
+    /// The ECU console tab: its transcript and the commands sent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub console: Option<crate::console_view::SavedConsole>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

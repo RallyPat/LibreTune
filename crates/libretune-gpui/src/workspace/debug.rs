@@ -216,6 +216,16 @@ impl Workspace {
                 .detach();
                 continue;
             }
+            // "Console" or "Console:fuel": the ECU console with a made-up
+            // FOME session; "fuel" types it on the line (the completions).
+            if let Some(rest) = label.strip_prefix("Console") {
+                self.open_tool(views::CONSOLE_TAB, cx);
+                let typed = rest.strip_prefix(':').map(str::to_string);
+                if let Some(v) = &self.views.console {
+                    v.update(cx, |v, cx| v.debug_seed(typed, cx));
+                }
+                continue;
+            }
             if label == "BaseMap" {
                 self.open_tool("base_map", cx);
                 continue;

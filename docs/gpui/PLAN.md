@@ -124,6 +124,24 @@ TCP stands in for an ECU.
   dialogs, dashboard, project and connection flows. `parity.md` has their
   rows ticked; the ones still open are not built yet, belong to a later
   milestone, can't be tried on macOS, or are left out pending a decision.
+- **M8 under way (from 2026-12-19)**: console and Lua mockups agreed
+  2026-12-19 (the "Console" and "Lua script" boards of the canvas, from
+  FOME's real commands and replies). In order: the console, the Lua tab
+  (with its reference and room for the assistant), the assistant, then the
+  rest.
+  1. The ECU console. *Built 2026-12-19, waiting for the hand test.*
+     Tools › ECU Console opens a tab (`console_view.rs`): the transcript
+     (time, the command in accent, error replies in warn), the line with
+     completion from the ECU's commands (Tab), ↑ ↓ through earlier
+     commands, Enter sends; a command that changes the ECU (resetconfig,
+     stopengine, set_sensor_mock…) asks first in the transcript; Clear,
+     Save… as text. The Commands side panel (resizes, hides, has a search)
+     is the ECU's own answer to `help`, grouped and described where the
+     backend knows the command (`console.rs` `CATALOG`, read from the
+     firmware's sources), the rest by name. The backend says why it can't
+     be used (demo, no console on this ECU, not connected). The transcript
+     and the commands sent are kept with the tab. The simulator answers a
+     scripted console (`script_console`) for the tests.
 - **M7 done (2026-12-18 – 2026-12-19)**: mockups agreed 2026-12-18 (the
   "AutoTune (M7)" row of the canvas). In six steps, each hand-tested:
   1. The AutoTune tab, watching: Start/Stop, the table picker (with a

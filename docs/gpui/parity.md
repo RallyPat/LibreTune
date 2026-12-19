@@ -602,6 +602,7 @@ dropped.
 
 ### Console and Lua — `components/console/`
 - [ ] ECU console tab: header with type, DISCONNECTED badge, Enter DFU, Clear History; styled command/response/error lines; persistent history; Enter sends, ↑/↓ history; quick commands help, status, hello, triggerinfo, tsinfo, tempinfo, tpsinfo, mapinfo, analoginfo, caninfo, sdinfo — `EcuConsole.tsx`
+  - *GPUI: built 2026-12-19, waiting for the hand test.* Header with the ECU's type; why it can't be used instead of a badge; Clear and Save…; command / reply / error lines with the time; kept with the tab; Enter sends, ↑/↓ history, Tab completes. The quick commands became the Commands panel: the ECU's own `help`, grouped and described (status, triggerinfo, tempinfo, tpsinfo, mapinfo, analoginfo and sdinfo don't exist in FOME). Commands that change the ECU ask first. Enter DFU stays in Tools (firmware, later in M8).
 - [ ] FOME fast comms toggle (backend `fome_fast_comms_enabled`) *(React: checkbox does nothing; no settings UI)*
 - [ ] Lua editor tab: unavailable message without a luaScript constant; DISCONNECTED / SYNCED; Load from ECU (on open), Run Snippet (selection or first line), Upload + Burn + Reset, Clear Output; quick luareset / luamemory / help; output log — `LuaConsole.tsx`
 

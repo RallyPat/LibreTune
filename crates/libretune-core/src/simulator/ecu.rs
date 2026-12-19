@@ -184,6 +184,9 @@ struct Pipe {
     /// A scripted diagnostic logger, when a test has set one up. See
     /// [`EcuSimulator::script_tooth_logger`].
     logger: Option<ScriptedLogger>,
+    /// A scripted text console, when a test has set one up. See
+    /// [`EcuSimulator::script_console`].
+    console: Option<ScriptedConsole>,
     /// The trigger wheel the rusEFI family's logger commands (`l`) read,
     /// when the definition declares those loggers.
     trigger: Option<super::trigger::SimTrigger>,
@@ -192,6 +195,18 @@ struct Pipe {
     /// Sensor calibration tables uploaded with `t`, by table id (0 coolant,
     /// 1 intake air, 2 O2), as the wire bytes the firmware stores.
     calibration: HashMap<u8, Vec<u8>>,
+}
+
+/// The rusEFI family's text console: `E` runs a command, and its output
+/// waits, as `msg` entries, for the next `G` read.
+#[derive(Debug, Default)]
+struct ScriptedConsole {
+    /// Each command's output lines, by the command's text.
+    replies: HashMap<String, Vec<String>>,
+    /// Output waiting for a `G` read.
+    pending: String,
+    /// The commands run, in order.
+    ran: Vec<String>,
 }
 
 /// The tooth logger as Speeduino declares it: `H` starts it, `h` stops it,
@@ -251,6 +266,7 @@ impl Pipe {
             order_latched: false,
             partial_since: None,
             logger: None,
+            console: None,
             trigger: def
                 .filter(|d| {
                     d.diagnostic_loggers
@@ -522,6 +538,27 @@ fn respond(cmd: &[u8], pipe: &mut Pipe, enveloped: bool) -> Vec<u8> {
                 logger.reads += 1;
                 return ok(logger.buffers.pop_front().unwrap_or_default());
             }
+            _ => {}
+        }
+    }
+    if let Some(console) = pipe.console.as_mut() {
+        match cmd_byte {
+            b'E' => {
+                let line = String::from_utf8_lossy(&cmd[1..]).trim().to_string();
+                let name = line.split_whitespace().next().unwrap_or("").to_string();
+                let lines = console
+                    .replies
+                    .get(&line)
+                    .or_else(|| console.replies.get(&name))
+                    .cloned()
+                    .unwrap_or_else(|| vec![format!("unknown command [{line}]")]);
+                for l in lines {
+                    console.pending.push_str(&format!("msg`{l}`"));
+                }
+                console.ran.push(line);
+                return ok(Vec::new());
+            }
+            b'G' => return ok(std::mem::take(&mut console.pending).into_bytes()),
             _ => {}
         }
     }
@@ -985,6 +1022,36 @@ impl EcuSimulator {
             buffers: buffers.into(),
             ..Default::default()
         });
+    }
+
+    /// Answer the rusEFI family's text console (`E` runs a command, `G`
+    /// reads its output) on a framed link: each command, matched by its
+    /// whole text or else its first word, prints `replies`' lines; any other
+    /// prints "unknown command [...]" as the firmware does. Without this the
+    /// simulator has no console and refuses both commands.
+    pub fn script_console(&self, replies: &[(&str, &[&str])]) {
+        let mut p = self.pipe.lock().unwrap_or_else(|e| e.into_inner());
+        p.console = Some(ScriptedConsole {
+            replies: replies
+                .iter()
+                .map(|(cmd, lines)| {
+                    (
+                        cmd.to_string(),
+                        lines.iter().map(|l| l.to_string()).collect(),
+                    )
+                })
+                .collect(),
+            ..Default::default()
+        });
+    }
+
+    /// The console commands run so far, in order.
+    pub fn console_commands_run(&self) -> Vec<String> {
+        let p = self.pipe.lock().unwrap_or_else(|e| e.into_inner());
+        p.console
+            .as_ref()
+            .map(|c| c.ran.clone())
+            .unwrap_or_default()
     }
 
     /// Whether the scripted tooth logger was started and not yet stopped,

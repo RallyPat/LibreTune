@@ -176,6 +176,10 @@ pub mod icon {
     /// Stop a recording (gpui-kit's set).
     pub const STOP: &str = "icons/square.svg";
     /// The AFR delay test's tab; its steps done, under way, waiting.
+    /// The ECU console tab.
+    pub const CONSOLE: &str = "icons/terminal.svg";
+    /// A command that asks first.
+    pub const WARNING: &str = "icons/triangle-alert.svg";
     pub const DELAY_TEST: &str = "icons/timer.svg";
     pub const CHECK: &str = "icons/check.svg";
     pub const STEP_NOW: &str = "icons/loader-circle.svg";

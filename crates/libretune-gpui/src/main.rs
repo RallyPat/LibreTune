@@ -11,6 +11,7 @@ mod base_map_view;
 mod bridge;
 mod can_view;
 mod connect;
+mod console_view;
 mod crash;
 mod curve_view;
 mod dash;
