@@ -510,7 +510,7 @@ dropped.
 - [x] CAN traffic monitor (SLCAN): port, baud 9600–460800, CAN bitrate 10–1000 k, Start/Stop, frame table (time, ID, std/ext, data/remote, bytes; last 10k), Save .txt, Clear, count — `SlcanMonitor.tsx` *(GPUI: the CAN bus tab; adds changed bytes lit, the IDs heard with their rates (click to filter), a filter field; baud up to 921 600; built, accepted 2026-12-17 without an adapter: check on one around 2026-12-31)*
 
 ### Discord Rich Presence (Settings → General; from main, 2026-12-18) — `DiscordPresenceSection.tsx`
-- [x] On/off (`discord_rich_presence`, off by default), started at launch when left on; status: showing / waiting for the Discord app / the last error *(GPUI: Settings › General, the status beside the switch, asked every 2 s; built, hand-tested 2026-12-18)*
+- [x] On/off (`discord_rich_presence`, off by default), started at launch when left on; status: showing / waiting for the Discord app / the last error *(GPUI: Settings › General under a "Discord Rich Presence" heading ("Show on my Discord profile", "What it shows"; the heading added 2026-12-19), the status beside the switch, asked every 2 s; built, hand-tested 2026-12-18)*
 - [x] Detail level Modest / Rich (`discord_presence_detail`) *(GPUI: Settings › General; built, hand-tested 2026-12-18)*
 
 ### Logging settings (Settings → General → Data Logging)

@@ -417,9 +417,22 @@ impl SettingsView {
             return self.results(query, lt, cx);
         }
         let section = self.section;
-        let rows: Vec<AnyElement> = settings_model::topics(section)
-            .map(|t| self.topic_row(t, lt, cx))
-            .collect();
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut group = None;
+        for t in settings_model::topics(section) {
+            if t.group != group {
+                group = t.group;
+                if let Some(title) = group {
+                    rows.push(
+                        div()
+                            .pt(px(18.))
+                            .child(group_heading(title, None, lt))
+                            .into_any_element(),
+                    );
+                }
+            }
+            rows.push(self.topic_row(t, lt, cx));
+        }
         v_flex()
             .gap(px(12.))
             .child(page_heading(section.label(), section.summary(), lt))

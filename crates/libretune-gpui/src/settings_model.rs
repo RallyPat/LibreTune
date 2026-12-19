@@ -142,6 +142,18 @@ pub struct Topic {
     /// Other words people may search for.
     pub keywords: &'static str,
     pub setting: Option<Setting>,
+    /// A heading it sits under, within its section ("Discord Rich
+    /// Presence"); the topics under one follow each other.
+    pub group: Option<&'static str>,
+}
+
+impl Topic {
+    const fn under(self, group: &'static str) -> Self {
+        Topic {
+            group: Some(group),
+            ..self
+        }
+    }
 }
 
 const fn topic(
@@ -157,6 +169,7 @@ const fn topic(
         hint,
         keywords,
         setting,
+        group: None,
     }
 }
 
@@ -181,18 +194,20 @@ pub const TOPICS: &[Topic] = &[
     ),
     topic(
         S::General,
-        "Show LibreTune on my Discord profile",
+        "Show on my Discord profile",
         "The project's name and the engine speed, on your Discord status while Discord runs. Anyone who can see your profile sees it; no file paths or ports.",
         "discord rich presence status activity profile",
         Some(T::Discord),
-    ),
+    )
+    .under("Discord Rich Presence"),
     topic(
         S::General,
-        "What Discord shows",
+        "What it shows",
         "Modest: the project and the engine speed. Rich adds load, AFR and coolant.",
         "discord detail level rich modest",
         Some(T::DiscordDetail),
-    ),
+    )
+    .under("Discord Rich Presence"),
     topic(
         S::Appearance,
         "Mode",
