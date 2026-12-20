@@ -189,6 +189,14 @@ pub const SHORTCUTS: &[Shortcut] = &[
         None,
     ),
     s(
+        "view.toggle_assistant",
+        "Show or hide the AI assistant",
+        G::View,
+        S::App,
+        &["secondary-i"],
+        None,
+    ),
+    s(
         "view.text_larger",
         "Larger text",
         G::View,

@@ -4,6 +4,7 @@ mod afr_cal_view;
 mod afr_delay_view;
 mod app_menus;
 mod assets;
+mod assistant;
 mod auto_connect;
 mod autotune_setup;
 mod autotune_view;

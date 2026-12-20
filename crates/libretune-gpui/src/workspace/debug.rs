@@ -216,6 +216,15 @@ impl Workspace {
                 .detach();
                 continue;
             }
+            // "Assistant" or "Assistant:<which>": the AI assistant's panel,
+            // with a made-up chat ("review", "new", "chats", "working",
+            // "applied"; "setup" leaves it not set up).
+            if let Some(rest) = label.strip_prefix("Assistant") {
+                self.layout.assistant_open = true;
+                let which = rest.strip_prefix(':').unwrap_or("review").to_string();
+                self.assistant.update(cx, |a, cx| a.debug_seed(which, cx));
+                continue;
+            }
             // "Lua": the Lua tab with a made-up FOME script that stopped;
             // "Lua:help" one with problems underlined and completions open.
             if label == "Lua" || label == "Lua:help" {

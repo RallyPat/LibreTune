@@ -455,6 +455,8 @@ mod tests {
                 Event::AgentProgress(AgentProgress::ReadingTool {
                     round: 2,
                     tool: "read_table".into(),
+                    doing: String::new(),
+                    done: String::new(),
                 }),
                 "agent:progress",
                 json!({ "phase": "reading_tool", "round": 2, "tool": "read_table" }),

@@ -266,7 +266,7 @@ pub mod icon {
     pub const HIDE: &str = "icons/eye-off.svg";
     pub const COPY: &str = "icons/copy.svg";
     pub const KEY: &str = "icons/key-round.svg";
-    pub const RESTORE: &str = "icons/rotate-ccw.svg";
+
     pub const UNLOCK: &str = "icons/lock-open.svg";
 }
 
@@ -493,7 +493,6 @@ mod tests {
             icon::HIDE,
             icon::COPY,
             icon::KEY,
-            icon::RESTORE,
         ] {
             let svg = AppAssets
                 .load(path)

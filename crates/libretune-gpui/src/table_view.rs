@@ -76,6 +76,10 @@ pub struct TableView {
     project_key: Option<String>,
     /// Cells every change leaves as they are.
     locked: BTreeSet<Cell>,
+    /// The cells the assistant proposes changing, every table's: (table,
+    /// x, y, accepted or rejected so far). Outlined while undecided or
+    /// accepted, struck through once rejected.
+    proposed: Vec<(String, usize, usize, Option<bool>)>,
     data: Option<TableData>,
     error: Option<String>,
     /// Where the first Y bin is drawn (Settings: "Table Y axis zero at
@@ -218,6 +222,8 @@ pub enum TableEvent {
     Walk(bool),
     /// New values reached the tune: other copies of the table read again.
     Written,
+    /// Ask the AI assistant about this table (its title).
+    Ask(String),
 }
 
 impl EventEmitter<TableEvent> for TableView {}
@@ -271,6 +277,7 @@ impl TableView {
             target,
             project_key,
             locked: BTreeSet::new(),
+            proposed: Vec::new(),
             data: None,
             error: None,
             zero_at_bottom: false,
@@ -419,6 +426,29 @@ impl TableView {
     /// moved enough to show (another cell in the grid; a little on the
     /// surface). The axis channels are the table's own, or RPM and MAP
     /// when its INI names none.
+    /// The assistant's review changed: its proposed cells, for all tables.
+    pub fn set_proposed(
+        &mut self,
+        marks: Vec<(String, usize, usize, Option<bool>)>,
+        cx: &mut Context<Self>,
+    ) {
+        if marks != self.proposed {
+            self.proposed = marks;
+            cx.notify();
+        }
+    }
+
+    /// This table's proposed cell at (col, row), if any: its decision.
+    fn proposed_at(&self, col: usize, row: usize) -> Option<Option<bool>> {
+        let name = self.data.as_ref().map(|d| d.name.as_str());
+        self.proposed
+            .iter()
+            .find(|(t, x, y, _)| {
+                *x == col && *y == row && (t == &self.target || Some(t.as_str()) == name)
+            })
+            .map(|m| m.3)
+    }
+
     pub fn set_live(&mut self, values: &HashMap<String, f64>, cx: &mut Context<Self>) {
         let Some(data) = &self.data else {
             return;
@@ -2382,6 +2412,7 @@ impl TableView {
                         .as_ref()
                         .is_some_and(|edit| edit.cells.contains((col, row)))
                 });
+                let proposal = self.proposed_at(col, row);
                 let modified = self
                     .opened
                     .as_ref()
@@ -2397,7 +2428,8 @@ impl TableView {
                     bad: value < data.z_format.min || value > data.z_format.max,
                     few: false,
                     change: None,
-                    rejected: false,
+                    rejected: proposal == Some(Some(false)),
+                    proposed: matches!(proposal, Some(None | Some(true))),
                 };
                 let label = match pending {
                     Some(text) => text.to_string(),
@@ -3028,6 +3060,18 @@ impl Render for TableView {
                             .flex()
                             .items_center()
                             .gap(px(8.))
+                            .child({
+                                let title = data.title.clone();
+                                crate::ui::tool_button(
+                                    "table-ask",
+                                    crate::assets::icon::SPARKLES,
+                                    "Ask",
+                                )
+                                .tooltip("Ask the AI assistant about this table")
+                                .on_click(cx.listener(
+                                    move |_, _, _, cx| cx.emit(TableEvent::Ask(title.clone())),
+                                ))
+                            })
                             .children(slice_toggle)
                             .child(switch),
                     ),

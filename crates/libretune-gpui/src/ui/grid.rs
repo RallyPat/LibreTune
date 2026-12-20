@@ -44,6 +44,8 @@ pub struct CellLook {
     /// A proposed change turned down (`.rej`): faint, struck through,
     /// uncoloured.
     pub rejected: bool,
+    /// A change the assistant proposes (`.prop`): an accent outline.
+    pub proposed: bool,
 }
 
 /// The lines between cells (`--cell-line`).
@@ -196,6 +198,9 @@ pub fn grid_cell(label: impl Into<SharedString>, look: CellLook, lt: &Lt) -> Div
         })
         .when(look.bad, |d| {
             d.child(layer().border_1().border_color(colors.danger))
+        })
+        .when(look.proposed, |d| {
+            d.child(layer().border_2().border_color(colors.accent))
         })
         .when(look.live, |d| {
             d.child(layer().border_2().border_color(colors.live_ring))

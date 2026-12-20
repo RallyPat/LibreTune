@@ -602,12 +602,14 @@ impl Workspace {
                 continue;
             }
             let (backend, project) = (self.backend.clone(), self.project_key.clone());
+            let marks = self.assistant_marks.clone();
             let saved = self.saved_view(&view_key("table", &key.0, key.1));
             let view = cx.new(|cx| {
                 let mut view = TableView::new(backend, key.0.clone(), project, cx);
                 if let Some(saved) = saved {
                     view.restore_view(saved);
                 }
+                view.set_proposed(marks.clone(), cx);
                 view
             });
             let from = key.clone();
@@ -628,6 +630,7 @@ impl Workspace {
     ) {
         match event {
             TableEvent::History => self.refresh_undo(cx),
+            TableEvent::Ask(title) => self.ask_assistant(title.clone(), cx),
             TableEvent::Walk(back) => {
                 // Nothing in the tune's history (a tune it can't see): the
                 // table's own steps.

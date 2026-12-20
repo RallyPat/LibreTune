@@ -24,6 +24,9 @@ pub struct Layout {
     /// The demo ECU was open last: the next start opens it again (a
     /// project is reopened from the backend's `last_project_path`).
     pub demo: bool,
+    /// The AI assistant's panel, at the window's right: shown, and how wide.
+    pub assistant_open: bool,
+    pub assistant_width: f32,
 }
 
 /// The window's place and size (its size when not maximized or full
@@ -97,6 +100,8 @@ impl Default for Layout {
             sidebar_side: Side::Left,
             window: None,
             demo: false,
+            assistant_open: false,
+            assistant_width: crate::assistant::WIDTH_DEFAULT,
         }
     }
 }
@@ -114,6 +119,7 @@ impl Layout {
             .and_then(|json| serde_json::from_str(&json).ok())
             .unwrap_or_default();
         layout.sidebar_width = clamp_sidebar(layout.sidebar_width);
+        layout.assistant_width = crate::assistant::clamp_width(layout.assistant_width);
         layout
     }
 
@@ -329,14 +335,25 @@ mod tests {
                 ..at(-1800.0, 120.0)
             }),
             demo: true,
+            assistant_open: true,
+            assistant_width: 512.0,
         };
         layout.save(&dir).unwrap();
         assert_eq!(Layout::load(&dir), layout);
-        std::fs::write(Layout::path(&dir), r#"{"sidebar_width": 5000}"#).unwrap();
+        std::fs::write(
+            Layout::path(&dir),
+            r#"{"sidebar_width": 5000, "assistant_width": 9000}"#,
+        )
+        .unwrap();
         let loaded = Layout::load(&dir);
         assert_eq!(
-            (loaded.sidebar_width, loaded.sidebar_visible),
-            (SIDEBAR_MAX, true)
+            (
+                loaded.sidebar_width,
+                loaded.sidebar_visible,
+                loaded.assistant_open,
+                loaded.assistant_width
+            ),
+            (SIDEBAR_MAX, true, false, crate::assistant::WIDTH_MAX)
         );
         std::fs::write(Layout::path(&dir), "not json").unwrap();
         assert_eq!(Layout::load(&dir), Layout::default());

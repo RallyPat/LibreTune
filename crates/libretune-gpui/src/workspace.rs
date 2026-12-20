@@ -36,7 +36,7 @@ use crate::app_menus::{
     MoveTabRight, MoveTabToNextPane, MoveTabToPreviousPane, NewProject, NewTab, NextTab,
     OpenProject, OpenSettings, OpenTool, PreviousTab, Quit, ReopenClosedTab, SearchIniOnline,
     SearchSidebar, ShowHistory, SidebarOnLeft, SidebarOnRight, SplitDown, SplitRight, StopLogging,
-    ToggleFullScreen, ToggleLogging, ToggleSidebar, Zoom,
+    ToggleAssistant, ToggleFullScreen, ToggleLogging, ToggleSidebar, Zoom,
 };
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
@@ -213,6 +213,14 @@ pub struct Workspace {
     layout: Layout,
     /// The sidebar's edge is being dragged.
     resizing: bool,
+    /// The AI assistant's panel (drawn while `layout.assistant_open`).
+    assistant: Entity<crate::assistant::Assistant>,
+    /// The project the assistant keeps its chats in, as last told.
+    assistant_project: Option<String>,
+    /// A drag on the assistant panel's edge.
+    assistant_drag: Option<crate::ui::SideDrag>,
+    /// The cells the assistant's review proposes: (table, x, y, decision).
+    assistant_marks: Vec<(String, usize, usize, Option<bool>)>,
     window: AnyWindowHandle,
     /// A quit is being checked or asked about; `leave_confirmed` lets the
     /// window close once it's settled.
@@ -303,7 +311,15 @@ impl Workspace {
             .unwrap_or(true)
         });
         let dash = cx.new(|cx| DashView::new(backend.clone(), cx));
+        let assistant = {
+            let (backend, me) = (backend.clone(), cx.entity().downgrade());
+            cx.new(|cx| crate::assistant::Assistant::new(backend, me, window, cx))
+        };
         Self {
+            assistant,
+            assistant_project: None,
+            assistant_drag: None,
+            assistant_marks: Vec::new(),
             backend,
             definitions_changes: 0,
             focus,
@@ -676,6 +692,17 @@ impl Workspace {
                 if let Some(delay) = &self.views.delay {
                     delay.update(cx, |d, cx| d.set_live(&self.values, cx));
                 }
+                return;
+            }
+            UiEvent::Backend(libretune_backend::Event::AgentProgress(progress)) => {
+                self.assistant
+                    .update(cx, |a, cx| a.on_progress(progress, cx));
+                return;
+            }
+            UiEvent::Backend(libretune_backend::Event::SettingsChanged(key))
+                if key.starts_with("ai_") || key == "__batch__" =>
+            {
+                self.assistant.update(cx, |a, cx| a.read_setup(cx));
                 return;
             }
             UiEvent::Backend(libretune_backend::Event::ToothLogRecords(records)) => {
@@ -2509,7 +2536,7 @@ impl Workspace {
         }
     }
 
-    fn open_settings_at(&mut self, section: Option<Section>, cx: &mut Context<Self>) {
+    pub(crate) fn open_settings_at(&mut self, section: Option<Section>, cx: &mut Context<Self>) {
         if self.settings_in_tab() {
             // One Settings tab: opening it again brings it forward.
             self.panes.open(Content::Settings, "Settings");
@@ -3147,6 +3174,95 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Show or hide the AI assistant (⌘I); shown, its question field
+    /// takes the keys.
+    pub fn toggle_assistant(&mut self, cx: &mut Context<Self>) {
+        self.layout.assistant_open = !self.layout.assistant_open;
+        self.save_layout(cx);
+        if self.layout.assistant_open {
+            self.focus_assistant(cx);
+        }
+        cx.notify();
+    }
+
+    fn focus_assistant(&mut self, cx: &mut Context<Self>) {
+        let (assistant, handle) = (self.assistant.clone(), self.window);
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                assistant.update(cx, |a, cx| a.focus_input(window, cx))
+            });
+        });
+    }
+
+    /// Ask the assistant about a table (its toolbar's Ask button).
+    pub fn ask_assistant(&mut self, title: String, cx: &mut Context<Self>) {
+        self.layout.assistant_open = true;
+        self.save_layout(cx);
+        let (assistant, handle) = (self.assistant.clone(), self.window);
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                assistant.update(cx, |a, cx| a.ask_about(title, window, cx))
+            });
+        });
+        cx.notify();
+    }
+
+    pub fn start_assistant_resize(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let side = crate::ui::SideColumn {
+            open: true,
+            width: self.layout.assistant_width,
+        };
+        self.assistant_drag = Some(crate::ui::SideDrag::start(x, &side));
+        self.assistant.update(cx, |a, cx| a.set_dragging(true, cx));
+        cx.notify();
+    }
+
+    pub fn set_assistant_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        let width = crate::assistant::clamp_width(width);
+        if width != self.layout.assistant_width {
+            self.layout.assistant_width = width;
+            if self.assistant_drag.is_none() {
+                self.save_layout(cx);
+            }
+            cx.notify();
+        }
+    }
+
+    /// The assistant's review changed: tables mark its cells.
+    pub fn set_assistant_marks(
+        &mut self,
+        marks: Vec<(String, usize, usize, Option<bool>)>,
+        cx: &mut Context<Self>,
+    ) {
+        if marks == self.assistant_marks {
+            return;
+        }
+        self.assistant_marks = marks;
+        for view in self.views.tables.values() {
+            let marks = self.assistant_marks.clone();
+            view.update(cx, |v, cx| v.set_proposed(marks, cx));
+        }
+    }
+
+    /// The assistant applied changes: they wait for a burn, and what's open
+    /// reads them.
+    pub(crate) fn assistant_wrote(&mut self, cx: &mut Context<Self>) {
+        self.unburned = true;
+        self.burn_changed(cx);
+        self.refresh_undo(cx);
+        self.reload_all(cx);
+    }
+
+    /// Tell the assistant which project's chats to keep (none in the demo).
+    fn sync_assistant_project(&mut self, cx: &mut Context<Self>) {
+        let now = self.project.as_ref().and(self.project_key.clone());
+        if now != self.assistant_project {
+            self.assistant_project = now.clone();
+            let assistant = self.assistant.clone();
+            cx.defer(move |cx| assistant.update(cx, |a, cx| a.project_changed(now, cx)));
+        }
+    }
+
     fn set_sidebar_width(&mut self, width: f32, cx: &mut Context<Self>) {
         let width = clamp_sidebar(width);
         if width != self.layout.sidebar_width {
@@ -3309,6 +3425,24 @@ impl Workspace {
                     )
                     .child(div().flex_1().min_w_0())
                     .child(search_button(fit.search_prompt, &lt))
+                    .child(
+                        bar_button(
+                            "toggle-assistant",
+                            icon::SPARKLES,
+                            None,
+                            crate::keys::tip(
+                                "Show or hide the AI assistant",
+                                "view.toggle_assistant",
+                                cx,
+                            ),
+                            true,
+                            &lt,
+                        )
+                        .when(self.layout.assistant_open, |b| {
+                            b.bg(lt.colors.accent_tint).text_color(lt.colors.accent)
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_assistant(cx))),
+                    )
                 }),
         )
     }
@@ -3546,6 +3680,11 @@ impl Workspace {
     }
 
     fn finish_resize(&mut self, cx: &mut Context<Self>) {
+        if self.assistant_drag.take().is_some() {
+            self.assistant.update(cx, |a, cx| a.set_dragging(false, cx));
+            self.save_layout(cx);
+            cx.notify();
+        }
         if self.resizing {
             self.resizing = false;
             self.save_layout(cx);
@@ -4335,6 +4474,7 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The sidebar's scroll as it was left, once its tree is long enough.
         self.sidebar_scroll.apply(window);
+        self.sync_assistant_project(cx);
         let lt = Lt::get(cx).clone();
         let title_bar = self.regions.title.clone().cached(
             StyleRefinement::default()
@@ -4397,12 +4537,20 @@ impl Render for Workspace {
                     .panes
                     .clone()
                     .cached(StyleRefinement::default().size_full());
+                let assistant = (self.layout.assistant_open && self.welcome.is_none()).then(|| {
+                    div()
+                        .w(px(self.layout.assistant_width))
+                        .h_full()
+                        .flex_shrink_0()
+                        .child(self.assistant.clone())
+                });
                 h_flex()
                     .flex_1()
                     .min_h_0()
                     .children(sidebar_left)
                     .child(div().flex_1().min_w_0().h_full().child(editor))
                     .children(sidebar_right)
+                    .children(assistant)
                     .into_any_element()
             }
         };
@@ -4415,6 +4563,14 @@ impl Render for Workspace {
             // Dragging the sidebar's edge: the pointer may be anywhere.
             // Dragging a pane divider too.
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                if let Some(drag) = this.assistant_drag {
+                    if event.pressed_button != Some(MouseButton::Left) {
+                        this.finish_resize(cx);
+                    } else {
+                        this.set_assistant_width(drag.width_at(event.position.x), cx);
+                    }
+                    return;
+                }
                 if !this.resizing && this.resizing_split.is_none() {
                     return;
                 }
@@ -4434,7 +4590,7 @@ impl Render for Workspace {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.finish_resize(cx)),
             )
-            .when(self.resizing, |root| {
+            .when(self.resizing || self.assistant_drag.is_some(), |root| {
                 root.cursor(CursorStyle::ResizeLeftRight)
             })
             .when_some(self.resizing_split_axis(), |root, axis| {
@@ -5520,6 +5676,7 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
         });
     }
     on::<ToggleSidebar>(&workspace, cx, |w, cx| w.toggle_sidebar(cx));
+    on::<ToggleAssistant>(&workspace, cx, |w, cx| w.toggle_assistant(cx));
     on::<SearchSidebar>(&workspace, cx, |w, cx| w.search_sidebar(cx));
     on::<SidebarOnLeft>(&workspace, cx, |w, cx| w.set_sidebar_side(Side::Left, cx));
     on::<SidebarOnRight>(&workspace, cx, |w, cx| w.set_sidebar_side(Side::Right, cx));

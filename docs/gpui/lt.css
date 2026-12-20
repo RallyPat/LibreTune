@@ -212,6 +212,7 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .grid td.few::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(135deg,transparent 0 5px,rgba(127,127,127,.22) 5px 6px)}
 /* An AutoTune change turned down in the review: faint, struck through, uncoloured (`CellLook::rejected`). */
 .grid td.rej{color:var(--faint);text-decoration:line-through;background:var(--panel)}
+.grid td.prop{box-shadow:inset 0 0 0 2px var(--accent)}
 /* Curve plot (ui/plot.rs): framed area, grid lines at round ticks, the curve in the accent, points hollow (selected: filled accent with a halo), live X as a line + dot in --live-ring; tick labels outside, muted mono */
 .plot{background:var(--panel);border:1px solid var(--border-strong);border-radius:var(--r-lg)}
 .plot .tick{font:500 var(--fs-small) var(--font-num);color:var(--muted)}

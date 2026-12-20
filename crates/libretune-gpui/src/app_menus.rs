@@ -106,6 +106,7 @@ actions!(
         StopLogging,
         // View
         ToggleSidebar,
+        ToggleAssistant,
         /// ⌘K or "/": the sidebar's search, until M9's command palette.
         SearchSidebar,
         SidebarOnLeft,
@@ -155,6 +156,7 @@ pub fn action_for(id: &str) -> Option<Box<dyn Action>> {
         "app.quit" => Box::new(Quit),
         "view.search_sidebar" => Box::new(SearchSidebar),
         "view.toggle_sidebar" => Box::new(ToggleSidebar),
+        "view.toggle_assistant" => Box::new(ToggleAssistant),
         "view.text_larger" => Box::new(TextLarger),
         "view.text_smaller" => Box::new(TextSmaller),
         "view.text_reset" => Box::new(TextReset),
@@ -263,6 +265,7 @@ pub fn menus(os: OperatingSystem, tool_entries: &[Entry]) -> Vec<Menu> {
         ]),
         Menu::new("View").items([
             MenuItem::action("Show/Hide Sidebar", ToggleSidebar),
+            MenuItem::action("Show/Hide AI Assistant", ToggleAssistant),
             MenuItem::action("Search the Sidebar", SearchSidebar),
             MenuItem::action("Sidebar on the Left", SidebarOnLeft),
             MenuItem::action("Sidebar on the Right", SidebarOnRight),
