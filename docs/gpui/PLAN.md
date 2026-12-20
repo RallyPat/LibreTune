@@ -159,7 +159,8 @@ TCP stands in for an ECU.
      editor's text, the ECU's copy, the output and the picked function are
      kept with the tab. The assistant's column comes with step 3.
   2b. Editor help, asked 2026-12-20 ("like in VS Code"). *Built
-     2026-12-20, waiting for the hand test.* Core `lua_assist`, no language
+     2026-12-20, hand-tested in the demo 2026-12-20 (which uses FOME's
+     list; Tab takes the picked completion).* Core `lua_assist`, no language
      server: completion of FOME's functions, `math`, the methods of a
      Timer / Pid / Sensor the script made, sensor names inside
      `getSensor("…")`, keywords and the script's own names; a hover card
