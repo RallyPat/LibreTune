@@ -1045,6 +1045,15 @@ impl EcuSimulator {
         });
     }
 
+    /// Make the scripted console print `line`, as a running Lua script's
+    /// `print` does: it waits for the next `G` read.
+    pub fn console_print(&self, line: &str) {
+        let mut p = self.pipe.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = p.console.as_mut() {
+            c.pending.push_str(&format!("msg`{line}`"));
+        }
+    }
+
     /// The console commands run so far, in order.
     pub fn console_commands_run(&self) -> Vec<String> {
         let p = self.pipe.lock().unwrap_or_else(|e| e.into_inner());

@@ -1651,6 +1651,18 @@ impl Workspace {
         } else if let Some(left) = self.saved_view(&view_key("console", "", 0)) {
             put(view_key("console", "", 0), left);
         }
+        if let Some(view) = &self.views.lua {
+            let lua = Some(view.read(cx).saved_state(cx));
+            put(
+                view_key("lua", "", 0),
+                crate::view_state::ViewState {
+                    lua,
+                    ..Default::default()
+                },
+            );
+        } else if let Some(left) = self.saved_view(&view_key("lua", "", 0)) {
+            put(view_key("lua", "", 0), left);
+        }
         if let Some(view) = &self.views.autotune {
             let autotune = Some(view.read(cx).saved_state());
             put(
@@ -2238,6 +2250,12 @@ impl Workspace {
         if id == views::AUTOTUNE_TAB {
             self.leave_settings_window(cx);
             self.panes.open(views::autotune_tab(), "AutoTune");
+            self.panes_changed(cx);
+            return;
+        }
+        if id == views::LUA_TAB {
+            self.leave_settings_window(cx);
+            self.panes.open(views::lua_tab(), "Lua script");
             self.panes_changed(cx);
             return;
         }
@@ -4097,7 +4115,7 @@ impl Workspace {
         }
         // The Trigger and CAN bus tabs too.
         if let Some(t) = tab.as_ref().filter(|t| {
-            matches!(&t.content, Content::Tool { id } if id == views::TRIGGER_TAB || id == views::CAN_TAB || id == views::LINK_TAB || id == views::AUTOTUNE_TAB || id == views::DELAY_TAB || id == views::CONSOLE_TAB)
+            matches!(&t.content, Content::Tool { id } if id == views::TRIGGER_TAB || id == views::CAN_TAB || id == views::LINK_TAB || id == views::AUTOTUNE_TAB || id == views::DELAY_TAB || id == views::CONSOLE_TAB || id == views::LUA_TAB)
         }) {
             return self
                 .tab_view(t)
@@ -5852,6 +5870,7 @@ fn content_icon(content: &Content) -> &'static str {
         Content::Tool { id } if id == "autotune" => icon::AUTOTUNE,
         Content::Tool { id } if id == views::DELAY_TAB => icon::DELAY_TEST,
         Content::Tool { id } if id == views::CONSOLE_TAB => icon::CONSOLE,
+        Content::Tool { id } if id == views::LUA_TAB => icon::LUA,
         Content::Tool { id } if id == views::TRIGGER_TAB => icon::COMPOSITE_LOG,
         Content::Tool { id } if id == views::CAN_TAB => icon::CAN_BUS,
         Content::Tool { id } if id == views::LINK_TAB => icon::LINK,
@@ -5874,6 +5893,7 @@ fn tool_tab(id: &str) -> (Option<&'static str>, &'static str, &'static str) {
         "datalog" | "datalog_viewer" => (Some("Log"), "", icon::LOG),
         "autotune" => (None, "", icon::AUTOTUNE),
         "console" => (Some("ECU console"), "terminal commands", icon::CONSOLE),
+        "lua_editor" => (Some("Lua script"), "lua editor script", icon::LUA),
         "afr_delay_test" => (
             Some("AFR delay test"),
             "wideband lambda transport",

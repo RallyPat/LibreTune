@@ -181,6 +181,11 @@ pub mod icon {
     /// A command that asks first.
     pub const WARNING: &str = "icons/triangle-alert.svg";
     pub const DELAY_TEST: &str = "icons/timer.svg";
+    /// The Lua tab: the tab, its reference, sending.
+    pub const LUA: &str = "icons/file-code.svg";
+    pub const REFERENCE: &str = "icons/book-open.svg";
+    pub const SEND: &str = "icons/send.svg";
+    pub const SIDEBAR_LEFT: &str = "icons/panel-left.svg";
     pub const CHECK: &str = "icons/check.svg";
     pub const STEP_NOW: &str = "icons/loader-circle.svg";
     pub const STEP_WAITING: &str = "icons/circle.svg";
@@ -361,6 +366,9 @@ const REVIEW: &[(&str, &[u8])] = icon_files!("lock", "lock-open", "history");
 /// The AFR delay test: its tab, and its steps done, under way, waiting.
 const DELAY: &[(&str, &[u8])] = icon_files!("timer", "check", "loader-circle", "circle");
 
+/// The Lua tab's icons.
+const LUA: &[(&str, &[u8])] = icon_files!("file-code", "book-open", "send", "panel-left");
+
 fn own() -> impl Iterator<Item = &'static (&'static str, &'static [u8])> {
     EXTRA
         .iter()
@@ -368,6 +376,7 @@ fn own() -> impl Iterator<Item = &'static (&'static str, &'static [u8])> {
         .chain(DIAGNOSTICS)
         .chain(REVIEW)
         .chain(DELAY)
+        .chain(LUA)
 }
 
 impl AssetSource for AppAssets {

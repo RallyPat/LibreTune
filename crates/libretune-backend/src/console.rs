@@ -332,7 +332,7 @@ impl Backend {
     }
 
     /// Send `command` and return the reply, without keeping either.
-    async fn console_exchange(&self, command: &str) -> BackendResult<String> {
+    pub(crate) async fn console_exchange(&self, command: &str) -> BackendResult<String> {
         let ecu_type = {
             let def_guard = self.definition.lock().await;
             let def = def_guard.as_ref().ok_or("No INI definition loaded")?;

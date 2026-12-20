@@ -66,6 +66,9 @@ pub struct ViewState {
     /// The ECU console tab: its transcript and the commands sent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub console: Option<crate::console_view::SavedConsole>,
+    /// The Lua script tab: the editor's text, the output, the reference.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lua: Option<crate::lua_view::SavedLua>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -256,6 +256,43 @@ impl Palette {
 
     /// This palette as a gpui-kit theme, so gpui-kit's own components
     /// (buttons, inputs, lists, tabs, menus...) draw with it.
+    /// The code editor's colors (the Lua tab): the page's background, a
+    /// faint band on the line being edited, and syntax in the palette's
+    /// accent and chart colours.
+    fn highlight(&self) -> serde_json::Value {
+        let p = self;
+        let color = |c: &str| serde_json::json!({ "color": c });
+        serde_json::json!({
+            "editor.background": p.bg,
+            "editor.foreground": p.text,
+            "editor.gutter.background": p.bg,
+            "editor.active_line.background": with_alpha(p.text, 0.05),
+            "editor.line_number": p.faint,
+            "editor.active_line_number": p.muted,
+            "editor.invisible": p.faint,
+            "syntax": {
+                "comment": { "color": p.faint, "font_style": "italic" },
+                "comment.doc": { "color": p.faint, "font_style": "italic" },
+                "keyword": color(p.accent),
+                "string": color(p.series[2]),
+                "string.escape": color(p.series[2]),
+                "number": color(p.series[5]),
+                "boolean": color(p.series[5]),
+                "constant": color(p.series[5]),
+                "function": color(p.series[3]),
+                "constructor": color(p.series[3]),
+                "operator": color(p.muted),
+                "punctuation": color(p.muted),
+                "punctuation.bracket": color(p.muted),
+                "punctuation.delimiter": color(p.muted),
+                "property": color(p.text),
+                "variable": color(p.text),
+                "variable.special": color(p.accent),
+                "type": color(p.series[4]),
+            },
+        })
+    }
+
     pub fn theme_config(&self, name: &str, accent: Option<&Accent>, font_size: f32) -> ThemeConfig {
         let p = self;
         let pairs: Vec<(&str, String)> = vec![
@@ -394,6 +431,7 @@ impl Palette {
                 "radius": 6,
                 "radius.lg": 8,
                 "colors": colors,
+                "highlight": p.highlight(),
             }],
         });
         let mut set: ThemeSet =

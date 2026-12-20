@@ -44,6 +44,13 @@ pub(super) fn console_tab() -> Content {
     }
 }
 
+/// The Lua script's tab id (Tools › ECU Lua Editor).
+pub(super) const LUA_TAB: &str = "lua_editor";
+
+pub(super) fn lua_tab() -> Content {
+    Content::Tool { id: LUA_TAB.into() }
+}
+
 /// The AFR delay test's tab id (Tools › AFR Delay Test).
 pub(super) const DELAY_TAB: &str = "afr_delay_test";
 
@@ -87,6 +94,8 @@ pub(super) struct TabViews {
     pub(super) delay: Option<Entity<crate::afr_delay_view::AfrDelayView>>,
     /// The ECU console tab.
     pub(super) console: Option<Entity<crate::console_view::ConsoleView>>,
+    /// The Lua script tab.
+    pub(super) lua: Option<Entity<crate::lua_view::LuaView>>,
     /// The views watched for their tabs' busy badges, by kind.
     pub(super) busy_watch: HashMap<&'static str, (EntityId, Subscription)>,
     /// Each Log tab's page, by its copy number, while it is open, and
@@ -122,6 +131,7 @@ pub(super) struct Wanted {
     pub(super) autotune: bool,
     pub(super) delay: bool,
     pub(super) console: bool,
+    pub(super) lua: bool,
     /// The Log tabs' copy numbers.
     pub(super) logs: HashSet<u32>,
 }
@@ -156,6 +166,7 @@ impl Wanted {
                 Content::Tool { id } if id == AUTOTUNE_TAB => wanted.autotune = true,
                 Content::Tool { id } if id == DELAY_TAB => wanted.delay = true,
                 Content::Tool { id } if id == CONSOLE_TAB => wanted.console = true,
+                Content::Tool { id } if id == LUA_TAB => wanted.lua = true,
                 Content::Log => {
                     wanted.logs.insert(tab.copy);
                 }
@@ -248,6 +259,13 @@ impl Workspace {
                 .and_then(|v| v.delay);
             self.views.delay =
                 Some(cx.new(|cx| crate::afr_delay_view::AfrDelayView::new(backend, saved, cx)));
+        }
+        if !wanted.lua {
+            self.views.lua = None;
+        } else if self.views.lua.is_none() {
+            let backend = backend.clone();
+            let saved = self.saved_view(&view_key("lua", "", 0)).and_then(|v| v.lua);
+            self.views.lua = Some(cx.new(|cx| crate::lua_view::LuaView::new(backend, saved, cx)));
         }
         if !wanted.console {
             self.views.console = None;
@@ -348,6 +366,8 @@ impl Workspace {
         self.watch_one("delay", delay, cx);
         let console = self.views.console.clone();
         self.watch_one("console", console, cx);
+        let lua = self.views.lua.clone();
+        self.watch_one("lua", lua, cx);
         self.watch_one("autotune", autotune, cx);
         self.watch_one("trigger", trigger, cx);
         self.watch_one("can", can, cx);
@@ -828,6 +848,9 @@ impl Workspace {
             }
             Content::Tool { id } if id == CONSOLE_TAB => {
                 self.views.console.clone().map(|v| v.into_any_element())
+            }
+            Content::Tool { id } if id == LUA_TAB => {
+                self.views.lua.clone().map(|v| v.into_any_element())
             }
             Content::Tool { id } if id == CAN_TAB => {
                 self.views.can.clone().map(|v| v.into_any_element())

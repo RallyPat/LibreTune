@@ -216,6 +216,14 @@ impl Workspace {
                 .detach();
                 continue;
             }
+            // "Lua": the Lua tab with a made-up FOME script that stopped.
+            if label == "Lua" {
+                self.open_tool(views::LUA_TAB, cx);
+                if let Some(v) = &self.views.lua {
+                    v.update(cx, |v, cx| v.debug_seed(cx));
+                }
+                continue;
+            }
             // "Console" or "Console:fuel": the ECU console with a made-up
             // FOME session; "fuel" types it on the line (the completions).
             if let Some(rest) = label.strip_prefix("Console") {

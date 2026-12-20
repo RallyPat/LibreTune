@@ -142,6 +142,22 @@ TCP stands in for an ECU.
      be used (demo, no console on this ECU, not connected). The transcript
      and the commands sent are kept with the tab. The simulator answers a
      scripted console (`script_console`) for the tests.
+  2. The Lua tab. *Built 2026-12-20, waiting for the hand test.*
+     Tools › ECU Lua Editor opens it (`lua_view.rs`): the editor with Lua
+     highlighting (gpui-component's tree-sitter-lua, coloured from the
+     palette), the line an error stopped the script at marked, "Changed
+     here" against the ECU's copy, the size against the constant's;
+     Read from ECU (asks before replacing changes), Open / Save a .lua file,
+     Send to ECU (backend `send_lua_script`: write `luaScript`, burn,
+     `luareset`). The Output pane shows what the ECU prints, read every
+     half second while the tab is open (core `poll_text`, one `G`), and the
+     script's state comes from FOME's "LUA " lines. The reference on the
+     left (resizes, hides, searches) is core `lua_reference`: FOME's 77
+     functions in LibreTune's own words, checked against the definitions
+     proposed in FOME-Tech/fome-fw#888 (which may move to FOME's wiki) and
+     the names the firmware registers; none yet for rusEFI or epicEFI. The
+     editor's text, the ECU's copy, the output and the picked function are
+     kept with the tab. The assistant's column comes with step 3.
 - **M7 done (2026-12-18 – 2026-12-19)**: mockups agreed 2026-12-18 (the
   "AutoTune (M7)" row of the canvas). In six steps, each hand-tested:
   1. The AutoTune tab, watching: Start/Stop, the table picker (with a

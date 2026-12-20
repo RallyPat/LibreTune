@@ -117,7 +117,7 @@ impl Backend {
                 .map_err(|e| format!("Failed to write string constant '{name}' to ECU: {e}"))?;
         }
 
-        eprintln!("Updated string constant '{}' to: '{}'", name, value);
+        tracing::debug!("Updated string constant '{}' ({} bytes)", name, value.len());
 
         Ok(())
     }

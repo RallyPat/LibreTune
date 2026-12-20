@@ -80,6 +80,12 @@ impl SideDrag {
     pub fn width_at(&self, x: Pixels) -> f32 {
         (self.width + f32::from(self.x - x)).clamp(SIDE_MIN, SIDE_MAX)
     }
+
+    /// [`SideDrag::width_at`] for a column on the left (the Lua tab's
+    /// reference): moving right widens it.
+    pub fn width_at_left(&self, x: Pixels) -> f32 {
+        (self.width + f32::from(x - self.x)).clamp(SIDE_MIN, SIDE_MAX)
+    }
 }
 
 /// A side column sliding in or out: drawn while it closes, through a
@@ -111,14 +117,30 @@ impl SideFold {
     /// `column` (as wide as `width`), in a clip that slides while it
     /// moves. `id` names the column.
     pub fn wrap(&self, id: &'static str, width: f32, column: impl IntoElement) -> AnyElement {
+        // On the right: it slides out to the right.
+        self.wrap_on(id, width, false, column)
+    }
+
+    /// [`SideFold::wrap`] for a column on the left: it slides out to the
+    /// left.
+    pub fn wrap_left(&self, id: &'static str, width: f32, column: impl IntoElement) -> AnyElement {
+        self.wrap_on(id, width, true, column)
+    }
+
+    fn wrap_on(
+        &self,
+        id: &'static str,
+        width: f32,
+        left: bool,
+        column: impl IntoElement,
+    ) -> AnyElement {
         match self.motion {
             Some((opening, run)) => motion::reveal(
                 ElementId::NamedInteger(id.into(), run as u64),
                 motion::Axis::Horizontal,
                 width,
                 opening,
-                // On the right: it slides out to the right.
-                false,
+                left,
                 column,
             ),
             None => column.into_any_element(),
