@@ -158,6 +158,19 @@ TCP stands in for an ECU.
      the names the firmware registers; none yet for rusEFI or epicEFI. The
      editor's text, the ECU's copy, the output and the picked function are
      kept with the tab. The assistant's column comes with step 3.
+  2b. Editor help, asked 2026-12-20 ("like in VS Code"). *Built
+     2026-12-20, waiting for the hand test.* Core `lua_assist`, no language
+     server: completion of FOME's functions, `math`, the methods of a
+     Timer / Pid / Sensor the script made, sensor names inside
+     `getSensor("…")`, keywords and the script's own names; a hover card
+     per function; and underlines, rechecked 300 ms after typing stops: a
+     syntax error (compiled, never run, by the embedded Lua 5.4), and for
+     FOME what its Lua lacks (only `math` is loaded: no base library, so no
+     `tostring`, `pairs`, `pcall`; no `string` or `table`), misspelt
+     functions, methods and sensors (with "did you mean"), extra `print`
+     arguments (FOME prints the first), no `onTick`. The header counts the
+     problems; Send to ECU asks first when the script won't load. Next, the
+     assistant runs its Lua through the same check.
 - **M7 done (2026-12-18 – 2026-12-19)**: mockups agreed 2026-12-18 (the
   "AutoTune (M7)" row of the canvas). In six steps, each hand-tested:
   1. The AutoTune tab, watching: Start/Stop, the table picker (with a

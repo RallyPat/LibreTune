@@ -58,6 +58,7 @@ pub mod ini;
 pub mod llm;
 pub mod load_audit;
 pub mod lua;
+pub mod lua_assist;
 pub mod lua_reference;
 pub mod pin_conflict;
 pub mod plugin_api;

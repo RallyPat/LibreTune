@@ -4,6 +4,11 @@
 //! script at, and the Output pane shows what the ECU prints while it runs.
 //! Room is left on the right for the assistant.
 //!
+//! While typing, the editor completes FOME's functions, sensors and the
+//! script's own names, shows what a function does on hover, and underlines
+//! what the ECU would reject (core's `lua_assist`): a syntax error, and
+//! for FOME what its Lua lacks or misspelt names.
+//!
 //! The editor's text, the ECU's copy it is compared with, the output and
 //! the picked function are kept with the tab, so it reopens as it was left.
 
@@ -12,16 +17,25 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui_kit::base::input::{Diagnostic, DiagnosticSeverity};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
-    Editor, EditorState, InputEvent, InputState, LineDecoration, LineDecorationCollection,
-    LineDecorationProvider,
+    CompletionProvider, Editor, EditorState, HoverProvider, InputEvent, InputState, LineDecoration,
+    LineDecorationCollection, LineDecorationProvider, Rope, RopeExt as _,
 };
 use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon, Selectable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use libretune_backend::lua::{lua_line_is_error, lua_run_of, LuaInfo, LuaRun};
+use libretune_core::ini::EcuType;
+use libretune_core::lua_assist::{
+    lua_check, lua_completions, lua_hover, LuaIssue, LuaItemKind, LuaSeverity,
+};
 use libretune_core::lua_reference::{lua_group_note, LuaFunction, LUA_GROUPS};
+use lsp_types::{
+    CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse, CompletionTextEdit,
+    Documentation, Hover, HoverContents, MarkupContent, MarkupKind, TextEdit,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::assets::icon;
@@ -112,6 +126,93 @@ impl LineDecorationProvider for ErrorLine {
     }
 }
 
+/// Completion and hover for the editor, from core's `lua_assist`, for the
+/// ECU the tab is on.
+struct LuaHelp {
+    ecu: Rc<Cell<EcuType>>,
+}
+
+impl CompletionProvider for LuaHelp {
+    fn completions(
+        &self,
+        text: &Rope,
+        offset: usize,
+        _: CompletionContext,
+        _: &mut Window,
+        _: &mut App,
+    ) -> Task<anyhow::Result<CompletionResponse>> {
+        let found = lua_completions(&text.to_string(), offset, self.ecu.get());
+        let range = lsp_types::Range {
+            start: text.offset_to_position(found.replace.start),
+            end: text.offset_to_position(found.replace.end),
+        };
+        let items = found
+            .items
+            .into_iter()
+            .map(|c| CompletionItem {
+                kind: Some(match c.kind {
+                    LuaItemKind::Function => CompletionItemKind::FUNCTION,
+                    LuaItemKind::Method => CompletionItemKind::METHOD,
+                    LuaItemKind::Class => CompletionItemKind::CLASS,
+                    LuaItemKind::Module => CompletionItemKind::MODULE,
+                    LuaItemKind::Constant => CompletionItemKind::CONSTANT,
+                    LuaItemKind::Keyword => CompletionItemKind::KEYWORD,
+                    LuaItemKind::Variable => CompletionItemKind::VARIABLE,
+                    LuaItemKind::Sensor => CompletionItemKind::VALUE,
+                }),
+                detail: c.detail,
+                documentation: c.about.map(Documentation::String),
+                text_edit: Some(CompletionTextEdit::Edit(TextEdit {
+                    range,
+                    new_text: c.label.clone(),
+                })),
+                label: c.label,
+                ..Default::default()
+            })
+            .collect();
+        Task::ready(Ok(CompletionResponse::Array(items)))
+    }
+
+    fn is_completion_trigger(&self, _: usize, new_text: &str, _: &mut App) -> bool {
+        let mut chars = new_text.chars();
+        matches!(
+            (chars.next(), chars.next()),
+            (Some(c), None) if c.is_alphanumeric() || matches!(c, '_' | '.' | ':' | '"' | '\'')
+        )
+    }
+}
+
+impl HoverProvider for LuaHelp {
+    fn hover(
+        &self,
+        text: &Rope,
+        offset: usize,
+        _: &mut Window,
+        _: &mut App,
+    ) -> Task<anyhow::Result<Option<Hover>>> {
+        let found = lua_hover(&text.to_string(), offset, self.ecu.get());
+        Task::ready(Ok(found.map(|f| Hover {
+            contents: HoverContents::Markup(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value: hover_text(f),
+            }),
+            range: None,
+        })))
+    }
+}
+
+/// A function's hover card: how it's called, what it does, an example.
+fn hover_text(f: &LuaFunction) -> String {
+    let mut s = format!("```lua\n{}\n```\n\n{}", f.call, f.about);
+    if let Some(example) = f.example {
+        s.push_str(&format!("\n\n```lua\n{example}\n```"));
+    }
+    s
+}
+
+/// How long typing pauses before the script is checked again.
+const CHECK_AFTER: Duration = Duration::from_millis(300);
+
 pub struct LuaView {
     backend: BackendHandle,
     saved: SavedLua,
@@ -134,6 +235,17 @@ pub struct LuaView {
     side_fold: SideFold,
     /// A screenshot seed: the checks leave it alone.
     frozen: bool,
+    /// The firmware, for completion, hover and the checks.
+    ecu: Rc<Cell<EcuType>>,
+    /// What the script check found, newest.
+    issues: Vec<LuaIssue>,
+    _check: Option<Task<()>>,
+    /// Send to ECU was pressed on a script that won't load: it asks once.
+    confirm_send: bool,
+    /// A screenshot seed's place to open completions at, once the editor
+    /// exists.
+    #[cfg(debug_assertions)]
+    debug_complete_at: Option<usize>,
     _subs: Vec<Subscription>,
 }
 
@@ -177,6 +289,12 @@ impl LuaView {
             side_drag: None,
             side_fold: SideFold::default(),
             frozen: false,
+            ecu: Rc::new(Cell::new(EcuType::Unknown)),
+            issues: Vec::new(),
+            _check: None,
+            confirm_send: false,
+            #[cfg(debug_assertions)]
+            debug_complete_at: None,
             _subs: Vec::new(),
         };
         view.mark_error();
@@ -240,7 +358,12 @@ impl LuaView {
                 let was_blocked = this.info.as_ref().map(|i| i.blocker.is_some());
                 let blocked = info.blocker.is_some();
                 if this.info.as_ref() != Some(&info) {
+                    let new_ecu = this.ecu.get() != info.kind;
+                    this.ecu.set(info.kind);
                     this.info = Some(info);
+                    if new_ecu {
+                        this.recheck(cx);
+                    }
                     cx.notify();
                 }
                 // Connected again: the ECU's copy may differ from the tune's.
@@ -335,6 +458,61 @@ impl LuaView {
             return;
         }
         self.read(true, cx);
+    }
+
+    /// Check the script again once typing pauses.
+    fn recheck_soon(&mut self, cx: &mut Context<Self>) {
+        self.confirm_send = false;
+        self._check = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(CHECK_AFTER).await;
+            let _ = this.update(cx, |this, cx| this.recheck(cx));
+        }));
+    }
+
+    /// Check the script and underline what was found.
+    fn recheck(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor.clone() else {
+            return;
+        };
+        let ecu = self.ecu.get();
+        self.issues = editor.update(cx, |e, cx| {
+            let rope = e.text().clone();
+            let issues = lua_check(&rope.to_string(), ecu);
+            if let Some(set) = e.diagnostics_mut() {
+                set.reset(&rope);
+                for issue in &issues {
+                    let range = rope.offset_to_position(issue.range.start)
+                        ..rope.offset_to_position(issue.range.end);
+                    set.push(Diagnostic::new(range, issue.message.clone()).with_severity(
+                        match issue.severity {
+                            LuaSeverity::Error => DiagnosticSeverity::Error,
+                            LuaSeverity::Warning => DiagnosticSeverity::Warning,
+                            LuaSeverity::Info => DiagnosticSeverity::Info,
+                        },
+                    ));
+                }
+            }
+            cx.notify();
+            issues
+        });
+        cx.notify();
+    }
+
+    /// The syntax error the ECU would stop at, if there is one.
+    fn load_error(&self) -> Option<&LuaIssue> {
+        self.issues
+            .iter()
+            .find(|i| i.severity == LuaSeverity::Error)
+    }
+
+    fn send_pressed(&mut self, cx: &mut Context<Self>) {
+        if self.load_error().is_some() && !self.confirm_send {
+            self.confirm_send = true;
+            cx.notify();
+            return;
+        }
+        self.confirm_send = false;
+        self.send(cx);
     }
 
     fn send(&mut self, cx: &mut Context<Self>) {
@@ -436,9 +614,18 @@ impl LuaView {
                 )
             });
             self._error_band = Some(band);
+            editor.update(cx, |e, _| {
+                let help = Rc::new(LuaHelp {
+                    ecu: self.ecu.clone(),
+                });
+                let lsp = e.lsp_mut();
+                lsp.completion_provider = Some(help.clone());
+                lsp.hover_provider = Some(help);
+            });
             self._subs
-                .push(cx.subscribe(&editor, |_, _, e: &InputEvent, cx| {
+                .push(cx.subscribe(&editor, |this, _, e: &InputEvent, cx| {
                     if matches!(e, InputEvent::Change) {
+                        this.recheck_soon(cx);
                         cx.notify();
                     }
                 }));
@@ -456,6 +643,15 @@ impl LuaView {
         }
         if let (Some(text), Some(editor)) = (self.pending_text.take(), self.editor.clone()) {
             editor.update(cx, |e, cx| e.set_value(text, window, cx));
+            self.recheck(cx);
+        }
+        #[cfg(debug_assertions)]
+        if let (Some(at), Some(editor)) = (self.debug_complete_at.take(), self.editor.clone()) {
+            editor.update(cx, |e, cx| {
+                let position = e.text().offset_to_position(at);
+                e.set_cursor_position(position, window, cx);
+                e.show_completions(window, cx);
+            });
         }
     }
 }
@@ -722,7 +918,27 @@ impl LuaView {
             None => None,
         };
         let changed = self.changed(cx);
-        let len = self.text(cx).len();
+        let script = self.text(cx);
+        let checked = match self.load_error() {
+            Some(e) => {
+                let line = script[..e.range.start.min(script.len())]
+                    .matches('\n')
+                    .count()
+                    + 1;
+                Some(tag(format!("Won't load: line {line}"), Tone::Warn, lt).into_any_element())
+            }
+            None => match self
+                .issues
+                .iter()
+                .filter(|i| i.severity == LuaSeverity::Warning)
+                .count()
+            {
+                0 => None,
+                1 => Some(tag("1 problem", Tone::Warn, lt).into_any_element()),
+                n => Some(tag(format!("{n} problems"), Tone::Warn, lt).into_any_element()),
+            },
+        };
+        let len = script.len();
         let max = self.info.as_ref().map_or(0, |i| i.max_len);
         let too_long = max > 0 && len > max;
         let side_open = self.saved.side.open;
@@ -748,6 +964,7 @@ impl LuaView {
             )
             .children(status)
             .when(changed, |r| r.child(tag("Changed here", Tone::Neutral, lt)))
+            .children(checked)
             .child(div().flex_1())
             .when(max > 0, |r| {
                 r.child(
@@ -787,11 +1004,23 @@ impl LuaView {
                 icon_path_button("lua-save", icon::DOWNLOAD, "Save as a .lua file")
                     .on_click(cx.listener(|this, _, _, cx| this.save_file(cx))),
             )
+            .when(self.confirm_send, |r| {
+                r.child(
+                    button("lua-send-keep", "Keep Editing").on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.confirm_send = false;
+                            cx.notify();
+                        },
+                    )),
+                )
+            })
             .child(
                 primary_button(
                     "lua-send",
                     if self.sending {
                         "Sending…"
+                    } else if self.confirm_send {
+                        "Won't Load: Send Anyway?"
                     } else {
                         "Send to ECU"
                     },
@@ -799,7 +1028,7 @@ impl LuaView {
                 .icon(Icon::empty().path(icon::SEND))
                 .disabled(!connected || self.sending || too_long)
                 .tooltip("Writes the script, burns it, and restarts it")
-                .on_click(cx.listener(|this, _, _, cx| this.send(cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.send_pressed(cx))),
             )
     }
 
@@ -1016,7 +1245,8 @@ impl Render for LuaView {
 /// a launch-control script that stopped at line 7.
 #[cfg(debug_assertions)]
 impl LuaView {
-    pub fn debug_seed(&mut self, cx: &mut Context<Self>) {
+    /// `help`: a script with problems underlined and completions open.
+    pub fn debug_seed(&mut self, help: bool, cx: &mut Context<Self>) {
         let script = r#"-- Launch control: hold launchRpm with the clutch in
 local launchRpm = 4000
 
@@ -1032,8 +1262,34 @@ function onTick()
   end
 end
 "#;
+        let helped = r#"-- Launch control: hold launchRpm with the clutch in
+local launchRpm = 4000
+local t = Timer.new()
+
+function onTick()
+  local speed = getSensor("Speed") or 0
+  local rpm = getSensor("Rpm") or 0
+  if t:getElapsedSeconds() > 1 then
+    t:reset()
+    print("rpm " .. tostring(rpm))
+  end
+  if getDigital(0) and speed < 3 and rpm > launchRpm then
+    setSparkSkipRatio(0.5)  -- cut half the sparks
+    setTimingAdd(-10)
+  else
+    setSparkSkipRatio(0)
+    setTimi
+  end
+end
+"#;
+        let script = if help { helped } else { script };
+        if help {
+            self.debug_complete_at = script.find("setTimi\n").map(|i| i + "setTimi".len());
+        }
         self.frozen = true;
+        self.ecu.set(EcuType::FOME);
         self.info = Some(LuaInfo {
+            kind: EcuType::FOME,
             ecu: "FOME".into(),
             constant: Some("luaScript".into()),
             max_len: 8000,

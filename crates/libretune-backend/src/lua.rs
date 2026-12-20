@@ -15,6 +15,8 @@ use crate::{Backend, BackendResult};
 pub struct LuaInfo {
     /// "FOME".
     pub ecu: String,
+    /// Which firmware, for what its scripts can use.
+    pub kind: EcuType,
     /// The script's constant, when the definition has one.
     pub constant: Option<String>,
     /// The most bytes the script can have.
@@ -110,6 +112,7 @@ impl Backend {
         };
         LuaInfo {
             ecu: ecu.display_name().to_string(),
+            kind: ecu,
             constant,
             max_len,
             blocker,

@@ -5250,6 +5250,7 @@ dependencies = [
 name = "libretune-gpui"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "chrono",
  "dirs 5.0.1",
  "futures",
@@ -5257,6 +5258,7 @@ dependencies = [
  "gpui-kit",
  "libretune-backend",
  "libretune-core",
+ "lsp-types",
  "objc2 0.6.5",
  "raw-window-handle",
  "serde",

@@ -216,11 +216,13 @@ impl Workspace {
                 .detach();
                 continue;
             }
-            // "Lua": the Lua tab with a made-up FOME script that stopped.
-            if label == "Lua" {
+            // "Lua": the Lua tab with a made-up FOME script that stopped;
+            // "Lua:help" one with problems underlined and completions open.
+            if label == "Lua" || label == "Lua:help" {
                 self.open_tool(views::LUA_TAB, cx);
+                let help = label == "Lua:help";
                 if let Some(v) = &self.views.lua {
-                    v.update(cx, |v, cx| v.debug_seed(cx));
+                    v.update(cx, |v, cx| v.debug_seed(help, cx));
                 }
                 continue;
             }
