@@ -20,8 +20,9 @@ use std::time::Duration;
 use gpui_kit::base::input::{Diagnostic, DiagnosticSeverity};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
-    CompletionProvider, Editor, EditorState, HoverProvider, InputEvent, InputState, LineDecoration,
-    LineDecorationCollection, LineDecorationProvider, Rope, RopeExt as _,
+    CompletionProvider, Editor, EditorState, Enter, HoverProvider, IndentInline, InputEvent,
+    InputState, LineDecoration, LineDecorationCollection, LineDecorationProvider, Rope,
+    RopeExt as _,
 };
 use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon, Selectable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -1169,16 +1170,40 @@ impl Render for LuaView {
             center = center.child(div().px(px(18.)).pt(px(12.)).child(warn_note(problem, &lt)));
         }
         center = center
-            .child(div().flex_1().min_h_0().py(px(8.)).children(
-                self.editor.as_ref().filter(|_| has_script).map(|e| {
-                    Editor::new(e)
-                        .appearance(false)
-                        .bordered(false)
-                        .h_full()
-                        .font_family(text::NUM_FONT)
-                        .text_size(lt.text(text::CONTROL))
-                }),
-            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .py(px(8.))
+                    .capture_action(cx.listener(
+                        // Tab takes the picked completion, as in other code editors;
+                        // without the menu it indents as before.
+                        |this, _: &IndentInline, window, cx| {
+                            let menu_open = this
+                                .editor
+                                .as_ref()
+                                .is_some_and(|e| e.read(cx).completion_menu_state().open);
+                            if menu_open {
+                                cx.stop_propagation();
+                                window.dispatch_action(
+                                    Box::new(Enter {
+                                        secondary: false,
+                                        shift: false,
+                                    }),
+                                    cx,
+                                );
+                            }
+                        },
+                    ))
+                    .children(self.editor.as_ref().filter(|_| has_script).map(|e| {
+                        Editor::new(e)
+                            .appearance(false)
+                            .bordered(false)
+                            .h_full()
+                            .font_family(text::NUM_FONT)
+                            .text_size(lt.text(text::CONTROL))
+                    })),
+            )
             .child(self.output(&lt, cx));
         let side = self.side_fold.drawn(&self.saved.side).then(|| {
             let me = cx.entity().downgrade();

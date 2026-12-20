@@ -13,7 +13,7 @@ use crate::{Backend, BackendResult};
 /// What the Lua tab needs to know about this ECU's script.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LuaInfo {
-    /// "FOME".
+    /// "FOME": whose scripts the reference is for (FOME's in the demo).
     pub ecu: String,
     /// Which firmware, for what its scripts can use.
     pub kind: EcuType,
@@ -97,6 +97,13 @@ impl Backend {
                 (def.ecu_type, constant, max_len)
             }
             None => (EcuType::Unknown, None, 0),
+        };
+        // The demo has no firmware to be wrong about: it gets FOME's
+        // functions, for completion and the checks to try out.
+        let ecu = if *self.demo_mode.lock().await {
+            EcuType::FOME
+        } else {
+            ecu
         };
         let blocker = if *self.demo_mode.lock().await {
             Some("The demo ECU runs no Lua: connect to a real one.".to_string())
@@ -283,5 +290,12 @@ mod tests {
         assert!(info.blocker.unwrap().contains("no Lua script"));
         assert!(session.read_lua_script().await.is_err());
         assert!(info.reference.is_empty(), "no list for an unknown ECU");
+
+        *session.demo_mode.lock().await = true;
+        let info = session.lua_info().await;
+        assert_eq!(info.kind, EcuType::FOME, "the demo tries FOME's list");
+        assert_eq!(info.ecu, "FOME");
+        assert_eq!(info.reference.len(), 77);
+        assert!(info.blocker.unwrap().contains("demo"));
     }
 }
