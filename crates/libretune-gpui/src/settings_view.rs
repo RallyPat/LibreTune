@@ -94,6 +94,8 @@ pub struct SettingsView {
     log_channel_search: Entity<InputState>,
     /// Where recordings go.
     log_folder: Option<std::path::PathBuf>,
+    /// The AI Assistant page.
+    ai: Option<Entity<crate::settings_ai::AiSettings>>,
 }
 
 impl SettingsView {
@@ -178,6 +180,12 @@ impl SettingsView {
             })
             .detach();
         }
+        let ai = workspace.upgrade().map(|w| {
+            let backend = w.read(cx).backend().clone();
+            let ai = cx.new(|cx| crate::settings_ai::AiSettings::new(backend, window, cx));
+            cx.observe(&ai, |_, _, cx| cx.notify()).detach();
+            ai
+        });
         let poll_backend = workspace.upgrade().map(|w| w.read(cx).backend().clone());
         let discord_poll = cx.spawn(async move |this, cx| {
             let Some(backend) = poll_backend else {
@@ -221,6 +229,7 @@ impl SettingsView {
             log_channels: None,
             log_channel_search,
             log_folder: None,
+            ai,
         }
         .reading_logging(cx)
     }
@@ -534,6 +543,17 @@ impl SettingsView {
             | Setting::LogFolder
             | Setting::CsvCopy
             | Setting::AskLogName => self.logging_control(setting, lt, cx),
+            Setting::AiUse
+            | Setting::AiRisk
+            | Setting::AiProvider
+            | Setting::AiTier
+            | Setting::McpOn
+            | Setting::McpPort
+            | Setting::McpToken
+            | Setting::McpCommand => match self.ai.clone() {
+                Some(ai) => ai.update(cx, |ai, cx| ai.control(setting, lt, cx)),
+                None => return div().into_any_element(),
+            },
         };
         setting_row(lt, topic.title, topic.hint, control, extra).into_any_element()
     }
@@ -2066,6 +2086,9 @@ impl Render for SettingsView {
         let colors = lt.colors;
         let query = self.query(cx);
         let nav = self.nav(!query.is_empty(), &lt, window, cx);
+        if let Some(ai) = self.ai.clone() {
+            ai.update(cx, |ai, cx| ai.fill_fields(window, cx));
+        }
         let page = self.page(&query, &lt, cx);
         let workspace = self.workspace.clone();
         // Esc leaves the whole-window Settings; a tab closes like any tab.

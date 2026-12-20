@@ -257,6 +257,16 @@ pub mod icon {
     pub const BEFORE: &str = "icons/history.svg";
     pub const SMOOTH: &str = "icons/waves.svg";
     pub const LOCK: &str = "icons/lock.svg";
+    // The assistant.
+    pub const SPARKLES: &str = "icons/sparkles.svg";
+    pub const NEW_CHAT: &str = "icons/square-pen.svg";
+    pub const CHATS: &str = "icons/history.svg";
+    pub const HIDE_RIGHT: &str = "icons/panel-right-close.svg";
+    pub const SHOW: &str = "icons/eye.svg";
+    pub const HIDE: &str = "icons/eye-off.svg";
+    pub const COPY: &str = "icons/copy.svg";
+    pub const KEY: &str = "icons/key-round.svg";
+    pub const RESTORE: &str = "icons/rotate-ccw.svg";
     pub const UNLOCK: &str = "icons/lock-open.svg";
 }
 
@@ -369,6 +379,9 @@ const DELAY: &[(&str, &[u8])] = icon_files!("timer", "check", "loader-circle", "
 /// The Lua tab's icons.
 const LUA: &[(&str, &[u8])] = icon_files!("file-code", "book-open", "send", "panel-left");
 
+/// The assistant's icons: new chat (its others are in sets above).
+const ASSISTANT: &[(&str, &[u8])] = icon_files!("square-pen");
+
 fn own() -> impl Iterator<Item = &'static (&'static str, &'static [u8])> {
     EXTRA
         .iter()
@@ -377,6 +390,7 @@ fn own() -> impl Iterator<Item = &'static (&'static str, &'static [u8])> {
         .chain(REVIEW)
         .chain(DELAY)
         .chain(LUA)
+        .chain(ASSISTANT)
 }
 
 impl AssetSource for AppAssets {
@@ -471,6 +485,15 @@ mod tests {
             icon::SMOOTH,
             icon::LOCK,
             icon::UNLOCK,
+            icon::SPARKLES,
+            icon::NEW_CHAT,
+            icon::CHATS,
+            icon::HIDE_RIGHT,
+            icon::SHOW,
+            icon::HIDE,
+            icon::COPY,
+            icon::KEY,
+            icon::RESTORE,
         ] {
             let svg = AppAssets
                 .load(path)

@@ -368,16 +368,16 @@ async fn verify_identity(
 }
 
 #[derive(Serialize)]
-struct AccountStatus {
-    id: String,
-    label: String,
-    connected: bool,
+pub struct AccountStatus {
+    pub id: String,
+    pub label: String,
+    pub connected: bool,
 }
 
 #[derive(Serialize)]
 pub struct ChatGptStatus {
-    active: Option<String>,
-    accounts: Vec<AccountStatus>,
+    pub active: Option<String>,
+    pub accounts: Vec<AccountStatus>,
 }
 
 pub(crate) fn connected(session: &Backend) -> bool {
@@ -386,10 +386,10 @@ pub(crate) fn connected(session: &Backend) -> bool {
         .is_ok_and(|accounts| accounts.active().is_some_and(|p| p.tokens.is_some()))
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct PlanModel {
-    slug: String,
-    display_name: String,
+    pub slug: String,
+    pub display_name: String,
     #[serde(skip_serializing)]
     visibility: String,
 }

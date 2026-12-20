@@ -40,6 +40,7 @@ mod notify;
 mod online_ini;
 mod panes;
 mod readouts;
+mod settings_ai;
 mod settings_definitions;
 mod settings_model;
 mod settings_view;
@@ -85,6 +86,13 @@ fn main() {
     // A crash is reported at the next start.
     crash::install(app_data.clone());
     let last_crash = crash::take(&app_data);
+    // The assistant's API key: this app's own keychain entry, as its
+    // settings are its own. A run on scratch data never touches it.
+    libretune_backend::keychain::use_service("LibreTune-gpui");
+    #[cfg(debug_assertions)]
+    if screenshot_run() {
+        libretune_backend::keychain::keep_in_memory();
+    }
     let (host, events) = GpuiHost::new(paths);
     let backend = BackendHandle::new(Arc::new(Backend::new(host)), runtime.handle().clone());
     // Discord Rich Presence, if it was left on (Settings › General). A

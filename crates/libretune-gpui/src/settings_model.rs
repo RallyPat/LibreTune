@@ -63,7 +63,7 @@ impl Section {
             Section::Dashboards => "How the gauges follow the ECU.",
             Section::DataLogging => "What gets logged, and where.",
             Section::AutoTune => "Defaults for new AutoTune sessions.",
-            Section::Assistant => "The bring-your-own-model assistant and its local server.",
+            Section::Assistant => "The assistant that reads your tune, and other AI apps that may.",
             Section::Keyboard => "Every shortcut, and your own.",
             Section::Definitions => "The INI files LibreTune knows about.",
         }
@@ -83,7 +83,7 @@ impl Section {
             | Section::General
             | Section::DataLogging => None,
             Section::AutoTune => Some("in M7"),
-            Section::Assistant => Some("in M8"),
+            Section::Assistant => None,
         }
     }
 }
@@ -132,6 +132,14 @@ pub enum Setting {
     LogFolder,
     CsvCopy,
     AskLogName,
+    AiUse,
+    AiRisk,
+    AiProvider,
+    AiTier,
+    McpOn,
+    McpPort,
+    McpToken,
+    McpCommand,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -456,12 +464,64 @@ pub const TOPICS: &[Topic] = &[
     topic(S::AutoTune, "Lambda delay", "", "afr delay transport", None),
     topic(
         S::Assistant,
-        "Provider, model and API key",
-        "",
-        "ai llm openai anthropic ollama",
-        None,
+        "Use the assistant",
+        "It reads the tune and your logs, explains what it sees and proposes changes for you to accept. It never burns.",
+        "ai llm assistant chat enable",
+        Some(T::AiUse),
     ),
-    topic(S::Assistant, "Local MCP server", "", "ai mcp agent", None),
+    topic(
+        S::Assistant,
+        "The risk",
+        "An AI can be confidently wrong. A bad fuel or ignition value can damage an engine.",
+        "ai risk acknowledge warning",
+        Some(T::AiRisk),
+    ),
+    topic(
+        S::Assistant,
+        "Provider",
+        "Where your questions go: an AI service with your account, or a model on this computer.",
+        "ai llm openai anthropic claude chatgpt google gemini ollama lm studio openrouter model api key",
+        Some(T::AiProvider),
+    ),
+    topic(
+        S::Assistant,
+        "What it may do",
+        "Whatever it proposes goes to a review you accept item by item.",
+        "ai tier capability permissions",
+        Some(T::AiTier),
+    ),
+    topic(
+        S::Assistant,
+        "Let other AI apps read this tune",
+        "Claude Code, Claude Desktop, editors and other MCP clients on this computer can use the assistant's read tools. They can't propose or change anything.",
+        "ai mcp server claude code agent",
+        Some(T::McpOn),
+    )
+    .under("Other apps (MCP)"),
+    topic(
+        S::Assistant,
+        "Address",
+        "Only this computer can connect, on this port.",
+        "ai mcp port",
+        Some(T::McpPort),
+    )
+    .under("Other apps (MCP)"),
+    topic(
+        S::Assistant,
+        "Access token",
+        "The other app sends it with each request.",
+        "ai mcp token bearer",
+        Some(T::McpToken),
+    )
+    .under("Other apps (MCP)"),
+    topic(
+        S::Assistant,
+        "Add it to Claude Code",
+        "Run this once in a terminal. Copy puts the token in it.",
+        "ai mcp claude code command",
+        Some(T::McpCommand),
+    )
+    .under("Other apps (MCP)"),
     topic(
         S::Keyboard,
         "Shortcuts",
