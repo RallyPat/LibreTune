@@ -57,9 +57,18 @@ pub struct SavedLua {
 /// A line of the Output pane.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OutLine {
+    /// When it was (last) printed.
     pub at: String,
     pub kind: OutKind,
     pub text: String,
+    /// How many more times it came right after itself (an error every
+    /// tick, a print in onTick): one line, counted, not hundreds.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub again: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -212,7 +221,9 @@ impl LuaView {
 
     fn mark_error(&mut self) {
         let row = match self.run() {
-            Some(LuaRun::Stopped(Some(line))) if line > 0 => Some(line as usize - 1),
+            Some(LuaRun::Stopped(Some(line)) | LuaRun::Failing(Some(line))) if line > 0 => {
+                Some(line as usize - 1)
+            }
             _ => None,
         };
         self.error_row.set(row);
@@ -268,11 +279,12 @@ impl LuaView {
     }
 
     fn out(&mut self, kind: OutKind, text: impl Into<String>) {
-        self.saved.output.push(OutLine {
-            at: chrono::Local::now().format("%H:%M:%S").to_string(),
+        push_out(
+            &mut self.saved.output,
+            chrono::Local::now().format("%H:%M:%S").to_string(),
             kind,
-            text: text.into(),
-        });
+            text.into(),
+        );
         let over = self.saved.output.len().saturating_sub(MAX_OUTPUT);
         self.saved.output.drain(..over);
         self.to_end = true;
@@ -446,6 +458,23 @@ impl LuaView {
             editor.update(cx, |e, cx| e.set_value(text, window, cx));
         }
     }
+}
+
+/// Add a line to the output, or count it on the last when it repeats.
+fn push_out(output: &mut Vec<OutLine>, at: String, kind: OutKind, text: String) {
+    if let Some(last) = output.last_mut() {
+        if last.text == text && last.kind == kind && kind != OutKind::Done {
+            last.again += 1;
+            last.at = at;
+            return;
+        }
+    }
+    output.push(OutLine {
+        at,
+        kind,
+        text,
+        again: 0,
+    });
 }
 
 /// "612 of 8 000 bytes".
@@ -678,10 +707,17 @@ impl LuaView {
         let status = match self.run() {
             Some(LuaRun::Running) => Some(tag("Running", Tone::Accent, lt).into_any_element()),
             Some(LuaRun::Stopped(Some(line))) => Some(
-                tag(format!("Stopped: error on line {line}"), Tone::Warn, lt).into_any_element(),
+                tag(format!("Didn't load: error on line {line}"), Tone::Warn, lt)
+                    .into_any_element(),
             ),
             Some(LuaRun::Stopped(None)) => {
-                Some(tag("Stopped by an error", Tone::Warn, lt).into_any_element())
+                Some(tag("Didn't load", Tone::Warn, lt).into_any_element())
+            }
+            Some(LuaRun::Failing(Some(line))) => Some(
+                tag(format!("Running, erring on line {line}"), Tone::Warn, lt).into_any_element(),
+            ),
+            Some(LuaRun::Failing(None)) => {
+                Some(tag("Running, with errors", Tone::Warn, lt).into_any_element())
             }
             None => None,
         };
@@ -792,6 +828,14 @@ impl LuaView {
                         .text_color(color)
                         .child(l.text.clone()),
                 )
+                .when(l.again > 0, |r| {
+                    r.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(colors.faint)
+                            .child(format!("×{}", l.again + 1)),
+                    )
+                })
         });
         let empty = self.saved.output.is_empty();
         v_flex()
@@ -1002,6 +1046,7 @@ end
             at: at.into(),
             kind,
             text: text.into(),
+            again: 0,
         };
         self.saved.output = vec![
             line("14:08:39", OutKind::Done, "Sent 346 bytes to luaScript and burned"),
@@ -1014,6 +1059,10 @@ end
                 "LUA error [string \"-- Launch control: hold launchRpm with th...\"]:7: attempt to compare nil with number",
             ),
         ];
+        if let Some(last) = self.saved.output.last_mut() {
+            last.again = 37;
+            last.at = "14:08:45".into();
+        }
         self.saved.picked = Some("getSensor".into());
         self.mark_error();
         self.to_end = true;
@@ -1023,8 +1072,20 @@ end
 
 #[cfg(test)]
 mod tests {
-    use super::{bytes_of, found, OutKind, OutLine, SavedLua};
+    use super::{bytes_of, found, push_out, OutKind, OutLine, SavedLua};
     use libretune_core::lua_reference::FOME_LUA;
+
+    #[test]
+    fn a_repeated_line_is_counted_not_added() {
+        let mut out = Vec::new();
+        for at in ["1", "2", "3"] {
+            push_out(&mut out, at.into(), OutKind::Error, "LUA error x".into());
+        }
+        push_out(&mut out, "4".into(), OutKind::Printed, "hi".into());
+        push_out(&mut out, "5".into(), OutKind::Error, "LUA error x".into());
+        let seen: Vec<_> = out.iter().map(|l| (l.at.as_str(), l.again)).collect();
+        assert_eq!(seen, [("3", 2), ("4", 0), ("5", 0)]);
+    }
 
     #[test]
     fn the_size_reads_in_thousands() {
@@ -1058,6 +1119,7 @@ mod tests {
                 at: "09:00:00".into(),
                 kind: OutKind::Error,
                 text: "LUA error x".into(),
+                again: 3,
             }],
             picked: Some("print".into()),
             ..Default::default()

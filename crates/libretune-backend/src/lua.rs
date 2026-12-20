@@ -31,8 +31,12 @@ pub struct LuaInfo {
 pub enum LuaRun {
     /// Loaded and running.
     Running,
-    /// Stopped by an error, at this line when the ECU said.
+    /// Didn't load (a syntax error): stopped, at this line when the ECU
+    /// said.
     Stopped(Option<u32>),
+    /// Loaded, but erring while it runs, at this line when the ECU said.
+    /// The ECU keeps calling it, so the error comes back every tick.
+    Failing(Option<u32>),
 }
 
 /// What a line the ECU printed says about the script: loaded, or stopped
@@ -43,9 +47,13 @@ pub fn lua_run_of(line: &str) -> Option<LuaRun> {
     if rest.starts_with("script loaded successfully") {
         return Some(LuaRun::Running);
     }
-    let lower = rest.to_ascii_lowercase();
-    if lower.starts_with("error") {
+    // "LUA ERROR loading script: …" stops it; "LUA error …" (a call that
+    // failed) and "LUA interactive error: …" leave it running.
+    if rest.starts_with("ERROR loading script") {
         return Some(LuaRun::Stopped(lua_error_line(line)));
+    }
+    if rest.starts_with("error") {
+        return Some(LuaRun::Failing(lua_error_line(line)));
     }
     None
 }
@@ -66,7 +74,10 @@ pub fn lua_error_line(text: &str) -> Option<u32> {
 
 /// Whether a line of the ECU's output is an error.
 pub fn lua_line_is_error(line: &str) -> bool {
-    matches!(lua_run_of(line), Some(LuaRun::Stopped(_)))
+    matches!(
+        lua_run_of(line),
+        Some(LuaRun::Stopped(_) | LuaRun::Failing(_))
+    ) || line.trim_start().starts_with("LUA interactive error")
         || crate::console::console_reply_is_error(line)
 }
 
@@ -204,7 +215,7 @@ mod tests {
         );
         assert_eq!(
             lua_run_of("LUA error [string \"-- Launch\"]:7: attempt to compare nil with number"),
-            Some(LuaRun::Stopped(Some(7)))
+            Some(LuaRun::Failing(Some(7)))
         );
         assert_eq!(
             lua_run_of("LUA ERROR loading script: [string \"x\"]:12: 'end' expected near <eof>"),
