@@ -60,6 +60,15 @@ pub(super) fn plugins_tab() -> Content {
     }
 }
 
+/// The dyno tab id (Tools › Dyno Data…).
+pub(super) const DYNO_TAB: &str = "dyno";
+
+pub(super) fn dyno_tab() -> Content {
+    Content::Tool {
+        id: DYNO_TAB.into(),
+    }
+}
+
 /// The math channels' tab id (Tools › Math Channels…).
 pub(super) const MATH_TAB: &str = "math_channels";
 
@@ -116,6 +125,7 @@ pub(super) struct TabViews {
     pub(super) lua: Option<Entity<crate::lua_view::LuaView>>,
     /// The math channels tab, and its word that channels changed.
     pub(super) math: Option<(Entity<crate::math_view::MathView>, Subscription)>,
+    pub(super) dyno: Option<Entity<crate::dyno_view::DynoView>>,
     /// The plugins tab, and its word that a plugin wrote to the tune.
     pub(super) plugins: Option<(Entity<crate::plugins_view::PluginsView>, Subscription)>,
     /// The views watched for their tabs' busy badges, by kind.
@@ -155,6 +165,7 @@ pub(super) struct Wanted {
     pub(super) console: bool,
     pub(super) lua: bool,
     pub(super) math: bool,
+    pub(super) dyno: bool,
     pub(super) plugins: bool,
     /// The Log tabs' copy numbers.
     pub(super) logs: HashSet<u32>,
@@ -192,6 +203,7 @@ impl Wanted {
                 Content::Tool { id } if id == CONSOLE_TAB => wanted.console = true,
                 Content::Tool { id } if id == LUA_TAB => wanted.lua = true,
                 Content::Tool { id } if id == MATH_TAB => wanted.math = true,
+                Content::Tool { id } if id == DYNO_TAB => wanted.dyno = true,
                 Content::Tool { id } if id == PLUGINS_TAB => wanted.plugins = true,
                 Content::Log => {
                     wanted.logs.insert(tab.copy);
@@ -292,6 +304,16 @@ impl Workspace {
             let backend = backend.clone();
             let saved = self.saved_view(&view_key("lua", "", 0)).and_then(|v| v.lua);
             self.views.lua = Some(cx.new(|cx| crate::lua_view::LuaView::new(backend, saved, cx)));
+        }
+        if !wanted.dyno {
+            self.views.dyno = None;
+        } else if self.views.dyno.is_none() {
+            let backend = backend.clone();
+            let saved = self
+                .saved_view(&view_key("dyno", "", 0))
+                .and_then(|v| v.dyno);
+            self.views.dyno =
+                Some(cx.new(|cx| crate::dyno_view::DynoView::new(backend, saved, cx)));
         }
         if !wanted.math {
             self.views.math = None;
@@ -923,6 +945,9 @@ impl Workspace {
                 .plugins
                 .as_ref()
                 .map(|(v, _)| v.clone().into_any_element()),
+            Content::Tool { id } if id == DYNO_TAB => {
+                self.views.dyno.clone().map(|v| v.into_any_element())
+            }
             Content::Tool { id } if id == MATH_TAB => self
                 .views
                 .math

@@ -191,18 +191,8 @@ pub fn recent_trace(samples: &[(f64, f64)], span: f64) -> Trace {
         lo -= pad;
         hi += pad;
     }
-    // Out to the round values either side, so the axis is labelled at both
-    // ends and the line stays between them.
-    let inner = crate::curve_plot::ticks(lo, hi, 4);
-    let step = match inner.as_slice() {
-        [a, b, ..] => b - a,
-        _ => (hi - lo) / 2.0,
-    };
-    let (lo, hi) = ((lo / step).floor() * step, (hi / step).ceil() * step);
-    let ticks: Vec<f64> = (0..=((hi - lo) / step).round() as usize)
-        .map(|i| lo + step * i as f64)
-        .map(|t| if t.abs() < step * 1e-6 { 0.0 } else { t })
-        .collect();
+    let ticks = crate::curve_plot::rounded_ticks(lo, hi, 4);
+    let (lo, hi) = (ticks[0], ticks[ticks.len() - 1]);
     let up = |v: f64| ((v - lo) / (hi - lo)) as f32;
     let points = shown
         .iter()

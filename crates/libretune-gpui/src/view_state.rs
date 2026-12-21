@@ -72,6 +72,9 @@ pub struct ViewState {
     /// The math channels tab: the channel open, a formula being typed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub math: Option<crate::math_view::SavedMath>,
+    /// The dyno tab: its runs' files, the runs drawn, units.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dyno: Option<crate::dyno_view::SavedDyno>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

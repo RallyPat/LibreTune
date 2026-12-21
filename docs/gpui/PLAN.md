@@ -232,6 +232,18 @@ TCP stands in for an ECU.
      need a connection (the snapshot comes from the tune). The board's extra
      ideas (switches, dashboard cards, review of proposed tables, updates)
      wait for that feedback.
+  6. Dyno. *Built 2026-12-21, waiting for the hand test.* Tools › Dyno
+     Data… opens a tab (`dyno_view.rs`): runs added from a dynamometer's
+     CSV, TXT or TSV export (several at once), power and torque against RPM
+     on two axes (`ui::series_plot`, laid out by core `dyno_chart`), the
+     peaks marked, Both / Power / Torque, hp · lb·ft or kW · Nm. The runs on
+     the right (resize, hide): click one to draw it, Compare draws another
+     dashed, with the average change in a tile and the difference curves
+     below (core `difference_chart`). The runs' files, the picks and the
+     units are kept with the tab and read again on opening. The board's
+     "pulls found in a log" (power estimated from how fast the car gained
+     speed, the car's weight and gearing, a weather correction) isn't on
+     main; it is left for later.
 - **M7 done (2026-12-18 – 2026-12-19)**: mockups agreed 2026-12-18 (the
   "AutoTune (M7)" row of the canvas). In six steps, each hand-tested:
   1. The AutoTune tab, watching: Start/Stop, the table picker (with a

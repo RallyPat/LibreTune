@@ -57,6 +57,23 @@ pub fn ticks(lo: f64, hi: f64, wanted: usize) -> Vec<f64> {
     out
 }
 
+/// [`ticks`] for an axis that ends on them: from the round value at or
+/// below `lo` to the one at or above `hi`, so both ends are labelled and
+/// everything in between fits. Empty when `hi` isn't above `lo`.
+pub fn rounded_ticks(lo: f64, hi: f64, wanted: usize) -> Vec<f64> {
+    let inner = ticks(lo, hi, wanted);
+    let step = match inner.as_slice() {
+        [a, b, ..] => b - a,
+        _ if hi > lo => (hi - lo) / 2.0,
+        _ => return Vec::new(),
+    };
+    let (lo, hi) = ((lo / step).floor() * step, (hi / step).ceil() * step);
+    (0..=((hi - lo) / step).round() as usize)
+        .map(|i| lo + step * i as f64)
+        .map(|t| if t.abs() < step * 1e-6 { 0.0 } else { t })
+        .collect()
+}
+
 /// Where `value` is along a span, as a fraction (not clamped).
 pub fn fraction(value: f64, (lo, hi): (f64, f64)) -> f64 {
     if hi > lo {

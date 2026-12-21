@@ -621,7 +621,7 @@ dropped.
 ### Comparison and dyno
 - [ ] Table Compare: Table A/B, swap, Compare; cells changed / total / max / avg; High (≥10 %), Medium (5–10 %), Low groups (`compare_tables`) — `components/dialogs/TableComparisonDialog.tsx`
 - [ ] Tune File Diff: A/B paths with Browse (A prefilled with the current tune), Compare; summary; filters All/Scalar/Added/Removed, search, sort, severity colours, 200-row cap; select + "Merge N from B → Current" (`compare_tune_files`, `merge_from_tune`) — `components/dialogs/TuneFileDiffDialog.tsx`
-- [ ] Dyno: import CSV/TXT/TSV, HP / Torque / Both, peak markers, run list with remove, compare A vs B (difference curves, average change) (`load_dyno_run`, `compare_dyno_runs`) — `components/tuner-ui/DynoOverlay.tsx`
+- [ ] Dyno: import CSV/TXT/TSV, HP / Torque / Both, peak markers, run list with remove, compare A vs B (difference curves, average change) (`load_dyno_run`, `compare_dyno_runs`) — `components/tuner-ui/DynoOverlay.tsx` *(GPUI: a tab, several files at once, power and torque on their own axes, hp · lb·ft or kW · Nm, click a run to draw it and Compare another (dashed), the average change in a tile and the difference curves below; runs come back with the tab; built 2026-12-21, waiting for the hand test)*
 
 ### 3D table view — `components/tables/TableEditor3D.tsx`, `components/tables/3d/SceneComponents.tsx`
 - [x] Toggle from the table editor; Back to 2D *(GPUI: Grid | 3D switch in the table's heading; built, hand-tested 2026-12-17)*

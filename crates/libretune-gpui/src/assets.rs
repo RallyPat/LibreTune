@@ -185,6 +185,8 @@ pub mod icon {
     pub const LUA: &str = "icons/file-code.svg";
     /// Math channels: their tab and tool.
     pub const MATH: &str = "icons/sigma.svg";
+    /// Dyno: power and torque against RPM.
+    pub const DYNO: &str = "icons/trending-up.svg";
     /// Plugins: their tab and each plugin.
     pub const PLUGIN: &str = "icons/puzzle.svg";
     pub const REFERENCE: &str = "icons/book-open.svg";

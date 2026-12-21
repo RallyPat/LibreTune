@@ -237,6 +237,15 @@ impl Workspace {
                 }
                 continue;
             }
+            // "Dyno": the dyno tab with two made-up runs, compared;
+            // "Dyno:empty" as it opens with none.
+            if label == "Dyno" || label == "Dyno:empty" {
+                self.open_tool(views::DYNO_TAB, cx);
+                if let (Some(v), false) = (&self.views.dyno, label == "Dyno:empty") {
+                    v.update(cx, |v, cx| v.debug_seed(cx));
+                }
+                continue;
+            }
             // "Math": the math channels tab with made-up channels;
             // "Math:typo" with one that reads a name the demo hasn't.
             if let Some(rest) = label.strip_prefix("Math") {

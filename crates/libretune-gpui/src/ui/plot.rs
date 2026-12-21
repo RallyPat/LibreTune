@@ -416,6 +416,187 @@ fn labelled(
         .child(x_labels)
 }
 
+/// One line of a [`series_plot`]: its own colour, firm or dashed (a run
+/// it's compared with), as fractions of the plot.
+pub struct Series {
+    pub points: Vec<(f32, f32)>,
+    pub color: Hsla,
+    pub dashed: bool,
+}
+
+/// A point of a [`series_plot`] marked with a dot in its line's colour and a
+/// label above it (a peak).
+pub struct SeriesMark {
+    pub at: (f32, f32),
+    pub color: Hsla,
+    pub label: SharedString,
+}
+
+/// What a [`series_plot`] shows: lines on two value axes, the left one's
+/// ticks set the grid lines.
+pub struct SeriesPlot {
+    pub lines: Vec<Series>,
+    pub marks: Vec<SeriesMark>,
+    pub x_ticks: Vec<(f32, SharedString)>,
+    pub y_ticks: Vec<(f32, SharedString)>,
+    /// The right-hand axis (the second quantity's), if any.
+    pub y2_ticks: Vec<(f32, SharedString)>,
+}
+
+/// Lines in their own colours with a value axis either side (`.splot`):
+/// power and torque against RPM. No frame, grid lines at the left axis'
+/// ticks, firm lines 2.25 px and dashed ones 1.5 px at 70 %, marks as 4 px
+/// dots with their labels above; tick labels faint mono.
+pub fn series_plot(data: SeriesPlot, lt: &Lt) -> Div {
+    let SeriesPlot {
+        lines,
+        marks,
+        x_ticks,
+        y_ticks,
+        y2_ticks,
+    } = data;
+    let c = lt.colors;
+    let grid = c.border;
+    let y_lines: Vec<f32> = y_ticks.iter().map(|(f, _)| *f).collect();
+    let dots: Vec<((f32, f32), Hsla)> = marks.iter().map(|m| (m.at, m.color)).collect();
+    let paint = canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let at = |(fx, fy): (f32, f32)| -> Point<Pixels> {
+                point(
+                    bounds.origin.x + bounds.size.width * fx,
+                    bounds.origin.y + bounds.size.height * (1.0 - fy),
+                )
+            };
+            for &f in &y_lines {
+                let mut path = PathBuilder::stroke(px(1.0));
+                path.move_to(at((0.0, f)));
+                path.line_to(at((1.0, f)));
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, grid);
+                }
+            }
+            for line in &lines {
+                if line.points.len() < 2 {
+                    continue;
+                }
+                let mut path = PathBuilder::stroke(px(if line.dashed { 1.5 } else { 2.25 }));
+                if line.dashed {
+                    path = path.dash_array(&[px(5.0), px(4.0)]);
+                }
+                path.move_to(at(line.points[0]));
+                for &p in &line.points[1..] {
+                    path.line_to(at(p));
+                }
+                if let Ok(path) = path.build() {
+                    let color = if line.dashed {
+                        line.color.opacity(0.7)
+                    } else {
+                        line.color
+                    };
+                    window.paint_path(path, color);
+                }
+            }
+            for &(m, color) in &dots {
+                let (c, r) = (at(m), px(4.0));
+                window.paint_quad(
+                    gpui_kit::fill(
+                        Bounds::new(point(c.x - r, c.y - r), gpui_kit::size(r * 2., r * 2.)),
+                        color,
+                    )
+                    .corner_radii(r),
+                );
+            }
+        },
+    )
+    .size_full();
+    let label = |s: SharedString, color: Hsla| {
+        div()
+            .text_size(lt.text(text::SMALL))
+            .font_family(text::NUM_FONT)
+            .text_color(color)
+            .whitespace_nowrap()
+            .child(s)
+    };
+    let plot = div()
+        .flex_1()
+        .min_w_0()
+        .relative()
+        .child(paint)
+        .children(marks.into_iter().map(|m| {
+            div()
+                .absolute()
+                .left(relative(m.at.0))
+                .bottom(relative(m.at.1))
+                .w(px(0.))
+                .h(px(0.))
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .absolute()
+                        .bottom(px(8.))
+                        .text_size(lt.text(text::SMALL))
+                        .text_color(c.text)
+                        .whitespace_nowrap()
+                        .child(m.label),
+                )
+        }));
+    let gutter = |ticks: Vec<(f32, SharedString)>, right: bool| {
+        div()
+            .w(px(SERIES_GUTTER_W))
+            .h_full()
+            .flex_shrink_0()
+            .relative()
+            .children(ticks.into_iter().map(move |(f, s)| {
+                let tick = div()
+                    .absolute()
+                    .bottom(relative(f))
+                    .h(px(0.))
+                    .flex()
+                    .items_center()
+                    .child(label(s, c.faint));
+                if right {
+                    tick.left(px(6.))
+                } else {
+                    tick.right(px(6.))
+                }
+            }))
+    };
+    let x_labels = div()
+        .mx(px(SERIES_GUTTER_W))
+        .h(px(LABELS_H))
+        .relative()
+        .children(x_ticks.into_iter().map(|(f, s)| {
+            div()
+                .absolute()
+                .top(px(4.))
+                .left(relative(f))
+                .w(px(0.))
+                .flex()
+                .justify_center()
+                .child(label(s, c.faint))
+        }));
+    div()
+        .flex()
+        .flex_col()
+        .size_full()
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_1()
+                .min_h_0()
+                .child(gutter(y_ticks, false))
+                .child(plot)
+                .child(gutter(y2_ticks, true)),
+        )
+        .child(x_labels)
+}
+
+/// A [`series_plot`]'s gutters, either side.
+const SERIES_GUTTER_W: f32 = 44.0;
+
 /// A line plot's key (`.lkey`): a short line drawn as the plot draws it,
 /// and what it is.
 pub fn line_key(label: impl Into<SharedString>, look: LineLook, lt: &Lt) -> Div {

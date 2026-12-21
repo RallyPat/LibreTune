@@ -432,6 +432,170 @@ impl DynoComparison {
     }
 }
 
+// ===== The chart =====
+
+/// The units a dyno chart is drawn in. Files are read as hp and lb·ft.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DynoUnits {
+    #[default]
+    HpLbFt,
+    KwNm,
+}
+
+impl DynoUnits {
+    /// Power and torque units' names ("hp", "lb·ft").
+    pub fn names(self) -> (&'static str, &'static str) {
+        match self {
+            DynoUnits::HpLbFt => ("hp", "lb·ft"),
+            DynoUnits::KwNm => ("kW", "Nm"),
+        }
+    }
+
+    /// Power read from a file (hp) in these units.
+    pub fn power(self, hp: f64) -> f64 {
+        match self {
+            DynoUnits::HpLbFt => hp,
+            DynoUnits::KwNm => hp * 0.745_699_9,
+        }
+    }
+
+    /// Torque read from a file (lb·ft) in these units.
+    pub fn torque(self, lb_ft: f64) -> f64 {
+        match self {
+            DynoUnits::HpLbFt => lb_ft,
+            DynoUnits::KwNm => lb_ft * 1.355_818,
+        }
+    }
+}
+
+/// One run as the chart draws it: points as fractions of the plot (RPM
+/// across, the value's own axis up), and its peaks (where, value, RPM).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ChartRun {
+    pub power: Vec<(f32, f32)>,
+    pub torque: Vec<(f32, f32)>,
+    pub power_peak: Option<((f32, f32), f64, f64)>,
+    pub torque_peak: Option<((f32, f32), f64, f64)>,
+}
+
+/// A dyno chart: RPM across, power on the left axis and torque on the
+/// right, both from 0 to a round value above every run's highest; ticks as
+/// (fraction, value).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DynoChart {
+    pub runs: Vec<ChartRun>,
+    pub rpm_ticks: Vec<(f32, f64)>,
+    pub power_ticks: Vec<(f32, f64)>,
+    pub torque_ticks: Vec<(f32, f64)>,
+}
+
+/// Lay out `runs` on one chart in `units`.
+pub fn dyno_chart(runs: &[&DynoRun], units: DynoUnits) -> DynoChart {
+    let points = || runs.iter().flat_map(|r| r.data.iter());
+    let (lo, hi) = points().fold((f64::MAX, f64::MIN), |(lo, hi), p| {
+        (lo.min(p.rpm), hi.max(p.rpm))
+    });
+    if lo > hi {
+        return DynoChart::default();
+    }
+    let rpm = crate::curve_plot::rounded_ticks(lo, hi.max(lo + 1.0), 6);
+    let (r0, r1) = (rpm[0], rpm[rpm.len() - 1]);
+    let top = |f: &dyn Fn(&DynoDataPoint) -> Option<f64>| {
+        let most = points().filter_map(f).fold(0.0_f64, f64::max);
+        crate::curve_plot::rounded_ticks(0.0, if most > 0.0 { most } else { 1.0 }, 4)
+    };
+    let power = top(&|p| p.hp.map(|v| units.power(v)));
+    let torque = top(&|p| p.torque.map(|v| units.torque(v)));
+    let (p1, t1) = (power[power.len() - 1], torque[torque.len() - 1]);
+    let across = |r: f64| ((r - r0) / (r1 - r0)) as f32;
+    let lay = |run: &DynoRun| {
+        let line = |get: &dyn Fn(&DynoDataPoint) -> Option<f64>, top: f64| {
+            run.data
+                .iter()
+                .filter_map(|p| get(p).map(|v| (across(p.rpm), (v / top) as f32)))
+                .collect::<Vec<_>>()
+        };
+        let peak = |found: Option<(f64, f64)>, top: f64, conv: &dyn Fn(f64) -> f64| {
+            found.map(|(v, at)| {
+                let v = conv(v);
+                ((across(at), (v / top) as f32), v, at)
+            })
+        };
+        ChartRun {
+            power: line(&|p| p.hp.map(|v| units.power(v)), p1),
+            torque: line(&|p| p.torque.map(|v| units.torque(v)), t1),
+            power_peak: peak(run.peak_hp, p1, &|v| units.power(v)),
+            torque_peak: peak(run.peak_torque, t1, &|v| units.torque(v)),
+        }
+    };
+    let up = |ticks: &[f64], top: f64| {
+        ticks
+            .iter()
+            .map(|t| ((t / top) as f32, *t))
+            .collect::<Vec<_>>()
+    };
+    DynoChart {
+        runs: runs.iter().map(|r| lay(r)).collect(),
+        rpm_ticks: rpm.iter().map(|r| (across(*r), *r)).collect(),
+        power_ticks: up(&power, p1),
+        torque_ticks: up(&torque, t1),
+    }
+}
+
+/// A comparison's differences on a chart: RPM across, the difference up on
+/// one axis centred on 0 (both power's and torque's, in the chart's units).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DifferenceChart {
+    pub power: Vec<(f32, f32)>,
+    pub torque: Vec<(f32, f32)>,
+    pub rpm_ticks: Vec<(f32, f64)>,
+    pub ticks: Vec<(f32, f64)>,
+}
+
+/// Lay out a comparison's differences in `units`.
+pub fn difference_chart(cmp: &DynoComparison, units: DynoUnits) -> DifferenceChart {
+    let power: Vec<(f64, f64)> = cmp
+        .hp_diff
+        .iter()
+        .map(|(r, d)| (*r, units.power(*d)))
+        .collect();
+    let torque: Vec<(f64, f64)> = cmp
+        .torque_diff
+        .iter()
+        .map(|(r, d)| (*r, units.torque(*d)))
+        .collect();
+    let all = || power.iter().chain(torque.iter());
+    let (lo, hi) = all().fold((f64::MAX, f64::MIN), |(lo, hi), (r, _)| {
+        (lo.min(*r), hi.max(*r))
+    });
+    if lo > hi {
+        return Default::default();
+    }
+    let rpm = crate::curve_plot::rounded_ticks(lo, hi.max(lo + 1.0), 6);
+    let (r0, r1) = (rpm[0], rpm[rpm.len() - 1]);
+    let most = all().fold(0.0_f64, |m, (_, d)| m.max(d.abs())).max(1e-6);
+    let ticks = crate::curve_plot::rounded_ticks(-most, most, 4);
+    let (d0, d1) = (ticks[0], ticks[ticks.len() - 1]);
+    let at = |line: &[(f64, f64)]| {
+        line.iter()
+            .map(|(r, d)| (((r - r0) / (r1 - r0)) as f32, ((d - d0) / (d1 - d0)) as f32))
+            .collect::<Vec<_>>()
+    };
+    DifferenceChart {
+        power: at(&power),
+        torque: at(&torque),
+        rpm_ticks: rpm
+            .iter()
+            .map(|r| (((r - r0) / (r1 - r0)) as f32, *r))
+            .collect(),
+        ticks: ticks
+            .iter()
+            .map(|t| (((t - d0) / (d1 - d0)) as f32, *t))
+            .collect(),
+    }
+}
+
 // ===== Helpers =====
 
 /// Parse a CSV line handling quoted fields
@@ -590,6 +754,70 @@ pub fn detect_csv_headers<P: AsRef<Path>>(path: P) -> io::Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn run(points: &[(f64, f64, f64)]) -> DynoRun {
+        let mut r = DynoRun::new("r", "#fff");
+        r.data = points
+            .iter()
+            .map(|&(rpm, hp, tq)| DynoDataPoint {
+                rpm,
+                hp: Some(hp),
+                torque: Some(tq),
+                afr: None,
+                boost: None,
+                time: None,
+            })
+            .collect();
+        r.compute_peaks();
+        r
+    }
+
+    #[test]
+    fn a_chart_runs_from_zero_to_round_tops_and_marks_the_peaks() {
+        let a = run(&[
+            (2100.0, 40.0, 100.0),
+            (4600.0, 110.0, 136.0),
+            (7050.0, 125.0, 93.0),
+        ]);
+        let b = run(&[(2000.0, 38.0, 98.0), (6000.0, 132.0, 115.0)]);
+        let chart = dyno_chart(&[&a, &b], DynoUnits::HpLbFt);
+        assert_eq!(chart.power_ticks.first(), Some(&(0.0, 0.0)));
+        assert!(chart.power_ticks.last().unwrap().1 >= 132.0);
+        assert!(chart.torque_ticks.last().unwrap().1 >= 136.0);
+        assert_eq!(chart.rpm_ticks.first().unwrap().0, 0.0);
+        assert_eq!(chart.rpm_ticks.last().unwrap().0, 1.0);
+        let peak = chart.runs[0].torque_peak.unwrap();
+        assert_eq!((peak.1, peak.2), (136.0, 4600.0));
+        for r in &chart.runs {
+            assert!(r
+                .power
+                .iter()
+                .chain(&r.torque)
+                .all(|(x, y)| (0.0..=1.0).contains(x) && (0.0..=1.0).contains(y)));
+        }
+        let metric = dyno_chart(&[&a], DynoUnits::KwNm);
+        let kw = metric.runs[0].power_peak.unwrap().1;
+        assert!((kw - 125.0 * 0.7457).abs() < 0.01, "{kw}");
+        assert_eq!(dyno_chart(&[], DynoUnits::KwNm), DynoChart::default());
+    }
+
+    #[test]
+    fn differences_centre_on_zero() {
+        let a = run(&[(2000.0, 40.0, 100.0), (6000.0, 120.0, 110.0)]);
+        let b = run(&[(2000.0, 44.0, 98.0), (6000.0, 126.0, 112.0)]);
+        let cmp = DynoComparison::compare(a, b);
+        let DifferenceChart {
+            power,
+            torque,
+            rpm_ticks: rpm,
+            ticks,
+        } = difference_chart(&cmp, DynoUnits::HpLbFt);
+        assert_eq!((power.len(), torque.len()), (2, 2));
+        let zero = ticks.iter().find(|(_, v)| *v == 0.0).unwrap().0;
+        assert!((zero - 0.5).abs() < 1e-6, "{ticks:?}");
+        assert!(power.iter().all(|(_, y)| *y > zero));
+        assert!(rpm.len() >= 2);
+    }
 
     #[test]
     fn test_auto_detect_columns() {

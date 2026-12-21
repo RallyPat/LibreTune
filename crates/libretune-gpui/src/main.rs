@@ -17,6 +17,7 @@ mod crash;
 mod curve_view;
 mod dash;
 mod dialog_view;
+mod dyno_view;
 mod help_view;
 mod history_view;
 mod ini_mismatch;

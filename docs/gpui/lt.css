@@ -218,6 +218,8 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .plot .tick{font:500 var(--fs-small) var(--font-num);color:var(--muted)}
 /* Line plot (ui/plot.rs `line_plot`, the slice under a grid): no frame, grid lines at Y's ticks, Now in --text 1.75px, proposed in --accent 2px dashed 5 4, rows either side --faint 1px at 55 %; the cell as an accent line at 50 % and a 3.5px dot; tick labels faint mono, Y in a 40px gutter */
 .lplot .tick{font:500 var(--fs-small) var(--font-num);color:var(--faint)}
+/* Series plot (ui/plot.rs `series_plot`, the dyno): no frame, grid lines at the left axis' ticks, each line in its own --series-N colour, firm 2.25px, a compared run dashed 5 4 1.5px at 70 %; peaks as 4px dots with a --text label above; ticks faint mono in a 44px gutter either side (left: power, right: torque) */
+.splot .tick{font:500 var(--fs-small) var(--font-num);color:var(--faint)}
 /* A line plot's key: a 16px line as the plot draws it, then its name. */
 .lkey{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-small);color:var(--muted)} .lkey i{display:inline-block;width:16px;height:0;border-top:2px solid currentColor} .lkey i.dash{border-top-style:dashed} .lkey i.faint{border-top-width:1px}
 .stepplot{position:relative} .stepplot .band{position:absolute;top:0;bottom:0;background:color-mix(in srgb,var(--accent) 10%,transparent)} .stepplot .mark{position:absolute;top:0;bottom:0;width:1.5px;background:var(--accent)} .stepplot .mark b{position:absolute;top:2px;left:6px;font:500 var(--fs-small) var(--font-num);color:var(--accent);white-space:nowrap}
