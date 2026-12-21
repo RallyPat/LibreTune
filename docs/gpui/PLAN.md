@@ -172,6 +172,25 @@ TCP stands in for an ECU.
      arguments (FOME prints the first), no `onTick`. The header counts the
      problems; Send to ECU asks first when the script won't load. Next, the
      assistant runs its Lua through the same check.
+  3. The AI assistant. *Built 2026-12-20, waiting for the hand test.*
+     Settings › AI Assistant (`settings_ai.rs`, backend `ai_setup`): one
+     list of choices (ChatGPT plan, Anthropic, OpenAI, Google, Ollama, LM
+     Studio, another OpenAI-compatible server), each opening to what it
+     needs (sign-in, address, key, model); the key saved to the keychain
+     under the GPUI app's own entry and shown only by its last four; the
+     risk to accept, the on switch, the capability tier; and the local MCP
+     server (switch, port, token with Show / Copy / New Token, the ready
+     command). The panel (`assistant.rs`, backend `agent_review`): the
+     window's right column (⌘I, the title bar's sparkles, View menu;
+     resizes, hides, kept in the layout), chats per project (history,
+     delete, reopened as left with the review's decisions), the steps it
+     takes in plain words with Stop, the review (cells per table with old →
+     new and change %, settings with their risk, clamp notes, warnings,
+     errors; accept / reject each or all; Apply N writes through the
+     backend after a restore point, undoable, not burned), the applied note
+     with the restore point and commit kept in the chat, proposed cells
+     outlined on open tables, and an Ask button on every table. Not yet:
+     the assistant's column in the Lua tab.
 - **M7 done (2026-12-18 – 2026-12-19)**: mockups agreed 2026-12-18 (the
   "AutoTune (M7)" row of the canvas). In six steps, each hand-tested:
   1. The AutoTune tab, watching: Start/Stop, the table picker (with a

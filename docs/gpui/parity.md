@@ -228,7 +228,7 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [x] Set table size (resizable tables): columns/rows with cell-budget validation (`resize_table_size`) — `components/dialogs/SetTableSizeDialog.tsx` *(GPUI: ⋯ › Set Table Size… on tables the INI lets resize: columns and rows with their ranges, checked by core's `TableSizeInfo::allows` (limits and cell budget); not undoable, says so. Not run: the demo INI has no resizable tables; built, hand-tested 2026-12-14)*
 - [x] Generate table (VE, ignition, AFR): fuel, aspiration, stroke, idle/redline RPM, boost (when boosted), chamber/octane/compression (ignition), WOT AFR (AFR/VE), "Rebuild RPM/Load axes" (rebins first) (`generate_table_values`) — `components/dialogs/GenerateTableDialog.tsx` *(GPUI: ⋯ › Generate…, only on tables the backend has a generator for (new `table_generator`); boost in the preferred pressure units above atmosphere, the WOT target in the preferred mixture units; one step to undo. "Rebuild the bins" is off by default (React: on) and, unlike React, writes the new bins to the tune; then the history starts again; built, hand-tested 2026-12-14)*
 - [x] Load Table from File / Save Table to File (`.table`, TS-compatible; import requires the same size) (`import_table_from_file`, `export_table_to_file`) *(GPUI: in the toolbar's ⋯ menu; native file pickers; Save suggests `<table>.table` in Documents; a load is one step to undo (values), reread, and other copies of the table follow; the result or the reason under the grid; built, hand-tested 2026-12-14)*
-- [ ] Ask AI: opens the assistant with the table, title, axes and selection as context and a prefilled "About <table>: " (event `agent:ask`) *(M8, with the assistant)*
+- [ ] Ask AI: opens the assistant with the table, title, axes and selection as context and a prefilled "About <table>: " (event `agent:ask`) *(M8, with the assistant)* — *GPUI: built 2026-12-20, waiting for the hand test: an Ask button in the table's heading; the table's title as context (the model reads axes and values itself)*
 - [x] Burn button (opens the Burn dialog) *(GPUI: the title bar's Burn, for every table at once (a burn writes the whole tune); built, hand-tested 2026-12-14)*
 - [x] Open in new tab (from an embedded table) *(M3, with dialogs that embed tables)*
 
@@ -573,25 +573,25 @@ dropped.
 ## M8 — the rest
 
 ### AI assistant — `components/agent/`
-- [ ] Docked right panel toggled from Tools (visibility saved); opens on `agent:ask` — `AgentSidePanel.tsx`
-- [ ] Resizable width (280–640 px)
-- [ ] Header: token counter, Chat history, New chat, Pop out, Hide
-- [ ] Chat history: open / delete; latest opens on start; saved on every change (`agent_list_chats`, `agent_load_chat`, `agent_save_chat`, `agent_delete_chat`)
-- [ ] Table context from "Ask AI" with prefilled input
-- [ ] Chat: disabled / needs-risk-ack / needs-provider states; examples; transcript; live progress ("reading X…"); Enter sends, Shift+Enter newline; Send ↔ Stop (`agent_send_message`, `agent_stop`) — `ChatPanel.tsx`
-- [ ] Review queue: tier badge (Safe/Caution/Dangerous), label, reason, clamp note, validation errors/warnings, Accept / Reject; Accept all valid, Reject all, "Stage N accepted changes (does not burn)"; applied summary (restore point, commit) for 8 s; batch-drift warnings shown *(React: cleared before they show)* (`agent_apply_proposals`) — `ProposalQueue.tsx`
+- [ ] Docked right panel toggled from Tools (visibility saved); opens on `agent:ask` — `AgentSidePanel.tsx` — *GPUI: built 2026-12-20, waiting for the hand test: the window's right column, ⌘I, the title bar's sparkles or View › Show/Hide AI Assistant; shown and width kept in the layout*
+- [ ] Resizable width (280–640 px) — *GPUI: built 2026-12-20, waiting for the hand test: 300–680 px, double-click the edge for 420*
+- [ ] Header: token counter, Chat history, New chat, Pop out, Hide — *GPUI: built 2026-12-20, waiting for the hand test. Changed: the model and tier as tags; the token count moved under the composer; no Pop out (M9)*
+- [ ] Chat history: open / delete; latest opens on start; saved on every change (`agent_list_chats`, `agent_load_chat`, `agent_save_chat`, `agent_delete_chat`) — *GPUI: built 2026-12-20, waiting for the hand test: per project, the chat open when you left reopens; the review's decisions and tokens are kept with the chat; none in the demo*
+- [ ] Table context from "Ask AI" with prefilled input — *GPUI: built 2026-12-20, waiting for the hand test: the table's Ask button opens the panel with the table as a context tag and "About <table>: " typed*
+- [ ] Chat: disabled / needs-risk-ack / needs-provider states; examples; transcript; live progress ("reading X…"); Enter sends, Shift+Enter newline; Send ↔ Stop (`agent_send_message`, `agent_stop`) — `ChatPanel.tsx` — *GPUI: built 2026-12-20, waiting for the hand test: one "not set up" state that names what's missing and opens Settings; four suggestions; the steps it took in plain words (backend `reading_words`), kept in the chat; provider errors with Try Again and Settings…*
+- [ ] Review queue: tier badge (Safe/Caution/Dangerous), label, reason, clamp note, validation errors/warnings, Accept / Reject; Accept all valid, Reject all, "Stage N accepted changes (does not burn)"; applied summary (restore point, commit) for 8 s; batch-drift warnings shown *(React: cleared before they show)* (`agent_apply_proposals`) — `ProposalQueue.tsx` — *GPUI: built 2026-12-20, waiting for the hand test (backend `agent_review`): table cells grouped per table with old → new and change %, settings with their risk tag; "Apply N" instead of Stage; the applied note stays in the chat with the restore point, the commit and drift warnings; proposed cells outlined on open tables, rejected ones struck through*
 - AI settings (Settings → General → AI Assistant)
-  - [ ] Risk acknowledgement (`ai_risk_acknowledged`) gating Enable AI Assistant (`ai_assistant_enabled`)
-  - [ ] Preset: OpenAI, Anthropic, Google, Ollama (local), LM Studio (local) *(React: old model ids)*
-  - [ ] Provider: ChatGPT plan / OpenAI-compatible / Anthropic / Google (`ai_provider`)
-  - [ ] Base URL (`ai_base_url`), API key in the OS keychain (`ai_api_key`), model (`ai_model`)
-  - [ ] ChatGPT plan: status, saved accounts, Continue/Reconnect, Add account, Sign out, Manage usage, model list (`chatgpt_*`, `ai_chatgpt_model`) — `ChatGptPlanSection.tsx`
-  - [ ] Capability tier: Read / Tune / Config (`ai_capability_tier`)
+  - [ ] Risk acknowledgement (`ai_risk_acknowledged`) gating Enable AI Assistant (`ai_assistant_enabled`) — *GPUI: built 2026-12-20 (Settings › AI Assistant), waiting for the hand test*
+  - [ ] Preset: OpenAI, Anthropic, Google, Ollama (local), LM Studio (local) *(React: old model ids)* — *GPUI: built 2026-12-20, waiting for the hand test: presets and providers are one list of choices (ChatGPT plan, Anthropic, OpenAI, Google, Ollama, LM Studio, another OpenAI-compatible server); the GPUI app keeps its key under its own keychain entry*
+  - [ ] Provider: ChatGPT plan / OpenAI-compatible / Anthropic / Google (`ai_provider`) — *GPUI: built 2026-12-20 (Settings › AI Assistant), waiting for the hand test*
+  - [ ] Base URL (`ai_base_url`), API key in the OS keychain (`ai_api_key`), model (`ai_model`) — *GPUI: built 2026-12-20 (Settings › AI Assistant), waiting for the hand test*
+  - [ ] ChatGPT plan: status, saved accounts, Continue/Reconnect, Add account, Sign out, Manage usage, model list (`chatgpt_*`, `ai_chatgpt_model`) — `ChatGptPlanSection.tsx` — *GPUI: built 2026-12-20 (Settings › AI Assistant), waiting for the hand test*
+  - [ ] Capability tier: Read / Tune / Config (`ai_capability_tier`) — *GPUI: built 2026-12-20 (Settings › AI Assistant), waiting for the hand test*
 - MCP server settings (apply at once) — `components/tuner-ui/dialogs/McpServerSection.tsx`
-  - [ ] Expose tools over MCP: running on 127.0.0.1:PORT / stopped (`mcp_status`, `mcp_set_enabled`)
-  - [ ] Port 1024–65535 (8765) with Apply port (`mcp_set_port`)
-  - [ ] Access token: masked, Show, Regenerate (`mcp_get_token`, `mcp_regenerate_token`)
-  - [ ] Ready-made `claude mcp add …` command, selected on focus
+  - [ ] Expose tools over MCP: running on 127.0.0.1:PORT / stopped (`mcp_status`, `mcp_set_enabled`) — *GPUI: built 2026-12-20 (Settings › AI Assistant), waiting for the hand test*
+  - [ ] Port 1024–65535 (8765) with Apply port (`mcp_set_port`) — *GPUI: built 2026-12-20 (Settings › AI Assistant), waiting for the hand test*
+  - [ ] Access token: masked, Show, Regenerate (`mcp_get_token`, `mcp_regenerate_token`) — *GPUI: built 2026-12-20 (Settings › AI Assistant), waiting for the hand test*
+  - [ ] Ready-made `claude mcp add …` command, selected on focus — *GPUI: built 2026-12-20, waiting for the hand test: a Copy button instead of select-on-focus*
 
 ### Firmware — `components/dialogs/FirmwareUpdateDialog.tsx`
 - [ ] Normal update: firmware Browse…, suggested file, companion note, guidance with risk level, switch to recommended method, flash address (.bin), high-risk ack, detected tools with install links (STM32CubeProgrammer, dfu-util, BootCommander, objcopy), connect-first and do-not-unplug warnings
