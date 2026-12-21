@@ -189,8 +189,21 @@ TCP stands in for an ECU.
      errors; accept / reject each or all; Apply N writes through the
      backend after a restore point, undoable, not burned), the applied note
      with the restore point and commit kept in the chat, proposed cells
-     outlined on open tables, and an Ask button on every table. Not yet:
-     the assistant's column in the Lua tab.
+     outlined on open tables (and tables inside dialog pages), and an Ask
+     button on every table.
+  3b. The assistant writes Lua. *Built 2026-12-21, waiting for the hand
+     test.* The "Lua script" board: the same right-hand column, not a
+     second one. With the Lua tab in front a turn carries the script and
+     the ECU's latest output (backend `lua_prompt`) and offers the Lua
+     tools (core `lua_catalogue`, kept out of the MCP list):
+     `read_lua_reference` and `check_lua_script` (the editor's own checks)
+     at every tier, `propose_lua_script` at Config only. A proposed script
+     is a field of the turn's result, never an action, so only Send to ECU
+     runs it. It replaces the editor's text with the new and changed lines
+     green (core `lua_changed_rows`, a line LCS) and a bar under the editor:
+     "N lines from the assistant", Reject (puts the old text back), Accept;
+     kept with the tab until decided. The Lua header wraps instead of
+     pushing its buttons off the edge when the column is open.
 - **M7 done (2026-12-18 – 2026-12-19)**: mockups agreed 2026-12-18 (the
   "AutoTune (M7)" row of the canvas). In six steps, each hand-tested:
   1. The AutoTune tab, watching: Start/Stop, the table picker (with a

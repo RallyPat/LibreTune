@@ -28,6 +28,11 @@ pub mod tool_names {
     pub const PROPOSE_TABLE_EDIT: &str = "propose_table_edit";
     pub const PROPOSE_BULK_OP: &str = "propose_bulk_operation";
     pub const PROPOSE_CONSTANT_CHANGE: &str = "propose_constant_change";
+
+    // Lua (offered only while the user works on the ECU's Lua script)
+    pub const READ_LUA_REFERENCE: &str = "read_lua_reference";
+    pub const CHECK_LUA_SCRIPT: &str = "check_lua_script";
+    pub const PROPOSE_LUA_SCRIPT: &str = "propose_lua_script";
 }
 
 /// Build the full catalogue of tools the model may call, as JSON-schema
@@ -171,6 +176,66 @@ pub fn catalogue() -> Vec<ToolDef> {
     ]
 }
 
+/// The Lua tools: offered only while the user works on the ECU's Lua
+/// script, and kept out of [`catalogue`] so the MCP server never lists
+/// them. A Lua proposal lands in the editor for the user to accept; it is
+/// never an [`crate::action_scripting::Action`], so nothing applies or runs
+/// it but the user's own Send to ECU.
+pub fn lua_catalogue() -> Vec<ToolDef> {
+    vec![
+        ToolDef {
+            name: tool_names::READ_LUA_REFERENCE.into(),
+            description: "List the Lua functions this ECU's firmware offers. Without \
+                          'names' gives every function's signature by group; with \
+                          'names' gives those functions in full (what they do, an \
+                          example). Only these functions exist on the ECU."
+                .into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "names": {"type": "array", "items": {"type": "string"}}
+                }
+            }),
+        },
+        ToolDef {
+            name: tool_names::CHECK_LUA_SCRIPT.into(),
+            description: "Check a Lua script the way the editor does before it is sent: \
+                          syntax errors, functions or sensors the firmware lacks, \
+                          missing onTick. Returns the problems by line. Check every \
+                          script before proposing it."
+                .into(),
+            parameters: json!({
+                "type": "object",
+                "required": ["script"],
+                "properties": {"script": {"type": "string"}}
+            }),
+        },
+        ToolDef {
+            name: tool_names::PROPOSE_LUA_SCRIPT.into(),
+            description: "Propose the whole new Lua script. It replaces the editor's text \
+                          as a change the user accepts or rejects; the user alone sends \
+                          it to the ECU. Give the complete script, not a fragment."
+                .into(),
+            parameters: json!({
+                "type": "object",
+                "required": ["script"],
+                "properties": {
+                    "script": {"type": "string"},
+                    "reason": {"type": "string"}
+                }
+            }),
+        },
+    ]
+}
+
+/// Is this one of the Lua read tools (answered like [`is_read_tool`]s)?
+pub fn is_lua_read_tool(name: &str) -> bool {
+    matches!(
+        name,
+        tool_names::READ_LUA_REFERENCE | tool_names::CHECK_LUA_SCRIPT
+    )
+}
+
 /// Is this a read (inspection) tool rather than a propose tool?
 ///
 /// Read tools return data to the model; propose tools stage changes for the
@@ -225,7 +290,7 @@ impl CapabilityTier {
 
     /// May the model call this tool at this tier?
     pub fn allows(&self, tool_name: &str) -> bool {
-        if is_read_tool(tool_name) {
+        if is_read_tool(tool_name) || is_lua_read_tool(tool_name) {
             return true;
         }
         match self {
@@ -248,6 +313,17 @@ pub fn catalogue_for_tier(tier: CapabilityTier) -> Vec<ToolDef> {
         .into_iter()
         .filter(|t| tier.allows(&t.name))
         .collect()
+}
+
+/// [`catalogue_for_tier`], with the Lua tools the tier permits when the
+/// user works on a Lua script (`lua`). Writing Lua needs the config tier:
+/// a script drives outputs.
+pub fn catalogue_for(tier: CapabilityTier, lua: bool) -> Vec<ToolDef> {
+    let mut defs = catalogue_for_tier(tier);
+    if lua {
+        defs.extend(lua_catalogue().into_iter().filter(|t| tier.allows(&t.name)));
+    }
+    defs
 }
 
 #[cfg(test)]
@@ -306,6 +382,42 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn lua_tools_come_only_with_lua_and_writing_needs_config() {
+        let has = |tier, lua, name| {
+            catalogue_for(tier, lua)
+                .iter()
+                .any(|d: &ToolDef| d.name == name)
+        };
+        for tier in [
+            CapabilityTier::Read,
+            CapabilityTier::Tune,
+            CapabilityTier::Config,
+        ] {
+            assert!(!has(tier, false, tool_names::READ_LUA_REFERENCE));
+            assert!(!has(tier, false, tool_names::PROPOSE_LUA_SCRIPT));
+            assert!(has(tier, true, tool_names::READ_LUA_REFERENCE));
+            assert!(has(tier, true, tool_names::CHECK_LUA_SCRIPT));
+        }
+        assert!(!has(
+            CapabilityTier::Read,
+            true,
+            tool_names::PROPOSE_LUA_SCRIPT
+        ));
+        assert!(!has(
+            CapabilityTier::Tune,
+            true,
+            tool_names::PROPOSE_LUA_SCRIPT
+        ));
+        assert!(has(
+            CapabilityTier::Config,
+            true,
+            tool_names::PROPOSE_LUA_SCRIPT
+        ));
+        // The MCP server's list (read tools of the main catalogue) stays as it was.
+        assert!(catalogue().iter().all(|d| !d.name.contains("lua")));
     }
 
     #[test]

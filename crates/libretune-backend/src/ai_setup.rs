@@ -188,8 +188,8 @@ impl AiTier {
     pub fn tag(self) -> &'static str {
         match self {
             AiTier::Read => "Reads only",
-            AiTier::Tune => "Proposes tune changes",
-            AiTier::Config => "Proposes configuration",
+            AiTier::Tune => "Tunes",
+            AiTier::Config => "Configures",
         }
     }
 }

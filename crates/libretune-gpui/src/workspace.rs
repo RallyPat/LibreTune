@@ -3242,6 +3242,10 @@ impl Workspace {
             let marks = self.assistant_marks.clone();
             view.update(cx, |v, cx| v.set_proposed(marks, cx));
         }
+        for (view, _) in self.views.dialogs.values() {
+            let marks = self.assistant_marks.clone();
+            view.update(cx, |v, cx| v.set_proposed(marks, cx));
+        }
     }
 
     /// The assistant applied changes: they wait for a burn, and what's open
@@ -3251,6 +3255,44 @@ impl Workspace {
         self.burn_changed(cx);
         self.refresh_undo(cx);
         self.reload_all(cx);
+    }
+
+    /// Whether a pane shows the Lua tab.
+    fn lua_shown(&self) -> bool {
+        self.panes.order().into_iter().any(|p| {
+            self.panes
+                .tabs(p)
+                .and_then(|t| t.active())
+                .is_some_and(|t| matches!(&t.content, Content::Tool { id } if id == views::LUA_TAB))
+        })
+    }
+
+    /// What the assistant reads from the Lua tab, when one shows.
+    pub fn lua_context(&self, cx: &App) -> Option<crate::lua_view::LuaContext> {
+        if !self.lua_shown() {
+            return None;
+        }
+        self.views
+            .lua
+            .as_ref()
+            .map(|v| v.read(cx).assistant_context(cx))
+    }
+
+    /// The assistant wrote a script: into the Lua tab's editor (opened if
+    /// it isn't), for the user to accept or reject.
+    pub(crate) fn assistant_lua(
+        &mut self,
+        script: String,
+        reason: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.lua_shown() {
+            self.open_tool(views::LUA_TAB, cx);
+        }
+        // Opening the tab makes its view at once.
+        if let Some(v) = &self.views.lua {
+            v.update(cx, |v, cx| v.propose(script, reason, cx));
+        }
     }
 
     /// Tell the assistant which project's chats to keep (none in the demo).
@@ -4475,6 +4517,11 @@ impl Render for Workspace {
         // The sidebar's scroll as it was left, once its tree is long enough.
         self.sidebar_scroll.apply(window);
         self.sync_assistant_project(cx);
+        let lua = self.lua_shown();
+        let assistant = self.assistant.clone();
+        if assistant.read(cx).lua_front != lua {
+            cx.defer(move |cx| assistant.update(cx, |a, cx| a.set_lua_front(lua, cx)));
+        }
         let lt = Lt::get(cx).clone();
         let title_bar = self.regions.title.clone().cached(
             StyleRefinement::default()

@@ -89,6 +89,9 @@ pub struct DialogView {
     project_key: Option<String>,
     /// Tables and curves drawn in the page, by name.
     tables: HashMap<String, (Entity<TableView>, Subscription)>,
+    /// The cells the assistant proposes, every table's, for the tables
+    /// inside the page.
+    proposed: Vec<(String, usize, usize, Option<bool>)>,
     /// How its tables and curves were left, for them to take when made.
     parts: std::collections::BTreeMap<String, crate::view_state::ViewState>,
     curves: HashMap<String, (Entity<CurveView>, Subscription)>,
@@ -97,6 +100,22 @@ pub struct DialogView {
 }
 
 impl DialogView {
+    /// The assistant's review changed: the tables inside mark its cells.
+    pub fn set_proposed(
+        &mut self,
+        marks: Vec<(String, usize, usize, Option<bool>)>,
+        cx: &mut Context<Self>,
+    ) {
+        if marks == self.proposed {
+            return;
+        }
+        self.proposed = marks;
+        for (view, _) in self.tables.values() {
+            let marks = self.proposed.clone();
+            view.update(cx, |v, cx| v.set_proposed(marks, cx));
+        }
+    }
+
     pub fn new(
         backend: BackendHandle,
         target: String,
@@ -108,6 +127,7 @@ impl DialogView {
             scroll: Default::default(),
             project_key,
             tables: HashMap::new(),
+            proposed: Vec::new(),
             parts: Default::default(),
             curves: HashMap::new(),
             backend,
@@ -353,11 +373,13 @@ impl DialogView {
             }
             let (backend, project) = (self.backend.clone(), self.project_key.clone());
             let saved = self.parts.remove(&format!("table:{name}"));
+            let proposed = self.proposed.clone();
             let view = cx.new(|cx| {
                 let mut view = TableView::new(backend, name.clone(), project, cx).in_dialog();
                 if let Some(saved) = saved {
                     view.restore_view(saved);
                 }
+                view.set_proposed(proposed, cx);
                 view
             });
             let from = name.clone();

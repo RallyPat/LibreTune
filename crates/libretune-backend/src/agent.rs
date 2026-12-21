@@ -138,6 +138,10 @@ pub struct AgentTurnRequest {
     /// are returned when absent).
     #[serde(default)]
     pub unit_prefs: Option<UnitPrefs>,
+    /// The user is working on the ECU's Lua script: the Lua tools are
+    /// offered (writing one still needs the config tier).
+    #[serde(default)]
+    pub lua: bool,
 }
 
 /// Build a default authority-limit envelope for clamping proposals.
@@ -193,11 +197,29 @@ impl ReadToolExecutor for LiveReadExecutor {
                 | tools::tool_names::TUNE_HEALTH
                 | tools::tool_names::REALTIME_SNAPSHOT
                 | tools::tool_names::QUERY_DATALOG
+                | tools::tool_names::READ_LUA_REFERENCE
+                | tools::tool_names::CHECK_LUA_SCRIPT
         )
     }
 
     async fn execute(&self, tool_name: &str, arguments: &str) -> String {
         match tool_name {
+            tools::tool_names::READ_LUA_REFERENCE => {
+                let ecu = self.session.lua_info().await.kind;
+                let names: Option<Vec<String>> =
+                    serde_json::from_str::<serde_json::Value>(arguments)
+                        .ok()
+                        .and_then(|v| v.get("names").cloned())
+                        .and_then(|v| serde_json::from_value(v).ok());
+                crate::agent_review::lua_reference_json(ecu, names.as_deref())
+            }
+            tools::tool_names::CHECK_LUA_SCRIPT => {
+                let ecu = self.session.lua_info().await.kind;
+                match json_str_field(arguments, "script") {
+                    Some(script) => crate::agent_review::lua_check_json(&script, ecu),
+                    None => r#"{"error":"check_lua_script needs 'script'"}"#.to_string(),
+                }
+            }
             tools::tool_names::LIST_TABLES => self.exec_list_tables().await,
             tools::tool_names::LIST_FEATURES => self.exec_list_features().await,
             tools::tool_names::READ_TABLE => {
@@ -1182,6 +1204,7 @@ impl Backend {
             // Gate the tool catalogue (and propose mapping) to the configured
             // tier. `parse` collapses unknown values to the read-only tier.
             capability_tier: tools::CapabilityTier::parse(&s.ai_capability_tier),
+            lua: request.lua,
         };
 
         let authority = default_authority();
@@ -2115,6 +2138,7 @@ zBins = veTable
             ],
             system_prompt: "You tune engines.".into(),
             unit_prefs: None,
+            lua: false,
         }
     }
 

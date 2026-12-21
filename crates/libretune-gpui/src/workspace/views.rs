@@ -474,9 +474,11 @@ impl Workspace {
             let (backend, project) = (self.backend.clone(), self.project_key.clone());
             let (target, label) = (key.0.clone(), label.clone());
             let saved = self.saved_view(&view_key("dialog", &key.0, key.1));
+            let marks = self.assistant_marks.clone();
             let view = cx.new(|cx| {
                 let mut view = DialogView::new(backend, target, label, project, cx);
                 view.restore_view(saved.unwrap_or_default());
+                view.set_proposed(marks, cx);
                 view
             });
             let from = key.clone();

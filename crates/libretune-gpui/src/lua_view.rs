@@ -12,7 +12,7 @@
 //! The editor's text, the ECU's copy it is compared with, the output and
 //! the picked function are kept with the tab, so it reopens as it was left.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
@@ -30,7 +30,7 @@ use gpui_kit::*;
 use libretune_backend::lua::{lua_line_is_error, lua_run_of, LuaInfo, LuaRun};
 use libretune_core::ini::EcuType;
 use libretune_core::lua_assist::{
-    lua_check, lua_completions, lua_hover, LuaIssue, LuaItemKind, LuaSeverity,
+    lua_changed_rows, lua_check, lua_completions, lua_hover, LuaIssue, LuaItemKind, LuaSeverity,
 };
 use libretune_core::lua_reference::{lua_group_note, LuaFunction, LUA_GROUPS};
 use lsp_types::{
@@ -67,6 +67,26 @@ pub struct SavedLua {
     /// The reference column.
     #[serde(skip_serializing_if = "SideColumn::is_default")]
     pub side: SideColumn,
+    /// A script the assistant put in the editor, not accepted or rejected
+    /// yet: what it replaced.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proposal: Option<LuaChange>,
+}
+
+/// The assistant's script in the editor, waiting: the text it replaced.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LuaChange {
+    pub before: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// What the assistant reads from the Lua tab.
+pub struct LuaContext {
+    pub ecu: String,
+    pub script: String,
+    pub output: Vec<String>,
 }
 
 /// A line of the Output pane.
@@ -124,6 +144,24 @@ impl LineDecorationProvider for ErrorLine {
             }
             _ => Vec::new(),
         }
+    }
+}
+
+/// The editor's green bands on the lines the assistant's script adds or
+/// changes.
+struct AddedLines {
+    rows: Rc<RefCell<Vec<usize>>>,
+    color: Hsla,
+}
+
+impl LineDecorationProvider for AddedLines {
+    fn line_decorations(&self, rows: Range<usize>, _: &App) -> Vec<LineDecoration> {
+        self.rows
+            .borrow()
+            .iter()
+            .filter(|r| rows.contains(r))
+            .map(|&r| LineDecoration::new(r).with_background(self.color))
+            .collect()
     }
 }
 
@@ -223,6 +261,11 @@ pub struct LuaView {
     /// The row (from 0) the error band is on.
     error_row: Rc<Cell<Option<usize>>>,
     _error_band: Option<LineDecorationCollection>,
+    /// The rows the assistant's waiting script adds or changes, and how
+    /// many of the old lines it drops.
+    added_rows: Rc<RefCell<Vec<usize>>>,
+    removed_lines: usize,
+    _added_band: Option<LineDecorationCollection>,
     reading: bool,
     sending: bool,
     /// Read from ECU was pressed with changes here: it asks once.
@@ -280,6 +323,9 @@ impl LuaView {
             find: None,
             error_row: Rc::new(Cell::new(None)),
             _error_band: None,
+            added_rows: Rc::new(RefCell::new(Vec::new())),
+            removed_lines: 0,
+            _added_band: None,
             reading: false,
             sending: false,
             replacing: false,
@@ -445,6 +491,135 @@ impl LuaView {
             });
         })
         .detach();
+    }
+
+    /// What the assistant reads: the firmware, the editor's script and the
+    /// latest output.
+    pub fn assistant_context(&self, cx: &App) -> LuaContext {
+        LuaContext {
+            ecu: self
+                .info
+                .as_ref()
+                .map_or_else(|| "this".to_string(), |i| i.ecu.clone()),
+            script: self.text(cx),
+            output: self
+                .saved
+                .output
+                .iter()
+                .rev()
+                .take(40)
+                .rev()
+                .map(|l| match l.again {
+                    0 => l.text.clone(),
+                    n => format!("{} (×{})", l.text, n + 1),
+                })
+                .collect(),
+        }
+    }
+
+    /// The assistant's new script: into the editor, marked, for the user
+    /// to accept or reject. A second one before deciding still compares
+    /// with the text before the first.
+    pub fn propose(&mut self, script: String, reason: Option<String>, cx: &mut Context<Self>) {
+        let before = match self.saved.proposal.take() {
+            Some(waiting) => waiting.before,
+            None => self.text(cx),
+        };
+        self.saved.proposal = Some(LuaChange { before, reason });
+        self.set_text(script, cx);
+        self.mark_added(cx);
+    }
+
+    /// Keep the assistant's script.
+    fn accept(&mut self, cx: &mut Context<Self>) {
+        self.saved.proposal = None;
+        self.mark_added(cx);
+        cx.notify();
+    }
+
+    /// Put back what the assistant's script replaced.
+    fn reject(&mut self, cx: &mut Context<Self>) {
+        if let Some(change) = self.saved.proposal.take() {
+            self.set_text(change.before, cx);
+        }
+        self.mark_added(cx);
+    }
+
+    /// Work out the green lines again.
+    fn mark_added(&mut self, cx: &mut Context<Self>) {
+        let (rows, removed) = match &self.saved.proposal {
+            Some(change) => lua_changed_rows(&change.before, &self.text(cx)),
+            None => (Vec::new(), 0),
+        };
+        *self.added_rows.borrow_mut() = rows;
+        self.removed_lines = removed;
+        cx.notify();
+    }
+
+    /// The bar under the editor while the assistant's script waits.
+    fn proposal_bar(&self, lt: &Lt, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let change = self.saved.proposal.as_ref()?;
+        let colors = lt.colors;
+        let added = self.added_rows.borrow().len();
+        let mut what = match added {
+            0 => String::new(),
+            1 => "1 line".to_string(),
+            n => format!("{n} lines"),
+        };
+        match (self.removed_lines, what.is_empty()) {
+            (0, true) => what = "No changes".into(),
+            (0, false) => what.push_str(" from the assistant"),
+            (r, true) => what = format!("The assistant removes {r} line{}", plural(r)),
+            (r, false) => what.push_str(&format!(
+                " from the assistant, {r} line{} removed",
+                plural(r)
+            )),
+        }
+        Some(
+            h_flex()
+                .flex_shrink_0()
+                .gap(px(8.))
+                .px(px(18.))
+                .py(px(8.))
+                .border_t_1()
+                .border_color(colors.border)
+                .bg(colors.ok_tint)
+                .child(
+                    Icon::empty()
+                        .path(icon::SPARKLES)
+                        .size(px(14.))
+                        .text_color(colors.accent),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_size(lt.text(text::CONTROL))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(what),
+                        )
+                        .children(change.reason.clone().map(|r| {
+                            div()
+                                .truncate()
+                                .text_size(lt.text(text::CAPTION))
+                                .text_color(colors.muted)
+                                .child(r)
+                        })),
+                )
+                .child(
+                    button("lua-proposal-reject", "Reject")
+                        .icon(Icon::empty().path(icon::CLOSE))
+                        .on_click(cx.listener(|this, _, _, cx| this.reject(cx))),
+                )
+                .child(
+                    primary_button("lua-proposal-accept", "Accept")
+                        .icon(Icon::empty().path(icon::CHECK))
+                        .on_click(cx.listener(|this, _, _, cx| this.accept(cx))),
+                )
+                .into_any_element(),
+        )
     }
 
     fn set_text(&mut self, text: String, cx: &mut Context<Self>) {
@@ -615,6 +790,16 @@ impl LuaView {
                 )
             });
             self._error_band = Some(band);
+            let added = editor.update(cx, |e, cx| {
+                e.create_line_decorations_collection(
+                    Rc::new(AddedLines {
+                        rows: self.added_rows.clone(),
+                        color: Lt::get(cx).colors.ok_tint,
+                    }),
+                    cx,
+                )
+            });
+            self._added_band = Some(added);
             editor.update(cx, |e, _| {
                 let help = Rc::new(LuaHelp {
                     ecu: self.ecu.clone(),
@@ -627,6 +812,9 @@ impl LuaView {
                 .push(cx.subscribe(&editor, |this, _, e: &InputEvent, cx| {
                     if matches!(e, InputEvent::Change) {
                         this.recheck_soon(cx);
+                        if this.saved.proposal.is_some() {
+                            this.mark_added(cx);
+                        }
                         cx.notify();
                     }
                 }));
@@ -645,6 +833,7 @@ impl LuaView {
         if let (Some(text), Some(editor)) = (self.pending_text.take(), self.editor.clone()) {
             editor.update(cx, |e, cx| e.set_value(text, window, cx));
             self.recheck(cx);
+            self.mark_added(cx);
         }
         #[cfg(debug_assertions)]
         if let (Some(at), Some(editor)) = (self.debug_complete_at.take(), self.editor.clone()) {
@@ -654,6 +843,14 @@ impl LuaView {
                 e.show_completions(window, cx);
             });
         }
+    }
+}
+
+fn plural(n: usize) -> &'static str {
+    if n == 1 {
+        ""
+    } else {
+        "s"
     }
 }
 
@@ -943,9 +1140,13 @@ impl LuaView {
         let max = self.info.as_ref().map_or(0, |i| i.max_len);
         let too_long = max > 0 && len > max;
         let side_open = self.saved.side.open;
+        // Wraps when the window is narrow (or the assistant is open): the
+        // buttons go to a second line, never off the edge.
         h_flex()
             .flex_shrink_0()
-            .h(px(56.))
+            .flex_wrap()
+            .min_h(px(56.))
+            .py(px(10.))
             .px(px(18.))
             .gap(px(8.))
             .border_b_1()
@@ -1204,6 +1405,7 @@ impl Render for LuaView {
                             .text_size(lt.text(text::CONTROL))
                     })),
             )
+            .children(self.proposal_bar(&lt, cx))
             .child(self.output(&lt, cx));
         let side = self.side_fold.drawn(&self.saved.side).then(|| {
             let me = cx.entity().downgrade();

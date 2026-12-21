@@ -65,6 +65,18 @@ pub struct Proposal {
     pub all_valid: bool,
     /// Model-reported token usage (when available).
     pub usage: Option<crate::llm::types::Usage>,
+    /// A new Lua script for the editor (the last one proposed this turn):
+    /// the user accepts or rejects it there and alone sends it to the ECU.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lua: Option<LuaProposal>,
+}
+
+/// A whole Lua script the model proposes for the editor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LuaProposal {
+    pub script: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// Inputs the orchestrator needs that it cannot fetch itself (kept
@@ -85,6 +97,9 @@ pub struct OrchestratorInputs {
     /// tool catalogue and gates propose-tool mapping. Defaults to the most
     /// restrictive tier.
     pub capability_tier: CapabilityTier,
+    /// The user works on the ECU's Lua script: the Lua tools are offered
+    /// (writing one still needs the config tier).
+    pub lua: bool,
 }
 
 /// Executes read-only tool calls against the live ECU/tune state.
@@ -165,6 +180,7 @@ pub async fn run_turn_observed(
     let mut last_usage: Option<crate::llm::types::Usage> = None;
     let mut last_reply = String::new();
     let mut last_finish_reason = FinishReason::Stop;
+    let mut lua: Option<LuaProposal> = None;
 
     // 2. Multi-turn loop: read tools are executed and fed back; propose tools
     //    accumulate. Bounded by MAX_READ_ROUNDS to cap cost/runaways.
@@ -173,7 +189,7 @@ pub async fn run_turn_observed(
             obs.on_model_call(_round);
         }
         let req = ChatRequest::new(messages.clone())
-            .with_tools(tools::catalogue_for_tier(inputs.capability_tier));
+            .with_tools(tools::catalogue_for(inputs.capability_tier, inputs.lua));
         let resp = client.chat(&req).await?;
 
         last_reply = resp.content.clone();
@@ -184,13 +200,27 @@ pub async fn run_turn_observed(
 
         // Partition tool calls into reads (need execution) and proposes
         // (become review-queue items).
-        let (reads, proposes): (Vec<&ToolCall>, Vec<&ToolCall>) = resp
-            .tool_calls
-            .iter()
-            .partition(|tc| tools::is_read_tool(&tc.name));
+        let (reads, proposes): (Vec<&ToolCall>, Vec<&ToolCall>) =
+            resp.tool_calls.iter().partition(|tc| {
+                tools::is_read_tool(&tc.name) || (inputs.lua && tools::is_lua_read_tool(&tc.name))
+            });
 
-        // Map propose calls into ProposedActions.
+        // Map propose calls into ProposedActions; a Lua script goes to the
+        // editor instead.
         for tc in &proposes {
+            if tc.name == tools::tool_names::PROPOSE_LUA_SCRIPT {
+                match map_lua(tc, inputs) {
+                    Ok(script) => {
+                        lua = Some(script);
+                        continue;
+                    }
+                    Err(failure) => {
+                        all_valid = false;
+                        proposed.push(*failure);
+                        continue;
+                    }
+                }
+            }
             let mapped = map_tool_call(tc, inputs, authority);
             if matches!(mapped.validation, ValidationResult::Failed { .. }) {
                 all_valid = false;
@@ -261,6 +291,38 @@ pub async fn run_turn_observed(
         proposed,
         all_valid,
         usage: last_usage,
+        lua,
+    })
+}
+
+/// A `propose_lua_script` call: the script, or why it can't be taken (not
+/// working on Lua, below the config tier, no script).
+fn map_lua(tc: &ToolCall, inputs: &OrchestratorInputs) -> Result<LuaProposal, Box<ProposedAction>> {
+    let refuse = |why: String| Box::new(failed(Action::Pause { duration_ms: 0 }, vec![why], tc));
+    if !inputs.lua {
+        return Err(refuse(
+            "a Lua script can be proposed only from the Lua tab".into(),
+        ));
+    }
+    if !inputs.capability_tier.allows(&tc.name) {
+        return Err(refuse(format!(
+            "tool '{}' is not permitted at capability tier {:?}",
+            tc.name, inputs.capability_tier
+        )));
+    }
+    let args: serde_json::Value = serde_json::from_str(&tc.arguments)
+        .map_err(|e| refuse(format!("could not parse tool arguments: {e}")))?;
+    let script = args
+        .get("script")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| refuse("propose_lua_script needs the whole script".into()))?;
+    Ok(LuaProposal {
+        script: script.to_string(),
+        reason: args
+            .get("reason")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
     })
 }
 
@@ -584,6 +646,41 @@ mod tests {
             ValidationResult::Ok { .. } => {}
             ValidationResult::Failed { errors } => panic!("should pass: {errors:?}"),
         }
+    }
+
+    #[test]
+    fn a_lua_script_is_taken_only_from_the_lua_tab_at_config() {
+        let tc = ToolCall {
+            id: "1".into(),
+            name: tools::tool_names::PROPOSE_LUA_SCRIPT.into(),
+            arguments: r#"{"script":"function onTick() end","reason":"empty tick"}"#.into(),
+        };
+        let lua = OrchestratorInputs {
+            lua: true,
+            ..unlocked_inputs()
+        };
+        assert_eq!(
+            map_lua(&tc, &lua).ok(),
+            Some(LuaProposal {
+                script: "function onTick() end".into(),
+                reason: Some("empty tick".into()),
+            })
+        );
+        let refused = |inputs: &OrchestratorInputs| match map_lua(&tc, inputs) {
+            Err(pa) => matches!(pa.validation, ValidationResult::Failed { .. }),
+            Ok(_) => false,
+        };
+        assert!(refused(&unlocked_inputs()), "not on the Lua tab");
+        assert!(refused(&OrchestratorInputs {
+            lua: true,
+            capability_tier: CapabilityTier::Tune,
+            ..Default::default()
+        }));
+        let empty = ToolCall {
+            arguments: r#"{"script":"  "}"#.into(),
+            ..tc.clone()
+        };
+        assert!(map_lua(&empty, &lua).is_err());
     }
 
     #[test]

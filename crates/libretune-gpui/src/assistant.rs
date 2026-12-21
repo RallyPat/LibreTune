@@ -181,6 +181,11 @@ pub struct Assistant {
     chats: Option<Vec<ChatSummary>>,
     /// What the question is about: a table's title, from its Ask button.
     context: Option<String>,
+    /// The Lua tab is in front: the turn carries its script and output,
+    /// and a script the assistant writes goes into its editor.
+    pub(crate) lua_front: bool,
+    /// The question field's placeholder is the Lua one.
+    lua_placeholder: bool,
     scroll: ScrollHandle,
     dragging: bool,
 }
@@ -228,6 +233,8 @@ impl Assistant {
             clear_input: false,
             chats: None,
             context: None,
+            lua_front: false,
+            lua_placeholder: false,
             scroll: ScrollHandle::new(),
             dragging: false,
         };
@@ -383,6 +390,21 @@ impl Assistant {
         cx.notify();
     }
 
+    /// The Lua tab came to the front or left it.
+    pub fn set_lua_front(&mut self, front: bool, cx: &mut Context<Self>) {
+        if front != self.lua_front {
+            self.lua_front = front;
+            cx.notify();
+        }
+    }
+
+    /// May it write the script (the config tier)?
+    fn writes_lua(&self) -> bool {
+        self.setup
+            .as_ref()
+            .is_some_and(|s| s.tier == libretune_backend::ai_setup::AiTier::Config)
+    }
+
     pub fn focus_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
@@ -421,11 +443,31 @@ impl Assistant {
         self.scroll.scroll_to_bottom();
         self.save_chat(cx);
         cx.notify();
+        // With the Lua tab in front, the script and what the ECU printed.
+        let lua = self
+            .lua_front
+            .then(|| {
+                self.workspace
+                    .upgrade()
+                    .and_then(|w| w.read(cx).lua_context(cx))
+            })
+            .flatten();
+        let mut system_prompt = agent_review::system_prompt(self.context.as_deref());
+        if let Some(lua) = &lua {
+            system_prompt.push_str("\n\n");
+            system_prompt.push_str(&agent_review::lua_prompt(
+                &lua.ecu,
+                &lua.script,
+                &lua.output,
+                self.writes_lua(),
+            ));
+        }
         let request = AgentTurnRequest {
             user_message: text,
             history,
-            system_prompt: agent_review::system_prompt(self.context.as_deref()),
+            system_prompt,
             unit_prefs: Some(agent_review::unit_prefs(&crate::units::Units::get(cx))),
+            lua: lua.is_some(),
         };
         let turn = self
             .backend
@@ -467,6 +509,17 @@ impl Assistant {
                         reply.to_string()
                     },
                 });
+                if let Some(lua) = proposal.lua {
+                    self.chat.messages.push(ChatMessage {
+                        role: NOTE.into(),
+                        content: "Put a new script in the Lua editor, marked green: accept or \
+                                  reject it there. Only you send it to the ECU."
+                            .into(),
+                    });
+                    if let Some(w) = self.workspace.upgrade() {
+                        w.update(cx, |w, cx| w.assistant_lua(lua.script, lua.reason, cx));
+                    }
+                }
                 if !proposal.proposed.is_empty() {
                     let n = proposal.proposed.len();
                     self.chat.pending.extend(proposal.proposed);
@@ -750,7 +803,15 @@ impl Assistant {
                         .text_color(colors.muted)
                         .child(s.model.clone()),
                 )
-                .child(tag(s.tier.tag(), Tone::Accent, lt))
+                .child(tag(
+                    if self.lua_front && self.writes_lua() {
+                        "Writes Lua"
+                    } else {
+                        s.tier.tag()
+                    },
+                    Tone::Accent,
+                    lt,
+                ))
             })
             .child(div().flex_1())
             .when(ready, |row| {
@@ -1282,6 +1343,15 @@ impl Assistant {
         let empty = self.input.read(cx).value().trim().is_empty();
         let caption = if self.working {
             "Working: Stop ends it without proposing anything.".to_string()
+        } else if self.lua_front && self.ready() {
+            if self.writes_lua() {
+                "It writes into the editor for you to accept. Only you send a script to the ECU."
+                    .to_string()
+            } else {
+                "It explains but doesn't write the script: that needs the Config tier in \
+                 Settings › AI Assistant."
+                    .to_string()
+            }
         } else if self.chat.tokens > 0 {
             format!(
                 "Enter sends, Shift+Enter starts a new line. {} tokens in this chat.",
@@ -1358,6 +1428,13 @@ impl Assistant {
                                         })),
                                 )
                             })
+                            .when(self.lua_front, |r| {
+                                r.child(tag("Lua script", Tone::Neutral, lt)).child(tag(
+                                    "Output",
+                                    Tone::Neutral,
+                                    lt,
+                                ))
+                            })
                             .child(div().flex_1())
                             .child(if self.working {
                                 Button::new("assistant-stop")
@@ -1392,16 +1469,19 @@ impl Assistant {
 fn step(line: &str, now: bool, lt: &Lt) -> AnyElement {
     let colors = lt.colors;
     h_flex()
+        .items_start()
         .gap(px(8.))
         .text_size(lt.text(text::CONTROL))
         .text_color(if now { colors.text } else { colors.muted })
         .child(
-            Icon::empty()
-                .path(if now { icon::STEP_NOW } else { icon::CHECK })
-                .size(px(13.))
-                .text_color(if now { colors.accent } else { colors.ok }),
+            div().pt(px(3.)).flex_shrink_0().child(
+                Icon::empty()
+                    .path(if now { icon::STEP_NOW } else { icon::CHECK })
+                    .size(px(13.))
+                    .text_color(if now { colors.accent } else { colors.ok }),
+            ),
         )
-        .child(line.to_string())
+        .child(div().flex_1().min_w_0().child(line.to_string()))
         .into_any_element()
 }
 
@@ -1505,6 +1585,16 @@ impl Render for Assistant {
         if std::mem::take(&mut self.clear_input) {
             self.input.update(cx, |i, cx| i.set_value("", window, cx));
         }
+        if self.lua_placeholder != self.lua_front {
+            self.lua_placeholder = self.lua_front;
+            let text = if self.lua_front {
+                "Describe what the script should do…"
+            } else {
+                "Ask about this tune…"
+            };
+            self.input
+                .update(cx, |i, cx| i.set_placeholder(text, window, cx));
+        }
         let lt = Lt::get(cx).clone();
         let colors = lt.colors;
         let header = self.header(&lt, cx);
@@ -1595,13 +1685,14 @@ impl Assistant {
         if which == "setup" {
             return;
         }
-        let ready = self.backend.run(|b| async move {
+        let tier = if which == "lua" { "config" } else { "tune" };
+        let ready = self.backend.run(move |b| async move {
             let _ = b.ai_choose(AiChoice::Anthropic).await;
             for (k, v) in [
                 ("ai_api_key", "sk-ant-debug-4f2a"),
                 ("ai_risk_acknowledged", "true"),
                 ("ai_assistant_enabled", "true"),
-                ("ai_capability_tier", "tune"),
+                ("ai_capability_tier", tier),
             ] {
                 let _ = b.update_setting(k.into(), v.into()).await;
             }
@@ -1639,6 +1730,69 @@ impl Assistant {
         match which {
             "new" => {
                 self.context = Some("VE Table".into());
+            }
+            "lua" => {
+                // The Lua board: a script that stopped, the fix in the editor.
+                self.chat.title = "Launch control".into();
+                self.chat.tokens = 3120;
+                self.chat.messages.push(say(
+                    "user",
+                    "Launch control: hold 4 000 rpm with the clutch in and the car stopped, by cutting sparks.",
+                ));
+                self.chat.messages.push(say(
+                    "assistant",
+                    "Done: it's in the editor. Send it to the ECU when you're happy with it.",
+                ));
+                self.chat.messages.push(say("user", "It stopped. Fix it?"));
+                self.chat.messages.push(say(
+                    ACTIVITY,
+                    "Read the Lua reference: onTick, getSensor, getDigital, setSparkSkipRatio\nChecked the script",
+                ));
+                self.chat.messages.push(say(
+                    "assistant",
+                    "`getSensor` gives nil for a sensor that isn't set up, and this car has no \
+                     speed sensor, so line 7 compared nil with a number. I default the readings \
+                     to **0** and keep the rest as it was.",
+                ));
+                self.chat.messages.push(say(
+                    NOTE,
+                    "Put a new script in the Lua editor, marked green: accept or reject it there. Only you send it to the ECU.",
+                ));
+                let script = r#"-- Launch control: hold launchRpm with the clutch in
+local launchRpm = 4000
+
+function onTick()
+  local speed = getSensor("VehicleSpeed") or 0
+  local rpm = getSensor("Rpm") or 0
+  local clutchIn = getDigital(0)  -- 0: clutch down
+
+  if clutchIn and speed < 3 and rpm > launchRpm then
+    setSparkSkipRatio(0.5)  -- cut half the sparks
+    setTimingAdd(-10)
+  else
+    setSparkSkipRatio(0)
+    setTimingAdd(0)
+  end
+end
+"#;
+                let me = self.workspace.clone();
+                cx.spawn(async move |_, cx| {
+                    // After the Lua tab's own seed.
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(800))
+                        .await;
+                    let _ = me.update(cx, |w, cx| {
+                        w.assistant_lua(
+                            script.to_string(),
+                            Some(
+                                "Defaults the sensor readings to 0 so a missing one can't stop it."
+                                    .into(),
+                            ),
+                            cx,
+                        )
+                    });
+                })
+                .detach();
             }
             "chats" => {
                 self.chats = Some(

@@ -1130,11 +1130,51 @@ pub fn lua_hover(src: &str, offset: usize, ecu: EcuType) -> Option<&'static LuaF
     }
 }
 
+// ---------------------------------------------------------------- changes
+
+/// A proposed script against the one it would replace: the rows (from 0)
+/// of `after` that are new or changed, and how many of `before`'s lines it
+/// drops. Lines are matched by a longest common subsequence, so moving a
+/// block shows as removed and added, never as every line changed.
+pub fn lua_changed_rows(before: &str, after: &str) -> (Vec<usize>, usize) {
+    let a: Vec<&str> = before.lines().collect();
+    let b: Vec<&str> = after.lines().collect();
+    // Scripts are short (the ECU keeps a few kilobytes), so the table fits.
+    let (n, m) = (a.len(), b.len());
+    let mut lcs = vec![vec![0u32; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            lcs[i][j] = if a[i] == b[j] {
+                lcs[i + 1][j + 1] + 1
+            } else {
+                lcs[i + 1][j].max(lcs[i][j + 1])
+            };
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    let (mut added, mut removed) = (Vec::new(), 0);
+    while i < n && j < m {
+        if a[i] == b[j] {
+            i += 1;
+            j += 1;
+        } else if lcs[i + 1][j] >= lcs[i][j + 1] {
+            removed += 1;
+            i += 1;
+        } else {
+            added.push(j);
+            j += 1;
+        }
+    }
+    removed += n - i;
+    added.extend(j..m);
+    (added, removed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        lua_check, lua_completions, lua_hover, lua_syntax_error, LuaCompletions, LuaIssue,
-        LuaItemKind, LuaSeverity, FOME_SENSORS, LUA_MATH,
+        lua_changed_rows, lua_check, lua_completions, lua_hover, lua_syntax_error, LuaCompletions,
+        LuaIssue, LuaItemKind, LuaSeverity, FOME_SENSORS, LUA_MATH,
     };
     use crate::ini::EcuType;
 
@@ -1314,5 +1354,15 @@ mod tests {
         assert_eq!(hover("onTick"), Some("onTick"));
         assert_eq!(hover("local c"), None);
         assert_eq!(lua_hover(src, 30, EcuType::RusEFI), None);
+    }
+
+    #[test]
+    fn a_proposal_marks_only_the_lines_it_adds_or_changes() {
+        let before = "setTickRate(50)\nfunction onTick()\n  local rpm = getSensor(\"Rpm\")\nend\n";
+        let after = "setTickRate(50)\nfunction onTick()\n  local rpm = getSensor(\"Rpm\") or 0\n  print(rpm)\nend\n";
+        assert_eq!(lua_changed_rows(before, after), (vec![2, 3], 1));
+        assert_eq!(lua_changed_rows(before, before), (vec![], 0));
+        assert_eq!(lua_changed_rows("", "a\nb"), (vec![0, 1], 0));
+        assert_eq!(lua_changed_rows("a\nb", ""), (vec![], 2));
     }
 }

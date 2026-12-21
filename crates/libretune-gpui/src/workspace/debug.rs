@@ -218,7 +218,8 @@ impl Workspace {
             }
             // "Assistant" or "Assistant:<which>": the AI assistant's panel,
             // with a made-up chat ("review", "new", "chats", "working",
-            // "applied"; "setup" leaves it not set up).
+            // "applied", "lua" with a script for the Lua tab; "setup" leaves
+            // it not set up).
             if let Some(rest) = label.strip_prefix("Assistant") {
                 self.layout.assistant_open = true;
                 let which = rest.strip_prefix(':').unwrap_or("review").to_string();

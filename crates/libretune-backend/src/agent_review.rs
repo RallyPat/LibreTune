@@ -29,6 +29,101 @@ pub fn system_prompt(focus: Option<&str>) -> String {
     }
 }
 
+/// What the Lua tab adds to the system prompt: the firmware, the script in
+/// the editor and the ECU's last output (errors included), and whether the
+/// assistant may write (config tier).
+pub fn lua_prompt(ecu: &str, script: &str, output: &[String], can_write: bool) -> String {
+    let mut out = format!(
+        "The user is working on the {ecu} ECU's Lua script, in LibreTune's Lua editor.\n\
+         Use only the functions read_lua_reference lists: the firmware has no others, \
+         and its Lua may lack parts of the standard library. Run check_lua_script on \
+         a script before you propose it.\n"
+    );
+    if can_write {
+        out.push_str(
+            "To change the script, call propose_lua_script with the whole new script: it \
+             lands in the editor for the user to accept or reject. Only the user sends a \
+             script to the ECU; never say it has been sent.\n",
+        );
+    } else {
+        out.push_str(
+            "You may not write the script at this capability tier: explain what to \
+             change and show code in your reply instead.\n",
+        );
+    }
+    out.push_str("\nThe editor holds:\n```lua\n");
+    out.push_str(script.trim_end());
+    out.push_str("\n```\n");
+    let tail: Vec<&String> = output.iter().rev().take(40).collect();
+    if !tail.is_empty() {
+        out.push_str("\nThe ECU's latest output, oldest first:\n```\n");
+        for line in tail.into_iter().rev() {
+            out.push_str(line);
+            out.push('\n');
+        }
+        out.push_str("```\n");
+    }
+    out
+}
+
+/// `read_lua_reference`'s answer: every function's call by group, or the
+/// named ones in full.
+pub fn lua_reference_json(ecu: libretune_core::ini::EcuType, names: Option<&[String]>) -> String {
+    let functions = libretune_core::lua_reference::lua_reference(ecu);
+    if functions.is_empty() {
+        return serde_json::json!({
+            "error": format!("{} has no Lua reference in LibreTune", ecu.display_name())
+        })
+        .to_string();
+    }
+    match names.filter(|n| !n.is_empty()) {
+        Some(names) => {
+            let found: Vec<_> = names
+                .iter()
+                .map(|n| match functions.iter().find(|f| f.name == n.as_str()) {
+                    Some(f) => serde_json::json!({
+                        "name": f.name, "call": f.call, "group": f.group,
+                        "about": f.about, "example": f.example,
+                    }),
+                    None => serde_json::json!({"name": n, "error": "no such function"}),
+                })
+                .collect();
+            serde_json::json!({ "functions": found }).to_string()
+        }
+        None => {
+            let mut groups = serde_json::Map::new();
+            for f in functions {
+                groups
+                    .entry(f.group)
+                    .or_insert_with(|| serde_json::Value::Array(Vec::new()))
+                    .as_array_mut()
+                    .expect("an array")
+                    .push(f.call.into());
+            }
+            serde_json::json!({ "firmware": ecu.display_name(), "groups": groups }).to_string()
+        }
+    }
+}
+
+/// `check_lua_script`'s answer: the editor's checks, by line.
+pub fn lua_check_json(script: &str, ecu: libretune_core::ini::EcuType) -> String {
+    let problems: Vec<_> = libretune_core::lua_assist::lua_check(script, ecu)
+        .into_iter()
+        .map(|issue| {
+            let line = script[..issue.range.start.min(script.len())]
+                .matches('\n')
+                .count()
+                + 1;
+            serde_json::json!({
+                "line": line,
+                "severity": format!("{:?}", issue.severity).to_lowercase(),
+                "message": issue.message,
+            })
+        })
+        .collect();
+    serde_json::json!({ "ok": problems.is_empty(), "problems": problems }).to_string()
+}
+
 /// The display units the read tools convert to: the app's own choice.
 pub fn unit_prefs(prefs: &libretune_core::display_units::UnitPrefs) -> crate::agent::UnitPrefs {
     // The two carry the same names (`afr`, `fuel_type`…), as the Tauri
@@ -86,7 +181,7 @@ pub fn reading_words(
         tool_names::READ_CONSTANT => pair(
             "Reading",
             "Read",
-            arg("constant_name").unwrap_or_else(|| "a setting".into()),
+            arg("name").unwrap_or_else(|| "a setting".into()),
         ),
         tool_names::LIST_TABLES => pair("Listing", "Listed", "the tables".into()),
         tool_names::LIST_FEATURES => pair("Looking at", "Looked at", "what's switched on".into()),
@@ -94,6 +189,23 @@ pub fn reading_words(
         tool_names::TUNE_HEALTH => pair("Checking", "Checked", "the tune for problems".into()),
         tool_names::REALTIME_SNAPSHOT => pair("Reading", "Read", "the live data".into()),
         tool_names::QUERY_DATALOG => pair("Looking at", "Looked at", "the log".into()),
+        tool_names::READ_LUA_REFERENCE => {
+            let names: Vec<String> = serde_json::from_str::<serde_json::Value>(arguments)
+                .ok()
+                .and_then(|v| v.get("names").cloned())
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            if names.is_empty() {
+                pair("Reading", "Read", "the Lua reference".into())
+            } else {
+                pair(
+                    "Reading",
+                    "Read",
+                    format!("the Lua reference: {}", names.join(", ")),
+                )
+            }
+        }
+        tool_names::CHECK_LUA_SCRIPT => pair("Checking", "Checked", "the script".into()),
         other => pair("Using", "Used", other.to_string()),
     }
 }
@@ -380,9 +492,11 @@ mod tests {
     use libretune_core::agent::tiers::ConstantSafetyTier;
 
     use super::{
-        chat_title, describe, reading_words, system_prompt, Risk, SettingNow, SYSTEM_PROMPT,
+        chat_title, describe, lua_check_json, lua_prompt, lua_reference_json, reading_words,
+        system_prompt, Risk, SettingNow, SYSTEM_PROMPT,
     };
     use crate::table_internals::{TableData, ValueFormat};
+    use libretune_core::ini::EcuType;
 
     fn format(units: &str, digits: u8) -> ValueFormat {
         ValueFormat {
@@ -537,5 +651,76 @@ mod tests {
         assert_eq!(system_prompt(None), SYSTEM_PROMPT);
         assert_eq!(system_prompt(Some("  ")), SYSTEM_PROMPT);
         assert!(system_prompt(Some("VE Table 1")).ends_with("Current focus: VE Table 1"));
+    }
+
+    #[test]
+    fn the_lua_tools_answer_from_the_firmwares_reference_and_checks() {
+        let all: serde_json::Value =
+            serde_json::from_str(&lua_reference_json(EcuType::FOME, None)).unwrap();
+        assert_eq!(all["firmware"], "FOME");
+        assert!(all["groups"]["Sensors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c.as_str().unwrap().starts_with("getSensor(")));
+        let some: serde_json::Value = serde_json::from_str(&lua_reference_json(
+            EcuType::FOME,
+            Some(&["getSensor".to_string(), "nope".to_string()]),
+        ))
+        .unwrap();
+        assert!(some["functions"][0]["about"].as_str().is_some());
+        assert_eq!(some["functions"][1]["error"], "no such function");
+        assert!(lua_reference_json(EcuType::Speeduino, None).contains("error"));
+
+        let good: serde_json::Value = serde_json::from_str(&lua_check_json(
+            "function onTick()\n  local rpm = getSensor(\"Rpm\")\nend\n",
+            EcuType::FOME,
+        ))
+        .unwrap();
+        assert_eq!(good["ok"], true, "{good}");
+        let bad: serde_json::Value = serde_json::from_str(&lua_check_json(
+            "function onTick()\n  local x = (\nend\n",
+            EcuType::FOME,
+        ))
+        .unwrap();
+        assert_eq!(bad["ok"], false);
+        assert_eq!(bad["problems"][0]["severity"], "error");
+    }
+
+    #[test]
+    fn the_lua_prompt_carries_the_script_the_output_and_what_it_may_do() {
+        let p = lua_prompt(
+            "FOME",
+            "function onTick() end\n",
+            &["Script stopped".to_string()],
+            true,
+        );
+        assert!(p.contains("FOME") && p.contains("propose_lua_script"));
+        assert!(p.contains("```lua\nfunction onTick() end\n```"));
+        assert!(p.contains("Script stopped"));
+        let read = lua_prompt("FOME", "", &[], false);
+        assert!(read.contains("may not write") && !read.contains("latest output"));
+    }
+
+    #[test]
+    fn the_lua_steps_read_plainly() {
+        let none = |_: &str| None;
+        assert_eq!(
+            reading_words(
+                "read_lua_reference",
+                r#"{"names":["getSensor","Timer.new"]}"#,
+                none
+            )
+            .1,
+            "Read the Lua reference: getSensor, Timer.new"
+        );
+        assert_eq!(
+            reading_words("check_lua_script", "{}", none).1,
+            "Checked the script"
+        );
+        assert_eq!(
+            reading_words("read_constant", r#"{"name":"tpsThresh"}"#, none).1,
+            "Read tpsThresh"
+        );
     }
 }

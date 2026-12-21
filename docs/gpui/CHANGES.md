@@ -205,11 +205,12 @@ builds are much slower).
 ### Lua
 
 - **Editor help** — completion of FOME's Lua functions, `math`, the methods of timers, PIDs and sensors the script made, sensor names inside `getSensor("…")` and the script's own names; a hover card per function; underlines for syntax errors (compiled by an embedded Lua 5.4, never run), functions FOME's Lua lacks (no base library, `string` or `table`), misspellings with "did you mean", extra `print` arguments and a missing `onTick`; Send to ECU asks when the script won't load. Test: type a misspelt function and `tostring(x)`. Look for: both underlined. (Checked in the demo; on a real FOME board *(waiting for the hand test)*.)
+- **The assistant writes Lua** — with the Lua tab in front, describe the script and the assistant reads the firmware's Lua functions, checks its script with the editor's own checks, and puts it in the editor: new and changed lines green, with Reject and Accept under them. It needs the Config tier; nothing runs the script until you press Send to ECU. Errors in the Output pane go to it with your next question. Test: on a FOME board at the Config tier, ask for a small script, accept it, send it; then ask it to fix an error the ECU printed. Look for: only real FOME functions; Reject putting your text back; at the Tune tier it explains instead of writing. *(waiting for the hand test)*
 - **Lua reference panel** — FOME's 77 Lua functions in LibreTune's own words, searchable, beside the editor; none yet for rusEFI or epicEFI. Test: search "Timer". *(waiting for the hand test)*
 
 ### AI assistant
 
-- **Proposed cells on open tables** — cells the assistant proposes are outlined on open tables, rejected ones struck through. Test: get a proposal with the table open beside the panel. *(waiting for the hand test)*
+- **Proposed cells on open tables** — cells the assistant proposes are outlined on open tables (also tables inside dialog pages), rejected ones struck through. Test: get a proposal with the table open beside the panel. *(waiting for the hand test)*
 
 ## Left out or not yet built
 
@@ -223,6 +224,6 @@ builds are much slower).
 - **Projects and history** — changing a project's ECU definition from Settings; commit message format; git commits at markers, View Changes and branches in History; older restore point files not listed; renaming on registered TS import; live gauges on the welcome screen; reconnect after firmware updates.
 - **Logging** — a shareable graph setup file (dropped: each log keeps its lanes); fixed min/max per lane, colour choice and peak markers.
 - **AutoTune** — switching tables mid-session; reference CSV load/save; target AFR / algorithm / load source choice; reference tables; the tune health card; editing filter values other than the coolant floor.
-- **Still to come in M8** — firmware update and DFU recovery, the FOME fast comms toggle, WASM plugins, math channels, Table Compare, Tune File Diff, dyno, the user manual viewer, onboarding, the About page with its update check, and the assistant's column in the Lua tab. Their Tools entries open a tab saying when they arrive.
+- **Still to come in M8** — firmware update and DFU recovery, the FOME fast comms toggle, WASM plugins, math channels, Table Compare, Tune File Diff, dyno, the user manual viewer, onboarding, and the About page with its update check. Their Tools entries open a tab saying when they arrive.
 - **Still to come in M9** — the command palette on a backend search index, pop-out windows and the assistant's pop-out.
 - **Not ported (unreachable in React)** — the SettingsView tab, New Tune / Open Tune dialogs, performance fields, quick start guide, action recorder, annotations panel, indicator panel settings, custom heatmap stops, volume and fuel-economy units; each still to be decided.
