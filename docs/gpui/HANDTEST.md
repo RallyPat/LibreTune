@@ -1,0 +1,72 @@
+# Waiting for the hand test
+
+Everything built on the gpui branch that hasn't been tried by hand yet, in
+one place. Each item is built and has passed its tests and a screenshot;
+its parity row (`parity.md`) is ticked only once it's been tried here.
+Build: `cargo build --release -p libretune-gpui`. Tick an item, or note what
+was wrong under it, and it moves out of this list.
+
+Items marked **FOME** need a FOME board connected; the rest work on the demo
+ECU unless they say otherwise.
+
+## Console and Lua (M8, 2026-12-19 – 2026-12-21)
+
+- [ ] **ECU console** (FOME) — Tools › ECU Console. Run `help`, Tab-complete
+  a command, ↑ ↓ through earlier ones, try `resetconfig` (it should ask
+  first), Save… the transcript. Look for: the Commands panel grouped and
+  searchable; error replies in warn colour; the transcript back after a
+  restart.
+- [ ] **Lua editor** (FOME) — Tools › ECU Lua Editor. Read from ECU, change a
+  line, see "Changed here", Send to ECU; break a line on purpose and Send.
+  Look for: the Output pane showing what the ECU prints; the error line
+  marked.
+- [ ] **Lua editor help** — type a misspelt function and `tostring(` .
+  Look for: completion (Tab), hover cards, the underline, the signature.
+- [ ] **Lua reference panel** — search "Timer"; hide and resize the panel.
+- [ ] **The assistant writes Lua** (FOME, Config tier) — with the Lua tab in
+  front, ask for a script. Look for: Accept / Reject in the editor; nothing
+  runs until Send to ECU.
+
+## AI assistant (M8, 2026-12-20)
+
+- [ ] **Settings › AI Assistant** — the risk acknowledgement before Enable;
+  set up a local Ollama, then a cloud key; switch the capability tier.
+  Look for: the key never shown in full (it's in the keychain); the
+  ChatGPT plan's accounts, Reconnect and Sign out.
+- [ ] **Assistant panel** — ⌘I or the sparkles. Ask about the VE table, Stop
+  mid-answer, start a New chat, reopen an old one from history, resize and
+  hide the column. Look for: "reading X…" steps live; the token count under
+  the composer; chats back after a restart.
+- [ ] **Ask from a table** — the Ask button on the ignition table. Look for:
+  the table as a context tag and "About <table>: " typed.
+- [ ] **Review of proposals** — get a proposal, accept some, reject some,
+  Apply, then Undo. Look for: old → new per cell, risk tags, drift warnings;
+  nothing burned; the proposed cells outlined on the open table, rejected
+  ones struck through.
+- [ ] **MCP server** — switch it on, change the port, Show / Regenerate the
+  token, connect an MCP client with the copied command.
+
+## Tools (M8, 2026-12-21)
+
+- [ ] **Math channels** — Tools › Math Channels…. New channel, type a
+  formula with a misspelt name, use completion, Save, rename it, Export /
+  Import, Delete. Look for: the unknown name underlined; the live value and
+  its 30 s graph; "Used in" listing a dashboard gauge that uses it; the new
+  channel offered in dashboards and the log.
+- [ ] **Plugins** — Tools › Plugins…. Add a `.wasm` file, tick one
+  permission, Run, Remove. Look for: only the ticked permission listed;
+  settings a plugin writes show as unburned.
+- [ ] **Dyno** — Tools › Dyno Data…. Add two exports of the same car (CSV,
+  TXT or TSV), click one, Compare the other, switch Power / Torque and
+  kW · Nm, restart. Look for: peaks at the right RPM; the change's sign
+  matching the curves; the runs back after a restart.
+- [ ] **User manual** — Help › User Manual. Search "wideband", open a
+  result, follow a link to another page and one to a heading, Back, Home,
+  Previous / Next, Open in browser, hide and resize the contents. Look for:
+  "On this page" following the scroll; web links opening the browser; the
+  same page and place after a restart.
+
+## Hardware
+
+- [ ] **CAN bus on a real SLCAN adapter** (from about 2026-12-31) — the CAN
+  bus tab with an adapter plugged in: connect, see frames, filter.

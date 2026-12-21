@@ -8,7 +8,7 @@ migration step. The full checklist is [parity.md](parity.md); the design
 decisions are in [PLAN.md](PLAN.md).
 
 Entries marked *(waiting for the hand test)* are built but not yet tried by
-hand. Run the app with `cargo run --release -p libretune-gpui` (debug builds
+hand; [HANDTEST.md](HANDTEST.md) gathers them into one checklist. Run the app with `cargo run --release -p libretune-gpui` (debug builds
 are much slower).
 
 ## Improved
