@@ -124,8 +124,8 @@ TCP stands in for an ECU.
   dialogs, dashboard, project and connection flows. `parity.md` has their
   rows ticked; the ones still open are not built yet, belong to a later
   milestone, can't be tried on macOS, or are left out pending a decision.
-- **M9 under way (from 2026-12-21)**, after the "Palette" and "Windows"
-  boards of the canvas. Panes and the quit prompt were built early (M1).
+- **M9 built (2026-12-21), waiting for the hand tests** in
+  `HANDTEST.md`, after the "Palette" and "Windows" boards of the canvas. Panes and the quit prompt were built early (M1).
   1. Find anything, the command palette (#423). *Built 2026-12-21,
      waiting for the hand test.* Backend `search_index`: every menu entry,
      every field of their dialogs (label, constant, value, units, help,
