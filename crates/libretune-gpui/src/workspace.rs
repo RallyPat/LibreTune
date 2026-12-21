@@ -324,6 +324,13 @@ impl Workspace {
         crate::table_prefs::load(&backend, cx);
         crate::log_prefs::load(&backend, cx);
         Self::start(backend.clone(), layout.demo, cx);
+        // The assistant comes back in its own window if it was left there.
+        if layout.assistant_popped {
+            let this = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = this.update(cx, |w, cx| w.sync_assistant_window(cx));
+            });
+        }
         // The close button asks first, like Quit (#425).
         let this = cx.entity().downgrade();
         window.on_window_should_close(cx, move |_, cx| {
@@ -3836,6 +3843,11 @@ impl Workspace {
     /// Show or hide the AI assistant (⌘I); shown, its question field
     /// takes the keys.
     pub fn toggle_assistant(&mut self, cx: &mut Context<Self>) {
+        // In its own window: that window comes forward.
+        if self.layout.assistant_popped {
+            self.focus_assistant(cx);
+            return;
+        }
         self.layout.assistant_open = !self.layout.assistant_open;
         self.save_layout(cx);
         if self.layout.assistant_open {
@@ -3845,9 +3857,10 @@ impl Workspace {
     }
 
     fn focus_assistant(&mut self, cx: &mut Context<Self>) {
-        let (assistant, handle) = (self.assistant.clone(), self.window);
+        let (assistant, handle) = (self.assistant.clone(), self.assistant_window_handle());
         cx.defer(move |cx| {
             let _ = handle.update(cx, |_, window, cx| {
+                window.activate_window();
                 assistant.update(cx, |a, cx| a.focus_input(window, cx))
             });
         });
@@ -3857,9 +3870,10 @@ impl Workspace {
     pub fn ask_assistant(&mut self, title: String, cx: &mut Context<Self>) {
         self.layout.assistant_open = true;
         self.save_layout(cx);
-        let (assistant, handle) = (self.assistant.clone(), self.window);
+        let (assistant, handle) = (self.assistant.clone(), self.assistant_window_handle());
         cx.defer(move |cx| {
             let _ = handle.update(cx, |_, window, cx| {
+                window.activate_window();
                 assistant.update(cx, |a, cx| a.ask_about(title, window, cx))
             });
         });
@@ -4153,9 +4167,10 @@ impl Workspace {
                             true,
                             &lt,
                         )
-                        .when(self.layout.assistant_open, |b| {
-                            b.bg(lt.colors.accent_tint).text_color(lt.colors.accent)
-                        })
+                        .when(
+                            self.layout.assistant_open || self.layout.assistant_popped,
+                            |b| b.bg(lt.colors.accent_tint).text_color(lt.colors.accent),
+                        )
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_assistant(cx))),
                     )
                 }),
@@ -5320,7 +5335,10 @@ impl Render for Workspace {
                     .panes
                     .clone()
                     .cached(StyleRefinement::default().size_full());
-                let assistant = (self.layout.assistant_open && self.welcome.is_none()).then(|| {
+                let assistant = (self.layout.assistant_open
+                    && !self.layout.assistant_popped
+                    && self.welcome.is_none())
+                .then(|| {
                     div()
                         .w(px(self.layout.assistant_width))
                         .h_full()

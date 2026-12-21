@@ -153,6 +153,7 @@ are much slower).
 - **Assistant panel** — the right column (⌘I); chats per project reopen as left; its steps shown, with Stop. Test: ask about the VE table, stop mid-answer, restart. *(waiting for the hand test)*
 - **Review of proposals** — old → new per cell, risk tags, drift warnings; Apply is undoable, not burned. Test: accept some, reject some, apply, undo. *(waiting for the hand test)*
 - **Ask from a table** — an Ask button opens the panel with the table as context. Test: Ask on the ignition table. *(waiting for the hand test)*
+- **Assistant in its own window, same chat** — the header's ↗; React's pop-out started an empty, separate chat. Dock puts it back; it reopens where it was. Test: chat, pop out, keep chatting, restart, Dock. *(waiting for the hand test)*
 - **AI settings** — one list of providers; the key in the keychain. Test: set up a local Ollama and a cloud key. Look for: the key never shown in full. *(waiting for the hand test)*
 - **MCP server settings** — switch, port, token and a command to copy. Test: connect an MCP client with the copied command. *(waiting for the hand test)*
 
@@ -290,6 +291,5 @@ are much slower).
 - **Logging** — a shareable graph setup file (dropped: each log keeps its lanes); fixed lane min/max, colour choice and peak markers.
 - **AutoTune** — switching tables mid-session; reference CSV load/save; target AFR, algorithm and load source choice; reference tables; the tune health card; editing filter values other than the coolant floor.
 - **FOME fast comms** — not carried over: on main the toggle is a checkbox nothing reads, so it switched nothing. It comes back when FOME says what it should do.
-- **Still to come in M9** — the assistant's pop-out.
 - **Plugins, kept as on main** — plugins aren't kept between runs and carry no manifest of their own; more waits for firmware makers' feedback.
 - **Not ported (unreachable in React)** — the SettingsView tab, New Tune / Open Tune dialogs, performance fields, quick start guide, action recorder, annotations panel, indicator panel settings, custom heatmap stops, volume and fuel-economy units; each still to be decided.

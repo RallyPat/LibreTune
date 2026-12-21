@@ -27,6 +27,9 @@ pub struct Layout {
     /// The AI assistant's panel, at the window's right: shown, and how wide.
     pub assistant_open: bool,
     pub assistant_width: f32,
+    /// The assistant is in a window of its own, and where that window was.
+    pub assistant_popped: bool,
+    pub assistant_window: Option<SavedWindow>,
 }
 
 /// The window's place and size (its size when not maximized or full
@@ -102,6 +105,8 @@ impl Default for Layout {
             demo: false,
             assistant_open: false,
             assistant_width: crate::assistant::WIDTH_DEFAULT,
+            assistant_popped: false,
+            assistant_window: None,
         }
     }
 }
@@ -337,6 +342,8 @@ mod tests {
             demo: true,
             assistant_open: true,
             assistant_width: 512.0,
+            assistant_popped: true,
+            assistant_window: Some(at(40.0, 60.0)),
         };
         layout.save(&dir).unwrap();
         assert_eq!(Layout::load(&dir), layout);

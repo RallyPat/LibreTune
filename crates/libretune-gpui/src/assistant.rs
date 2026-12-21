@@ -14,7 +14,7 @@ use std::path::Path;
 use gpui_kit::base::text::TextView;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
-use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon, Sizable as _};
+use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon, Sizable as _, TitleBar};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use libretune_backend::agent::{
@@ -188,6 +188,8 @@ pub struct Assistant {
     lua_placeholder: bool,
     scroll: ScrollHandle,
     dragging: bool,
+    /// In a window of its own (its header is that window's title bar).
+    popped: bool,
 }
 
 impl Assistant {
@@ -237,6 +239,7 @@ impl Assistant {
             lua_placeholder: false,
             scroll: ScrollHandle::new(),
             dragging: false,
+            popped: false,
         };
         this.read_setup(cx);
         this
@@ -743,6 +746,14 @@ impl Assistant {
             w.update(cx, |w, cx| w.toggle_assistant(cx));
         }
     }
+
+    /// In a window of its own, or back in the main one's side panel.
+    pub fn set_popped(&mut self, popped: bool, cx: &mut Context<Self>) {
+        if self.popped != popped {
+            self.popped = popped;
+            cx.notify();
+        }
+    }
 }
 
 /// "Applied 5 changes to VE Table 1." (or "… to 2 tables and settings").
@@ -765,18 +776,17 @@ fn applied_headline(applied: usize, groups: &[String]) -> String {
 // ---------------------------------------------------------------- drawing
 
 impl Assistant {
-    fn header(&self, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
+    fn header(&self, lt: &Lt, cx: &mut Context<Self>) -> AnyElement {
         let colors = lt.colors;
         let ready = self.ready();
         let setup = self.setup.as_ref();
-        h_flex()
-            .h(px(46.))
-            .flex_shrink_0()
-            .pl(px(16.))
+        let workspace = self.workspace.clone();
+        let row = h_flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
             .pr(px(8.))
             .gap(px(8.))
-            .border_b_1()
-            .border_color(colors.border)
             .child(
                 Icon::empty()
                     .path(icon::SPARKLES)
@@ -828,15 +838,54 @@ impl Assistant {
                         .on_click(cx.listener(|this, _, _, cx| this.start_new_chat(cx))),
                 )
             })
-            .child(
-                icon_path_button(
-                    "assistant-hide",
-                    icon::HIDE_RIGHT,
-                    crate::keys::tip("Hide the assistant", "view.toggle_assistant", cx),
-                )
-                .small()
-                .on_click(cx.listener(|this, _, _, cx| this.hide(cx))),
-            )
+            .map(|row| {
+                if self.popped {
+                    // Back into the main window's side panel.
+                    row.child(
+                        icon_path_button("assistant-dock", icon::DOCK, "Dock")
+                            .small()
+                            .on_click(move |_, _, cx| {
+                                let _ = workspace.update(cx, |w, cx| w.dock_assistant(cx));
+                            }),
+                    )
+                } else {
+                    row.child(
+                        icon_path_button("assistant-pop-out", icon::EXTERNAL, "Open in New Window")
+                            .small()
+                            .on_click(move |_, _, cx| {
+                                let _ = workspace.update(cx, |w, cx| w.pop_out_assistant(cx));
+                            }),
+                    )
+                    .child(
+                        icon_path_button(
+                            "assistant-hide",
+                            icon::HIDE_RIGHT,
+                            crate::keys::tip("Hide the assistant", "view.toggle_assistant", cx),
+                        )
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| this.hide(cx))),
+                    )
+                }
+            });
+        // In its own window the header is the title bar (it moves the
+        // window, and leaves room for the window's buttons).
+        if self.popped {
+            TitleBar::new()
+                .h(px(46.))
+                .bg(colors.panel)
+                .border_color(colors.border)
+                .child(row)
+                .into_any_element()
+        } else {
+            h_flex()
+                .h(px(46.))
+                .flex_shrink_0()
+                .pl(px(16.))
+                .border_b_1()
+                .border_color(colors.border)
+                .child(row)
+                .into_any_element()
+        }
     }
 
     fn not_set_up(&self, setup: &AiSetup, lt: &Lt) -> AnyElement {
@@ -1642,27 +1691,30 @@ impl Render for Assistant {
         let chats = self.chats_list(&lt, cx);
         let workspace = self.workspace.clone();
         let reset = self.workspace.clone();
+        let popped = self.popped;
         v_flex()
             .relative()
             .size_full()
             .bg(colors.panel)
-            .border_l_1()
+            .when(!popped, |p| p.border_l_1())
             .border_color(colors.border)
             .font_family(text::UI_FONT)
             .child(header)
             .child(body)
             .children(chats)
-            .child(side_edge(
-                "assistant-edge",
-                self.dragging,
-                &lt,
-                move |x, _, cx| {
-                    let _ = workspace.update(cx, |w, cx| w.start_assistant_resize(x, cx));
-                },
-                move |_, cx| {
-                    let _ = reset.update(cx, |w, cx| w.set_assistant_width(WIDTH_DEFAULT, cx));
-                },
-            ))
+            .when(!popped, |p| {
+                p.child(side_edge(
+                    "assistant-edge",
+                    self.dragging,
+                    &lt,
+                    move |x, _, cx| {
+                        let _ = workspace.update(cx, |w, cx| w.start_assistant_resize(x, cx));
+                    },
+                    move |_, cx| {
+                        let _ = reset.update(cx, |w, cx| w.set_assistant_width(WIDTH_DEFAULT, cx));
+                    },
+                ))
+            })
     }
 }
 

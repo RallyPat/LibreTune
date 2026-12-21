@@ -110,6 +110,11 @@ ECU unless they say otherwise.
   everywhere; the Dashboard's window coming forward (not a second one);
   the windows back where they were; Dock puts the tab last in the focused
   pane; a closed one reopens as a tab.
+- [ ] **The assistant in its own window** — the assistant's ↗; chat in
+  it, drag it by its header, quit and start again, then Dock. Also ⌘I and
+  a table's Ask while it's out; close it with its red button. Look for:
+  the same chat as the side panel; it comes back where it was; ⌘I and Ask
+  bring it forward; closing hides it (⌘I shows it docked).
 - [ ] **Sidebar search finds fields** — "/" then a word that's only a
   field's name (e.g. "dwell"), Enter. Look for: the dialog opens at that
   field, lit.

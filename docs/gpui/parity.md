@@ -575,7 +575,7 @@ dropped.
 ### AI assistant — `components/agent/`
 - [ ] Docked right panel toggled from Tools (visibility saved); opens on `agent:ask` — `AgentSidePanel.tsx` — *GPUI: built 2026-12-20, waiting for the hand test: the window's right column, ⌘I, the title bar's sparkles or View › Show/Hide AI Assistant; shown and width kept in the layout*
 - [ ] Resizable width (280–640 px) — *GPUI: built 2026-12-20, waiting for the hand test: 300–680 px, double-click the edge for 420*
-- [ ] Header: token counter, Chat history, New chat, Pop out, Hide — *GPUI: built 2026-12-20, waiting for the hand test. Changed: the model and tier as tags; the token count moved under the composer; no Pop out (M9)*
+- [ ] Header: token counter, Chat history, New chat, Pop out, Hide — *GPUI: built 2026-12-20, waiting for the hand test. Changed: the model and tier as tags; the token count moved under the composer; Pop out built in M9*
 - [ ] Chat history: open / delete; latest opens on start; saved on every change (`agent_list_chats`, `agent_load_chat`, `agent_save_chat`, `agent_delete_chat`) — *GPUI: built 2026-12-20, waiting for the hand test: per project, the chat open when you left reopens; the review's decisions and tokens are kept with the chat; none in the demo*
 - [ ] Table context from "Ask AI" with prefilled input — *GPUI: built 2026-12-20, waiting for the hand test: the table's Ask button opens the panel with the table as a context tag and "About <table>: " typed*
 - [ ] Chat: disabled / needs-risk-ack / needs-provider states; examples; transcript; live progress ("reading X…"); Enter sends, Shift+Enter newline; Send ↔ Stop (`agent_send_message`, `agent_stop`) — `ChatPanel.tsx` — *GPUI: built 2026-12-20, waiting for the hand test: one "not set up" state that names what's missing and opens Settings; four suggestions; the steps it took in plain words (backend `reading_words`), kept in the chat; provider errors with Try Again and Settings…*
@@ -665,7 +665,7 @@ dropped.
   - [ ] Burn and "open table" work from a pop-out *(React: events nobody listens to)* *(GPUI: Burn in its header; what a popped dialog opens goes to the main window)*
   - [ ] The Dashboard pops out without being duplicated *(React: duplicated)* *(GPUI: opening something that is popped out, the title bar's Dashboard too, brings its window forward)*
   - [ ] Window position and size remembered (`tauri-plugin-window-state`) *(GPUI: kept with the pane layout per project; popped tabs reopen in their windows at the next start; a docked tab's window place is kept for its next pop-out)*
-- [ ] AI assistant pop-out (460×720) with Dock, sharing the docked panel's chat *(React: separate, history-less AgentDock)* — `components/agent/AgentDock.tsx`
+- [ ] AI assistant pop-out (460×720) with Dock, sharing the docked panel's chat *(React: separate, history-less AgentDock)* — `components/agent/AgentDock.tsx` *(GPUI: the header's ↗ moves the same chat into a 460 × 720 window whose title bar is the header, Dock in place of Hide; closing it hides the assistant; ⌘I and a table's Ask bring the window forward; popped and its place kept in the layout; built 2026-12-21, waiting for the hand test)*
 - [x] Quit prompt (#425; React has none) — built ahead of M9 (`leaving.rs`), hand-tested 2026-12-17
   - [x] ⌘W closes the focused pane's tab (then the empty pane), never the window; Window › Close Window is ⇧⌘W
   - [x] Quit, Close Window and the close button ask when the tune isn't burned: Burn and Quit / Quit Without Burning / Cancel (Quit Anyway / Cancel with no ECU); a failed burn stays

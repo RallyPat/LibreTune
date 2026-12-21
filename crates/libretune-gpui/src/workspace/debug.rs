@@ -216,6 +216,11 @@ impl Workspace {
                 .detach();
                 continue;
             }
+            // "AssistantOut": the assistant in a window of its own.
+            if label == "AssistantOut" {
+                self.pop_out_assistant(cx);
+                continue;
+            }
             // "Assistant" or "Assistant:<which>": the AI assistant's panel,
             // with a made-up chat ("review", "new", "chats", "working",
             // "applied", "lua" with a script for the Lua tab; "setup" leaves

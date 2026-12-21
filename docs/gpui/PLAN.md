@@ -152,6 +152,12 @@ TCP stands in for an ECU.
      brings its window forward (the Dashboard is never drawn twice). A
      project closing closes the windows and leaves the tabs popped; the
      main window closing quits.
+  3. The AI assistant in a window of its own. *Built 2026-12-21, waiting
+     for the hand test.* The panel's ↗ moves the same `Assistant` (one
+     chat, never two) into a 460 × 720 window; its header becomes the
+     title bar, with Dock in place of Hide. Closing the window hides the
+     assistant; ⌘I and a table's Ask bring it forward. Whether it is out,
+     and where, is in `layout.json`. With this, M9 is built.
 - **M8 built (2026-12-19 to 2026-12-21), waiting for the hand tests**
   in `HANDTEST.md`: console and Lua mockups agreed
   2026-12-19 (the "Console" and "Lua script" boards of the canvas, from
