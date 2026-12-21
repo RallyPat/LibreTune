@@ -640,7 +640,7 @@ dropped.
 - [ ] Quiet update check at startup with a 10 s toast
 
 ### Internationalization — `i18n/`
-- [ ] Language setting: English, Português (Brasil), Magyar (`language`) *(main offers these three; GPUI: Settings › Appearance › Language, else the system's language; built 2026-12-21, waiting for the hand test)*
+- [ ] Language setting: English, Português (Brasil), Magyar (`language`) *(main offers these three; GPUI: Settings › Language (the board's list, with how much of the app each covers), else the system's language; built 2026-12-21, waiting for the hand test)*
 - [ ] App chrome (menus, toolbar, dialogs, errors) translated; INI text and channel names left as they are *(GPUI: every menu (GPUI's own labels added in `libretune-gpui/locales`, pt-BR and hu-HU drafted, for a native speaker to check), the top bar and the status bar; the rest of the app is English, as most of main's is; built 2026-12-21, waiting for the hand test)*
 - [ ] Locale namespaces common, menu, dialog, errors with English fallback *(GPUI: main's files embedded, English fallback per string (core `i18n`); built 2026-12-21, waiting for the hand test)*
 

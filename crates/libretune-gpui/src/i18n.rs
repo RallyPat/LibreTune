@@ -91,8 +91,23 @@ pub fn t(cx: &App, key: &str) -> SharedString {
     tr(language(cx), key).into()
 }
 
-/// The languages offered: code and the language's own name.
-pub fn languages() -> &'static [(&'static str, &'static str)] {
+/// How much of the app's English `lang` has its own words for, 0–1.
+pub fn coverage(lang: &str) -> f32 {
+    let c = catalog();
+    let (mut all, mut has) = (0usize, 0usize);
+    for key in c.keys() {
+        all += 1;
+        has += usize::from(c.has(lang, key));
+    }
+    if all == 0 {
+        1.0
+    } else {
+        has as f32 / all as f32
+    }
+}
+
+/// The languages offered: code, the language's own name, its English name.
+pub fn languages() -> &'static [(&'static str, &'static str, &'static str)] {
     LANGUAGES
 }
 
@@ -110,7 +125,7 @@ mod tests {
                 "{lang}/{ns}"
             );
         }
-        for (code, _) in LANGUAGES {
+        for (code, _, _) in LANGUAGES {
             assert!(MAIN.iter().any(|(l, _, _)| l == code), "{code}");
             assert!(OWN.iter().any(|(l, _, _)| l == code), "{code}");
         }
@@ -132,7 +147,7 @@ mod tests {
         };
         let english = keys("en");
         assert!(english.len() > 60);
-        for (code, _) in LANGUAGES {
+        for (code, _, _) in LANGUAGES {
             assert_eq!(keys(code), english, "{code}");
         }
     }
@@ -151,7 +166,7 @@ mod tests {
         // A `{{name}}` English fills must be in every translation of it.
         for key in catalog().keys() {
             let en = catalog().get("en", key);
-            for (code, _) in LANGUAGES {
+            for (code, _, _) in LANGUAGES {
                 if !catalog().has(code, key) {
                     continue;
                 }

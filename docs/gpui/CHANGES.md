@@ -180,7 +180,9 @@ are much slower).
 
 ### Translations
 
-- **Language setting** — Settings › Appearance › Language: English, Português (Brasil) or Magyar, applied at once without a restart; with none chosen the system's language is used. Every menu, the top bar and the status bar are translated (main: the menus, the toolbar and a few dialogs); INI text and channel names stay as the ECU gives them. GPUI's own new menu labels are drafted in Portuguese and Hungarian and need a native speaker's check. Test: switch languages and open each menu. Look for: nothing left in English that main translated; no label cut off in the top bar. *(waiting for the hand test)*
+- **Language setting** — Settings › Language: English, Português (Brasil) or Magyar, each with how much of the app it covers, applied at once without a restart; with none chosen the system's language is used. Every menu, the top bar and the status bar are translated (main: the menus, the toolbar and a few dialogs); INI text and channel names stay as the ECU gives them. GPUI's own new menu labels are drafted in Portuguese and Hungarian and need a native speaker's check. Test: switch languages and open each menu. Look for: nothing left in English that main translated; no label cut off in the top bar. *(waiting for the hand test)*
+
+![Settings › Language](screenshots/language.png)
 
 ## New
 

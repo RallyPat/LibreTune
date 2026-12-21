@@ -16,11 +16,12 @@ pub enum Section {
     AutoTune,
     Assistant,
     Keyboard,
+    Language,
     Definitions,
 }
 
 impl Section {
-    pub const ALL: [Section; 11] = [
+    pub const ALL: [Section; 12] = [
         Section::General,
         Section::Appearance,
         Section::Connection,
@@ -31,6 +32,7 @@ impl Section {
         Section::AutoTune,
         Section::Assistant,
         Section::Keyboard,
+        Section::Language,
         Section::Definitions,
     ];
 
@@ -46,6 +48,7 @@ impl Section {
             Section::AutoTune => "AutoTune",
             Section::Assistant => "AI Assistant",
             Section::Keyboard => "Keyboard",
+            Section::Language => "Language",
             Section::Definitions => "ECU definitions",
         }
     }
@@ -65,6 +68,11 @@ impl Section {
             Section::AutoTune => "Defaults for new AutoTune sessions.",
             Section::Assistant => "The assistant that reads your tune, and other AI apps that may.",
             Section::Keyboard => "Every shortcut, and your own.",
+            Section::Language => {
+                "Menus, the top bar and the status bar, for now. Setting and table names come \
+                 from the ECU's definition and stay as written there. Untranslated text shows \
+                 in English."
+            }
             Section::Definitions => "The INI files LibreTune knows about.",
         }
     }
@@ -77,7 +85,8 @@ impl Section {
             | Section::Units
             | Section::Tables
             | Section::Dashboards
-            | Section::Keyboard => None,
+            | Section::Keyboard
+            | Section::Language => None,
             Section::Definitions
             | Section::Connection
             | Section::General
@@ -218,9 +227,9 @@ pub const TOPICS: &[Topic] = &[
     )
     .under("Discord Rich Presence"),
     topic(
-        S::Appearance,
+        S::Language,
         "Language",
-        "The menus and the top bar, for now. Changes apply immediately.",
+        "Applies at once, without a restart.",
         "language translation english portugues magyar hungarian portuguese idioma nyelv",
         Some(T::Language),
     ),

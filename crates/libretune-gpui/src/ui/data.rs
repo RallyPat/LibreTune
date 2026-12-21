@@ -281,3 +281,26 @@ pub fn stretch_strip(
             .child(band),
     )
 }
+
+/// How far along something is (`.progress`): a thin bar filled to
+/// `fraction` (0–1), in the accent when `strong`, else faint.
+pub fn progress(fraction: f32, strong: bool, lt: &Lt) -> Div {
+    let colors = lt.colors;
+    div()
+        .relative()
+        .h(px(4.))
+        .w_full()
+        .rounded(px(2.))
+        .overflow_hidden()
+        .bg(colors.raised)
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .w(relative(fraction.clamp(0., 1.)))
+                .rounded(px(2.))
+                .bg(if strong { colors.accent } else { colors.faint }),
+        )
+}

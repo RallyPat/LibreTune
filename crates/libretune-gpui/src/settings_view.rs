@@ -1309,33 +1309,79 @@ impl SettingsView {
                 )
             }
             Setting::Language => {
-                let backend = self.backend(cx);
-                let me = cx.entity().downgrade();
+                // The board's list: each language in its own words, its
+                // English name, and how much of the app it covers.
+                let current = crate::i18n::language(cx);
+                let rows =
+                    crate::i18n::languages()
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (code, own, english))| {
+                            let share = crate::i18n::coverage(code);
+                            let backend = self.backend(cx);
+                            let me = cx.entity().downgrade();
+                            let code: &'static str = code;
+                            crate::ui::choice_row(
+                                ("language", i),
+                                code == current,
+                                *own,
+                                *english,
+                                lt,
+                            )
+                            .items_center()
+                            .when(i > 0, |r| r.border_t_1().border_color(lt.colors.border))
+                            .child(div().flex_1())
+                            .child(
+                                h_flex()
+                                    .w(px(200.))
+                                    .flex_shrink_0()
+                                    .gap(px(10.))
+                                    .child(crate::ui::progress(share, share >= 0.9, lt))
+                                    .child(
+                                        div()
+                                            .w(px(42.))
+                                            .flex_shrink_0()
+                                            .text_right()
+                                            .font_family(text::NUM_FONT)
+                                            .text_size(lt.text(text::SMALL))
+                                            .text_color(lt.colors.muted)
+                                            .child(format!("{:.0} %", share * 100.)),
+                                    ),
+                            )
+                            .on_click(move |_, _, cx| {
+                                crate::i18n::switch(code, cx);
+                                let _ = me.update(cx, |_, cx| cx.notify());
+                                if let Some(b) = &backend {
+                                    let saved = b.run(move |b| async move {
+                                        b.update_setting("language".into(), code.into()).await
+                                    });
+                                    cx.spawn(async move |_| {
+                                        let _ = saved.await;
+                                    })
+                                    .detach();
+                                }
+                            })
+                        });
                 (
-                    segmented(
-                        "language",
-                        crate::i18n::languages()
-                            .iter()
-                            .map(|(code, name)| (*name, *code))
-                            .collect(),
-                        crate::i18n::language(cx),
-                        lt,
-                        move |code, cx| {
-                            crate::i18n::switch(code, cx);
-                            let _ = me.update(cx, |_, cx| cx.notify());
-                            if let Some(b) = &backend {
-                                let saved = b.run(move |b| async move {
-                                    b.update_setting("language".into(), code.into()).await
-                                });
-                                cx.spawn(async move |_| {
-                                    let _ = saved.await;
-                                })
-                                .detach();
-                            }
-                        },
-                    )
-                    .into_any_element(),
-                    None,
+                    div().into_any_element(),
+                    Some(
+                        v_flex()
+                            .gap(px(12.))
+                            .child(crate::ui::section_box(lt).children(rows))
+                            .child(
+                                div()
+                                    .id("help-translate")
+                                    .cursor_pointer()
+                                    .on_click(|_, _, cx| cx.open_url(TRANSLATE_URL))
+                                    .child(crate::ui::note(
+                                        "Missing a language or a word? The translations are \
+                                         JSON files in LibreTune's repository: click to open \
+                                         them on GitHub.",
+                                        lt,
+                                    )),
+                            )
+                            .into_any_element(),
+                    ),
                 )
             }
             Setting::OpenLast => {
@@ -2233,6 +2279,10 @@ fn color_swatches(
         )
 }
 
+/// Where the translations live, for "Missing a language or a word?".
+const TRANSLATE_URL: &str =
+    "https://github.com/RallyPat/LibreTune/tree/main/crates/libretune-app/src/i18n/locales";
+
 fn section_icon(section: Section) -> &'static str {
     match section {
         Section::General => icon::GENERAL,
@@ -2245,6 +2295,7 @@ fn section_icon(section: Section) -> &'static str {
         Section::AutoTune => icon::AUTOTUNE,
         Section::Assistant => icon::ASSISTANT,
         Section::Keyboard => icon::KEYBOARD,
+        Section::Language => icon::LANGUAGE,
         Section::Definitions => icon::DEFINITIONS,
     }
 }

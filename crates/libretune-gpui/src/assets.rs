@@ -193,6 +193,8 @@ pub mod icon {
     pub const FIRMWARE: &str = "icons/cpu.svg";
     pub const HOME: &str = "icons/house.svg";
     pub const EXTERNAL: &str = "icons/external-link.svg";
+    /// Settings › Language.
+    pub const LANGUAGE: &str = "icons/globe.svg";
     /// Plugins: their tab and each plugin.
     pub const PLUGIN: &str = "icons/puzzle.svg";
     pub const REFERENCE: &str = "icons/book-open.svg";
@@ -395,7 +397,7 @@ const LUA: &[(&str, &[u8])] = icon_files!("file-code", "book-open", "send", "pan
 const ASSISTANT: &[(&str, &[u8])] = icon_files!("square-pen");
 
 /// The manual's icons: its first page, a page on the web.
-const MANUAL: &[(&str, &[u8])] = icon_files!("house", "external-link");
+const MANUAL: &[(&str, &[u8])] = icon_files!("house", "external-link", "globe");
 
 fn own() -> impl Iterator<Item = &'static (&'static str, &'static [u8])> {
     EXTRA

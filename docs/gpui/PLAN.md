@@ -276,8 +276,9 @@ TCP stands in for an ECU.
      downloads from the firmware projects' releases, release notes and
      "go back to the old version" aren't on main: left for later.
   9. Translations at parity. *Built 2026-12-21, waiting for the hand
-     test.* Settings › Appearance › Language (English, Português (Brasil),
-     Magyar; none chosen: the system's language), applied at once. The
+     test.* Settings › Language, as the "Language" board draws it (English,
+     Português (Brasil), Magyar, each with how much of the app it covers;
+     none chosen: the system's language), applied at once. The
      strings are main's locale files, embedded, with GPUI's own labels on
      top (`libretune-gpui/locales`: main's tests want its files to have
      the same keys in every language). Core `i18n` does the lookup, the

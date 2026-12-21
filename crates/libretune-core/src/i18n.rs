@@ -11,11 +11,11 @@
 
 use std::collections::HashMap;
 
-/// The languages offered: code and the language's own name.
-pub const LANGUAGES: &[(&str, &str)] = &[
-    ("en", "English"),
-    ("pt-BR", "Português (Brasil)"),
-    ("hu-HU", "Magyar"),
+/// The languages offered: code, the language's own name, its English name.
+pub const LANGUAGES: &[(&str, &str, &str)] = &[
+    ("en", "English", "English"),
+    ("pt-BR", "Português (Brasil)", "Portuguese"),
+    ("hu-HU", "Magyar", "Hungarian"),
 ];
 
 /// English: the source language and the fallback.
@@ -30,16 +30,16 @@ pub fn pick_language(chosen: Option<&str>, system: Option<&str>) -> &'static str
         let tag = tag.split('.').next().unwrap_or_default();
         LANGUAGES
             .iter()
-            .find(|(code, _)| code.eq_ignore_ascii_case(tag))
+            .find(|(code, _, _)| code.eq_ignore_ascii_case(tag))
             .or_else(|| {
                 let lang = tag.split('-').next().unwrap_or_default();
-                LANGUAGES.iter().find(|(code, _)| {
+                LANGUAGES.iter().find(|(code, _, _)| {
                     code.split('-')
                         .next()
                         .is_some_and(|c| c.eq_ignore_ascii_case(lang))
                 })
             })
-            .map(|(code, _)| *code)
+            .map(|(code, _, _)| *code)
     };
     chosen
         .filter(|c| !c.is_empty())
