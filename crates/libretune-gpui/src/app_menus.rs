@@ -105,6 +105,7 @@ actions!(
         // App
         Quit,
         About,
+        GettingStarted,
         OpenSettings,
         // macOS app menu
         HideApp,
@@ -351,7 +352,10 @@ pub fn menus(os: OperatingSystem, tool_entries: &[Entry], lang: &str) -> Vec<Men
             MenuItem::action(l("menu:window.bringAllToFront"), BringAllToFront),
         ]));
     }
-    let mut help = vec![MenuItem::action(l("menu:help.userManual"), UserManual)];
+    let mut help = vec![
+        MenuItem::action(l("menu:help.gettingStarted"), GettingStarted),
+        MenuItem::action(l("menu:help.userManual"), UserManual),
+    ];
     if !mac {
         help.extend([
             MenuItem::separator(),

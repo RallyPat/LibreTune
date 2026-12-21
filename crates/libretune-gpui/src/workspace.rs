@@ -32,12 +32,12 @@ use libretune_core::protocol::ConnectionState;
 use crate::afr_cal_view::AfrCalView;
 use crate::app_menus::{
     About, AddCheckpoint, AddMarker, CloseProject, CloseTab, CloseWindow, Connect, Disconnect,
-    ExportTune, FocusNextPane, FocusPreviousPane, ImportTsProject, LoadTune, MergePanes, Minimize,
-    MoveTabLeft, MoveTabRight, MoveTabToNextPane, MoveTabToPreviousPane, NewProject, NewTab,
-    NextTab, OpenProject, OpenSettings, OpenTool, PreviousTab, Quit, ReopenClosedTab,
-    SearchIniOnline, SearchSidebar, ShowHistory, SidebarOnLeft, SidebarOnRight, SplitDown,
-    SplitRight, StopLogging, ToggleAssistant, ToggleFullScreen, ToggleLogging, ToggleSidebar,
-    UserManual, Zoom,
+    ExportTune, FocusNextPane, FocusPreviousPane, GettingStarted, ImportTsProject, LoadTune,
+    MergePanes, Minimize, MoveTabLeft, MoveTabRight, MoveTabToNextPane, MoveTabToPreviousPane,
+    NewProject, NewTab, NextTab, OpenProject, OpenSettings, OpenTool, PreviousTab, Quit,
+    ReopenClosedTab, SearchIniOnline, SearchSidebar, ShowHistory, SidebarOnLeft, SidebarOnRight,
+    SplitDown, SplitRight, StopLogging, ToggleAssistant, ToggleFullScreen, ToggleLogging,
+    ToggleSidebar, UserManual, Zoom,
 };
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
@@ -1031,6 +1031,36 @@ impl Workspace {
     }
 
     /// File › Search for INI Online….
+    /// Getting Started over the window, at `step`. `first_start`: only if
+    /// it hasn't been finished or turned off.
+    pub fn getting_started(&mut self, first_start: bool, step: usize, cx: &mut Context<Self>) {
+        let this = cx.entity().downgrade();
+        let backend = self.backend.clone();
+        let handle = self.window;
+        let done = backend.run(|b| async move { b.is_onboarding_completed() });
+        cx.spawn(async move |_, cx| {
+            let done = done.await.unwrap_or(true);
+            if first_start && done {
+                return;
+            }
+            let _ = handle.update(cx, |_, window, cx| {
+                crate::onboarding::open(backend, this, done, step, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// A Getting Started step's button.
+    pub fn getting_started_go(&mut self, to: crate::onboarding::Go, cx: &mut Context<Self>) {
+        use crate::onboarding::Go;
+        match to {
+            Go::Demo => self.open(Opening::Demo, cx),
+            Go::NewProject => self.new_project(cx),
+            Go::Keyboard => self.open_settings_at(Some(Section::Keyboard), cx),
+            Go::Manual => self.open_tool(views::MANUAL_TAB, cx),
+        }
+    }
+
     pub fn search_ini_online(&mut self, cx: &mut Context<Self>) {
         let this = cx.entity().downgrade();
         let backend = self.backend.clone();
@@ -6058,6 +6088,7 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
         });
     }
     on::<OpenSettings>(&workspace, cx, |w, cx| w.open_settings(cx));
+    on::<GettingStarted>(&workspace, cx, |w, cx| w.getting_started(false, 0, cx));
     on::<About>(&workspace, cx, |w, cx| {
         w.open_settings_at(Some(Section::About), cx)
     });

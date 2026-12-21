@@ -307,6 +307,16 @@ TCP stands in for an ECU.
      `check_for_update` fetches it. A quiet check runs at start with a
      toast when there's news. Installing in place needs a signed package,
      so it waits for M11; until then the button opens the release page.
+  12. Getting Started (main's onboarding) at parity. *Built 2026-12-21,
+     waiting for the hand test.* `onboarding.rs`: seven steps in a dialog
+     laid out as the Quick start board lays out its steps, opened at start
+     until finished or turned off, and from Help › Getting Started. The
+     copy is new: main's named menus that don't exist. Backend
+     `set_onboarding_completed` lets "Don't show this at start" be
+     unticked.
+  13. FOME fast comms: not built, by decision. Main's toggle is a local
+     checkbox nothing reads; there is no faster path behind it. Ask FOME
+     what it should be (with the plugin questions).
 - **M7 done (2026-12-18 – 2026-12-19)**: mockups agreed 2026-12-18 (the
   "AutoTune (M7)" row of the canvas). In six steps, each hand-tested:
   1. The AutoTune tab, watching: Start/Stop, the table picker (with a

@@ -197,6 +197,12 @@ are much slower).
 
 ![Settings › About](screenshots/about.png)
 
+### Getting Started
+
+- **Getting Started** — main's first-start onboarding, with the steps listed beside the current one so any can be opened, and text that names menus and keys that exist (main's pointed at "Tuning → AutoTune" and called AutoTune AI). Each step has its button: Try the demo, New Project…, Keyboard settings, Open the manual. Help › Getting Started opens it again. Test: a first start on fresh app data, or Help › Getting Started. Look for: Get Started or the tick keeps it away next start; closing it without either brings it back. *(waiting for the hand test)*
+
+![Getting Started](screenshots/getting-started.png)
+
 ## New
 
 ### Window and navigation
@@ -275,7 +281,7 @@ are much slower).
 - **Projects and history** — changing a project's definition from Settings; commit message format; git commits at markers, View Changes and branches in History; older restore point files; renaming on registered TS import; welcome-screen gauges; reconnect after firmware updates.
 - **Logging** — a shareable graph setup file (dropped: each log keeps its lanes); fixed lane min/max, colour choice and peak markers.
 - **AutoTune** — switching tables mid-session; reference CSV load/save; target AFR, algorithm and load source choice; reference tables; the tune health card; editing filter values other than the coolant floor.
-- **Still to come in M8** — the FOME fast comms toggle and onboarding. Their Tools entries open a tab saying when they arrive.
+- **FOME fast comms** — not carried over: on main the toggle is a checkbox nothing reads, so it switched nothing. It comes back when FOME says what it should do.
 - **Still to come in M9** — the command palette on a backend search index, pop-out windows and the assistant's pop-out.
 - **Plugins, kept as on main** — plugins aren't kept between runs and carry no manifest of their own; more waits for firmware makers' feedback.
 - **Not ported (unreachable in React)** — the SettingsView tab, New Tune / Open Tune dialogs, performance fields, quick start guide, action recorder, annotations panel, indicator panel settings, custom heatmap stops, volume and fuel-economy units; each still to be decided.

@@ -88,6 +88,11 @@ ECU unless they say otherwise.
   Documentation open the browser; the check answers (or, with Wi-Fi off,
   says it couldn't). At start, a toast only if a newer version exists.
 
+- [ ] **Getting Started** — it should open at the first start after this
+  build. Walk the steps, click a step in the list, try a step's button.
+  Look for: closing it without Get Started brings it back next start;
+  Get Started or the tick doesn't; Help › Getting Started always opens it.
+
 ## Hardware
 
 - [ ] **CAN bus on a real SLCAN adapter** (from about 2026-12-31) — the CAN

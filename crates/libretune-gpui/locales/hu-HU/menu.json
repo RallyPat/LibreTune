@@ -63,5 +63,8 @@
     "hideOthers": "Többi elrejtése",
     "showAll": "Az összes mutatása",
     "quit": "Kilépés a LibreTune-ból"
+  },
+  "help": {
+    "gettingStarted": "&Első lépések"
   }
 }

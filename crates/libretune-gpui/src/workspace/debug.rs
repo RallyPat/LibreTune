@@ -237,6 +237,15 @@ impl Workspace {
                 }
                 continue;
             }
+            // "Start:N" opens Getting Started at step N (from 1).
+            if let Some(rest) = label.strip_prefix("Start") {
+                let step = rest
+                    .strip_prefix(':')
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .unwrap_or(1);
+                self.getting_started(false, step.saturating_sub(1), cx);
+                continue;
+            }
             // "About" opens Settings › About; "About:new" with a made-up newer
             // release found (nothing is fetched).
             if let Some(rest) = label.strip_prefix("About") {

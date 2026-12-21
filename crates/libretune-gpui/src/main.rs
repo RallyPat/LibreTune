@@ -45,6 +45,7 @@ mod new_ecu;
 mod new_project;
 mod new_tab;
 mod notify;
+mod onboarding;
 mod online_ini;
 mod panes;
 mod plugins_view;
@@ -206,6 +207,14 @@ fn main() {
                 }
                 let workspace = cx.new(|cx| Workspace::new(backend, events, layout, window, cx));
                 workspace::install_actions(workspace.downgrade(), cx);
+                // First start: Getting Started, until finished or turned off.
+                #[cfg(debug_assertions)]
+                let greet = !screenshot_run();
+                #[cfg(not(debug_assertions))]
+                let greet = true;
+                if greet {
+                    workspace.update(cx, |w, cx| w.getting_started(true, 0, cx));
+                }
                 workspace
             })
             .detach();

@@ -63,5 +63,8 @@
     "hideOthers": "Ocultar Outros",
     "showAll": "Mostrar Tudo",
     "quit": "Encerrar LibreTune"
+  },
+  "help": {
+    "gettingStarted": "&Primeiros Passos"
   }
 }
