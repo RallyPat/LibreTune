@@ -41,6 +41,7 @@ mod new_tab;
 mod notify;
 mod online_ini;
 mod panes;
+mod plugins_view;
 mod readouts;
 mod settings_ai;
 mod settings_definitions;

@@ -156,6 +156,10 @@ are much slower).
 - **AI settings** — one list of providers; the key in the keychain. Test: set up a local Ollama and a cloud key. Look for: the key never shown in full. *(waiting for the hand test)*
 - **MCP server settings** — switch, port, token and a command to copy. Test: connect an MCP client with the copied command. *(waiting for the hand test)*
 
+### Plugins
+
+- **Plugins tab** — the same WASM plugins as main: add a `.wasm` file, grant permissions one by one, run, remove. Each permission says what it allows, the result of the last run shows under the plugin (what it returned, settings it wrote, actions it asked for), and adding one works offline (main asks for a connection). Test: Tools › Plugins…, add a plugin, tick one permission, Run. Look for: only the ticked permission listed; settings a plugin writes show as unburned. *(waiting for the hand test)*
+
 ## New
 
 ### Window and navigation
@@ -234,6 +238,7 @@ are much slower).
 - **Projects and history** — changing a project's definition from Settings; commit message format; git commits at markers, View Changes and branches in History; older restore point files; renaming on registered TS import; welcome-screen gauges; reconnect after firmware updates.
 - **Logging** — a shareable graph setup file (dropped: each log keeps its lanes); fixed lane min/max, colour choice and peak markers.
 - **AutoTune** — switching tables mid-session; reference CSV load/save; target AFR, algorithm and load source choice; reference tables; the tune health card; editing filter values other than the coolant floor.
-- **Still to come in M8** — firmware update and DFU recovery, the FOME fast comms toggle, WASM plugins, Table Compare, Tune File Diff, dyno, the user manual viewer, onboarding, and the About page with its update check. Their Tools entries open a tab saying when they arrive.
+- **Still to come in M8** — firmware update and DFU recovery, the FOME fast comms toggle, Table Compare, Tune File Diff, dyno, the user manual viewer, onboarding, and the About page with its update check. Their Tools entries open a tab saying when they arrive.
 - **Still to come in M9** — the command palette on a backend search index, pop-out windows and the assistant's pop-out.
+- **Plugins, kept as on main** — plugins aren't kept between runs and carry no manifest of their own; more waits for firmware makers' feedback.
 - **Not ported (unreachable in React)** — the SettingsView tab, New Tune / Open Tune dialogs, performance fields, quick start guide, action recorder, annotations panel, indicator panel settings, custom heatmap stops, volume and fuel-economy units; each still to be decided.

@@ -30,6 +30,39 @@ fn parse_permissions(names: &[String]) -> Vec<WasmPermission> {
         .collect()
 }
 
+/// The four permissions a plugin can be granted, as the consent step offers
+/// them: the name the backend takes, a title and what granting it allows.
+pub const PLUGIN_PERMISSIONS: [(&str, &str, &str); 4] = [
+    (
+        "ReadTables",
+        "Read tables",
+        "Read the tune's tables and settings.",
+    ),
+    (
+        "WriteConstants",
+        "Write constants",
+        "Change settings, written to the ECU like your own edits (not burned).",
+    ),
+    (
+        "SubscribeChannels",
+        "Read live values",
+        "Read the ECU's live channels.",
+    ),
+    (
+        "ExecuteActions",
+        "Ask for actions",
+        "Ask LibreTune to run actions. They aren't run yet: you see what it asked.",
+    ),
+];
+
+/// The name a plugin file is loaded under: its file name without `.wasm`.
+pub fn plugin_name_of(path: &std::path::Path) -> String {
+    path.file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "unknown".into())
+}
+
 /// Serializable plugin info returned to the frontend.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WasmPluginInfo {
@@ -176,6 +209,28 @@ impl Backend {
 
         let name = pm.load_plugin(manifest, wasm_path, &approved)?;
         Ok(name)
+    }
+
+    /// Load a `.wasm` file with the permissions the user ticked. The plugin
+    /// carries no manifest of its own, so its name comes from the file name
+    /// and the manifest asks for exactly what was approved (as main's panel
+    /// does). Returns the name it is loaded under.
+    pub async fn load_wasm_plugin_file(
+        &self,
+        path: std::path::PathBuf,
+        approved: Vec<String>,
+    ) -> BackendResult<String> {
+        let name = plugin_name_of(&path);
+        let manifest = serde_json::json!({
+            "name": name,
+            "version": "1.0.0",
+            "description": format!("Plugin loaded from {name}.wasm"),
+            "author": "Unknown",
+            "permissions": approved,
+        })
+        .to_string();
+        self.load_wasm_plugin(path.to_string_lossy().into_owned(), manifest, approved)
+            .await
     }
 
     /// Unload a WASM plugin by name.
@@ -475,6 +530,25 @@ zBins = veTable
         session.unload_wasm_plugin("tuner".into()).await.unwrap();
         assert!(session.list_wasm_plugins().await.unwrap().is_empty());
         session.disconnect_ecu().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_plugin_file_loads_under_its_name_with_only_what_was_ticked() {
+        let session = Backend::for_test();
+        let dir = tempfile::tempdir().unwrap();
+        let path = std::path::PathBuf::from(write_plugin(&dir));
+        let name = session
+            .load_wasm_plugin_file(path, vec!["ReadTables".into()])
+            .await
+            .unwrap();
+        assert_eq!(name, "plugin");
+        let info = session.get_wasm_plugin_info(name).await.unwrap();
+        assert_eq!(info.permissions, ["ReadTables"]);
+        assert_eq!(info.description, "Plugin loaded from plugin.wasm");
+        assert_eq!(
+            super::plugin_name_of(std::path::Path::new("/x/boost by gear.wasm")),
+            "boost by gear"
+        );
     }
 
     #[tokio::test]

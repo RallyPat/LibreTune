@@ -51,6 +51,15 @@ pub(super) fn lua_tab() -> Content {
     Content::Tool { id: LUA_TAB.into() }
 }
 
+/// The plugins tab id (Tools › Plugins…).
+pub(super) const PLUGINS_TAB: &str = "plugins";
+
+pub(super) fn plugins_tab() -> Content {
+    Content::Tool {
+        id: PLUGINS_TAB.into(),
+    }
+}
+
 /// The math channels' tab id (Tools › Math Channels…).
 pub(super) const MATH_TAB: &str = "math_channels";
 
@@ -107,6 +116,8 @@ pub(super) struct TabViews {
     pub(super) lua: Option<Entity<crate::lua_view::LuaView>>,
     /// The math channels tab, and its word that channels changed.
     pub(super) math: Option<(Entity<crate::math_view::MathView>, Subscription)>,
+    /// The plugins tab, and its word that a plugin wrote to the tune.
+    pub(super) plugins: Option<(Entity<crate::plugins_view::PluginsView>, Subscription)>,
     /// The views watched for their tabs' busy badges, by kind.
     pub(super) busy_watch: HashMap<&'static str, (EntityId, Subscription)>,
     /// Each Log tab's page, by its copy number, while it is open, and
@@ -144,6 +155,7 @@ pub(super) struct Wanted {
     pub(super) console: bool,
     pub(super) lua: bool,
     pub(super) math: bool,
+    pub(super) plugins: bool,
     /// The Log tabs' copy numbers.
     pub(super) logs: HashSet<u32>,
 }
@@ -180,6 +192,7 @@ impl Wanted {
                 Content::Tool { id } if id == CONSOLE_TAB => wanted.console = true,
                 Content::Tool { id } if id == LUA_TAB => wanted.lua = true,
                 Content::Tool { id } if id == MATH_TAB => wanted.math = true,
+                Content::Tool { id } if id == PLUGINS_TAB => wanted.plugins = true,
                 Content::Log => {
                     wanted.logs.insert(tab.copy);
                 }
@@ -296,6 +309,24 @@ impl Workspace {
                     },
                 );
             self.views.math = Some((view, events));
+        }
+        if !wanted.plugins {
+            self.views.plugins = None;
+        } else if self.views.plugins.is_none() {
+            let backend = backend.clone();
+            let view = cx.new(|cx| crate::plugins_view::PluginsView::new(backend, cx));
+            let events = cx.subscribe(
+                &view,
+                |this, _, event: &crate::plugins_view::PluginsEvent, cx| match event {
+                    crate::plugins_view::PluginsEvent::Wrote => {
+                        this.unburned = true;
+                        this.burn_changed(cx);
+                        this.reload_all(cx);
+                        cx.notify();
+                    }
+                },
+            );
+            self.views.plugins = Some((view, events));
         }
         if !wanted.console {
             self.views.console = None;
@@ -887,6 +918,11 @@ impl Workspace {
             Content::Tool { id } if id == LUA_TAB => {
                 self.views.lua.clone().map(|v| v.into_any_element())
             }
+            Content::Tool { id } if id == PLUGINS_TAB => self
+                .views
+                .plugins
+                .as_ref()
+                .map(|(v, _)| v.clone().into_any_element()),
             Content::Tool { id } if id == MATH_TAB => self
                 .views
                 .math

@@ -228,6 +228,15 @@ impl Workspace {
             }
             // "Lua": the Lua tab with a made-up FOME script that stopped;
             // "Lua:help" one with problems underlined and completions open.
+            // "Plugins": the plugins tab with a made-up plugin run once;
+            // "Plugins:consent" with its consent step open.
+            if let Some(rest) = label.strip_prefix("Plugins") {
+                self.open_tool(views::PLUGINS_TAB, cx);
+                if let Some((v, _)) = &self.views.plugins {
+                    v.update(cx, |v, cx| v.debug_seed(rest == ":consent", cx));
+                }
+                continue;
+            }
             // "Math": the math channels tab with made-up channels;
             // "Math:typo" with one that reads a name the demo hasn't.
             if let Some(rest) = label.strip_prefix("Math") {

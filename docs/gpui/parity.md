@@ -609,9 +609,9 @@ dropped.
   - *(new, M8 step 3b)* The assistant writes Lua: with the Lua tab in front, a turn carries the script and the ECU's latest output; the assistant reads the firmware's Lua reference and checks a script with the editor's own checks (backend `read_lua_reference`, `check_lua_script`) and, at the Config tier only, proposes the whole script (`propose_lua_script`, never an action: nothing runs it but Send to ECU). It lands in the editor with the new and changed lines green and a bar under them: "N lines from the assistant", Reject (puts the old text back) and Accept; a waiting script is kept with the tab. The panel shows "Writes Lua", the Lua script / Output tags and "Describe what the script should do…" — *built 2026-12-21, waiting for the hand test*
 
 ### Plugins — `components/PluginPanel.tsx`
-- [ ] Plugin manager: Load Plugin (.wasm), Refresh
-- [ ] Permission consent: Read Tables / Write Constants / Subscribe Channels / Execute Actions
-- [ ] Plugin cards and details (version, state, description, permissions, executions, last result); Execute, Unload *(React: action results "not wired up yet")*
+- [ ] Plugin manager: Load Plugin (.wasm), Refresh *(built 2026-12-21, waiting for the hand test)*
+- [ ] Permission consent: Read Tables / Write Constants / Subscribe Channels / Execute Actions *(built 2026-12-21, waiting for the hand test)*
+- [ ] Plugin cards and details (version, state, description, permissions, executions, last result); Execute, Unload *(React: action results "not wired up yet")* *(built 2026-12-21, waiting for the hand test)*
 
 ### Math channels — `components/dialogs/MathChannelsDialog.tsx`
 - [ ] Channel list with add; editor: name (locked when editing), units, expression with autocomplete (↑/↓, Tab/Enter, Esc) *(built 2026-12-21, waiting for the hand test: renames in place, decimals added)*

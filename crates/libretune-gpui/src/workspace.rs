@@ -2295,6 +2295,12 @@ impl Workspace {
             self.panes_changed(cx);
             return;
         }
+        if id == views::PLUGINS_TAB {
+            self.leave_settings_window(cx);
+            self.panes.open(views::plugins_tab(), "Plugins");
+            self.panes_changed(cx);
+            return;
+        }
         if id == views::MATH_TAB {
             self.leave_settings_window(cx);
             self.panes.open(views::math_tab(), "Math channels");
@@ -4337,7 +4343,7 @@ impl Workspace {
         }
         // The Trigger and CAN bus tabs too.
         if let Some(t) = tab.as_ref().filter(|t| {
-            matches!(&t.content, Content::Tool { id } if id == views::TRIGGER_TAB || id == views::CAN_TAB || id == views::LINK_TAB || id == views::AUTOTUNE_TAB || id == views::DELAY_TAB || id == views::CONSOLE_TAB || id == views::LUA_TAB || id == views::MATH_TAB)
+            matches!(&t.content, Content::Tool { id } if id == views::TRIGGER_TAB || id == views::CAN_TAB || id == views::LINK_TAB || id == views::AUTOTUNE_TAB || id == views::DELAY_TAB || id == views::CONSOLE_TAB || id == views::LUA_TAB || id == views::MATH_TAB || id == views::PLUGINS_TAB)
         }) {
             return self
                 .tab_view(t)
@@ -6117,6 +6123,7 @@ fn content_icon(content: &Content) -> &'static str {
         Content::Tool { id } if id == views::CONSOLE_TAB => icon::CONSOLE,
         Content::Tool { id } if id == views::LUA_TAB => icon::LUA,
         Content::Tool { id } if id == views::MATH_TAB => icon::MATH,
+        Content::Tool { id } if id == views::PLUGINS_TAB => icon::PLUGIN,
         Content::Tool { id } if id == views::TRIGGER_TAB => icon::COMPOSITE_LOG,
         Content::Tool { id } if id == views::CAN_TAB => icon::CAN_BUS,
         Content::Tool { id } if id == views::LINK_TAB => icon::LINK,
@@ -6141,6 +6148,11 @@ fn tool_tab(id: &str) -> (Option<&'static str>, &'static str, &'static str) {
         "console" => (Some("ECU console"), "terminal commands", icon::CONSOLE),
         "lua_editor" => (Some("Lua script"), "lua editor script", icon::LUA),
         "math_channels" => (Some("Math channels"), "formula virtual channel", icon::MATH),
+        "plugins" => (
+            Some("Plugins"),
+            "wasm plugin add-on extension",
+            icon::PLUGIN,
+        ),
         "afr_delay_test" => (
             Some("AFR delay test"),
             "wideband lambda transport",

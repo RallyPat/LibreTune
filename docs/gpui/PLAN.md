@@ -219,6 +219,19 @@ TCP stands in for an ECU.
      asks and names what uses it; import/export JSON. Saving refreshes the
      window's channel list (gauges, status bar). The open channel and an
      unsaved draft come back as left.
+  5. Plugins, parity only (asked 2026-12-21: firmware makers such as FOME
+     have their own ideas, so plugins wait for their feedback). *Built
+     2026-12-21, waiting for the hand test.* The tab (`plugins_view.rs`):
+     add a `.wasm` file, the consent step inline (the four permissions, none
+     ticked, each saying what it allows), the list (version, state,
+     description, what it was granted, how often it ran), Run with the last
+     run's result (return value, settings written, actions asked for and
+     not run), Remove. The manifest is made from the file name in the
+     backend (`load_wasm_plugin_file`), as main's panel makes it; plugins
+     aren't kept between runs, as on main. Unlike main, adding one doesn't
+     need a connection (the snapshot comes from the tune). The board's extra
+     ideas (switches, dashboard cards, review of proposed tables, updates)
+     wait for that feedback.
 - **M7 done (2026-12-18 – 2026-12-19)**: mockups agreed 2026-12-18 (the
   "AutoTune (M7)" row of the canvas). In six steps, each hand-tested:
   1. The AutoTune tab, watching: Start/Stop, the table picker (with a
