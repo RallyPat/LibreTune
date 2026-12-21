@@ -457,7 +457,7 @@ dropped.
 - [ ] Project ECU definition: shows the INI, Change… picks another (`update_project_ini`)
 - [x] Default runtime packet mode (`runtime_packet_mode`) — *built, hand-tested 2026-12-14: Auto / Burst / OCH / Off in Settings › Connection; the Connect dialog starts from it*
 - [x] Auto-sync and reconnect after controller commands (`auto_reconnect_after_controller_command`, on) — *dropped: React never acted on it (see Reconnect above)*
-- [ ] Auto-reconnect after firmware updates (`auto_reconnect_after_firmware`, on) — *with Firmware (M8)*
+- [ ] Auto-reconnect after firmware updates (`auto_reconnect_after_firmware`, on) — *with Firmware (M8)* *(GPUI: built 2026-12-21 with the firmware tab: 8 s, then up to 10 tries, with the last connect's settings; waiting for the hand test)*
 - [x] Live connection metrics (Rx/Tx B/s) in settings — *built, hand-tested 2026-12-14: Settings › Connection › Traffic: "In 45.5 KB/s · Out 220 B/s · 40 packets/s" once a second while connected (checked against the TCP simulator); the demo says it has none; only the settings page redraws for it*
 - [x] Demo mode (simulated ECU), applied at once and starting/stopping the stream (`set_demo_mode`) — *built, hand-tested 2026-12-14: Settings › General › Demo mode: Start the Demo / Leave the Demo (back to the welcome screen); also the welcome screen's Demo tile*
 - [x] Auto-burn on close: offer to burn unburned changes on close or disconnect (`auto_burn_on_close`) *(changed: PLAN "Autosave and history")*
@@ -594,11 +594,11 @@ dropped.
   - [ ] Ready-made `claude mcp add …` command, selected on focus — *GPUI: built 2026-12-20, waiting for the hand test: a Copy button instead of select-on-focus*
 
 ### Firmware — `components/dialogs/FirmwareUpdateDialog.tsx`
-- [ ] Normal update: firmware Browse…, suggested file, companion note, guidance with risk level, switch to recommended method, flash address (.bin), high-risk ack, detected tools with install links (STM32CubeProgrammer, dfu-util, BootCommander, objcopy), connect-first and do-not-unplug warnings
-- [ ] DFU recovery: OpenBLT bootloader + application files, address, full chip erase
-- [ ] Explicit method choice DFU / OpenBLT *(React: implicit)*
-- [ ] Streaming log, result, automatic reconnect; Close / Reconnect / Update Firmware / Recover ECU
-- [ ] Enter DFU / controller-command confirm: description, Cancel / Execute Once / Always Allow (remembered), 20 s timeout, toast — `components/console/ControllerCommandDialog.tsx`
+- [ ] Normal update: firmware Browse…, suggested file, companion note, guidance with risk level, switch to recommended method, flash address (.bin), high-risk ack, detected tools with install links (STM32CubeProgrammer, dfu-util, BootCommander, objcopy), connect-first and do-not-unplug warnings *(GPUI: a tab, Tools › Update ECU Firmware…; the guidance now recommends DFU (serial updates are refused); the write button says what it still needs; built 2026-12-21, waiting for the hand test)*
+- [ ] DFU recovery: OpenBLT bootloader + application files, address, full chip erase *(GPUI: the tab's Recovery mode; built 2026-12-21, waiting for the hand test)*
+- [ ] Explicit method choice DFU / OpenBLT *(React: implicit)* *(GPUI: a DFU (USB) / Serial (OpenBLT) switch when the INI has both; Serial says it's switched off; built 2026-12-21, waiting for the hand test)*
+- [ ] Streaming log, result, automatic reconnect; Close / Reconnect / Update Firmware / Recover ECU *(GPUI: the log streams under the form, the result above it, and both stay with the tab; it connects again on its own; built 2026-12-21, waiting for the hand test)*
+- [ ] Enter DFU / controller-command confirm: description, Cancel / Execute Once / Always Allow (remembered), 20 s timeout, toast — `components/console/ControllerCommandDialog.tsx` *(GPUI: Tools › Enter DFU Mode… asks (Enter DFU Mode / Cancel, no "Always Allow" for DFU, as on main), sends with a 20 s limit, a toast after; built 2026-12-21, waiting for the hand test)*
 
 ### Console and Lua — `components/console/`
 - [ ] ECU console tab: header with type, DISCONNECTED badge, Enter DFU, Clear History; styled command/response/error lines; persistent history; Enter sends, ↑/↓ history; quick commands help, status, hello, triggerinfo, tsinfo, tempinfo, tpsinfo, mapinfo, analoginfo, caninfo, sdinfo — `EcuConsole.tsx`

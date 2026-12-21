@@ -258,6 +258,23 @@ TCP stands in for an ECU.
      Home, Previous / Next, Open in browser. The page, where on it, the
      search and the column come back with the tab. The pages' own text is
      main's: rewriting it for this app is in M10.
+  8. Firmware, screens at parity (asked: the screens only; I never write
+     firmware myself, the hand test does). *Built 2026-12-21, waiting for
+     the hand test.* Tools › Update ECU Firmware… opens a tab
+     (`firmware_view.rs`) laid out like the "Firmware" board, with main's
+     content: Update (the file, the backend's guidance and risk, the
+     companion file it notices, the flash address for a raw `.bin`, the high
+     risk tick) and Recovery (bootloader and application files, address,
+     full erase); the flash tools found, with links to get the missing ones;
+     the tool's output streaming into the log; the result; then the
+     workspace connects again (8 s, up to 10 tries) with the last connect's
+     settings. The write button says what it still needs (backend
+     `update_blocker` / `recovery_blocker`), refuses the demo, and always
+     asks first. Main's guidance recommended OpenBLT, which its own update
+     refuses; it now recommends DFU when the INI has it. Tools › Enter DFU
+     Mode… asks, then sends the INI's DFU command (20 s limit). The board's
+     downloads from the firmware projects' releases, release notes and
+     "go back to the old version" aren't on main: left for later.
 - **M7 done (2026-12-18 – 2026-12-19)**: mockups agreed 2026-12-18 (the
   "AutoTune (M7)" row of the canvas). In six steps, each hand-tested:
   1. The AutoTune tab, watching: Start/Stop, the table picker (with a

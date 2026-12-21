@@ -172,6 +172,12 @@ are much slower).
 
 ![The manual tab](screenshots/manual.png)
 
+### Firmware
+
+- **Firmware tab** — main's update and DFU recovery as a page instead of a dialog: the flash tools found on the computer with links to the missing ones, the tool's output streaming in, and the result and log kept with the tab. The write button says what's still missing (a file, a connection, the risk tick), and every write asks first. Main recommended serial (OpenBLT) updates, which it then refuses; DFU is now recommended. After a successful update it connects again on its own. Test (needs a board you can re-flash): Tools › Update ECU Firmware…, choose a `.hex`, Write firmware; and Tools › Enter DFU Mode…. Look for: the log as it happens; the reconnect afterwards. *(waiting for the hand test)*
+
+![The firmware tab after a write](screenshots/firmware.png)
+
 ## New
 
 ### Window and navigation
@@ -250,7 +256,7 @@ are much slower).
 - **Projects and history** — changing a project's definition from Settings; commit message format; git commits at markers, View Changes and branches in History; older restore point files; renaming on registered TS import; welcome-screen gauges; reconnect after firmware updates.
 - **Logging** — a shareable graph setup file (dropped: each log keeps its lanes); fixed lane min/max, colour choice and peak markers.
 - **AutoTune** — switching tables mid-session; reference CSV load/save; target AFR, algorithm and load source choice; reference tables; the tune health card; editing filter values other than the coolant floor.
-- **Still to come in M8** — firmware update and DFU recovery, the FOME fast comms toggle, Table Compare, Tune File Diff, onboarding, and the About page with its update check. Their Tools entries open a tab saying when they arrive.
+- **Still to come in M8** — the FOME fast comms toggle, Table Compare, Tune File Diff, onboarding, and the About page with its update check. Their Tools entries open a tab saying when they arrive.
 - **Still to come in M9** — the command palette on a backend search index, pop-out windows and the assistant's pop-out.
 - **Plugins, kept as on main** — plugins aren't kept between runs and carry no manifest of their own; more waits for firmware makers' feedback.
 - **Not ported (unreachable in React)** — the SettingsView tab, New Tune / Open Tune dialogs, performance fields, quick start guide, action recorder, annotations panel, indicator panel settings, custom heatmap stops, volume and fuel-economy units; each still to be decided.

@@ -78,6 +78,9 @@ pub struct ViewState {
     /// The manual: the page, where on it, the search, the contents column.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub manual: Option<crate::manual_view::SavedManual>,
+    /// The firmware tab: the mode, files, address, and the last write's log.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub firmware: Option<crate::firmware_view::SavedFirmware>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

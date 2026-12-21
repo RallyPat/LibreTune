@@ -189,6 +189,8 @@ pub mod icon {
     pub const DYNO: &str = "icons/trending-up.svg";
     /// The user manual (its tab), its first page, and a page on the web.
     pub const MANUAL: &str = "icons/book-open.svg";
+    /// Firmware: the ECU's chip.
+    pub const FIRMWARE: &str = "icons/cpu.svg";
     pub const HOME: &str = "icons/house.svg";
     pub const EXTERNAL: &str = "icons/external-link.svg";
     /// Plugins: their tab and each plugin.

@@ -60,6 +60,15 @@ pub(super) fn plugins_tab() -> Content {
     }
 }
 
+/// The firmware tab id (Tools › Update ECU Firmware…).
+pub(super) const FIRMWARE_TAB: &str = "firmware_update";
+
+pub(super) fn firmware_tab() -> Content {
+    Content::Tool {
+        id: FIRMWARE_TAB.into(),
+    }
+}
+
 /// The user manual's tab id (Help › User Manual).
 pub(super) const MANUAL_TAB: &str = "manual";
 
@@ -136,6 +145,7 @@ pub(super) struct TabViews {
     pub(super) math: Option<(Entity<crate::math_view::MathView>, Subscription)>,
     pub(super) dyno: Option<Entity<crate::dyno_view::DynoView>>,
     pub(super) manual: Option<Entity<crate::manual_view::ManualView>>,
+    pub(super) firmware: Option<(Entity<crate::firmware_view::FirmwareView>, Subscription)>,
     /// The plugins tab, and its word that a plugin wrote to the tune.
     pub(super) plugins: Option<(Entity<crate::plugins_view::PluginsView>, Subscription)>,
     /// The views watched for their tabs' busy badges, by kind.
@@ -177,6 +187,7 @@ pub(super) struct Wanted {
     pub(super) math: bool,
     pub(super) dyno: bool,
     pub(super) manual: bool,
+    pub(super) firmware: bool,
     pub(super) plugins: bool,
     /// The Log tabs' copy numbers.
     pub(super) logs: HashSet<u32>,
@@ -216,6 +227,7 @@ impl Wanted {
                 Content::Tool { id } if id == MATH_TAB => wanted.math = true,
                 Content::Tool { id } if id == DYNO_TAB => wanted.dyno = true,
                 Content::Tool { id } if id == MANUAL_TAB => wanted.manual = true,
+                Content::Tool { id } if id == FIRMWARE_TAB => wanted.firmware = true,
                 Content::Tool { id } if id == PLUGINS_TAB => wanted.plugins = true,
                 Content::Log => {
                     wanted.logs.insert(tab.copy);
@@ -316,6 +328,32 @@ impl Workspace {
             let backend = backend.clone();
             let saved = self.saved_view(&view_key("lua", "", 0)).and_then(|v| v.lua);
             self.views.lua = Some(cx.new(|cx| crate::lua_view::LuaView::new(backend, saved, cx)));
+        }
+        if !wanted.firmware {
+            self.views.firmware = None;
+        } else if self.views.firmware.is_none() {
+            let backend = backend.clone();
+            let saved = self
+                .saved_view(&view_key("firmware", "", 0))
+                .and_then(|v| v.firmware);
+            let (connected, demo) = (
+                self.ecu_connected(),
+                self.status.as_ref().is_some_and(|s| s.demo_mode),
+            );
+            let view = cx.new(|cx| {
+                let mut v = crate::firmware_view::FirmwareView::new(backend, saved, cx);
+                v.set_link(connected, demo, cx);
+                v
+            });
+            let events = cx.subscribe(
+                &view,
+                |this, _, event: &crate::firmware_view::FirmwareEvent, cx| match event {
+                    crate::firmware_view::FirmwareEvent::Reconnect => {
+                        this.reconnect_after_firmware(cx)
+                    }
+                },
+            );
+            self.views.firmware = Some((view, events));
         }
         if !wanted.manual {
             self.views.manual = None;
@@ -963,6 +1001,11 @@ impl Workspace {
             Content::Tool { id } if id == PLUGINS_TAB => self
                 .views
                 .plugins
+                .as_ref()
+                .map(|(v, _)| v.clone().into_any_element()),
+            Content::Tool { id } if id == FIRMWARE_TAB => self
+                .views
+                .firmware
                 .as_ref()
                 .map(|(v, _)| v.clone().into_any_element()),
             Content::Tool { id } if id == MANUAL_TAB => {

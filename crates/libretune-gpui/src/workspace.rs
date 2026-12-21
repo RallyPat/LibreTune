@@ -199,6 +199,9 @@ pub struct Workspace {
     /// The loaded INI's capabilities (the Tools menu follows them and the
     /// connection).
     caps: Option<libretune_core::ini::IniCapabilities>,
+    /// The last connect's request, for connecting again after a firmware
+    /// update.
+    last_connect: Option<(ConnectRequest, Option<LinkPrefs>)>,
     /// Each pane's tab-strip scroll, and the (active tab, tab count) it last
     /// scrolled into view for.
     tab_scroll: HashMap<PaneId, ScrollHandle>,
@@ -377,6 +380,7 @@ impl Workspace {
             link: Link::Idle,
             partial_sync: None,
             caps: None,
+            last_connect: None,
             tab_scroll: HashMap::new(),
             tab_scrolled_to: HashMap::new(),
             drop_target: None,
@@ -717,6 +721,12 @@ impl Workspace {
             UiEvent::Backend(libretune_backend::Event::AfrDelayTestProgress(progress)) => {
                 if let Some(delay) = &self.views.delay {
                     delay.update(cx, |d, cx| d.on_progress(progress, cx));
+                }
+                return;
+            }
+            UiEvent::Backend(libretune_backend::Event::FirmwareUpdateLog(line)) => {
+                if let Some((f, _)) = &self.views.firmware {
+                    f.update(cx, |f, cx| f.add_log(line, cx));
                 }
                 return;
             }
@@ -1144,6 +1154,7 @@ impl Workspace {
             return;
         }
         self.link = Link::Connecting;
+        self.last_connect = Some((req.clone(), link.clone()));
         self.partial_sync = None;
         cx.notify();
         let backend = self.backend.clone();
@@ -1456,8 +1467,156 @@ impl Workspace {
                     if let Some(caps) = this.caps.clone() {
                         this.set_tools_menu(&caps, cx);
                     }
+                    if let Some((f, _)) = &this.views.firmware {
+                        let connected = this.ecu_connected();
+                        let demo = this.status.as_ref().is_some_and(|s| s.demo_mode);
+                        f.update(cx, |f, cx| f.set_link(connected, demo, cx));
+                    }
                     cx.notify();
                 });
+            }
+        })
+        .detach();
+    }
+
+    /// Tools › Enter DFU Mode…: ask, then send the INI's DFU command (main's
+    /// prompt and its 20 s limit). The ECU restarts into its bootloader and
+    /// the link drops.
+    fn enter_dfu(&mut self, cx: &mut Context<Self>) {
+        let w = self.window;
+        if self.status.as_ref().is_some_and(|s| s.demo_mode) {
+            notify::toast(
+                w,
+                Toast::Info,
+                "The demo ECU is simulated: it has no DFU mode.",
+                cx,
+            );
+            return;
+        }
+        if !self.ecu_connected() {
+            notify::toast(w, Toast::Info, "Connect to the ECU first.", cx);
+            return;
+        }
+        let Some(name) = self.caps.as_ref().and_then(|c| c.dfu_command_name.clone()) else {
+            notify::toast(
+                w,
+                Toast::Info,
+                "This ECU's definition has no DFU command.",
+                cx,
+            );
+            return;
+        };
+        let backend = self.backend.clone();
+        cx.spawn(async move |this, cx| {
+            let asked = w.update(cx, |_, window, cx| {
+                window.prompt(
+                    PromptLevel::Warning,
+                    "Restart the ECU into DFU mode?",
+                    Some(
+                        "The ECU restarts into its firmware bootloader and the connection \
+                         drops. Write new firmware with Tools › Update ECU Firmware…, or \
+                         STM32CubeProgrammer or dfu-util.",
+                    ),
+                    &["Enter DFU Mode", "Cancel"],
+                    cx,
+                )
+            });
+            let Ok(answer) = asked else { return };
+            if answer.await != Ok(0) {
+                return;
+            }
+            let sent = backend.run(move |b| async move {
+                let timeout = std::time::Duration::from_secs(20);
+                match tokio::time::timeout(timeout, b.execute_controller_command(name)).await {
+                    Ok(r) => r.map_err(|e| e.to_string()),
+                    Err(_) => Err("the ECU didn't answer in 20 s".to_string()),
+                }
+            });
+            let result = sent.await.unwrap_or_else(|e| Err(e.to_string()));
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => notify::toast(
+                        w,
+                        Toast::Success,
+                        "Sent: the ECU should now restart into DFU mode.",
+                        cx,
+                    ),
+                    Err(e) => notify::toast(w, Toast::Error, format!("Couldn't send it: {e}"), cx),
+                }
+                this.refresh_status(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// After a firmware update: connect again with the last connect's
+    /// settings, when Settings says so (`auto_reconnect_after_firmware`, on
+    /// by default), as main does: wait 8 s, then up to 10 tries 8 s apart.
+    fn reconnect_after_firmware(&mut self, cx: &mut Context<Self>) {
+        let Some((req, link)) = self.last_connect.clone() else {
+            return;
+        };
+        // The update dropped the link inside the backend: start from that.
+        self.link_closed(cx);
+        let backend = self.backend.clone();
+        let w = self.window;
+        cx.spawn(async move |this, cx| {
+            let on = backend
+                .run(|b| async move { b.load_settings() })
+                .await
+                .map(|s| s.auto_reconnect_after_firmware)
+                .unwrap_or(true);
+            if !on {
+                return;
+            }
+            let _ = this.update(cx, |_, cx| {
+                notify::toast(
+                    w,
+                    Toast::Info,
+                    "Connecting again after the firmware update…",
+                    cx,
+                )
+            });
+            for attempt in 1..=10 {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(8))
+                    .await;
+                let (tx, rx) = futures::channel::oneshot::channel();
+                let started = this.update(cx, |this, cx| {
+                    if this.ecu_connected() {
+                        return false;
+                    }
+                    if this.link != Link::Idle {
+                        // Another connect is under way: let it be.
+                        return false;
+                    }
+                    this.connect(
+                        req.clone(),
+                        link.clone(),
+                        Box::new(move |r, _| {
+                            let _ = tx.send(r.is_ok());
+                        }),
+                        cx,
+                    );
+                    true
+                });
+                if !matches!(started, Ok(true)) {
+                    return;
+                }
+                if rx.await == Ok(true) {
+                    return;
+                }
+                if attempt == 10 {
+                    let _ = this.update(cx, |_, cx| {
+                        notify::toast(
+                            w,
+                            Toast::Error,
+                            "Couldn't connect again after the firmware update. Check the cable \
+                             and connect by hand.",
+                            cx,
+                        )
+                    });
+                }
             }
         })
         .detach();
@@ -1704,6 +1863,18 @@ impl Workspace {
             );
         } else if let Some(left) = self.saved_view(&view_key("math", "", 0)) {
             put(view_key("math", "", 0), left);
+        }
+        if let Some((view, _)) = &self.views.firmware {
+            let firmware = Some(view.read(cx).saved_state());
+            put(
+                view_key("firmware", "", 0),
+                crate::view_state::ViewState {
+                    firmware,
+                    ..Default::default()
+                },
+            );
+        } else if let Some(left) = self.saved_view(&view_key("firmware", "", 0)) {
+            put(view_key("firmware", "", 0), left);
         }
         if let Some(view) = &self.views.manual {
             let manual = Some(view.read(cx).saved_state());
@@ -2322,6 +2493,16 @@ impl Workspace {
         if id == views::PLUGINS_TAB {
             self.leave_settings_window(cx);
             self.panes.open(views::plugins_tab(), "Plugins");
+            self.panes_changed(cx);
+            return;
+        }
+        if id == "enter_dfu" {
+            self.enter_dfu(cx);
+            return;
+        }
+        if id == views::FIRMWARE_TAB {
+            self.leave_settings_window(cx);
+            self.panes.open(views::firmware_tab(), "Firmware");
             self.panes_changed(cx);
             return;
         }
@@ -4379,7 +4560,7 @@ impl Workspace {
         }
         // The Trigger and CAN bus tabs too.
         if let Some(t) = tab.as_ref().filter(|t| {
-            matches!(&t.content, Content::Tool { id } if id == views::TRIGGER_TAB || id == views::CAN_TAB || id == views::LINK_TAB || id == views::AUTOTUNE_TAB || id == views::DELAY_TAB || id == views::CONSOLE_TAB || id == views::LUA_TAB || id == views::MATH_TAB || id == views::PLUGINS_TAB || id == views::DYNO_TAB || id == views::MANUAL_TAB)
+            matches!(&t.content, Content::Tool { id } if id == views::TRIGGER_TAB || id == views::CAN_TAB || id == views::LINK_TAB || id == views::AUTOTUNE_TAB || id == views::DELAY_TAB || id == views::CONSOLE_TAB || id == views::LUA_TAB || id == views::MATH_TAB || id == views::PLUGINS_TAB || id == views::DYNO_TAB || id == views::MANUAL_TAB || id == views::FIRMWARE_TAB)
         }) {
             return self
                 .tab_view(t)
@@ -6162,6 +6343,7 @@ fn content_icon(content: &Content) -> &'static str {
         Content::Tool { id } if id == views::MATH_TAB => icon::MATH,
         Content::Tool { id } if id == views::DYNO_TAB => icon::DYNO,
         Content::Tool { id } if id == views::MANUAL_TAB => icon::MANUAL,
+        Content::Tool { id } if id == views::FIRMWARE_TAB => icon::FIRMWARE,
         Content::Tool { id } if id == views::PLUGINS_TAB => icon::PLUGIN,
         Content::Tool { id } if id == views::TRIGGER_TAB => icon::COMPOSITE_LOG,
         Content::Tool { id } if id == views::CAN_TAB => icon::CAN_BUS,
@@ -6192,6 +6374,11 @@ fn tool_tab(id: &str) -> (Option<&'static str>, &'static str, &'static str) {
             Some("Manual"),
             "user manual help documentation",
             icon::MANUAL,
+        ),
+        "firmware_update" => (
+            Some("Firmware"),
+            "flash dfu update recovery",
+            icon::FIRMWARE,
         ),
         "plugins" => (
             Some("Plugins"),

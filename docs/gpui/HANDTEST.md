@@ -65,6 +65,11 @@ ECU unless they say otherwise.
   Previous / Next, Open in browser, hide and resize the contents. Look for:
   "On this page" following the scroll; web links opening the browser; the
   same page and place after a restart.
+- [ ] **Firmware** (a board you're happy to re-flash) — Tools › Update
+  ECU Firmware…: choose a `.hex`, check the tools list, Write firmware;
+  try Recovery with the board in DFU mode; Tools › Enter DFU Mode…. Look
+  for: the write button saying what's missing until it's ready; the log
+  streaming; the reconnect afterwards (8 s, up to 10 tries).
 
 ## Hardware
 
