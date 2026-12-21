@@ -124,7 +124,8 @@ TCP stands in for an ECU.
   dialogs, dashboard, project and connection flows. `parity.md` has their
   rows ticked; the ones still open are not built yet, belong to a later
   milestone, can't be tried on macOS, or are left out pending a decision.
-- **M8 under way (from 2026-12-19)**: console and Lua mockups agreed
+- **M8 built (2026-12-19 to 2026-12-21), waiting for the hand tests**
+  in `HANDTEST.md`: console and Lua mockups agreed
   2026-12-19 (the "Console" and "Lua script" boards of the canvas, from
   FOME's real commands and replies). In order: the console, the Lua tab
   (with its reference and room for the assistant), the assistant, then the
