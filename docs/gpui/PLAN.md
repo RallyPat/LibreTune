@@ -275,7 +275,7 @@ TCP stands in for an ECU.
      refuses; it now recommends DFU when the INI has it. Tools › Enter DFU
      Mode… asks, then sends the INI's DFU command (20 s limit). The board's
      downloads from the firmware projects' releases, release notes and
-     "go back to the old version" aren't on main: left for later.
+     "go back to the old version" aren't on main: left for later, as upstream #444 (list and download per board) and #445 (flash without outside tools).
   9. Translations at parity. *Built 2026-12-21, waiting for the hand
      test.* Settings › Language, as the "Language" board draws it (English,
      Português (Brasil), Magyar, each with how much of the app it covers;
