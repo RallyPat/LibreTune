@@ -14,7 +14,7 @@ use crate::theme::text;
 pub fn bar_button(
     id: impl Into<ElementId>,
     icon: &'static str,
-    label: Option<&'static str>,
+    label: Option<SharedString>,
     tooltip: impl Into<SharedString>,
     enabled: bool,
     lt: &Lt,

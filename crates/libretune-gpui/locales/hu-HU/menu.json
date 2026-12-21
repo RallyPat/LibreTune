@@ -1,0 +1,67 @@
+{
+  "file": {
+    "openProject": "Projekt &megnyitása…",
+    "searchIniOnline": "&INI keresése online…",
+    "addCheckpoint": "&Mentési pont hozzáadása…",
+    "exportTune": "Tune &exportálása…",
+    "newTab": "Új &lap",
+    "reopenClosedTab": "Bezárt lap &újranyitása"
+  },
+  "edit": {
+    "selectAll": "&Összes kijelölése"
+  },
+  "view": {
+    "toggleAssistant": "&AI asszisztens be/ki",
+    "searchSidebar": "Keresés az &oldalsávban",
+    "sidebarLeft": "Oldalsáv &balra",
+    "sidebarRight": "Oldalsáv &jobbra",
+    "nextTab": "&Következő lap",
+    "previousTab": "&Előző lap",
+    "moveTabLeft": "Lap mozgatása balra",
+    "moveTabRight": "Lap mozgatása jobbra",
+    "panes": "&Panelek",
+    "splitRight": "Felosztás &jobbra",
+    "splitDown": "Felosztás &lefelé",
+    "focusNextPane": "&Következő panel",
+    "focusPreviousPane": "&Előző panel",
+    "moveTabNextPane": "Lap áthelyezése a következő panelre",
+    "moveTabPreviousPane": "Lap áthelyezése az előző panelre",
+    "mergePanes": "Összes panel &egyesítése",
+    "textLarger": "&Nagyobb szöveg",
+    "textSmaller": "&Kisebb szöveg",
+    "textReset": "&Alapértelmezett szövegméret",
+    "compact": "&Tömör elrendezés",
+    "appearance": "&Megjelenés",
+    "followSystem": "&Rendszer szerint",
+    "night": "&Éjszakai",
+    "day": "&Nappali",
+    "fullScreen": "&Teljes képernyő be/ki"
+  },
+  "tools": {
+    "canMonitor": "&CAN forgalomfigyelő (SLCAN)",
+    "datalogViewer": "Datalog &megjelenítő…",
+    "dataLink": "&Adatkapcsolat",
+    "afrDelayTest": "AFR &késleltetési teszt…"
+  },
+  "ecu": {
+    "title": "E&CU",
+    "connect": "&Csatlakozás…",
+    "disconnect": "&Bontás",
+    "toggleLogging": "Naplózás &indítása/leállítása",
+    "addMarker": "&Jelölő hozzáadása"
+  },
+  "window": {
+    "title": "&Ablak",
+    "minimize": "&Kis méret",
+    "zoom": "&Nagyítás",
+    "closeWindow": "Ablak &bezárása",
+    "bringAllToFront": "Az összes &előtérbe"
+  },
+  "app": {
+    "services": "Szolgáltatások",
+    "hide": "LibreTune elrejtése",
+    "hideOthers": "Többi elrejtése",
+    "showAll": "Az összes mutatása",
+    "quit": "Kilépés a LibreTune-ból"
+  }
+}

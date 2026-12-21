@@ -1,0 +1,67 @@
+{
+  "file": {
+    "openProject": "&Abrir Projeto…",
+    "searchIniOnline": "Buscar &INI Online…",
+    "addCheckpoint": "Adicionar &Ponto de Controle…",
+    "exportTune": "&Exportar Tune…",
+    "newTab": "Nova &Aba",
+    "reopenClosedTab": "&Reabrir Aba Fechada"
+  },
+  "edit": {
+    "selectAll": "Selecionar &Tudo"
+  },
+  "view": {
+    "toggleAssistant": "Alternar &Assistente de IA",
+    "searchSidebar": "Pesquisar na Barra &Lateral",
+    "sidebarLeft": "Barra Lateral à &Esquerda",
+    "sidebarRight": "Barra Lateral à &Direita",
+    "nextTab": "&Próxima Aba",
+    "previousTab": "Aba &Anterior",
+    "moveTabLeft": "Mover Aba para a Esquerda",
+    "moveTabRight": "Mover Aba para a Direita",
+    "panes": "&Painéis",
+    "splitRight": "Dividir à &Direita",
+    "splitDown": "Dividir &Abaixo",
+    "focusNextPane": "Focar &Próximo Painel",
+    "focusPreviousPane": "Focar Painel &Anterior",
+    "moveTabNextPane": "Mover Aba para o Próximo Painel",
+    "moveTabPreviousPane": "Mover Aba para o Painel Anterior",
+    "mergePanes": "&Juntar Todos os Painéis",
+    "textLarger": "Texto &Maior",
+    "textSmaller": "Texto Me&nor",
+    "textReset": "Tamanho de Texto &Padrão",
+    "compact": "Layout &Compacto",
+    "appearance": "&Aparência",
+    "followSystem": "&Seguir o Sistema",
+    "night": "&Noite",
+    "day": "&Dia",
+    "fullScreen": "Alternar &Tela Cheia"
+  },
+  "tools": {
+    "canMonitor": "Monitor de Tráfego &CAN (SLCAN)",
+    "datalogViewer": "&Visualizador de Datalog…",
+    "dataLink": "&Link de Dados",
+    "afrDelayTest": "Teste de &Atraso do AFR…"
+  },
+  "ecu": {
+    "title": "E&CU",
+    "connect": "&Conectar…",
+    "disconnect": "&Desconectar",
+    "toggleLogging": "Iniciar/Parar &Registro",
+    "addMarker": "Adicionar &Marcador"
+  },
+  "window": {
+    "title": "&Janela",
+    "minimize": "&Minimizar",
+    "zoom": "&Zoom",
+    "closeWindow": "&Fechar Janela",
+    "bringAllToFront": "&Trazer Todas para a Frente"
+  },
+  "app": {
+    "services": "Serviços",
+    "hide": "Ocultar LibreTune",
+    "hideOthers": "Ocultar Outros",
+    "showAll": "Mostrar Tudo",
+    "quit": "Encerrar LibreTune"
+  }
+}

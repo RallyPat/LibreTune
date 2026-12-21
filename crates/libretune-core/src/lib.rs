@@ -54,6 +54,7 @@ pub mod dynamic_table;
 pub mod ecu;
 pub mod fuzzy;
 pub mod hotkeys;
+pub mod i18n;
 pub mod ini;
 pub mod llm;
 pub mod load_audit;

@@ -275,6 +275,17 @@ TCP stands in for an ECU.
      Mode… asks, then sends the INI's DFU command (20 s limit). The board's
      downloads from the firmware projects' releases, release notes and
      "go back to the old version" aren't on main: left for later.
+  9. Translations at parity. *Built 2026-12-21, waiting for the hand
+     test.* Settings › Appearance › Language (English, Português (Brasil),
+     Magyar; none chosen: the system's language), applied at once. The
+     strings are main's locale files, embedded, with GPUI's own labels on
+     top (`libretune-gpui/locales`: main's tests want its files to have
+     the same keys in every language). Core `i18n` does the lookup, the
+     English fallback, `{{name}}` filling and the `&`/shortcut marks.
+     Translated: every menu, the top bar and the status bar (main: menus,
+     toolbar and a few dialogs). The Portuguese and Hungarian of GPUI's own
+     labels are drafts for a native speaker to check. Translating the rest
+     of the app comes with M10's copy pass, once its wording settles.
 - **M7 done (2026-12-18 – 2026-12-19)**: mockups agreed 2026-12-18 (the
   "AutoTune (M7)" row of the canvas). In six steps, each hand-tested:
   1. The AutoTune tab, watching: Start/Stop, the table picker (with a
@@ -672,7 +683,7 @@ Measured on the demo, release build: ~3 % CPU on the dashboard.
 | M8 | The rest: AI assistant, MCP settings, firmware update, console, Lua editor, WASM plugins, math channels, dyno, 3D table, manual viewer, i18n | `parity.md` complete |
 | M9 | Workspace: the search index and the command palette on it (#423, see "Command palette and the search index"), drag/split panes and pop-outs (#424), save prompt on quit (rest of #425) | ⌘K finds any command, menu item, table, field, channel or setting, and going to a field opens its dialog at it |
 | M10 | Guidance (asked 2026-12-17): a first-run walk-through and wizards that hold a newcomer's hand (connect, a first tune, a first log, AutoTune), and help finding their way around (where things are, what to do next); the manual's pages rewritten for this app (they still describe main's menus, keys and screens). Designed first: mockups on the canvas and a Mobbin look, agreed before any is built | A newcomer gets from first launch to a connected, logging, tuning ECU without the manual |
-| M11 | More themes (asked 2026-12-21): today there are two, Graphite and Ink, each with a night and a day palette; add more, each from the design tokens (`lt.css`) and picked in Settings › Appearance like these. Hardware pass (FOME board, Speeduino), remove Tauri (the manual's pages move out of `libretune-app/public/manual` first: the GPUI app reads them from there), PR (the relicense to GPL-3.0-or-later landed on main with #441, 2026-12-17) | |
+| M11 | More themes (asked 2026-12-21): today there are two, Graphite and Ink, each with a night and a day palette; add more, each from the design tokens (`lt.css`) and picked in Settings › Appearance like these. Hardware pass (FOME board, Speeduino), remove Tauri (the manual's pages and the locale files move out of `libretune-app` first: the GPUI app reads them from there), PR (the relicense to GPL-3.0-or-later landed on main with #441, 2026-12-17) | |
 
 ## Early risks
 

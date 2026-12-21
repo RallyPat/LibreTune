@@ -529,6 +529,7 @@ impl SettingsView {
             Setting::Port
             | Setting::Traffic
             | Setting::OpenLast
+            | Setting::Language
             | Setting::Discord
             | Setting::DiscordDetail
             | Setting::Demo
@@ -1304,6 +1305,36 @@ impl SettingsView {
                         .text_color(lt.colors.muted)
                         .child(text)
                         .into_any_element(),
+                    None,
+                )
+            }
+            Setting::Language => {
+                let backend = self.backend(cx);
+                let me = cx.entity().downgrade();
+                (
+                    segmented(
+                        "language",
+                        crate::i18n::languages()
+                            .iter()
+                            .map(|(code, name)| (*name, *code))
+                            .collect(),
+                        crate::i18n::language(cx),
+                        lt,
+                        move |code, cx| {
+                            crate::i18n::switch(code, cx);
+                            let _ = me.update(cx, |_, cx| cx.notify());
+                            if let Some(b) = &backend {
+                                let saved = b.run(move |b| async move {
+                                    b.update_setting("language".into(), code.into()).await
+                                });
+                                cx.spawn(async move |_| {
+                                    let _ = saved.await;
+                                })
+                                .detach();
+                            }
+                        },
+                    )
+                    .into_any_element(),
                     None,
                 )
             }

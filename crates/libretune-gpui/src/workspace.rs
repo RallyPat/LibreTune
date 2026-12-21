@@ -3617,7 +3617,7 @@ impl Workspace {
                 }
             });
         let open = self.welcome.is_none();
-        let label = |on: bool, text: &'static str| on.then_some(text);
+        let label = |on: bool, text: SharedString| on.then_some(text);
         let bar = TitleBar::new()
             .h(px(TITLE_BAR_HEIGHT))
             .bg(colors.chrome)
@@ -3651,8 +3651,11 @@ impl Workspace {
                 // No Save button: changes are kept as they happen (M5).
                 // The welcome screen has nothing to burn, undo or show.
                 .when(!open, |row| {
-                    row.child(div().flex_1().min_w_0())
-                        .child(search_button(fit.search_prompt, &lt))
+                    row.child(div().flex_1().min_w_0()).child(search_button(
+                        fit.search_prompt,
+                        crate::i18n::language(cx),
+                        &lt,
+                    ))
                 })
                 .when(open, |row| {
                     row.child(
@@ -3662,6 +3665,7 @@ impl Workspace {
                             self.connected(),
                             self.burning,
                             self.unburned,
+                            crate::i18n::language(cx),
                             &lt,
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.burn(cx))),
@@ -3697,8 +3701,8 @@ impl Workspace {
                         bar_button(
                             "dashboard",
                             icon::DASHBOARD,
-                            label(fit.view_labels, "Dashboard"),
-                            "Show the dashboard",
+                            label(fit.view_labels, crate::i18n::t(cx, "common:bar.dashboard")),
+                            crate::i18n::t(cx, "common:bar.dashboardTip"),
                             true,
                             &lt,
                         )
@@ -3711,8 +3715,8 @@ impl Workspace {
                         bar_button(
                             "autotune",
                             icon::AUTOTUNE,
-                            label(fit.view_labels, "AutoTune"),
-                            "AutoTune: tune the fuel table from the wideband",
+                            label(fit.view_labels, crate::i18n::t(cx, "common:bar.autotune")),
+                            crate::i18n::t(cx, "common:bar.autotuneTip"),
                             true,
                             &lt,
                         )
@@ -3722,22 +3726,30 @@ impl Workspace {
                         bar_button(
                             "log",
                             icon::LOG,
-                            label(fit.view_labels, "Log"),
-                            crate::keys::tip("Log: record and open logs", "log.record", cx),
+                            label(fit.view_labels, crate::i18n::t(cx, "common:bar.log")),
+                            crate::keys::tip(
+                                &crate::i18n::t(cx, "common:bar.logTip"),
+                                "log.record",
+                                cx,
+                            ),
                             true,
                             &lt,
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.open_log(cx))),
                     )
                     .child(div().flex_1().min_w_0())
-                    .child(search_button(fit.search_prompt, &lt))
+                    .child(search_button(
+                        fit.search_prompt,
+                        crate::i18n::language(cx),
+                        &lt,
+                    ))
                     .child(
                         bar_button(
                             "toggle-assistant",
                             icon::SPARKLES,
                             None,
                             crate::keys::tip(
-                                "Show or hide the AI assistant",
+                                &crate::i18n::t(cx, "common:bar.assistantTip"),
                                 "view.toggle_assistant",
                                 cx,
                             ),
@@ -4646,27 +4658,49 @@ impl Workspace {
         let rate = self.rate.per_second(Instant::now());
         let demo = self.status.as_ref().is_some_and(|s| s.demo_mode);
         let (color, state) = match (&self.error, rate > 0) {
-            _ if self.link == Link::Connecting => (colors.warn, "Connecting…".to_string()),
+            _ if self.link == Link::Connecting => (
+                colors.warn,
+                crate::i18n::t(cx, "common:state.connecting").to_string(),
+            ),
             _ if matches!(self.link, Link::Syncing(_)) => {
                 let Link::Syncing(p) = self.link else {
                     unreachable!()
                 };
-                (colors.warn, format!("Reading the tune… {p}%"))
+                (
+                    colors.warn,
+                    crate::i18n::tf(cx, "common:bar.readingTune", &[("percent", &p.to_string())])
+                        .to_string(),
+                )
             }
             (Some(e), _) => (colors.danger, e.clone()),
-            (None, true) if demo => (colors.ok, "Demo ECU".to_string()),
+            (None, true) if demo => (
+                colors.ok,
+                crate::i18n::t(cx, "common:bar.demoEcu").to_string(),
+            ),
             (None, true) => match self.partial_sync {
                 Some((read, of)) => (
                     colors.warn,
-                    format!("Connected · {read} of {of} pages read"),
+                    crate::i18n::tf(
+                        cx,
+                        "common:bar.pagesRead",
+                        &[("read", &read.to_string()), ("of", &of.to_string())],
+                    )
+                    .to_string(),
                 ),
-                None => (colors.ok, "Connected".to_string()),
+                None => (
+                    colors.ok,
+                    crate::i18n::t(cx, "common:state.connected").to_string(),
+                ),
             },
             (None, false) => match self.auto_connects() {
-                Some(port) if self.watch.waiting() && !demo => {
-                    (colors.faint, format!("Waiting for the ECU on {port}"))
-                }
-                _ => (colors.faint, "Not connected".to_string()),
+                Some(port) if self.watch.waiting() && !demo => (
+                    colors.faint,
+                    crate::i18n::tf(cx, "common:bar.waitingFor", &[("port", &port)]).to_string(),
+                ),
+                _ => (
+                    colors.faint,
+                    crate::i18n::t(cx, "common:bar.notConnected").to_string(),
+                ),
             },
         };
         let prefs = Units::get(cx);
@@ -4733,10 +4767,17 @@ impl Workspace {
             // seen, with why to burn on hover.
             .when(self.unburned && self.ecu_connected(), |bar| {
                 bar.child(
-                    pill(colors.warn, "Not burned", true, &lt)
-                        .text_color(colors.text)
-                        .id("status-unburned")
-                        .tooltip(|window, cx| Tooltip::new(BURN_WHY).build(window, cx)),
+                    pill(
+                        colors.warn,
+                        crate::i18n::t(cx, "common:bar.notBurned"),
+                        true,
+                        &lt,
+                    )
+                    .text_color(colors.text)
+                    .id("status-unburned")
+                    .tooltip(|window, cx| {
+                        Tooltip::new(crate::i18n::t(cx, "common:bar.burnWhy")).build(window, cx)
+                    }),
                 )
             })
             .child({
@@ -4749,8 +4790,12 @@ impl Workspace {
                     (true, false) => colors.danger.opacity(0.25),
                 };
                 // Clicking it opens the Log tab.
-                let tip = SharedString::from("Open the Log tab");
-                pill(color, logging_label(recording, ms), true, &lt)
+                let tip = crate::i18n::t(cx, "common:bar.openLogTab");
+                let label = match logging_label(recording, ms).strip_prefix("Logging ") {
+                    Some(time) => crate::i18n::tf(cx, "common:bar.logging", &[("time", time)]),
+                    None => crate::i18n::t(cx, "common:bar.notLogging"),
+                };
+                pill(color, label, true, &lt)
                     .when(recording, |p| p.text_color(colors.text))
                     .id("status-logging")
                     .cursor_pointer()
@@ -6059,11 +6104,6 @@ fn tree_item(node: &Node, open: &BTreeSet<String>, filtering: bool) -> TreeItem 
         .children(node.children.iter().map(|n| tree_item(n, open, filtering)))
 }
 
-/// Why and when to burn, said where it matters (the Burn button and the
-/// status bar's "Not burned").
-pub const BURN_WHY: &str = "Not burned yet. Your changes are in the ECU's memory: they work now, \
-     but are lost when the ECU powers off. Burn keeps them.";
-
 /// The title bar's Burn: filled with the accent while there are changes
 /// the ECU would lose at key-off (`unburned`), a plain button otherwise;
 /// dimmed with no ECU or while burning.
@@ -6073,18 +6113,25 @@ pub(crate) fn burn_button(
     connected: bool,
     burning: bool,
     unburned: bool,
+    lang: &str,
     lt: &Lt,
 ) -> Stateful<Div> {
+    use crate::i18n::tr;
     let colors = lt.colors;
     let tip: SharedString = if burning {
-        "Burning…".into()
+        tr(lang, "common:state.burning")
     } else if !connected {
-        "Burn: connect to the ECU first".into()
+        tr(lang, "common:bar.burnConnectFirst")
     } else if unburned {
-        BURN_WHY.into()
+        tr(lang, "common:bar.burnWhy")
     } else {
-        "Burn: nothing to burn. The ECU keeps every change so far.".into()
-    };
+        tr(lang, "common:bar.burnNothing")
+    }
+    .into();
+    let (burning_label, burn_label) = (
+        tr(lang, "common:state.burning"),
+        tr(lang, "common:bar.burn"),
+    );
     let live = connected && !burning;
     let (bg, hover, fg) = if unburned {
         (colors.accent, colors.accent_hover, colors.on_accent)
@@ -6109,14 +6156,18 @@ pub(crate) fn burn_button(
         .when(live, |b| b.cursor_pointer().hover(move |b| b.bg(hover)))
         .child(Icon::empty().path(icon::BURN).size(px(15.)))
         .when(with_label, |b| {
-            b.child(if burning { "Burning…" } else { "Burn" })
+            b.child(if burning { burning_label } else { burn_label })
         })
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
 }
 
 /// Where the command palette will be (M9: PLAN "Command palette and the
 /// search index"); shown as the design draws it.
-fn search_button(with_prompt: bool, lt: &Lt) -> impl IntoElement {
+fn search_button(with_prompt: bool, lang: &str, lt: &Lt) -> impl IntoElement {
+    let (prompt, tip) = (
+        crate::i18n::tr(lang, "common:bar.search"),
+        SharedString::from(crate::i18n::tr(lang, "common:bar.searchTip")),
+    );
     let colors = lt.colors;
     h_flex()
         .id("command-search")
@@ -6131,14 +6182,14 @@ fn search_button(with_prompt: bool, lt: &Lt) -> impl IntoElement {
         .text_color(colors.faint)
         .text_size(lt.text(text::SMALL))
         .child(Icon::empty().path(icon::SEARCH).size(px(14.)))
-        .when(with_prompt, |b| b.child("Search or run a command"))
+        .when(with_prompt, |b| b.child(prompt))
         .child(
             div()
                 .font_family(text::NUM_FONT)
                 .text_size(lt.text(text::TINY))
                 .child("⌘K"),
         )
-        .tooltip(|window, cx| Tooltip::new("The command palette arrives in M9").build(window, cx))
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
 }
 
 /// A sidebar row's icon: one picked from its label (core

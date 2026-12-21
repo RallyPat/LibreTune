@@ -71,6 +71,10 @@ ECU unless they say otherwise.
   for: the write button saying what's missing until it's ready; the log
   streaming; the reconnect afterwards (8 s, up to 10 tries).
 
+- [ ] **Language** — Settings › Appearance › Language: Português, then
+  Magyar, then English. Look for: the menus, the top bar and the status
+  bar change at once; nothing cut off; the choice kept after a restart.
+
 ## Hardware
 
 - [ ] **CAN bus on a real SLCAN adapter** (from about 2026-12-31) — the CAN

@@ -165,10 +165,15 @@ pub fn refresh_menus(cx: &mut App) {
         .try_global::<ToolsMenu>()
         .map(|t| t.0.clone())
         .unwrap_or_default();
-    cx.set_menus(menus(os, &tools));
+    let lang = crate::i18n::language(cx);
+    cx.set_menus(menus(os, &tools, lang));
     #[cfg(not(target_os = "macos"))]
-    gpui_kit::component::GlobalState::global_mut(cx)
-        .set_app_menus(menus(os, &tools).into_iter().map(|m| m.owned()).collect());
+    gpui_kit::component::GlobalState::global_mut(cx).set_app_menus(
+        menus(os, &tools, lang)
+            .into_iter()
+            .map(|m| m.owned())
+            .collect(),
+    );
 }
 
 /// The shortcuts' keys as they are now (the user's own, else the

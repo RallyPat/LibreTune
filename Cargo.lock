@@ -5264,6 +5264,7 @@ dependencies = [
  "rust-embed",
  "serde",
  "serde_json",
+ "sys-locale",
  "tempfile",
  "tokio",
 ]

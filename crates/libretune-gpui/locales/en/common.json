@@ -1,0 +1,26 @@
+{
+  "bar": {
+    "burn": "Burn",
+    "burnConnectFirst": "Burn: connect to the ECU first",
+    "burnWhy": "Not burned yet. Your changes are in the ECU's memory: they work now, but are lost when the ECU powers off. Burn keeps them.",
+    "burnNothing": "Burn: nothing to burn. The ECU keeps every change so far.",
+    "notBurned": "Not burned",
+    "dashboard": "Dashboard",
+    "dashboardTip": "Show the dashboard",
+    "autotune": "AutoTune",
+    "autotuneTip": "AutoTune: tune the fuel table from the wideband",
+    "log": "Log",
+    "logTip": "Log: record and open logs",
+    "search": "Search or run a command",
+    "searchTip": "The command palette arrives in M9",
+    "assistantTip": "Show or hide the AI assistant",
+    "notConnected": "Not connected",
+    "demoEcu": "Demo ECU",
+    "readingTune": "Reading the tune… {{percent}}%",
+    "pagesRead": "Connected · {{read}} of {{of}} pages read",
+    "waitingFor": "Waiting for the ECU on {{port}}",
+    "notLogging": "Not logging",
+    "logging": "Logging {{time}}",
+    "openLogTab": "Open the Log tab"
+  }
+}

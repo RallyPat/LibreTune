@@ -1,0 +1,67 @@
+{
+  "file": {
+    "openProject": "&Open Project…",
+    "searchIniOnline": "Search for &INI Online…",
+    "addCheckpoint": "Add &Checkpoint…",
+    "exportTune": "&Export Tune…",
+    "newTab": "New &Tab",
+    "reopenClosedTab": "&Reopen Closed Tab"
+  },
+  "edit": {
+    "selectAll": "Select &All"
+  },
+  "view": {
+    "toggleAssistant": "Toggle &AI Assistant",
+    "searchSidebar": "Search the S&idebar",
+    "sidebarLeft": "Sidebar on the &Left",
+    "sidebarRight": "Sidebar on the &Right",
+    "nextTab": "&Next Tab",
+    "previousTab": "&Previous Tab",
+    "moveTabLeft": "Move Tab Left",
+    "moveTabRight": "Move Tab Right",
+    "panes": "Pa&nes",
+    "splitRight": "Split &Right",
+    "splitDown": "Split &Down",
+    "focusNextPane": "Focus &Next Pane",
+    "focusPreviousPane": "Focus &Previous Pane",
+    "moveTabNextPane": "Move Tab to Next Pane",
+    "moveTabPreviousPane": "Move Tab to Previous Pane",
+    "mergePanes": "&Merge All Panes",
+    "textLarger": "&Bigger Text",
+    "textSmaller": "&Smaller Text",
+    "textReset": "&Default Text Size",
+    "compact": "&Compact Layout",
+    "appearance": "&Appearance",
+    "followSystem": "&Follow System",
+    "night": "&Night",
+    "day": "&Day",
+    "fullScreen": "Toggle &Full Screen"
+  },
+  "tools": {
+    "canMonitor": "&CAN Traffic Monitor (SLCAN)",
+    "datalogViewer": "Datalog &Viewer…",
+    "dataLink": "Data &Link",
+    "afrDelayTest": "AFR &Delay Test…"
+  },
+  "ecu": {
+    "title": "E&CU",
+    "connect": "&Connect…",
+    "disconnect": "&Disconnect",
+    "toggleLogging": "Start/Stop &Logging",
+    "addMarker": "Add &Marker"
+  },
+  "window": {
+    "title": "&Window",
+    "minimize": "&Minimize",
+    "zoom": "&Zoom",
+    "closeWindow": "&Close Window",
+    "bringAllToFront": "&Bring All to Front"
+  },
+  "app": {
+    "services": "Services",
+    "hide": "Hide LibreTune",
+    "hideOthers": "Hide Others",
+    "showAll": "Show All",
+    "quit": "Quit LibreTune"
+  }
+}

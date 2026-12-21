@@ -21,6 +21,7 @@ mod dyno_view;
 mod firmware_view;
 mod help_view;
 mod history_view;
+mod i18n;
 mod ini_mismatch;
 mod keys;
 mod layout;
@@ -111,6 +112,14 @@ fn main() {
         }
     });
 
+    // The language chosen in Settings › Appearance (none: the system's).
+    // LIBRETUNE_LANG=<code> overrides it for this run (screenshots).
+    let language = std::env::var("LIBRETUNE_LANG").ok().or_else(|| {
+        futures::executor::block_on(backend.run(|b| async move { b.load_settings() }))
+            .ok()
+            .and_then(|s| s.language)
+    });
+
     // The user's own shortcuts (Settings › Keyboard), before the app runs.
     let custom_keys =
         futures::executor::block_on(backend.run(|b| async move { b.hotkey_bindings() }))
@@ -120,6 +129,7 @@ fn main() {
         .with_assets(assets::AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            i18n::init(language.as_deref(), cx);
             assets::load_fonts(cx);
             let layout = layout::Layout::load(&app_data);
             let mut look = Look::load(&app_data);

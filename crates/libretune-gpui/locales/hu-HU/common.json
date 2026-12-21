@@ -1,0 +1,26 @@
+{
+  "bar": {
+    "burn": "Írás",
+    "burnConnectFirst": "Írás: előbb csatlakozz az ECU-hoz",
+    "burnWhy": "Még nincs beírva. A változtatások az ECU memóriájában vannak: most működnek, de elvesznek, amikor az ECU kikapcsol. Az Írás megtartja őket.",
+    "burnNothing": "Írás: nincs mit beírni. Az ECU eddig minden változtatást megtart.",
+    "notBurned": "Nincs beírva",
+    "dashboard": "Műszerfal",
+    "dashboardTip": "A műszerfal megjelenítése",
+    "autotune": "AutoTune",
+    "autotuneTip": "AutoTune: az üzemanyag-tábla hangolása a szélessávú szonda alapján",
+    "log": "Napló",
+    "logTip": "Napló: rögzítés és naplók megnyitása",
+    "search": "Keresés vagy parancs futtatása",
+    "searchTip": "A parancspaletta az M9-ben érkezik",
+    "assistantTip": "Az AI asszisztens megjelenítése vagy elrejtése",
+    "notConnected": "Nincs csatlakoztatva",
+    "demoEcu": "Demó ECU",
+    "readingTune": "A tune olvasása… {{percent}}%",
+    "pagesRead": "Csatlakoztatva · {{of}} oldalból {{read}} beolvasva",
+    "waitingFor": "Várakozás az ECU-ra itt: {{port}}",
+    "notLogging": "Nincs naplózás",
+    "logging": "Naplózás {{time}}",
+    "openLogTab": "A Napló lap megnyitása"
+  }
+}

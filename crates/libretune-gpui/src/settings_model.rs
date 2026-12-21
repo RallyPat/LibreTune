@@ -91,6 +91,7 @@ impl Section {
 /// A setting the window can show today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Setting {
+    Language,
     Mode,
     Theme,
     Accent,
@@ -216,6 +217,13 @@ pub const TOPICS: &[Topic] = &[
         Some(T::DiscordDetail),
     )
     .under("Discord Rich Presence"),
+    topic(
+        S::Appearance,
+        "Language",
+        "The menus and the top bar, for now. Changes apply immediately.",
+        "language translation english portugues magyar hungarian portuguese idioma nyelv",
+        Some(T::Language),
+    ),
     topic(
         S::Appearance,
         "Mode",

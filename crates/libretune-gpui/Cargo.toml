@@ -26,6 +26,7 @@ gpui-component = { version = "=0.13.0", default-features = false, features = ["t
 lsp-types = "=0.97.0"
 tokio = { workspace = true }
 futures = "0.3"
+sys-locale = "0.3"
 serde = { workspace = true }
 anyhow = { workspace = true }
 serde_json = { workspace = true }

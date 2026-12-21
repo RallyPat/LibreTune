@@ -45,7 +45,36 @@ pub fn set_tools(entries: Vec<Entry>, cx: &mut App) {
     crate::keys::refresh_menus(cx);
 }
 
-fn tools(entries: &[Entry]) -> Menu {
+/// A Tools entry's label key, by the tool's id (`libretune_core::tools_menu`).
+fn tool_key(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "autotune" => "menu:tools.autotune",
+        "slcan" => "menu:tools.canMonitor",
+        "datalog" => "menu:tools.dataLogging",
+        "datalog_viewer" => "menu:tools.datalogViewer",
+        "output_channels" => "menu:tools.dataLink",
+        "tooth_logger" => "menu:tools.toothLogger",
+        "composite_logger" => "menu:tools.compositeLogger",
+        "trigger_scope" => "menu:tools.triggerScope",
+        "console" => "menu:tools.ecuConsole",
+        "lua_editor" => "menu:tools.ecuLuaEditor",
+        "firmware_update" => "menu:tools.updateFirmware",
+        "enter_dfu" => "menu:tools.enterDfuMode",
+        "table_compare" => "menu:tools.tableCompare",
+        "tune_diff" => "menu:tools.tuneFileDiff",
+        "dyno" => "menu:tools.dynoData",
+        "math_channels" => "menu:tools.mathChannels",
+        "afr_delay_test" => "menu:tools.afrDelayTest",
+        "tps_calibration" => "menu:tools.tpsCalibration",
+        "base_map" => "menu:tools.generateBaseMap",
+        "plugins" => "menu:tools.plugins",
+        "ai_assistant" => "menu:tools.aiAssistant",
+        "check_updates" => "menu:tools.checkUpdates",
+        _ => return None,
+    })
+}
+
+fn tools(entries: &[Entry], lang: &str) -> Menu {
     // Before an INI loads: every tool, greyed out.
     let fallback;
     let entries = if entries.is_empty() {
@@ -60,10 +89,12 @@ fn tools(entries: &[Entry]) -> Menu {
     } else {
         entries
     };
-    Menu::new("Tools").items(entries.iter().map(|e| match e {
+    Menu::new(crate::i18n::tr(lang, "menu:tools.title")).items(entries.iter().map(|e| match e {
         Entry::Separator => MenuItem::separator(),
         Entry::Tool { tool, enabled } => {
-            MenuItem::action(tool.label, OpenTool { id: tool.id }).disabled(!enabled)
+            let label = tool_key(tool.id)
+                .map_or_else(|| tool.label.to_string(), |k| crate::i18n::tr(lang, k));
+            MenuItem::action(label, OpenTool { id: tool.id }).disabled(!enabled)
         }
     }))
 }
@@ -206,135 +237,144 @@ pub fn system_bindings(os: OperatingSystem) -> Vec<KeyBinding> {
 /// The app menus for `os`. macOS gets its app menu (About, Settings,
 /// Services, Hide, Quit) and Window menu; Windows and Linux keep Settings
 /// and Exit in File and About in Help, as their apps do.
-pub fn menus(os: OperatingSystem, tool_entries: &[Entry]) -> Vec<Menu> {
+pub fn menus(os: OperatingSystem, tool_entries: &[Entry], lang: &str) -> Vec<Menu> {
     let mac = os == OperatingSystem::Mac;
+    let l = |key: &str| crate::i18n::tr(lang, key);
     let mut out = Vec::new();
     if mac {
         out.push(Menu::new("LibreTune").items([
-            MenuItem::action("About LibreTune", About),
+            MenuItem::action(l("menu:help.about"), About),
             MenuItem::separator(),
-            MenuItem::action("Settings…", OpenSettings),
+            MenuItem::action(l("menu:file.settings"), OpenSettings),
             MenuItem::separator(),
-            MenuItem::os_submenu("Services", SystemMenuType::Services),
+            MenuItem::os_submenu(l("menu:app.services"), SystemMenuType::Services),
             MenuItem::separator(),
-            MenuItem::action("Hide LibreTune", HideApp),
-            MenuItem::action("Hide Others", HideOthers),
-            MenuItem::action("Show All", ShowAll),
+            MenuItem::action(l("menu:app.hide"), HideApp),
+            MenuItem::action(l("menu:app.hideOthers"), HideOthers),
+            MenuItem::action(l("menu:app.showAll"), ShowAll),
             MenuItem::separator(),
-            MenuItem::action("Quit LibreTune", Quit),
+            MenuItem::action(l("menu:app.quit"), Quit),
         ]));
     }
     let mut file = vec![
-        MenuItem::action("New Project…", NewProject),
-        MenuItem::action("Open Project…", OpenProject),
-        MenuItem::action("Import TS Project…", ImportTsProject),
-        MenuItem::action("Close Project", CloseProject),
+        MenuItem::action(l("menu:file.newProject"), NewProject),
+        MenuItem::action(l("menu:file.openProject"), OpenProject),
+        MenuItem::action(l("menu:file.importProject"), ImportTsProject),
+        MenuItem::action(l("menu:file.closeProject"), CloseProject),
         MenuItem::separator(),
-        MenuItem::action("Search for INI Online…", SearchIniOnline),
+        MenuItem::action(l("menu:file.searchIniOnline"), SearchIniOnline),
         MenuItem::separator(),
-        MenuItem::action("Add Checkpoint…", AddCheckpoint),
-        MenuItem::action("History…", ShowHistory),
+        MenuItem::action(l("menu:file.addCheckpoint"), AddCheckpoint),
+        MenuItem::action(l("menu:file.tuneHistory"), ShowHistory),
         MenuItem::separator(),
-        MenuItem::action("Load Tune…", LoadTune),
-        MenuItem::action("Export Tune…", ExportTune),
+        MenuItem::action(l("menu:file.loadTune"), LoadTune),
+        MenuItem::action(l("menu:file.exportTune"), ExportTune),
         MenuItem::separator(),
-        MenuItem::action("Burn to ECU", BurnTune),
+        MenuItem::action(l("menu:file.burnToEcu"), BurnTune),
         MenuItem::separator(),
-        MenuItem::action("New Tab", NewTab),
-        MenuItem::action("Close Tab", CloseTab),
-        MenuItem::action("Reopen Closed Tab", ReopenClosedTab),
+        MenuItem::action(l("menu:file.newTab"), NewTab),
+        MenuItem::action(l("menu:file.closeTab"), CloseTab),
+        MenuItem::action(l("menu:file.reopenClosedTab"), ReopenClosedTab),
     ];
     if !mac {
         file.extend([
             MenuItem::separator(),
-            MenuItem::action("Settings…", OpenSettings),
+            MenuItem::action(l("menu:file.settings"), OpenSettings),
             MenuItem::separator(),
-            MenuItem::action("Exit", Quit),
+            MenuItem::action(l("menu:file.exit"), Quit),
         ]);
     }
-    out.push(Menu::new("File").items(file));
+    out.push(Menu::new(l("menu:file.title")).items(file));
     out.extend([
-        Menu::new("Edit").items([
-            MenuItem::os_action("Undo", Undo, OsAction::Undo),
-            MenuItem::os_action("Redo", Redo, OsAction::Redo),
+        Menu::new(l("menu:edit.title")).items([
+            MenuItem::os_action(l("menu:edit.undo"), Undo, OsAction::Undo),
+            MenuItem::os_action(l("menu:edit.redo"), Redo, OsAction::Redo),
             MenuItem::separator(),
-            MenuItem::os_action("Cut", Cut, OsAction::Cut),
-            MenuItem::os_action("Copy", Copy, OsAction::Copy),
-            MenuItem::os_action("Paste", Paste, OsAction::Paste),
-            MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+            MenuItem::os_action(l("menu:edit.cut"), Cut, OsAction::Cut),
+            MenuItem::os_action(l("menu:edit.copy"), Copy, OsAction::Copy),
+            MenuItem::os_action(l("menu:edit.paste"), Paste, OsAction::Paste),
+            MenuItem::os_action(l("menu:edit.selectAll"), SelectAll, OsAction::SelectAll),
         ]),
-        Menu::new("View").items([
-            MenuItem::action("Show/Hide Sidebar", ToggleSidebar),
-            MenuItem::action("Show/Hide AI Assistant", ToggleAssistant),
-            MenuItem::action("Search the Sidebar", SearchSidebar),
-            MenuItem::action("Sidebar on the Left", SidebarOnLeft),
-            MenuItem::action("Sidebar on the Right", SidebarOnRight),
+        Menu::new(l("menu:view.title")).items([
+            MenuItem::action(l("menu:view.toggleSidebar"), ToggleSidebar),
+            MenuItem::action(l("menu:view.toggleAssistant"), ToggleAssistant),
+            MenuItem::action(l("menu:view.searchSidebar"), SearchSidebar),
+            MenuItem::action(l("menu:view.sidebarLeft"), SidebarOnLeft),
+            MenuItem::action(l("menu:view.sidebarRight"), SidebarOnRight),
             MenuItem::separator(),
-            MenuItem::action("Next Tab", NextTab),
-            MenuItem::action("Previous Tab", PreviousTab),
-            MenuItem::action("Move Tab Left", MoveTabLeft),
-            MenuItem::action("Move Tab Right", MoveTabRight),
+            MenuItem::action(l("menu:view.nextTab"), NextTab),
+            MenuItem::action(l("menu:view.previousTab"), PreviousTab),
+            MenuItem::action(l("menu:view.moveTabLeft"), MoveTabLeft),
+            MenuItem::action(l("menu:view.moveTabRight"), MoveTabRight),
             MenuItem::separator(),
-            MenuItem::submenu(Menu::new("Panes").items([
-                MenuItem::action("Split Right", SplitRight),
-                MenuItem::action("Split Down", SplitDown),
+            MenuItem::submenu(Menu::new(l("menu:view.panes")).items([
+                MenuItem::action(l("menu:view.splitRight"), SplitRight),
+                MenuItem::action(l("menu:view.splitDown"), SplitDown),
                 MenuItem::separator(),
-                MenuItem::action("Focus Next Pane", FocusNextPane),
-                MenuItem::action("Focus Previous Pane", FocusPreviousPane),
-                MenuItem::action("Move Tab to Next Pane", MoveTabToNextPane),
-                MenuItem::action("Move Tab to Previous Pane", MoveTabToPreviousPane),
+                MenuItem::action(l("menu:view.focusNextPane"), FocusNextPane),
+                MenuItem::action(l("menu:view.focusPreviousPane"), FocusPreviousPane),
+                MenuItem::action(l("menu:view.moveTabNextPane"), MoveTabToNextPane),
+                MenuItem::action(l("menu:view.moveTabPreviousPane"), MoveTabToPreviousPane),
                 MenuItem::separator(),
-                MenuItem::action("Merge All Panes", MergePanes),
+                MenuItem::action(l("menu:view.mergePanes"), MergePanes),
             ])),
             MenuItem::separator(),
-            MenuItem::action("Bigger Text", TextLarger),
-            MenuItem::action("Smaller Text", TextSmaller),
-            MenuItem::action("Default Text Size", TextReset),
-            MenuItem::action("Compact Layout", ToggleCompact),
+            MenuItem::action(l("menu:view.textLarger"), TextLarger),
+            MenuItem::action(l("menu:view.textSmaller"), TextSmaller),
+            MenuItem::action(l("menu:view.textReset"), TextReset),
+            MenuItem::action(l("menu:view.compact"), ToggleCompact),
             MenuItem::separator(),
-            MenuItem::submenu(Menu::new("Appearance").items([
-                MenuItem::action("Follow System", AppearanceSystem),
-                MenuItem::action("Night", AppearanceNight),
-                MenuItem::action("Day", AppearanceDay),
+            MenuItem::submenu(Menu::new(l("menu:view.appearance")).items([
+                MenuItem::action(l("menu:view.followSystem"), AppearanceSystem),
+                MenuItem::action(l("menu:view.night"), AppearanceNight),
+                MenuItem::action(l("menu:view.day"), AppearanceDay),
             ])),
             MenuItem::separator(),
-            MenuItem::action("Toggle Full Screen", ToggleFullScreen),
+            MenuItem::action(l("menu:view.fullScreen"), ToggleFullScreen),
         ]),
-        tools(tool_entries),
-        Menu::new("ECU").items([
-            MenuItem::action("Connect…", Connect),
-            MenuItem::action("Disconnect", Disconnect),
+        tools(tool_entries, lang),
+        Menu::new(l("menu:ecu.title")).items([
+            MenuItem::action(l("menu:ecu.connect"), Connect),
+            MenuItem::action(l("menu:ecu.disconnect"), Disconnect),
             MenuItem::separator(),
-            MenuItem::action("Start/Stop Logging", ToggleLogging),
-            MenuItem::action("Add Marker", AddMarker),
+            MenuItem::action(l("menu:ecu.toggleLogging"), ToggleLogging),
+            MenuItem::action(l("menu:ecu.addMarker"), AddMarker),
         ]),
     ]);
     if mac {
-        out.push(Menu::new("Window").items([
-            MenuItem::action("Minimize", Minimize),
-            MenuItem::action("Zoom", Zoom),
+        out.push(Menu::new(l("menu:window.title")).items([
+            MenuItem::action(l("menu:window.minimize"), Minimize),
+            MenuItem::action(l("menu:window.zoom"), Zoom),
             MenuItem::separator(),
-            MenuItem::action("Close Window", CloseWindow),
+            MenuItem::action(l("menu:window.closeWindow"), CloseWindow),
             MenuItem::separator(),
-            MenuItem::action("Bring All to Front", BringAllToFront),
+            MenuItem::action(l("menu:window.bringAllToFront"), BringAllToFront),
         ]));
     }
-    let mut help = vec![MenuItem::action("User Manual", UserManual)];
+    let mut help = vec![MenuItem::action(l("menu:help.userManual"), UserManual)];
     if !mac {
         help.extend([
             MenuItem::separator(),
-            MenuItem::action("About LibreTune", About),
+            MenuItem::action(l("menu:help.about"), About),
         ]);
     }
-    out.push(Menu::new("Help").items(help));
+    out.push(Menu::new(l("menu:help.title")).items(help));
     out
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{action_for, menus};
+    use super::{action_for, menus, tool_key};
     use gpui_kit::{Keystroke, OperatingSystem};
     use libretune_core::hotkeys::{Scope, SHORTCUTS};
+
+    #[test]
+    fn every_tool_has_a_translated_label_that_matches_in_english() {
+        for tool in libretune_core::tools_menu::all() {
+            let key = tool_key(tool.id).unwrap_or_else(|| panic!("{} has no label key", tool.id));
+            assert_eq!(crate::i18n::tr("en", key), tool.label, "{}", tool.id);
+        }
+    }
 
     #[test]
     fn no_default_shortcut_takes_a_system_key() {
@@ -365,10 +405,10 @@ mod tests {
             }
         }
         for os in [OperatingSystem::Mac, OperatingSystem::Linux] {
-            assert!(menus(os, &[]).iter().all(|m| !m.items.is_empty()));
+            assert!(menus(os, &[], "en").iter().all(|m| !m.items.is_empty()));
         }
         let names = |os| {
-            menus(os, &[])
+            menus(os, &[], "en")
                 .iter()
                 .map(|m| m.name.to_string())
                 .collect::<Vec<_>>()

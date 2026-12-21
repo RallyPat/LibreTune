@@ -1,0 +1,26 @@
+{
+  "bar": {
+    "burn": "Gravar",
+    "burnConnectFirst": "Gravar: conecte à ECU primeiro",
+    "burnWhy": "Ainda não gravado. Suas alterações estão na memória da ECU: funcionam agora, mas se perdem quando a ECU é desligada. Gravar as mantém.",
+    "burnNothing": "Gravar: nada para gravar. A ECU mantém todas as alterações até agora.",
+    "notBurned": "Não gravado",
+    "dashboard": "Painel",
+    "dashboardTip": "Mostrar o painel",
+    "autotune": "AutoTune",
+    "autotuneTip": "AutoTune: ajustar a tabela de combustível pela sonda wideband",
+    "log": "Log",
+    "logTip": "Log: gravar e abrir logs",
+    "search": "Pesquisar ou executar um comando",
+    "searchTip": "A paleta de comandos chega no M9",
+    "assistantTip": "Mostrar ou ocultar o assistente de IA",
+    "notConnected": "Não conectado",
+    "demoEcu": "ECU de demonstração",
+    "readingTune": "Lendo o tune… {{percent}}%",
+    "pagesRead": "Conectado · {{read}} de {{of}} páginas lidas",
+    "waitingFor": "Aguardando a ECU em {{port}}",
+    "notLogging": "Sem registro",
+    "logging": "Registrando {{time}}",
+    "openLogTab": "Abrir a aba de Log"
+  }
+}
