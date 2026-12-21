@@ -228,6 +228,20 @@ impl Workspace {
             }
             // "Lua": the Lua tab with a made-up FOME script that stopped;
             // "Lua:help" one with problems underlined and completions open.
+            // "Math": the math channels tab with made-up channels;
+            // "Math:typo" with one that reads a name the demo hasn't.
+            if let Some(rest) = label.strip_prefix("Math") {
+                self.open_tool(views::MATH_TAB, cx);
+                let open = if rest == ":typo" {
+                    "afrSpread"
+                } else {
+                    "lambdaError"
+                };
+                if let Some((v, _)) = &self.views.math {
+                    v.update(cx, |v, cx| v.debug_seed(open.into(), cx));
+                }
+                continue;
+            }
             if label == "Lua" || label == "Lua:help" {
                 self.open_tool(views::LUA_TAB, cx);
                 let help = label == "Lua:help";

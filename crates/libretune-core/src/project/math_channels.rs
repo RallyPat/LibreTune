@@ -8,6 +8,10 @@ pub struct UserMathChannel {
     pub name: String,
     pub units: String,
     pub expression: String, // The source string
+    /// Decimals to show it with (gauges, the status bar, logs' readouts);
+    /// `None` leaves it to whoever shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digits: Option<u8>,
 
     #[serde(skip)]
     pub cached_ast: Option<Expr>,
@@ -19,6 +23,7 @@ impl UserMathChannel {
             name,
             units,
             expression,
+            digits: None,
             cached_ast: None,
         }
     }
@@ -33,6 +38,177 @@ impl UserMathChannel {
             Err(e) => Err(e),
         }
     }
+}
+
+/// The functions a math channel's formula can call, with how: for
+/// completion and the editor's reference line. Names are matched without
+/// regard to case.
+pub const MATH_FUNCTIONS: &[(&str, &str)] = &[
+    ("abs", "abs(x): the value without its sign"),
+    ("min", "min(a, b): the smaller"),
+    ("max", "max(a, b): the larger"),
+    ("if", "if(cond, then, else): then when cond isn't 0"),
+    ("round", "round(x): to the nearest whole number"),
+    ("floor", "floor(x): down to a whole number"),
+    ("ceil", "ceil(x): up to a whole number"),
+    ("trunc", "trunc(x): the whole part"),
+    ("sqrt", "sqrt(x): the square root"),
+    ("pow", "pow(x, y): x to the power y"),
+    ("log", "log(x): the natural logarithm"),
+    ("exp", "exp(x): e to the power x"),
+    ("recip", "recip(x): 1 / x, 0 for 0"),
+    ("sin", "sin(x): x in radians"),
+    ("cos", "cos(x): x in radians"),
+    ("tan", "tan(x): x in radians"),
+    ("asin", "asin(x): in radians"),
+    ("acos", "acos(x): in radians"),
+    ("atan", "atan(x): in radians"),
+    ("not", "not(x): 1 when x is 0, else 0"),
+    ("timeNow", "timeNow(): seconds since LibreTune started"),
+];
+
+/// The names a formula reads, where they are: every identifier that isn't
+/// a function call, with its byte range. For underlining unknown channels.
+pub fn formula_names(src: &str) -> Vec<(std::ops::Range<usize>, &str)> {
+    let bytes = src.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c.is_ascii_digit() || c == b'.' {
+            // A number (with its exponent or a suffix), not a name.
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.') {
+                i += 1;
+            }
+            continue;
+        }
+        if c == b'"' {
+            i += 1;
+            while i < bytes.len() && bytes[i] != b'"' {
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if c.is_ascii_alphabetic() || c == b'_' {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let mut j = i;
+            while j < bytes.len() && bytes[j] == b' ' {
+                j += 1;
+            }
+            if bytes.get(j) != Some(&b'(') {
+                out.push((start..i, &src[start..i]));
+            }
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// One completion for a formula: a channel or a function.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FormulaCompletion {
+    pub name: String,
+    /// Its label and units, or how a function is called.
+    pub detail: String,
+    pub function: bool,
+}
+
+/// What completes the word before `offset` in a formula: the byte range to
+/// replace and the matches, names starting with the word first, then names
+/// containing it, each group in the order given; at most `most`.
+/// `channels` are (name, detail).
+pub fn formula_completions(
+    src: &str,
+    offset: usize,
+    channels: &[(String, String)],
+    most: usize,
+) -> (std::ops::Range<usize>, Vec<FormulaCompletion>) {
+    let offset = offset.min(src.len());
+    let start = src[..offset]
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| c.is_ascii_alphanumeric() || *c == '_')
+        .last()
+        .map_or(offset, |(i, _)| i);
+    let word = src[start..offset].to_ascii_lowercase();
+    if word.is_empty() || word.starts_with(|c: char| c.is_ascii_digit()) {
+        return (start..offset, Vec::new());
+    }
+    let all = channels
+        .iter()
+        .map(|(n, d)| FormulaCompletion {
+            name: n.clone(),
+            detail: d.clone(),
+            function: false,
+        })
+        .chain(MATH_FUNCTIONS.iter().map(|(n, d)| FormulaCompletion {
+            name: n.to_string(),
+            detail: d.to_string(),
+            function: true,
+        }));
+    let (mut first, mut then) = (Vec::new(), Vec::new());
+    for c in all {
+        let lower = c.name.to_ascii_lowercase();
+        if lower == word {
+            continue;
+        }
+        if lower.starts_with(&word) {
+            first.push(c);
+        } else if lower.contains(&word) {
+            then.push(c);
+        }
+    }
+    first.extend(then);
+    first.truncate(most);
+    (start..offset, first)
+}
+
+/// A recent stretch of a value, as a graph draws it: each point as
+/// fractions across (oldest 0, now 1) and up, and the value axis' ticks
+/// as (fraction up, value). Samples are (seconds ago, value).
+/// A [`recent_trace`]: the points, and the value axis' ticks.
+pub type Trace = (Vec<(f32, f32)>, Vec<(f32, f64)>);
+
+pub fn recent_trace(samples: &[(f64, f64)], span: f64) -> Trace {
+    let shown: Vec<(f64, f64)> = samples
+        .iter()
+        .copied()
+        .filter(|(ago, v)| *ago <= span && v.is_finite())
+        .collect();
+    if shown.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let (mut lo, mut hi) = shown.iter().fold((f64::MAX, f64::MIN), |(lo, hi), (_, v)| {
+        (lo.min(*v), hi.max(*v))
+    });
+    if hi - lo < 1e-9 {
+        let pad = if hi.abs() < 1e-9 { 1.0 } else { hi.abs() * 0.1 };
+        lo -= pad;
+        hi += pad;
+    }
+    // Out to the round values either side, so the axis is labelled at both
+    // ends and the line stays between them.
+    let inner = crate::curve_plot::ticks(lo, hi, 4);
+    let step = match inner.as_slice() {
+        [a, b, ..] => b - a,
+        _ => (hi - lo) / 2.0,
+    };
+    let (lo, hi) = ((lo / step).floor() * step, (hi / step).ceil() * step);
+    let ticks: Vec<f64> = (0..=((hi - lo) / step).round() as usize)
+        .map(|i| lo + step * i as f64)
+        .map(|t| if t.abs() < step * 1e-6 { 0.0 } else { t })
+        .collect();
+    let up = |v: f64| ((v - lo) / (hi - lo)) as f32;
+    let points = shown
+        .iter()
+        .map(|(ago, v)| ((1.0 - ago / span) as f32, up(*v)))
+        .collect();
+    (points, ticks.into_iter().map(|t| (up(t), t)).collect())
 }
 
 /// Collect every `Expr::Variable` name referenced by an expression.
@@ -312,5 +488,68 @@ mod tests {
         assert!(loaded[0].cached_ast.is_some());
 
         fs::remove_dir_all(temp_dir).unwrap();
+    }
+
+    #[test]
+    fn a_formula_names_its_channels_but_not_its_functions_or_numbers() {
+        let names: Vec<_> = formula_names("max(afr - afrTarget, 0) / 14.7 + rpm_2 * 1e3")
+            .into_iter()
+            .map(|(r, n)| (r.start, n))
+            .collect();
+        assert_eq!(names, vec![(4, "afr"), (10, "afrTarget"), (33, "rpm_2")]);
+        assert!(formula_names("if (x, \"y\", 2)")
+            .iter()
+            .all(|(_, n)| *n == "x"));
+    }
+
+    #[test]
+    fn digits_are_optional_in_the_saved_file() {
+        let old: UserMathChannel =
+            serde_json::from_str(r#"{"name":"a","units":"x","expression":"1"}"#).unwrap();
+        assert_eq!(old.digits, None);
+        let mut new = UserMathChannel::new("a".into(), "x".into(), "1".into());
+        new.digits = Some(2);
+        let back: UserMathChannel =
+            serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
+        assert_eq!(back.digits, Some(2));
+    }
+
+    #[test]
+    fn completion_offers_channels_then_functions_by_the_word_typed() {
+        let channels = vec![
+            ("afr".to_string(), "AFR".to_string()),
+            ("afrTarget".to_string(), "Target AFR".to_string()),
+            ("map".to_string(), "MAP kPa".to_string()),
+        ];
+        let (range, found) = formula_completions("(af - 1", 3, &channels, 10);
+        assert_eq!(range, 1..3);
+        let names: Vec<_> = found.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["afr", "afrTarget"]);
+        let (_, found) = formula_completions("ma", 2, &channels, 10);
+        let names: Vec<_> = found.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["map", "max"]);
+        assert!(found[1].function);
+        assert!(formula_completions("1 + 2", 5, &channels, 10).1.is_empty());
+        assert!(formula_completions("12", 2, &channels, 10).1.is_empty());
+    }
+
+    #[test]
+    fn a_recent_trace_runs_oldest_to_now_inside_its_ticks() {
+        let (points, ticks) =
+            recent_trace(&[(30.0, -0.1), (15.0, 0.0), (0.0, 0.1), (40.0, 9.0)], 30.0);
+        assert_eq!(
+            points.len(),
+            3,
+            "the sample older than the span is left out"
+        );
+        assert_eq!(points[0].0, 0.0);
+        assert_eq!(points[2].0, 1.0);
+        assert!(points.iter().all(|(_, y)| (0.0..=1.0).contains(y)));
+        assert!(ticks.len() >= 2 && ticks.iter().all(|(f, _)| (0.0..=1.0).contains(f)));
+        assert_eq!(ticks.first().unwrap().0, 0.0, "labelled at the bottom");
+        assert_eq!(ticks.last().unwrap().0, 1.0, "and at the top");
+        let (flat, flat_ticks) = recent_trace(&[(1.0, 5.0), (0.0, 5.0)], 30.0);
+        assert!(flat.iter().all(|(_, y)| *y > 0.0 && *y < 1.0) && !flat_ticks.is_empty());
+        assert_eq!(recent_trace(&[], 30.0), (vec![], vec![]));
     }
 }

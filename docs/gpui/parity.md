@@ -614,9 +614,9 @@ dropped.
 - [ ] Plugin cards and details (version, state, description, permissions, executions, last result); Execute, Unload *(React: action results "not wired up yet")*
 
 ### Math channels — `components/dialogs/MathChannelsDialog.tsx`
-- [ ] Channel list with add; editor: name (locked when editing), units, expression with autocomplete (↑/↓, Tab/Enter, Esc)
-- [ ] Live validation and preview value (`check_math_expression`, `preview_math_expression`)
-- [ ] Save, Delete (confirm), Export / Import JSON, formula reference
+- [ ] Channel list with add; editor: name (locked when editing), units, expression with autocomplete (↑/↓, Tab/Enter, Esc) *(built 2026-12-21, waiting for the hand test: renames in place, decimals added)*
+- [ ] Live validation and preview value (`check_math_expression`, `preview_math_expression`) *(built 2026-12-21, waiting for the hand test: unknown names underlined, a 30 s graph)*
+- [ ] Save, Delete (confirm), Export / Import JSON, formula reference *(built 2026-12-21, waiting for the hand test: the functions are in completion; "Used in" is new)*
 
 ### Comparison and dyno
 - [ ] Table Compare: Table A/B, swap, Compare; cells changed / total / max / avg; High (≥10 %), Medium (5–10 %), Low groups (`compare_tables`) — `components/dialogs/TableComparisonDialog.tsx`

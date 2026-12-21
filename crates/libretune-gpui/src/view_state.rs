@@ -69,6 +69,9 @@ pub struct ViewState {
     /// The Lua script tab: the editor's text, the output, the reference.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lua: Option<crate::lua_view::SavedLua>,
+    /// The math channels tab: the channel open, a formula being typed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub math: Option<crate::math_view::SavedMath>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -692,6 +692,9 @@ impl Workspace {
                 if let Some(delay) = &self.views.delay {
                     delay.update(cx, |d, cx| d.set_live(&self.values, cx));
                 }
+                if let Some((math, _)) = &self.views.math {
+                    math.update(cx, |m, cx| m.set_live(&self.values, cx));
+                }
                 return;
             }
             UiEvent::Backend(libretune_backend::Event::AgentProgress(progress)) => {
@@ -1690,6 +1693,18 @@ impl Workspace {
         } else if let Some(left) = self.saved_view(&view_key("lua", "", 0)) {
             put(view_key("lua", "", 0), left);
         }
+        if let Some((view, _)) = &self.views.math {
+            let math = Some(view.read(cx).saved_state(cx));
+            put(
+                view_key("math", "", 0),
+                crate::view_state::ViewState {
+                    math,
+                    ..Default::default()
+                },
+            );
+        } else if let Some(left) = self.saved_view(&view_key("math", "", 0)) {
+            put(view_key("math", "", 0), left);
+        }
         if let Some(view) = &self.views.autotune {
             let autotune = Some(view.read(cx).saved_state());
             put(
@@ -2280,6 +2295,12 @@ impl Workspace {
             self.panes_changed(cx);
             return;
         }
+        if id == views::MATH_TAB {
+            self.leave_settings_window(cx);
+            self.panes.open(views::math_tab(), "Math channels");
+            self.panes_changed(cx);
+            return;
+        }
         if id == views::LUA_TAB {
             self.leave_settings_window(cx);
             self.panes.open(views::lua_tab(), "Lua script");
@@ -2754,6 +2775,26 @@ impl Workspace {
     /// A channel's unit, from a gauge that shows it or its INI entry.
     pub fn channel_units_of(&self, name: &str) -> String {
         channel_units(name, &self.gauges, &self.channel_info).to_string()
+    }
+
+    /// Read the channel list again (math channels were added, renamed or
+    /// deleted): the dashboard's pickers, the status bar and searches use it.
+    pub(crate) fn refresh_channel_info(&mut self, cx: &mut Context<Self>) {
+        let read = self
+            .backend
+            .run(|b| async move { b.get_available_channels().await });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(info)) = read.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.channel_info = info;
+                let channels = this.channel_info.clone();
+                this.dash.update(cx, |d, cx| d.set_channels(channels, cx));
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub fn channel_info(&self) -> &[ChannelInfo] {
@@ -4296,7 +4337,7 @@ impl Workspace {
         }
         // The Trigger and CAN bus tabs too.
         if let Some(t) = tab.as_ref().filter(|t| {
-            matches!(&t.content, Content::Tool { id } if id == views::TRIGGER_TAB || id == views::CAN_TAB || id == views::LINK_TAB || id == views::AUTOTUNE_TAB || id == views::DELAY_TAB || id == views::CONSOLE_TAB || id == views::LUA_TAB)
+            matches!(&t.content, Content::Tool { id } if id == views::TRIGGER_TAB || id == views::CAN_TAB || id == views::LINK_TAB || id == views::AUTOTUNE_TAB || id == views::DELAY_TAB || id == views::CONSOLE_TAB || id == views::LUA_TAB || id == views::MATH_TAB)
         }) {
             return self
                 .tab_view(t)
@@ -6075,6 +6116,7 @@ fn content_icon(content: &Content) -> &'static str {
         Content::Tool { id } if id == views::DELAY_TAB => icon::DELAY_TEST,
         Content::Tool { id } if id == views::CONSOLE_TAB => icon::CONSOLE,
         Content::Tool { id } if id == views::LUA_TAB => icon::LUA,
+        Content::Tool { id } if id == views::MATH_TAB => icon::MATH,
         Content::Tool { id } if id == views::TRIGGER_TAB => icon::COMPOSITE_LOG,
         Content::Tool { id } if id == views::CAN_TAB => icon::CAN_BUS,
         Content::Tool { id } if id == views::LINK_TAB => icon::LINK,
@@ -6098,6 +6140,7 @@ fn tool_tab(id: &str) -> (Option<&'static str>, &'static str, &'static str) {
         "autotune" => (None, "", icon::AUTOTUNE),
         "console" => (Some("ECU console"), "terminal commands", icon::CONSOLE),
         "lua_editor" => (Some("Lua script"), "lua editor script", icon::LUA),
+        "math_channels" => (Some("Math channels"), "formula virtual channel", icon::MATH),
         "afr_delay_test" => (
             Some("AFR delay test"),
             "wideband lambda transport",

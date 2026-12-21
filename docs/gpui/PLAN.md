@@ -204,6 +204,21 @@ TCP stands in for an ECU.
      "N lines from the assistant", Reject (puts the old text back), Accept;
      kept with the tab until decided. The Lua header wraps instead of
      pushing its buttons off the edge when the column is open.
+  4. Math channels. *Built 2026-12-21, waiting for the hand test.* The
+     "Math channels" board: the tab (`math_view.rs`) with the list on the
+     left (live value and formula; resizes, hides) and the open channel on
+     the right: name, unit, decimals (new, saved as `digits`), the formula
+     in a code editor with completion (core `formula_completions`: the
+     ECU's channels, the math channels, `MATH_FUNCTIONS`) and unknown names
+     underlined (`check_math_expression`, core `formula_names`); the value
+     now and over 30 s (core `recent_trace`; a formula being typed is
+     previewed with `preview_math_expression`), and "Used in" (backend
+     `math_channel_uses`: dashboards and other formulas). Save goes through
+     backend `save_math_channel`, which renames in place (main locks the
+     name) and refuses names a formula can't read or that clash; Delete
+     asks and names what uses it; import/export JSON. Saving refreshes the
+     window's channel list (gauges, status bar). The open channel and an
+     unsaved draft come back as left.
 - **M7 done (2026-12-18 – 2026-12-19)**: mockups agreed 2026-12-18 (the
   "AutoTune (M7)" row of the canvas). In six steps, each hand-tested:
   1. The AutoTune tab, watching: Start/Stop, the table picker (with a
@@ -601,7 +616,7 @@ Measured on the demo, release build: ~3 % CPU on the dashboard.
 | M8 | The rest: AI assistant, MCP settings, firmware update, console, Lua editor, WASM plugins, math channels, dyno, 3D table, manual viewer, i18n | `parity.md` complete |
 | M9 | Workspace: the search index and the command palette on it (#423, see "Command palette and the search index"), drag/split panes and pop-outs (#424), save prompt on quit (rest of #425) | ⌘K finds any command, menu item, table, field, channel or setting, and going to a field opens its dialog at it |
 | M10 | Guidance (asked 2026-12-17): a first-run walk-through and wizards that hold a newcomer's hand (connect, a first tune, a first log, AutoTune), and help finding their way around (where things are, what to do next). Designed first: mockups on the canvas and a Mobbin look, agreed before any is built | A newcomer gets from first launch to a connected, logging, tuning ECU without the manual |
-| M11 | Hardware pass (FOME board, Speeduino), remove Tauri, PR (the relicense to GPL-3.0-or-later landed on main with #441, 2026-12-17) | |
+| M11 | More themes (asked 2026-12-21): today there are two, Graphite and Ink, each with a night and a day palette; add more, each from the design tokens (`lt.css`) and picked in Settings › Appearance like these. Hardware pass (FOME board, Speeduino), remove Tauri, PR (the relicense to GPL-3.0-or-later landed on main with #441, 2026-12-17) | |
 
 ## Early risks
 

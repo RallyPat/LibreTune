@@ -33,6 +33,7 @@ mod log_timeline;
 mod log_view;
 mod look;
 mod lua_view;
+mod math_view;
 mod menu_tree;
 mod new_ecu;
 mod new_project;

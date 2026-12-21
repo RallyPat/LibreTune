@@ -183,6 +183,8 @@ pub mod icon {
     pub const DELAY_TEST: &str = "icons/timer.svg";
     /// The Lua tab: the tab, its reference, sending.
     pub const LUA: &str = "icons/file-code.svg";
+    /// Math channels: their tab and tool.
+    pub const MATH: &str = "icons/sigma.svg";
     pub const REFERENCE: &str = "icons/book-open.svg";
     pub const SEND: &str = "icons/send.svg";
     pub const SIDEBAR_LEFT: &str = "icons/panel-left.svg";

@@ -51,6 +51,15 @@ pub(super) fn lua_tab() -> Content {
     Content::Tool { id: LUA_TAB.into() }
 }
 
+/// The math channels' tab id (Tools › Math Channels…).
+pub(super) const MATH_TAB: &str = "math_channels";
+
+pub(super) fn math_tab() -> Content {
+    Content::Tool {
+        id: MATH_TAB.into(),
+    }
+}
+
 /// The AFR delay test's tab id (Tools › AFR Delay Test).
 pub(super) const DELAY_TAB: &str = "afr_delay_test";
 
@@ -96,6 +105,8 @@ pub(super) struct TabViews {
     pub(super) console: Option<Entity<crate::console_view::ConsoleView>>,
     /// The Lua script tab.
     pub(super) lua: Option<Entity<crate::lua_view::LuaView>>,
+    /// The math channels tab, and its word that channels changed.
+    pub(super) math: Option<(Entity<crate::math_view::MathView>, Subscription)>,
     /// The views watched for their tabs' busy badges, by kind.
     pub(super) busy_watch: HashMap<&'static str, (EntityId, Subscription)>,
     /// Each Log tab's page, by its copy number, while it is open, and
@@ -132,6 +143,7 @@ pub(super) struct Wanted {
     pub(super) delay: bool,
     pub(super) console: bool,
     pub(super) lua: bool,
+    pub(super) math: bool,
     /// The Log tabs' copy numbers.
     pub(super) logs: HashSet<u32>,
 }
@@ -167,6 +179,7 @@ impl Wanted {
                 Content::Tool { id } if id == DELAY_TAB => wanted.delay = true,
                 Content::Tool { id } if id == CONSOLE_TAB => wanted.console = true,
                 Content::Tool { id } if id == LUA_TAB => wanted.lua = true,
+                Content::Tool { id } if id == MATH_TAB => wanted.math = true,
                 Content::Log => {
                     wanted.logs.insert(tab.copy);
                 }
@@ -266,6 +279,23 @@ impl Workspace {
             let backend = backend.clone();
             let saved = self.saved_view(&view_key("lua", "", 0)).and_then(|v| v.lua);
             self.views.lua = Some(cx.new(|cx| crate::lua_view::LuaView::new(backend, saved, cx)));
+        }
+        if !wanted.math {
+            self.views.math = None;
+        } else if self.views.math.is_none() {
+            let backend = backend.clone();
+            let saved = self
+                .saved_view(&view_key("math", "", 0))
+                .and_then(|v| v.math);
+            let view = cx.new(|cx| crate::math_view::MathView::new(backend, saved, cx));
+            let events =
+                cx.subscribe(
+                    &view,
+                    |this, _, event: &crate::math_view::MathEvent, cx| match event {
+                        crate::math_view::MathEvent::Changed => this.refresh_channel_info(cx),
+                    },
+                );
+            self.views.math = Some((view, events));
         }
         if !wanted.console {
             self.views.console = None;
@@ -857,6 +887,11 @@ impl Workspace {
             Content::Tool { id } if id == LUA_TAB => {
                 self.views.lua.clone().map(|v| v.into_any_element())
             }
+            Content::Tool { id } if id == MATH_TAB => self
+                .views
+                .math
+                .as_ref()
+                .map(|(v, _)| v.clone().into_any_element()),
             Content::Tool { id } if id == CAN_TAB => {
                 self.views.can.clone().map(|v| v.into_any_element())
             }
