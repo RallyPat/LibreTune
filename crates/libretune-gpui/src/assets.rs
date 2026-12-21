@@ -187,6 +187,10 @@ pub mod icon {
     pub const MATH: &str = "icons/sigma.svg";
     /// Dyno: power and torque against RPM.
     pub const DYNO: &str = "icons/trending-up.svg";
+    /// The user manual (its tab), its first page, and a page on the web.
+    pub const MANUAL: &str = "icons/book-open.svg";
+    pub const HOME: &str = "icons/house.svg";
+    pub const EXTERNAL: &str = "icons/external-link.svg";
     /// Plugins: their tab and each plugin.
     pub const PLUGIN: &str = "icons/puzzle.svg";
     pub const REFERENCE: &str = "icons/book-open.svg";
@@ -388,6 +392,9 @@ const LUA: &[(&str, &[u8])] = icon_files!("file-code", "book-open", "send", "pan
 /// The assistant's icons: new chat (its others are in sets above).
 const ASSISTANT: &[(&str, &[u8])] = icon_files!("square-pen");
 
+/// The manual's icons: its first page, a page on the web.
+const MANUAL: &[(&str, &[u8])] = icon_files!("house", "external-link");
+
 fn own() -> impl Iterator<Item = &'static (&'static str, &'static [u8])> {
     EXTRA
         .iter()
@@ -397,6 +404,7 @@ fn own() -> impl Iterator<Item = &'static (&'static str, &'static [u8])> {
         .chain(DELAY)
         .chain(LUA)
         .chain(ASSISTANT)
+        .chain(MANUAL)
 }
 
 impl AssetSource for AppAssets {

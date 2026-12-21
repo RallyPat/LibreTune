@@ -29,6 +29,8 @@ futures = "0.3"
 serde = { workspace = true }
 anyhow = { workspace = true }
 serde_json = { workspace = true }
+# The user manual, read into the binary (MIT).
+rust-embed = "8.14"
 dirs = "5"
 chrono = { workspace = true }
 

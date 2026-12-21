@@ -166,6 +166,12 @@ are much slower).
 
 ![The dyno tab: two runs compared](screenshots/dyno.png)
 
+### User manual
+
+- **Manual tab** — the same pages as main, now in a tab: the contents grouped like the online manual (Getting Started, Core Features…), a search over every page, "On this page" for long pages, links to a heading landing on it, and Back. It reopens at the page and place it was left. Test: Help › User Manual, search "wideband", open a result, follow a link, Back. Look for: the heading list follows the scroll; web links open the browser. *(waiting for the hand test)*
+
+![The manual tab](screenshots/manual.png)
+
 ## New
 
 ### Window and navigation
@@ -244,7 +250,7 @@ are much slower).
 - **Projects and history** — changing a project's definition from Settings; commit message format; git commits at markers, View Changes and branches in History; older restore point files; renaming on registered TS import; welcome-screen gauges; reconnect after firmware updates.
 - **Logging** — a shareable graph setup file (dropped: each log keeps its lanes); fixed lane min/max, colour choice and peak markers.
 - **AutoTune** — switching tables mid-session; reference CSV load/save; target AFR, algorithm and load source choice; reference tables; the tune health card; editing filter values other than the coolant floor.
-- **Still to come in M8** — firmware update and DFU recovery, the FOME fast comms toggle, Table Compare, Tune File Diff, the user manual viewer, onboarding, and the About page with its update check. Their Tools entries open a tab saying when they arrive.
+- **Still to come in M8** — firmware update and DFU recovery, the FOME fast comms toggle, Table Compare, Tune File Diff, onboarding, and the About page with its update check. Their Tools entries open a tab saying when they arrive.
 - **Still to come in M9** — the command palette on a backend search index, pop-out windows and the assistant's pop-out.
 - **Plugins, kept as on main** — plugins aren't kept between runs and carry no manifest of their own; more waits for firmware makers' feedback.
 - **Not ported (unreachable in React)** — the SettingsView tab, New Tune / Open Tune dialogs, performance fields, quick start guide, action recorder, annotations panel, indicator panel settings, custom heatmap stops, volume and fuel-economy units; each still to be decided.

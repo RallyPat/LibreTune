@@ -633,7 +633,7 @@ dropped.
 - [ ] Keys from the hotkey list: M/K yaw ±10°, N/J roll ±10°, Z top-down view *(React: listed in HotkeyManager, not implemented)*
 
 ### Help, onboarding, about
-- [ ] User manual viewer: TOC sidebar (`toc.json`, fallback), Home, sidebar toggle, Markdown sections, in-manual links, external links in browser, images, Prev/Next, Open Online — `components/dialogs/UserManualViewer.tsx`
+- [ ] User manual viewer: TOC sidebar (`toc.json`, fallback), Home, sidebar toggle, Markdown sections, in-manual links, external links in browser, images, Prev/Next, Open Online — `components/dialogs/UserManualViewer.tsx` *(GPUI: a tab from Help › User Manual; contents from `SUMMARY.md`, grouped, resizes, hides, searches every page; "On this page" with the heading at the top marked; `#anchor` links land on their heading; Back as well as Home and Previous / Next; comes back where it was left; built 2026-12-21, waiting for the hand test)*
 - [ ] Onboarding at first start: 7 steps, progress dots, Previous / Next / Get Started, "don't show again", Open User Manual (`is_onboarding_completed`, `mark_onboarding_completed`) — `components/dialogs/OnboardingDialog.tsx` *(React: text names menu paths that don't exist)*
 - [ ] About: logo, version, build id, description, GitHub / Documentation links, licence — `components/tuner-ui/dialogs/AboutDialog.tsx`
 - [ ] Update check in About: Check / Checking…, up to date, error, "Version X available" + notes, Install and restart / Later — `components/tuner-ui/dialogs/UpdateSection.tsx`

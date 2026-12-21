@@ -75,6 +75,9 @@ pub struct ViewState {
     /// The dyno tab: its runs' files, the runs drawn, units.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dyno: Option<crate::dyno_view::SavedDyno>,
+    /// The manual: the page, where on it, the search, the contents column.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manual: Option<crate::manual_view::SavedManual>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

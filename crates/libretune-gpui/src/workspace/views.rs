@@ -60,6 +60,15 @@ pub(super) fn plugins_tab() -> Content {
     }
 }
 
+/// The user manual's tab id (Help › User Manual).
+pub(super) const MANUAL_TAB: &str = "manual";
+
+pub(super) fn manual_tab() -> Content {
+    Content::Tool {
+        id: MANUAL_TAB.into(),
+    }
+}
+
 /// The dyno tab id (Tools › Dyno Data…).
 pub(super) const DYNO_TAB: &str = "dyno";
 
@@ -126,6 +135,7 @@ pub(super) struct TabViews {
     /// The math channels tab, and its word that channels changed.
     pub(super) math: Option<(Entity<crate::math_view::MathView>, Subscription)>,
     pub(super) dyno: Option<Entity<crate::dyno_view::DynoView>>,
+    pub(super) manual: Option<Entity<crate::manual_view::ManualView>>,
     /// The plugins tab, and its word that a plugin wrote to the tune.
     pub(super) plugins: Option<(Entity<crate::plugins_view::PluginsView>, Subscription)>,
     /// The views watched for their tabs' busy badges, by kind.
@@ -166,6 +176,7 @@ pub(super) struct Wanted {
     pub(super) lua: bool,
     pub(super) math: bool,
     pub(super) dyno: bool,
+    pub(super) manual: bool,
     pub(super) plugins: bool,
     /// The Log tabs' copy numbers.
     pub(super) logs: HashSet<u32>,
@@ -204,6 +215,7 @@ impl Wanted {
                 Content::Tool { id } if id == LUA_TAB => wanted.lua = true,
                 Content::Tool { id } if id == MATH_TAB => wanted.math = true,
                 Content::Tool { id } if id == DYNO_TAB => wanted.dyno = true,
+                Content::Tool { id } if id == MANUAL_TAB => wanted.manual = true,
                 Content::Tool { id } if id == PLUGINS_TAB => wanted.plugins = true,
                 Content::Log => {
                     wanted.logs.insert(tab.copy);
@@ -304,6 +316,14 @@ impl Workspace {
             let backend = backend.clone();
             let saved = self.saved_view(&view_key("lua", "", 0)).and_then(|v| v.lua);
             self.views.lua = Some(cx.new(|cx| crate::lua_view::LuaView::new(backend, saved, cx)));
+        }
+        if !wanted.manual {
+            self.views.manual = None;
+        } else if self.views.manual.is_none() {
+            let saved = self
+                .saved_view(&view_key("manual", "", 0))
+                .and_then(|v| v.manual);
+            self.views.manual = Some(cx.new(|cx| crate::manual_view::ManualView::new(saved, cx)));
         }
         if !wanted.dyno {
             self.views.dyno = None;
@@ -945,6 +965,9 @@ impl Workspace {
                 .plugins
                 .as_ref()
                 .map(|(v, _)| v.clone().into_any_element()),
+            Content::Tool { id } if id == MANUAL_TAB => {
+                self.views.manual.clone().map(|v| v.into_any_element())
+            }
             Content::Tool { id } if id == DYNO_TAB => {
                 self.views.dyno.clone().map(|v| v.into_any_element())
             }

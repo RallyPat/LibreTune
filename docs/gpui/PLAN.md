@@ -244,6 +244,20 @@ TCP stands in for an ECU.
      "pulls found in a log" (power estimated from how fast the car gained
      speed, the car's weight and gearing, a weather correction) isn't on
      main; it is left for later.
+  7. The user manual. *Built 2026-12-21, waiting for the hand test.*
+     Help › User Manual opens a tab (`manual_view.rs`) with the pages main
+     ships, read into the binary (`rust-embed` on
+     `libretune-app/public/manual`). The contents on the left come from
+     mdBook's `SUMMARY.md`, grouped by its parts (main's `toc.json` has no
+     groups); they resize, hide, and search every page (title matches
+     first, a line of the text under each). The page is cut at its `##`
+     headings (core `manual::page_sections`), so "On this page" on the right
+     jumps to them and marks the one at the top, and a link with `#anchor`
+     lands on its heading. Links to other pages open here (core
+     `resolve_link`, relative to the page), web links in the browser; Back,
+     Home, Previous / Next, Open in browser. The page, where on it, the
+     search and the column come back with the tab. The pages' own text is
+     main's: rewriting it for this app is in M10.
 - **M7 done (2026-12-18 – 2026-12-19)**: mockups agreed 2026-12-18 (the
   "AutoTune (M7)" row of the canvas). In six steps, each hand-tested:
   1. The AutoTune tab, watching: Start/Stop, the table picker (with a
@@ -640,8 +654,8 @@ Measured on the demo, release build: ~3 % CPU on the dashboard.
 | M7 | AutoTune and the AFR delay test; the table editor's slice view (see "Table slice view"). Mockups: the "AutoTune (M7)" row of the design canvas, in flow order: before starting (the preflight as a checklist, each problem with its fix), watching, review, AutoTune from a log (the old datalog viewer's Analyse), the delay test set-up and running (its rpm × load table, as the backend keeps it); second pass 2026-12-17, agreed 2026-12-18 | |
 | M8 | The rest: AI assistant, MCP settings, firmware update, console, Lua editor, WASM plugins, math channels, dyno, 3D table, manual viewer, i18n | `parity.md` complete |
 | M9 | Workspace: the search index and the command palette on it (#423, see "Command palette and the search index"), drag/split panes and pop-outs (#424), save prompt on quit (rest of #425) | ⌘K finds any command, menu item, table, field, channel or setting, and going to a field opens its dialog at it |
-| M10 | Guidance (asked 2026-12-17): a first-run walk-through and wizards that hold a newcomer's hand (connect, a first tune, a first log, AutoTune), and help finding their way around (where things are, what to do next). Designed first: mockups on the canvas and a Mobbin look, agreed before any is built | A newcomer gets from first launch to a connected, logging, tuning ECU without the manual |
-| M11 | More themes (asked 2026-12-21): today there are two, Graphite and Ink, each with a night and a day palette; add more, each from the design tokens (`lt.css`) and picked in Settings › Appearance like these. Hardware pass (FOME board, Speeduino), remove Tauri, PR (the relicense to GPL-3.0-or-later landed on main with #441, 2026-12-17) | |
+| M10 | Guidance (asked 2026-12-17): a first-run walk-through and wizards that hold a newcomer's hand (connect, a first tune, a first log, AutoTune), and help finding their way around (where things are, what to do next); the manual's pages rewritten for this app (they still describe main's menus, keys and screens). Designed first: mockups on the canvas and a Mobbin look, agreed before any is built | A newcomer gets from first launch to a connected, logging, tuning ECU without the manual |
+| M11 | More themes (asked 2026-12-21): today there are two, Graphite and Ink, each with a night and a day palette; add more, each from the design tokens (`lt.css`) and picked in Settings › Appearance like these. Hardware pass (FOME board, Speeduino), remove Tauri (the manual's pages move out of `libretune-app/public/manual` first: the GPUI app reads them from there), PR (the relicense to GPL-3.0-or-later landed on main with #441, 2026-12-17) | |
 
 ## Early risks
 

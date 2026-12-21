@@ -237,6 +237,22 @@ impl Workspace {
                 }
                 continue;
             }
+            // "Manual" opens the manual; "Manual:features/autotune#filters"
+            // at that page and heading.
+            if let Some(rest) = label.strip_prefix("Manual") {
+                self.open_tool(views::MANUAL_TAB, cx);
+                if let (Some(v), Some(at)) = (&self.views.manual, rest.strip_prefix(':')) {
+                    let (page, anchor) = match at.split_once('#') {
+                        Some((p, a)) => (p.to_string(), Some(a.to_string())),
+                        None => (at.to_string(), None),
+                    };
+                    v.update(cx, |v, cx| v.open(&page, anchor.as_deref(), cx));
+                }
+                if let (Some(v), Some(q)) = (&self.views.manual, rest.strip_prefix('?')) {
+                    v.update(cx, |v, cx| v.debug_search(q, cx));
+                }
+                continue;
+            }
             // "Dyno": the dyno tab with two made-up runs, compared;
             // "Dyno:empty" as it opens with none.
             if label == "Dyno" || label == "Dyno:empty" {

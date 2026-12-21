@@ -60,6 +60,7 @@ pub mod load_audit;
 pub mod lua;
 pub mod lua_assist;
 pub mod lua_reference;
+pub mod manual;
 pub mod pin_conflict;
 pub mod plugin_api;
 pub mod plugin_system;
