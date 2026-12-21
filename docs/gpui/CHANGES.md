@@ -191,6 +191,12 @@ are much slower).
 
 ![Tune File Diff](screenshots/tune-diff.png)
 
+### About and updates
+
+- **About** — a Settings section instead of a dialog: version and build, GitHub and Documentation, the licence, and the update check. Help › About LibreTune and Tools › Check for Updates… open it. A newer release shows its notes; until the app is packaged (M11) the button downloads it from GitHub rather than installing in place. The quiet check at start stays, as a toast. Test: Help › About LibreTune, Check now. Look for: "LibreTune 0.1.0 is the newest" or the newer version's notes; offline, a plain "Couldn't check". *(waiting for the hand test)*
+
+![Settings › About](screenshots/about.png)
+
 ## New
 
 ### Window and navigation
@@ -269,7 +275,7 @@ are much slower).
 - **Projects and history** — changing a project's definition from Settings; commit message format; git commits at markers, View Changes and branches in History; older restore point files; renaming on registered TS import; welcome-screen gauges; reconnect after firmware updates.
 - **Logging** — a shareable graph setup file (dropped: each log keeps its lanes); fixed lane min/max, colour choice and peak markers.
 - **AutoTune** — switching tables mid-session; reference CSV load/save; target AFR, algorithm and load source choice; reference tables; the tune health card; editing filter values other than the coolant floor.
-- **Still to come in M8** — the FOME fast comms toggle, onboarding, and the About page with its update check. Their Tools entries open a tab saying when they arrive.
+- **Still to come in M8** — the FOME fast comms toggle and onboarding. Their Tools entries open a tab saying when they arrive.
 - **Still to come in M9** — the command palette on a backend search index, pop-out windows and the assistant's pop-out.
 - **Plugins, kept as on main** — plugins aren't kept between runs and carry no manifest of their own; more waits for firmware makers' feedback.
 - **Not ported (unreachable in React)** — the SettingsView tab, New Tune / Open Tune dialogs, performance fields, quick start guide, action recorder, annotations panel, indicator panel settings, custom heatmap stops, volume and fuel-economy units; each still to be decided.

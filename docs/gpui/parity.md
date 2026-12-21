@@ -635,9 +635,9 @@ dropped.
 ### Help, onboarding, about
 - [ ] User manual viewer: TOC sidebar (`toc.json`, fallback), Home, sidebar toggle, Markdown sections, in-manual links, external links in browser, images, Prev/Next, Open Online — `components/dialogs/UserManualViewer.tsx` *(GPUI: a tab from Help › User Manual; contents from `SUMMARY.md`, grouped, resizes, hides, searches every page; "On this page" with the heading at the top marked; `#anchor` links land on their heading; Back as well as Home and Previous / Next; comes back where it was left; built 2026-12-21, waiting for the hand test)*
 - [ ] Onboarding at first start: 7 steps, progress dots, Previous / Next / Get Started, "don't show again", Open User Manual (`is_onboarding_completed`, `mark_onboarding_completed`) — `components/dialogs/OnboardingDialog.tsx` *(React: text names menu paths that don't exist)*
-- [ ] About: logo, version, build id, description, GitHub / Documentation links, licence — `components/tuner-ui/dialogs/AboutDialog.tsx`
-- [ ] Update check in About: Check / Checking…, up to date, error, "Version X available" + notes, Install and restart / Later — `components/tuner-ui/dialogs/UpdateSection.tsx`
-- [ ] Quiet update check at startup with a 10 s toast
+- [ ] About: logo, version, build id, description, GitHub / Documentation links, licence — `components/tuner-ui/dialogs/AboutDialog.tsx` *(GPUI: Settings › About, as the boards place it; Help › About LibreTune opens it; built 2026-12-21, waiting for the hand test)*
+- [ ] Update check in About: Check / Checking…, up to date, error, "Version X available" + notes, Install and restart / Later — `components/tuner-ui/dialogs/UpdateSection.tsx` *(GPUI: the same release feed as main's updater; a newer version shows its notes and a Download from GitHub button: installing in place waits for packaging (M11); built 2026-12-21, waiting for the hand test)*
+- [ ] Quiet update check at startup with a 10 s toast *(GPUI: at every start, a toast when a newer version is out; built 2026-12-21, waiting for the hand test)*
 
 ### Internationalization — `i18n/`
 - [ ] Language setting: English, Português (Brasil), Magyar (`language`) *(main offers these three; GPUI: Settings › Language (the board's list, with how much of the app each covers), else the system's language; built 2026-12-21, waiting for the hand test)*

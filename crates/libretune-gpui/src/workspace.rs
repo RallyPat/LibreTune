@@ -31,12 +31,13 @@ use libretune_core::protocol::ConnectionState;
 
 use crate::afr_cal_view::AfrCalView;
 use crate::app_menus::{
-    AddCheckpoint, AddMarker, CloseProject, CloseTab, CloseWindow, Connect, Disconnect, ExportTune,
-    FocusNextPane, FocusPreviousPane, ImportTsProject, LoadTune, MergePanes, Minimize, MoveTabLeft,
-    MoveTabRight, MoveTabToNextPane, MoveTabToPreviousPane, NewProject, NewTab, NextTab,
-    OpenProject, OpenSettings, OpenTool, PreviousTab, Quit, ReopenClosedTab, SearchIniOnline,
-    SearchSidebar, ShowHistory, SidebarOnLeft, SidebarOnRight, SplitDown, SplitRight, StopLogging,
-    ToggleAssistant, ToggleFullScreen, ToggleLogging, ToggleSidebar, UserManual, Zoom,
+    About, AddCheckpoint, AddMarker, CloseProject, CloseTab, CloseWindow, Connect, Disconnect,
+    ExportTune, FocusNextPane, FocusPreviousPane, ImportTsProject, LoadTune, MergePanes, Minimize,
+    MoveTabLeft, MoveTabRight, MoveTabToNextPane, MoveTabToPreviousPane, NewProject, NewTab,
+    NextTab, OpenProject, OpenSettings, OpenTool, PreviousTab, Quit, ReopenClosedTab,
+    SearchIniOnline, SearchSidebar, ShowHistory, SidebarOnLeft, SidebarOnRight, SplitDown,
+    SplitRight, StopLogging, ToggleAssistant, ToggleFullScreen, ToggleLogging, ToggleSidebar,
+    UserManual, Zoom,
 };
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
@@ -2518,6 +2519,12 @@ impl Workspace {
             self.leave_settings_window(cx);
             self.panes.open(views::plugins_tab(), "Plugins");
             self.panes_changed(cx);
+            return;
+        }
+        if id == "check_updates" {
+            // As main: About, checking right away.
+            self.open_settings_at(Some(Section::About), cx);
+            crate::about::check(self.backend.clone(), None, cx);
             return;
         }
         if id == "enter_dfu" {
@@ -6051,6 +6058,9 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
         });
     }
     on::<OpenSettings>(&workspace, cx, |w, cx| w.open_settings(cx));
+    on::<About>(&workspace, cx, |w, cx| {
+        w.open_settings_at(Some(Section::About), cx)
+    });
     on::<NewProject>(&workspace, cx, |w, cx| w.new_project(cx));
     on::<OpenProject>(&workspace, cx, |w, cx| w.open_project_folder(cx));
     on::<ImportTsProject>(&workspace, cx, |w, cx| w.import_ts_project(cx));

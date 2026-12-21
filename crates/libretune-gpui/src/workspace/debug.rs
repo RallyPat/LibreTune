@@ -237,6 +237,28 @@ impl Workspace {
                 }
                 continue;
             }
+            // "About" opens Settings › About; "About:new" with a made-up newer
+            // release found (nothing is fetched).
+            if let Some(rest) = label.strip_prefix("About") {
+                if rest == ":new" {
+                    cx.set_global(crate::about::Updates(crate::about::Check::Done(
+                        libretune_core::updates::UpdateCheck::Available(
+                            libretune_core::updates::Release {
+                                version: "0.3.0".into(),
+                                notes: Some(
+                                    "- Table Compare and Tune File Diff as tabs\n\
+                                     - The firmware tab\n\
+                                     - Settings › Language"
+                                        .into(),
+                                ),
+                                date: None,
+                            },
+                        ),
+                    )));
+                }
+                self.open_settings_at(Some(Section::About), cx);
+                continue;
+            }
             // "Compare:A+B" opens Table Compare on tables A and B; "Diff" opens
             // Tune File Diff with a made-up comparison (nothing is merged).
             if let Some(rest) = label.strip_prefix("Compare") {

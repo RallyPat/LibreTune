@@ -79,6 +79,7 @@ pub mod tools_menu;
 pub mod tune;
 pub mod tune_view;
 pub mod unit_conversion;
+pub mod updates;
 
 /// Re-export commonly used types
 pub mod prelude {

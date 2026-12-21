@@ -18,10 +18,11 @@ pub enum Section {
     Keyboard,
     Language,
     Definitions,
+    About,
 }
 
 impl Section {
-    pub const ALL: [Section; 12] = [
+    pub const ALL: [Section; 13] = [
         Section::General,
         Section::Appearance,
         Section::Connection,
@@ -34,6 +35,7 @@ impl Section {
         Section::Keyboard,
         Section::Language,
         Section::Definitions,
+        Section::About,
     ];
 
     pub fn label(self) -> &'static str {
@@ -50,6 +52,7 @@ impl Section {
             Section::Keyboard => "Keyboard",
             Section::Language => "Language",
             Section::Definitions => "ECU definitions",
+            Section::About => "About",
         }
     }
 
@@ -74,6 +77,7 @@ impl Section {
                  in English."
             }
             Section::Definitions => "The INI files LibreTune knows about.",
+            Section::About => "Which LibreTune this is, and whether a newer one is out.",
         }
     }
 
@@ -92,7 +96,7 @@ impl Section {
             | Section::General
             | Section::DataLogging => None,
             Section::AutoTune => Some("in M7"),
-            Section::Assistant => None,
+            Section::Assistant | Section::About => None,
         }
     }
 }
@@ -100,6 +104,7 @@ impl Section {
 /// A setting the window can show today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Setting {
+    About,
     Language,
     Mode,
     Theme,
@@ -226,6 +231,13 @@ pub const TOPICS: &[Topic] = &[
         Some(T::DiscordDetail),
     )
     .under("Discord Rich Presence"),
+    topic(
+        S::About,
+        "Version and updates",
+        "Which LibreTune this is, and whether a newer one is out.",
+        "about version update check new release build licence license github",
+        Some(T::About),
+    ),
     topic(
         S::Language,
         "Language",

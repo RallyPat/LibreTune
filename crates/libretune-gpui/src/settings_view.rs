@@ -426,6 +426,13 @@ impl SettingsView {
             return self.results(query, lt, cx);
         }
         let section = self.section;
+        if section == Section::About {
+            return v_flex()
+                .gap(px(12.))
+                .child(page_heading(section.label(), section.summary(), lt))
+                .child(crate::about::page(self.backend(cx), lt, cx))
+                .into_any_element();
+        }
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut group = None;
         for t in settings_model::topics(section) {
@@ -503,6 +510,16 @@ impl SettingsView {
             return div().into_any_element();
         }
         let (control, extra) = match setting {
+            // Found by search: the About page itself.
+            Setting::About => (
+                button("about-open", "Open About")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.search.update(cx, |s, cx| s.set_value("", window, cx));
+                        this.show(Section::About, cx);
+                    }))
+                    .into_any_element(),
+                None,
+            ),
             Setting::StatusBar | Setting::Shortcuts | Setting::Sidebar => {
                 self.layout_control(setting, lt, cx)
             }
@@ -2297,6 +2314,7 @@ fn section_icon(section: Section) -> &'static str {
         Section::Keyboard => icon::KEYBOARD,
         Section::Language => icon::LANGUAGE,
         Section::Definitions => icon::DEFINITIONS,
+        Section::About => icon::INFO,
     }
 }
 

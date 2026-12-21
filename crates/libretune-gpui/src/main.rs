@@ -1,5 +1,6 @@
 //! LibreTune's native desktop UI (work in progress; see docs/gpui/PLAN.md).
 
+mod about;
 mod afr_cal_view;
 mod afr_delay_view;
 mod app_menus;
@@ -193,6 +194,15 @@ fn main() {
                         Some(details),
                         cx,
                     );
+                }
+                // As main does: a quiet look for a newer release at every
+                // start, a toast if there is one. Not in screenshot runs.
+                #[cfg(debug_assertions)]
+                let look = !screenshot_run();
+                #[cfg(not(debug_assertions))]
+                let look = true;
+                if look {
+                    about::check(backend.clone(), Some(window.window_handle()), cx);
                 }
                 let workspace = cx.new(|cx| Workspace::new(backend, events, layout, window, cx));
                 workspace::install_actions(workspace.downgrade(), cx);

@@ -299,6 +299,14 @@ TCP stands in for an ECU.
      in React. A merge is one history entry ("Merged N settings from
      file"), the open tabs read again, and with an ECU connected it offers
      Write and Burn, as Load Tune does.
+  11. About and the update check at parity. *Built 2026-12-21, waiting
+     for the hand test.* Settings › About (`about.rs`), as the boards put
+     it in the Settings list; Help › About and Tools › Check for Updates…
+     open it (the latter checking at once). Core `updates` reads main's
+     release feed (`latest.json`) and compares versions; backend
+     `check_for_update` fetches it. A quiet check runs at start with a
+     toast when there's news. Installing in place needs a signed package,
+     so it waits for M11; until then the button opens the release page.
 - **M7 done (2026-12-18 – 2026-12-19)**: mockups agreed 2026-12-18 (the
   "AutoTune (M7)" row of the canvas). In six steps, each hand-tested:
   1. The AutoTune tab, watching: Start/Stop, the table picker (with a

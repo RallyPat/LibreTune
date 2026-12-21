@@ -83,6 +83,11 @@ ECU unless they say otherwise.
   Look for: they leave the list and the tables show them; Undo puts them
   back; with an ECU connected, the Write and Burn offer.
 
+- [ ] **About** — Help › About LibreTune, then Check now; also Tools ›
+  Check for Updates…. Look for: the version and build; GitHub and
+  Documentation open the browser; the check answers (or, with Wi-Fi off,
+  says it couldn't). At start, a toast only if a newer version exists.
+
 ## Hardware
 
 - [ ] **CAN bus on a real SLCAN adapter** (from about 2026-12-31) — the CAN
