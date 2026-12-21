@@ -658,13 +658,13 @@ dropped.
   - [x] Keyboard and View › Panes: Split Right ⌥⌘\\, Split Down ⌥⌘-, Focus Next/Previous Pane ⌥⌘→/←, Move Tab to Next/Previous Pane ⇧⌥⌘→/←, Merge All Panes
   - [x] Opening an item already open in another pane focuses it there; new items open in the focused pane *(changed 2026-12-17: picked on a new tab, a table or the Log already open (in any pane) becomes a fresh copy in that tab (a Log copy starts at its list); built, hand-tested 2026-12-17)*
   - [x] Layout saved per project (`panes/<project>.json`) and restored without items the INI no longer has
-- [ ] Pop a tab out into its own window (React: ↗ button or double-click a tab) — `hooks/useTabPopout.ts`, `PopOutWindow.tsx`
-  - [ ] Pop-out header: Dock (returns the tab to the main window) and close; window title; loading/error states
-  - [ ] All tab types can pop out *(React: console, loggers, port editor, datalog viewer show "Unsupported content type")*
-  - [ ] Live data and table/curve edits stay in sync both ways
-  - [ ] Burn and "open table" work from a pop-out *(React: events nobody listens to)*
-  - [ ] The Dashboard pops out without being duplicated *(React: duplicated)*
-  - [ ] Window position and size remembered (`tauri-plugin-window-state`)
+- [ ] Pop a tab out into its own window (React: ↗ button or double-click a tab) — `hooks/useTabPopout.ts`, `PopOutWindow.tsx` *(GPUI: `workspace/popouts.rs`; the tab menu's Open in New Window, the ↗ on the active tab, or a double click; built 2026-12-21, waiting for the hand test)*
+  - [ ] Pop-out header: Dock (returns the tab to the main window) and close; window title; loading/error states *(GPUI: the tab's icon and name, Burn, Dock; the window is titled "<tab> — LibreTune"; closing it closes the tab (⌘⇧T reopens it), asking first about work that ends with it; ⌘W and ⇧⌘W close the pop-out)*
+  - [ ] All tab types can pop out *(React: console, loggers, port editor, datalog viewer show "Unsupported content type")* *(GPUI: all but a new tab)*
+  - [ ] Live data and table/curve edits stay in sync both ways *(GPUI: the window draws the tab's own view, so there is one copy to keep in sync; live values reach popped tables, curves and dialogs)*
+  - [ ] Burn and "open table" work from a pop-out *(React: events nobody listens to)* *(GPUI: Burn in its header; what a popped dialog opens goes to the main window)*
+  - [ ] The Dashboard pops out without being duplicated *(React: duplicated)* *(GPUI: opening something that is popped out, the title bar's Dashboard too, brings its window forward)*
+  - [ ] Window position and size remembered (`tauri-plugin-window-state`) *(GPUI: kept with the pane layout per project; popped tabs reopen in their windows at the next start; a docked tab's window place is kept for its next pop-out)*
 - [ ] AI assistant pop-out (460×720) with Dock, sharing the docked panel's chat *(React: separate, history-less AgentDock)* — `components/agent/AgentDock.tsx`
 - [x] Quit prompt (#425; React has none) — built ahead of M9 (`leaving.rs`), hand-tested 2026-12-17
   - [x] ⌘W closes the focused pane's tab (then the empty pane), never the window; Window › Close Window is ⇧⌘W

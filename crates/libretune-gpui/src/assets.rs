@@ -12,6 +12,10 @@ const EXTRA: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/equal.svg"),
     ),
     ("icons/x.svg", include_bytes!("../assets/icons/x.svg")),
+    (
+        "icons/square-arrow-down-left.svg",
+        include_bytes!("../assets/icons/square-arrow-down-left.svg"),
+    ),
     ("icons/info.svg", include_bytes!("../assets/icons/info.svg")),
     (
         "icons/grid-3x3.svg",
@@ -196,6 +200,8 @@ pub mod icon {
     pub const FIRMWARE: &str = "icons/cpu.svg";
     pub const HOME: &str = "icons/house.svg";
     pub const EXTERNAL: &str = "icons/external-link.svg";
+    /// A pop-out's Dock: back into the main window.
+    pub const DOCK: &str = "icons/square-arrow-down-left.svg";
     /// Swap two things (Table Compare's A and B).
     pub const SWAP: &str = "icons/arrow-left-right.svg";
     /// Settings › Language.

@@ -163,6 +163,33 @@ pub struct Panes {
     /// Chrome reopens tabs closed before a restart).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     closed: Vec<ClosedTab>,
+    /// Tabs popped out into windows of their own (#424), kept with the
+    /// layout so they come back in their windows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    popped: Vec<PoppedTab>,
+    /// Something [`Panes::open`] was asked for that is in a window of its
+    /// own: that window is to come forward. Not saved.
+    #[serde(skip)]
+    raise: Option<(Content, u32)>,
+    /// Where windows of tabs since docked or closed were, so popping the
+    /// same thing out again puts it back there; the last few.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    places: Vec<PoppedTab>,
+}
+
+/// A tab in a window of its own, and where that window was last.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PoppedTab {
+    pub tab: Tab,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<crate::layout::SavedWindow>,
+}
+
+impl PoppedTab {
+    /// What tells it apart: its content and copy.
+    pub fn key(&self) -> (Content, u32) {
+        (self.tab.content.clone(), self.tab.copy)
+    }
 }
 
 /// A closed tab and where it was.
@@ -185,6 +212,9 @@ impl Default for Panes {
             focused: 0,
             next_id: 1,
             closed: Vec::new(),
+            popped: Vec::new(),
+            raise: None,
+            places: Vec::new(),
         }
     }
 }
@@ -255,6 +285,10 @@ impl Panes {
     /// Show `content`: if a pane has it open, focus that pane and its tab;
     /// else open it in the focused pane.
     pub fn open(&mut self, content: Content, title: impl Into<String>) {
+        if let Some(popped) = self.popped.iter().find(|p| p.tab.content == content) {
+            self.raise = Some(popped.key());
+            return;
+        }
         if let Some((pane, index)) = self.find(&content) {
             self.focused = pane;
             self.panes.get_mut(&pane).expect("found").activate(index);
@@ -267,7 +301,7 @@ impl Panes {
     /// pane on its right, focused. If a pane has it open already, that
     /// pane and tab are focused instead, as [`Panes::open`] does.
     pub fn open_beside(&mut self, content: Content, title: impl Into<String>) {
-        if self.find(&content).is_some() {
+        if self.find(&content).is_some() || self.popped.iter().any(|p| p.tab.content == content) {
             self.open(content, title);
             return;
         }
@@ -306,9 +340,7 @@ impl Panes {
             return false;
         }
         let Some(last) = self
-            .panes
-            .values()
-            .flat_map(|tabs| tabs.all())
+            .every_tab()
             .filter(|t| t.content == tab.content)
             .map(|t| t.copy)
             .max()
@@ -446,9 +478,7 @@ impl Panes {
             return false;
         };
         let copy = self
-            .panes
-            .values()
-            .flat_map(|tabs| tabs.all())
+            .every_tab()
             .filter(|t| t.content == tab.content)
             .map(|t| t.copy)
             .max()
@@ -574,6 +604,10 @@ impl Panes {
             next_id: id + 1,
             // Their panes are gone: they come back in this one.
             closed: std::mem::take(&mut self.closed),
+            // Windows of their own stay so.
+            popped: std::mem::take(&mut self.popped),
+            raise: None,
+            places: std::mem::take(&mut self.places),
         };
     }
 
@@ -591,9 +625,119 @@ impl Panes {
         for tabs in self.panes.values_mut() {
             tabs.retain_retitle(&mut keep);
         }
+        self.popped.retain_mut(|p| match keep(&p.tab) {
+            Some(title) => {
+                p.tab.title = title;
+                true
+            }
+            None => false,
+        });
         for pane in self.order() {
             self.close_if_empty(pane);
         }
+    }
+
+    /// Every tab, in panes or in windows of their own.
+    fn every_tab(&self) -> impl Iterator<Item = &Tab> {
+        self.panes
+            .values()
+            .flat_map(|tabs| tabs.all())
+            .chain(self.popped.iter().map(|p| &p.tab))
+    }
+
+    /// Whether `content` is open, in a pane or a window of its own.
+    pub fn is_open(&self, content: &Content) -> bool {
+        self.find(content).is_some() || self.popped.iter().any(|p| &p.tab.content == content)
+    }
+
+    /// The tabs in windows of their own.
+    pub fn popped(&self) -> &[PoppedTab] {
+        &self.popped
+    }
+
+    /// Put a tab in a window of its own: out of its pane (which closes if
+    /// left empty, unless it is the last), where that window was last if
+    /// this tab had one before. False if there's no such tab.
+    pub fn pop_out(&mut self, pane: PaneId, index: usize) -> bool {
+        // A new tab is only somewhere to pick from.
+        let poppable = self
+            .panes
+            .get(&pane)
+            .and_then(|tabs| tabs.all().get(index))
+            .is_some_and(|t| t.content != Content::NewTab);
+        let Some(tab) = poppable.then(|| self.take((pane, index))).flatten() else {
+            return false;
+        };
+        let window = self
+            .places
+            .iter()
+            .position(|p| p.tab.content == tab.content)
+            .map(|i| self.places.remove(i))
+            .and_then(|p| p.window);
+        self.popped.push(PoppedTab { tab, window });
+        self.close_if_empty(pane);
+        true
+    }
+
+    /// Back from its own window into the focused pane, last and active.
+    pub fn dock(&mut self, key: &(Content, u32)) -> bool {
+        let Some(i) = self.popped.iter().position(|p| &p.key() == key) else {
+            return false;
+        };
+        let popped = self.popped.remove(i);
+        let tab = popped.tab.clone();
+        self.keep_place(popped);
+        let tabs = self.focused_tabs_mut();
+        let at = tabs.len();
+        tabs.insert(at, tab);
+        tabs.activate(at);
+        true
+    }
+
+    /// Its window closed: the tab goes, and ⌘⇧T brings it back in the
+    /// focused pane.
+    pub fn close_popped(&mut self, key: &(Content, u32)) -> bool {
+        let Some(i) = self.popped.iter().position(|p| &p.key() == key) else {
+            return false;
+        };
+        let popped = self.popped.remove(i);
+        let tab = popped.tab.clone();
+        self.keep_place(popped);
+        let index = self.focused_tabs().len();
+        self.remember_closed(self.focused, vec![(index, tab)]);
+        true
+    }
+
+    /// Remember where a docked or closed tab's window was.
+    fn keep_place(&mut self, popped: PoppedTab) {
+        if popped.window.is_none() {
+            return;
+        }
+        self.places.retain(|p| p.tab.content != popped.tab.content);
+        self.places.push(popped);
+        let over = self.places.len().saturating_sub(CLOSED_KEPT);
+        self.places.drain(..over);
+    }
+
+    /// Where a popped tab's window is now (moved or resized).
+    pub fn set_popped_window(
+        &mut self,
+        key: &(Content, u32),
+        window: crate::layout::SavedWindow,
+    ) -> bool {
+        match self.popped.iter_mut().find(|p| &p.key() == key) {
+            Some(p) if p.window != Some(window) => {
+                p.window = Some(window);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// A popped tab asked for by [`Panes::open`], whose window is to come
+    /// forward; once.
+    pub fn take_raise(&mut self) -> Option<(Content, u32)> {
+        self.raise.take()
     }
 
     fn take(&mut self, (pane, index): (PaneId, usize)) -> Option<Tab> {
@@ -661,6 +805,8 @@ impl Panes {
             });
             tabs.repair();
         }
+        self.popped
+            .retain(|p| seen.insert((p.tab.content.clone(), p.tab.copy)));
         for pane in order {
             self.close_if_empty(pane);
         }
@@ -1049,6 +1195,9 @@ mod tests {
             focused: 42,
             next_id: 0,
             closed: Vec::new(),
+            popped: Vec::new(),
+            raise: None,
+            places: Vec::new(),
         };
         let fixed = broken.repair();
         assert_eq!(shape(&fixed), ["*VE"]);
@@ -1071,6 +1220,9 @@ mod tests {
             focused: 1,
             next_id: 2,
             closed: Vec::new(),
+            popped: Vec::new(),
+            raise: None,
+            places: Vec::new(),
         };
         assert_eq!(same_pane_twice.repair(), Panes::default());
         std::fs::remove_dir_all(&dir).ok();
@@ -1176,5 +1328,65 @@ mod tests {
         let mut back: Panes = serde_json::from_str(&json).unwrap();
         assert!(back.reopen());
         assert_eq!(names(&back), ["A", "B", "C", "D"]);
+    }
+
+    #[test]
+    fn a_tab_pops_out_comes_forward_when_opened_and_docks_back() {
+        let names = |p: &Panes| -> Vec<String> {
+            p.focused_tabs()
+                .all()
+                .iter()
+                .map(|t| t.title.clone())
+                .collect()
+        };
+        let mut panes = Panes::default();
+        panes.close(0, 0);
+        panes.open(ini("A"), "A");
+        panes.open(ini("B"), "B");
+        assert!(panes.pop_out(0, 1));
+        assert_eq!(names(&panes), ["A"]);
+        assert_eq!(panes.popped().len(), 1);
+        let key = panes.popped()[0].key();
+
+        // Opening it again brings its window forward, not a second tab.
+        panes.open(ini("B"), "B");
+        assert_eq!(names(&panes), ["A"]);
+        assert_eq!(panes.take_raise(), Some(key.clone()));
+        assert_eq!(panes.take_raise(), None, "once");
+
+        // Kept with the layout, with where its window is.
+        let place = crate::layout::SavedWindow {
+            x: 10.0,
+            y: 20.0,
+            width: 500.0,
+            height: 400.0,
+            state: Default::default(),
+        };
+        assert!(panes.set_popped_window(&key, place));
+        let json = serde_json::to_string(&panes).unwrap();
+        let mut back = Panes::parse(&json).unwrap();
+        assert_eq!(back.popped(), panes.popped());
+
+        // Docked: last and active in the focused pane; popped again, its
+        // window goes back where it was.
+        assert!(back.dock(&key));
+        assert_eq!(names(&back), ["A", "B"]);
+        assert_eq!(back.focused_tabs().active_index(), 1);
+        assert!(back.pop_out(0, 1));
+        assert_eq!(back.popped()[0].window, Some(place));
+
+        // Its window closed: the tab goes, and ⌘⇧T reopens it in a pane.
+        assert!(back.close_popped(&key));
+        assert!(back.popped().is_empty());
+        assert!(back.reopen());
+        assert_eq!(names(&back), ["A", "B"]);
+
+        // The last tab of the last pane can pop out: the pane stays, empty.
+        let mut one = Panes::default();
+        one.close(0, 0);
+        one.open(ini("A"), "A");
+        assert!(one.pop_out(0, 0));
+        assert_eq!(one.count(), 1);
+        assert!(one.focused_tabs().is_empty());
     }
 }

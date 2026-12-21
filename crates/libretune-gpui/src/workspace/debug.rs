@@ -252,6 +252,32 @@ impl Workspace {
                 }
                 continue;
             }
+            // "PopOut" pops the focused pane's tab out into its own window.
+            if label == "PopOut" {
+                let pane = self.panes.focused();
+                let index = self.panes.focused_tabs().active_index();
+                if self.panes.pop_out(pane, index) {
+                    self.panes_changed(cx);
+                }
+                continue;
+            }
+            // "Dock" puts every popped tab back (after a moment: their
+            // windows open first).
+            if label == "Dock" {
+                cx.spawn(async |this, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(3))
+                        .await;
+                    let _ = this.update(cx, |w, cx| {
+                        let keys: Vec<_> = w.panes.popped().iter().map(|p| p.key()).collect();
+                        for key in keys {
+                            w.dock(&key, cx);
+                        }
+                    });
+                })
+                .detach();
+                continue;
+            }
             // "Palette:words" opens the command palette with those words
             // typed ("Palette" alone: empty).
             if let Some(rest) = label.strip_prefix("Palette") {

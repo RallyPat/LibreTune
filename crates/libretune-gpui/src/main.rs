@@ -160,9 +160,11 @@ fn main() {
             app_actions(cx);
             // Binds the shortcuts and sets the menus, which show them.
             keys::install(custom_keys.clone(), backend.clone(), cx);
-            // One main window: closing it quits, as the Tauri app does.
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
+            // One main window: closing it quits, as the Tauri app does,
+            // with any tab windows (they come back at the next start).
+            cx.on_window_closed(|cx, closed| {
+                let main = cx.try_global::<MainWindow>().map(|m| m.0);
+                if cx.windows().is_empty() || main == Some(closed) {
                     cx.quit();
                 }
             })
@@ -184,6 +186,7 @@ fn main() {
                 ..options
             };
             gpui_kit::open_window(options, cx, move |window, cx| {
+                cx.set_global(MainWindow(window.window_handle().window_id()));
                 #[cfg(all(debug_assertions, target_os = "macos"))]
                 if screenshot_run() {
                     pass_clicks_through(window);
@@ -242,18 +245,24 @@ fn main() {
     drop(runtime);
 }
 
+/// The main window, to quit when it closes (not when a tab's own
+/// window does).
+struct MainWindow(WindowId);
+
+impl Global for MainWindow {}
+
 /// Debug builds: a run on scratch data (`LIBRETUNE_DEBUG_DATA`) is a
 /// screenshot run. Its window must never take the user's input: it opens
 /// without focus, doesn't bring the app forward, floats (so it keeps being
 /// drawn) and lets clicks through to whatever is under it (someone clicking their own LibreTune window where
 /// this one appeared would otherwise change this run's settings).
 #[cfg(debug_assertions)]
-fn screenshot_run() -> bool {
+pub(crate) fn screenshot_run() -> bool {
     std::env::var_os("LIBRETUNE_DEBUG_DATA").is_some()
 }
 
 #[cfg(all(debug_assertions, target_os = "macos"))]
-fn pass_clicks_through(window: &Window) {
+pub(crate) fn pass_clicks_through(window: &Window) {
     use objc2::msg_send;
     use objc2::runtime::{AnyObject, Bool};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};

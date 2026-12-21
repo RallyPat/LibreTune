@@ -262,10 +262,11 @@ impl Workspace {
                 .order()
                 .into_iter()
                 .filter_map(|pane| self.panes.tabs(pane))
-                .flat_map(|tabs| tabs.all()),
+                .flat_map(|tabs| tabs.all())
+                .chain(self.panes.popped().iter().map(|p| &p.tab)),
         );
         // A closed Settings tab lets its view go (a whole-window one stays).
-        if self.settings_in_tab() && self.panes.find(&Content::Settings).is_none() {
+        if self.settings_in_tab() && !self.panes.is_open(&Content::Settings) {
             self.settings = None;
         }
         if self.panes.find(&Content::NewTab).is_none() {
@@ -588,7 +589,7 @@ impl Workspace {
     fn make_window_views(&mut self, cx: &mut Context<Self>) {
         let settings = self.settings.is_none()
             && !self.settings_coming
-            && self.panes.find(&Content::Settings).is_some();
+            && self.panes.is_open(&Content::Settings);
         let new_tab = self.new_tab.is_none()
             && !self.new_tab_coming
             && self.panes.find(&Content::NewTab).is_some();
@@ -619,7 +620,7 @@ impl Workspace {
                     if let Some(view) = settings {
                         w.settings_coming = false;
                         // Still open (it may have closed meanwhile).
-                        if w.settings.is_none() && w.panes.find(&Content::Settings).is_some() {
+                        if w.settings.is_none() && w.panes.is_open(&Content::Settings) {
                             w.settings = Some(view);
                         }
                     }
@@ -873,10 +874,8 @@ impl Workspace {
     /// read on their own.
     pub(super) fn reload_brought_forward(&mut self, cx: &mut Context<Self>) {
         let now: HashSet<(Kind, String, u32)> = self
-            .panes
-            .order()
+            .shown_tabs()
             .into_iter()
-            .filter_map(|pane| self.panes.tabs(pane)?.active().cloned())
             .filter_map(|tab| match tab.content {
                 Content::Ini { kind, target }
                     if matches!(kind, Kind::Table | Kind::Curve | Kind::Dialog) =>
@@ -954,9 +953,8 @@ impl Workspace {
         self.embeds_written(Kind::Curve, &from.0, None, cx);
     }
 
-    /// The dialog page `pane` shows, if any.
-    pub(super) fn pane_dialog(&self, pane: PaneId) -> Option<Entity<DialogView>> {
-        let tab = self.panes.tabs(pane)?.active()?;
+    /// The dialog page `tab` shows, if any.
+    pub(super) fn tab_dialog(&self, tab: &Tab) -> Option<Entity<DialogView>> {
         match &tab.content {
             Content::Ini {
                 kind: Kind::Dialog,
@@ -970,9 +968,8 @@ impl Workspace {
         }
     }
 
-    /// The curve `pane` shows, if any.
-    pub(super) fn pane_curve(&self, pane: PaneId) -> Option<Entity<CurveView>> {
-        let tab = self.panes.tabs(pane)?.active()?;
+    /// The curve `tab` shows, if any.
+    pub(super) fn tab_curve(&self, tab: &Tab) -> Option<Entity<CurveView>> {
         match &tab.content {
             Content::Ini {
                 kind: Kind::Curve,
@@ -1095,16 +1092,25 @@ impl Workspace {
 
     /// The table each pane shows, if any.
     pub(super) fn visible_tables(&self) -> Vec<Entity<TableView>> {
-        self.panes
-            .order()
-            .into_iter()
-            .filter_map(|pane| self.pane_table(pane))
+        self.shown_tabs()
+            .iter()
+            .filter_map(|tab| self.tab_table(tab))
             .collect()
     }
 
-    /// The table `pane` shows, directly or as its dialog's.
-    pub(super) fn pane_table(&self, pane: PaneId) -> Option<Entity<TableView>> {
-        let tab = self.panes.tabs(pane)?.active()?;
+    /// The tabs on screen: each pane's active one, and those in windows of
+    /// their own.
+    pub(super) fn shown_tabs(&self) -> Vec<Tab> {
+        self.panes
+            .order()
+            .into_iter()
+            .filter_map(|pane| self.panes.tabs(pane)?.active().cloned())
+            .chain(self.panes.popped().iter().map(|p| p.tab.clone()))
+            .collect()
+    }
+
+    /// The table `tab` shows, directly or as its dialog's.
+    pub(super) fn tab_table(&self, tab: &Tab) -> Option<Entity<TableView>> {
         match &tab.content {
             Content::Ini {
                 kind: Kind::Table,

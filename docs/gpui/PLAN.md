@@ -141,6 +141,17 @@ TCP stands in for an ECU.
      channel goes into or out of the status bar; recent picks are kept per
      project. The sidebar's search reads its words from the same index and
      opens a dialog found by a field at that field.
+  2. Tabs in windows of their own (#424). *Built 2026-12-21, waiting for
+     the hand test.* `workspace/popouts.rs`: the tab menu's Open in New
+     Window, the ↗ on the active tab or a double click moves the tab out
+     of its pane into `Panes::popped`, kept with the layout with its
+     window's place. The window draws the tab's own view (so nothing is
+     copied or synced) under a header with Burn and Dock; ⌘W, ⇧⌘W and its
+     close button close the tab, asking first about work that ends with
+     it; ⌘⇧T reopens it in a pane. `Panes::open` of something popped
+     brings its window forward (the Dashboard is never drawn twice). A
+     project closing closes the windows and leaves the tabs popped; the
+     main window closing quits.
 - **M8 built (2026-12-19 to 2026-12-21), waiting for the hand tests**
   in `HANDTEST.md`: console and Lua mockups agreed
   2026-12-19 (the "Console" and "Lua script" boards of the canvas, from

@@ -102,6 +102,14 @@ ECU unless they say otherwise.
   lights briefly; the table opens in a pane on the right; the command runs
   where you were; the channel goes into the status bar (Enter again takes
   it out); what you picked comes first next time, also after a restart.
+- [ ] **Tabs in their own windows** — pop the Dashboard out (↗ on its
+  tab), a table (double-click its tab) and a dialog (tab menu › Open in
+  New Window). Edit the table in its window, burn from its header, press
+  the title bar's Dashboard. Quit with them open and start again; Dock
+  one; close another with its red button, then ⌘⇧T. Look for: live values
+  everywhere; the Dashboard's window coming forward (not a second one);
+  the windows back where they were; Dock puts the tab last in the focused
+  pane; a closed one reopens as a tab.
 - [ ] **Sidebar search finds fields** — "/" then a word that's only a
   field's name (e.g. "dwell"), Enter. Look for: the dialog opens at that
   field, lit.

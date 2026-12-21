@@ -3,6 +3,7 @@
 
 #[cfg(debug_assertions)]
 mod debug;
+mod popouts;
 mod views;
 
 use views::TabViews;
@@ -129,6 +130,10 @@ pub struct Workspace {
     /// Everything in the INI a search can go to (the backend's
     /// `search_index`), read again each time the palette opens.
     findables: Vec<Findable>,
+    /// The windows of tabs popped out of the panes (#424).
+    popouts: popouts::PopOuts,
+    /// Saves the layout once a pop-out has stayed put a moment.
+    popout_save: Option<Task<()>>,
     /// The command palette (⌘K), made when first opened; shown while
     /// `palette_open`.
     palette: Option<Entity<Palette>>,
@@ -359,6 +364,8 @@ impl Workspace {
             nodes: Vec::new(),
             search_index: HashMap::new(),
             findables: Vec::new(),
+            popouts: Default::default(),
+            popout_save: None,
             palette: None,
             palette_open: false,
             _palette_events: None,
@@ -703,11 +710,11 @@ impl Workspace {
                 for table in self.visible_tables() {
                     table.update(cx, |t, cx| t.set_live(&self.values, cx));
                 }
-                for pane in self.panes.order() {
-                    if let Some(curve) = self.pane_curve(pane) {
+                for tab in self.shown_tabs() {
+                    if let Some(curve) = self.tab_curve(&tab) {
                         curve.update(cx, |c, cx| c.set_live(&self.values, cx));
                     }
-                    if let Some(dialog) = self.pane_dialog(pane) {
+                    if let Some(dialog) = self.tab_dialog(&tab) {
                         dialog.update(cx, |d, cx| d.set_live(&self.values, cx));
                     }
                 }
@@ -2213,6 +2220,7 @@ impl Workspace {
         self.project = None;
         self.settings = None;
         self.recent.clear();
+        self.close_popout_windows(cx);
         self.panes = Panes::default();
         self.sync_views(cx);
         self.views.clear();
@@ -3517,7 +3525,14 @@ impl Workspace {
         self.note_recent();
         // Also checks which tabs are busy, by their new places.
         self.sync_views(cx);
+        self.sync_popouts(cx);
         self.reload_brought_forward(cx);
+        self.save_panes(cx);
+        cx.notify();
+    }
+
+    /// Keep the pane layout (with the pop-outs) for this project.
+    fn save_panes(&mut self, cx: &mut Context<Self>) {
         if let (Some(key), Some(AppData(dir))) = (&self.project_key, cx.try_global::<AppData>()) {
             if let Err(e) = self.panes.save(dir, key) {
                 notify::toast(
@@ -3528,7 +3543,6 @@ impl Workspace {
                 );
             }
         }
-        cx.notify();
     }
 
     /// Bring back this project's pane layout, without items the INI no
@@ -3566,9 +3580,11 @@ impl Workspace {
                 .map(|n| n.label.clone()),
             _ => Some(tab.title.clone()),
         });
+        self.close_popout_windows(cx);
         self.panes = panes;
         self.project_key = Some(key);
         self.sync_views(cx);
+        self.sync_popouts(cx);
     }
 
     /// Quit, Close Window or the close button (#425): ask first when the
@@ -4740,6 +4756,25 @@ impl Workspace {
                             })),
                     )
                 })
+                // The active tab can pop out into a window of its own.
+                .when(is_active && tab.content != Content::NewTab, |t| {
+                    t.child(
+                        div()
+                            .id(("pop-out-tab", i))
+                            .flex()
+                            .rounded(px(4.))
+                            .text_color(colors.faint)
+                            .hover(|s| s.bg(colors.raised).text_color(colors.text))
+                            .child(Icon::empty().path(icon::EXTERNAL).size(px(12.)))
+                            .tooltip(|window, cx| {
+                                Tooltip::new("Open in New Window").build(window, cx)
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.tab_command(pane, i, TabCommand::PopOut, cx);
+                            })),
+                    )
+                })
                 .when(closable, |t| {
                     t.child(
                         div()
@@ -4768,7 +4803,12 @@ impl Workspace {
                         }
                     }),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
+                // A double click pops it out, as in the Tauri app.
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    if event.click_count() == 2 {
+                        this.tab_command(pane, i, TabCommand::PopOut, cx);
+                        return;
+                    }
                     this.panes.activate(pane, i);
                     this.panes_changed(cx);
                 }))
@@ -4899,6 +4939,7 @@ impl Workspace {
             }
             TabCommand::Shift(forward) => self.panes.shift(pane, index, forward),
             TabCommand::NewPane => self.panes.split((pane, index), pane, Edge::Right),
+            TabCommand::PopOut => self.panes.pop_out(pane, index),
             TabCommand::Close => {
                 self.close_tabs(pane, Closing::One(index), cx);
                 false
@@ -4938,6 +4979,11 @@ impl Workspace {
 
     fn content(&self, pane: PaneId, lt: &Lt, cx: &mut Context<Self>) -> AnyElement {
         let tab = self.panes.tabs(pane).and_then(|t| t.active()).cloned();
+        self.tab_body(tab, lt, cx)
+    }
+
+    /// A tab's page (none: an empty pane's), in a pane or a pop-out.
+    fn tab_body(&self, tab: Option<Tab>, lt: &Lt, cx: &mut Context<Self>) -> AnyElement {
         if tab.as_ref().is_some_and(|t| t.content == Content::NewTab) {
             return match &self.new_tab {
                 Some(view) => view.clone().into_any_element(),
@@ -6574,11 +6620,9 @@ pub(crate) fn burn_button(
             b.child(if burning { burning_label } else { burn_label })
         })
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        .on_click(|_, window, cx| window.dispatch_action(Box::new(CommandPalette), cx))
 }
 
-/// Where the command palette will be (M9: PLAN "Command palette and the
-/// search index"); shown as the design draws it.
+/// The title bar's search: opens the command palette.
 fn search_button(with_prompt: bool, keys: Option<String>, lang: &str, lt: &Lt) -> impl IntoElement {
     let (prompt, tip) = (
         crate::i18n::tr(lang, "common:bar.search"),
@@ -6605,7 +6649,10 @@ fn search_button(with_prompt: bool, keys: Option<String>, lang: &str, lt: &Lt) -
                 .text_size(lt.text(text::TINY))
                 .child(keys)
         }))
+        .cursor_pointer()
+        .hover(|b| b.text_color(colors.muted))
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .on_click(|_, window, cx| window.dispatch_action(Box::new(CommandPalette), cx))
 }
 
 /// A sidebar row's icon: one picked from its label (core
@@ -6721,6 +6768,8 @@ enum TabCommand {
     /// One place right (`true`) or left.
     Shift(bool),
     NewPane,
+    /// Into a window of its own.
+    PopOut,
     Close,
     CloseOthers,
 }
@@ -6752,6 +6801,7 @@ impl TabMenu {
             let row = match command {
                 TabCommand::Duplicate => row.icon(icon::DUPLICATE),
                 TabCommand::Pin(_) => row.icon(icon::PIN),
+                TabCommand::PopOut => row.icon(icon::EXTERNAL),
                 _ => row,
             };
             row.disabled(!enabled)
@@ -6772,6 +6822,7 @@ impl TabMenu {
             .item(item("Move Left", self.left, TabCommand::Shift(false)))
             .item(item("Move Right", self.right, TabCommand::Shift(true)))
             .item(item("Move to New Pane", self.new_pane, TabCommand::NewPane))
+            .item(item("Open in New Window", true, TabCommand::PopOut))
             .separator()
             .item(item("Close", self.close, TabCommand::Close))
             .item(item(

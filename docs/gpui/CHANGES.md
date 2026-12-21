@@ -214,6 +214,10 @@ are much slower).
 - **Busy dot on tabs** — for work running out of sight. Test: start recording, switch tabs.
 - **Browser-style tab keys** — ⌘1–⌘9, ⇧⌘T reopens closed tabs. Test: close three tabs, reopen them. Look for: each back where it was.
 - **Asks before quitting or closing busy work** — unburned changes, AutoTune, recording, capture or CAN bus. Test: start a recording, press ⌘Q.
+- **Tabs in windows of their own** — the tab menu's Open in New Window, the ↗ on the active tab, or a double click; the window has Burn and Dock, shows the same view (no copy to sync), and comes back where it was after a restart. Opening a popped item brings its window forward. *(waiting for the hand test)* Test: pop out the Dashboard and a table, edit the table, quit and reopen, Dock. Look for: live values in both windows; the Dashboard never twice.
+
+![The Dashboard in a window of its own, with Burn and Dock in its header.](screenshots/popout-dashboard.png)
+
 - **Text size, density, accent** — Test: Settings › Appearance with a table open beside it.
 
 - **Find anything (⌘K)** — one search over every dialog, table and field in the INI, the live channels, the app's commands and Settings, grouped, with the best group first and recent picks on top. Enter on a field opens its dialog scrolled to it and lit; ⌘Enter opens it beside; a switched-off field says which condition it needs. *(waiting for the hand test)* Test: ⌘K, "idle tar", Enter on a field; Tab to narrow; ">" for commands. Look for: the right field, lit; commands running where you were.
@@ -286,6 +290,6 @@ are much slower).
 - **Logging** — a shareable graph setup file (dropped: each log keeps its lanes); fixed lane min/max, colour choice and peak markers.
 - **AutoTune** — switching tables mid-session; reference CSV load/save; target AFR, algorithm and load source choice; reference tables; the tune health card; editing filter values other than the coolant floor.
 - **FOME fast comms** — not carried over: on main the toggle is a checkbox nothing reads, so it switched nothing. It comes back when FOME says what it should do.
-- **Still to come in M9** — pop-out windows and the assistant's pop-out.
+- **Still to come in M9** — the assistant's pop-out.
 - **Plugins, kept as on main** — plugins aren't kept between runs and carry no manifest of their own; more waits for firmware makers' feedback.
 - **Not ported (unreachable in React)** — the SettingsView tab, New Tune / Open Tune dialogs, performance fields, quick start guide, action recorder, annotations panel, indicator panel settings, custom heatmap stops, volume and fuel-economy units; each still to be decided.
