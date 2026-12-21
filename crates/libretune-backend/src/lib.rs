@@ -87,6 +87,7 @@ pub mod realtime_get;
 pub mod realtime_stream;
 pub mod restore_points;
 pub mod save_tune;
+pub mod search_index;
 pub mod sensor_calibration;
 pub mod settings;
 pub mod signature;

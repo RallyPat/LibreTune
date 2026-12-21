@@ -93,6 +93,19 @@ ECU unless they say otherwise.
   Look for: closing it without Get Started brings it back next start;
   Get Started or the tick doesn't; Help › Getting Started always opens it.
 
+## Workspace (M9, from 2026-12-21)
+
+- [ ] **Find anything (⌘K)** — press ⌘K (or click the title bar's search),
+  type "idle tar", move with ↑↓, Enter on a field; again with ⌘Enter on a
+  table; Tab to narrow to one group; ">" then a command's name; Enter on a
+  live channel. Look for: the dialog opens scrolled to the field and it
+  lights briefly; the table opens in a pane on the right; the command runs
+  where you were; the channel goes into the status bar (Enter again takes
+  it out); what you picked comes first next time, also after a restart.
+- [ ] **Sidebar search finds fields** — "/" then a word that's only a
+  field's name (e.g. "dwell"), Enter. Look for: the dialog opens at that
+  field, lit.
+
 ## Hardware
 
 - [ ] **CAN bus on a real SLCAN adapter** (from about 2026-12-31) — the CAN

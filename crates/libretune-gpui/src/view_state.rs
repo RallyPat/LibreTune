@@ -87,6 +87,9 @@ pub struct ViewState {
     /// Tune File Diff: the files and how the list is shown.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_diff: Option<crate::file_diff_view::SavedDiff>,
+    /// The command palette: what it picked lately, latest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recent: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

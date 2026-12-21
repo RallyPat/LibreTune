@@ -124,6 +124,23 @@ TCP stands in for an ECU.
   dialogs, dashboard, project and connection flows. `parity.md` has their
   rows ticked; the ones still open are not built yet, belong to a later
   milestone, can't be tried on macOS, or are left out pending a decision.
+- **M9 under way (from 2026-12-21)**, after the "Palette" and "Windows"
+  boards of the canvas. Panes and the quit prompt were built early (M1).
+  1. Find anything, the command palette (#423). *Built 2026-12-21,
+     waiting for the hand test.* Backend `search_index`: every menu entry,
+     every field of their dialogs (label, constant, value, units, help,
+     the condition it misses, hidden or not), tables and curves drawn
+     inside dialogs, and the live channels, checked against the tune each
+     time it's read. Core `find_anything` ranks on the fuzzy matcher (the
+     title, then where it is, then INI names, then other words; recent
+     picks first) and groups. `palette.rs` (pieces in `ui/palette.rs`)
+     adds the app menus' commands with their keys and Settings' topics;
+     ⌘K or the title bar's search opens it, "/" stays the sidebar's.
+     Enter on a field opens its dialog scrolled to it, lit
+     (`motion::found`); ⌘Enter opens beside (`Panes::open_beside`); a
+     channel goes into or out of the status bar; recent picks are kept per
+     project. The sidebar's search reads its words from the same index and
+     opens a dialog found by a field at that field.
 - **M8 built (2026-12-19 to 2026-12-21), waiting for the hand tests**
   in `HANDTEST.md`: console and Lua mockups agreed
   2026-12-19 (the "Console" and "Lua script" boards of the canvas, from

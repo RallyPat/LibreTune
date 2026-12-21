@@ -97,9 +97,79 @@ pub struct DialogView {
     curves: HashMap<String, (Entity<CurveView>, Subscription)>,
     #[cfg(debug_assertions)]
     debug_ask: Option<String>,
+    /// A field a search went to: the page scrolls to it and lights it.
+    found: Option<FoundField>,
+    /// Each find, counted, so a field found again lights again.
+    finds: u64,
+}
+
+/// A field a search went to ([`DialogView::reveal`]).
+struct FoundField {
+    /// Its constant.
+    name: String,
+    run: u64,
+    /// When it was first drawn lit (None: not drawn yet).
+    lit: Option<std::time::Instant>,
+    /// Where its row was last drawn, to scroll to.
+    bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    /// The page has been scrolled to it.
+    scrolled: bool,
+    /// Frames drawn while waiting for its row.
+    waited: u8,
 }
 
 impl DialogView {
+    /// Show field `name` (a constant on the page): scroll to it and light
+    /// it, as a search that found it asks. A field the page doesn't show
+    /// now is left; the page stays where it is.
+    pub fn reveal(&mut self, name: String, cx: &mut Context<Self>) {
+        self.finds += 1;
+        self.found = Some(FoundField {
+            name,
+            run: self.finds,
+            lit: None,
+            bounds: Default::default(),
+            scrolled: false,
+            waited: 0,
+        });
+        cx.notify();
+    }
+
+    /// Scrolls to the found field once its row has been drawn, putting it
+    /// a third of the way down; gives up after a second without it.
+    fn scroll_to_found(&mut self, window: &mut Window) {
+        let Some(found) = self.found.as_mut() else {
+            return;
+        };
+        if found.scrolled {
+            if found
+                .lit
+                .is_some_and(|t| t.elapsed() > crate::ui::motion::paced(crate::ui::motion::FOUND))
+            {
+                self.found = None;
+            }
+            return;
+        }
+        let Some(row) = found.bounds.get() else {
+            found.waited += 1;
+            if (self.page.is_some() && found.waited > 60) || found.waited > 240 {
+                self.found = None;
+            } else {
+                window.request_animation_frame();
+            }
+            return;
+        };
+        let handle = self.scroll.handle();
+        let view = handle.bounds();
+        let offset = handle.offset();
+        let max = handle.max_offset();
+        let aim = view.origin.y + view.size.height / 3.;
+        let y = (offset.y - (row.origin.y - aim)).min(px(0.)).max(-max.y);
+        handle.set_offset(point(offset.x, y));
+        found.scrolled = true;
+        window.request_animation_frame();
+    }
+
     /// The assistant's review changed: the tables inside mark its cells.
     pub fn set_proposed(
         &mut self,
@@ -125,6 +195,8 @@ impl DialogView {
     ) -> Self {
         let mut view = Self {
             scroll: Default::default(),
+            found: None,
+            finds: 0,
             project_key,
             tables: HashMap::new(),
             proposed: Vec::new(),
@@ -1344,10 +1416,34 @@ impl DialogView {
                 // In a row, so the tag is as wide as its words.
                 l.child(h_flex().child(tag("Needs a power cycle", Tone::Warn, lt)))
             });
-        div()
+        let row = div()
             .id(SharedString::from(format!("row-{name}")))
-            .child(field_row(label, control, compact, dim, lt))
-            .into_any_element()
+            .relative()
+            .rounded(px(6.))
+            .child(field_row(label, control, compact, dim, lt));
+        match self.found.as_ref().filter(|f| f.name == *name) {
+            Some(found) => {
+                let bounds = found.bounds.clone();
+                let lit = found.scrolled
+                    && found.lit.is_none_or(|t| {
+                        t.elapsed() < crate::ui::motion::paced(crate::ui::motion::FOUND)
+                    });
+                row.child(
+                    canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {})
+                        .absolute()
+                        .size_full(),
+                )
+                .when(lit, |row| {
+                    row.child(crate::ui::motion::found(
+                        format!("found-{name}-{}", found.run),
+                        lt.colors.accent_tint,
+                        lt.colors.accent,
+                    ))
+                })
+                .into_any_element()
+            }
+            None => row.into_any_element(),
+        }
     }
 
     /// A live value's row: its label, the number (never animated) and units.
@@ -1529,6 +1625,21 @@ impl Render for DialogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.prepare(window, cx);
         self.scroll.apply(window);
+        self.scroll_to_found(window);
+        if let Some(found) = self
+            .found
+            .as_mut()
+            .filter(|f| f.scrolled && f.lit.is_none())
+        {
+            found.lit = Some(std::time::Instant::now());
+            // Drawn plainly again once the light has faded.
+            let wait = crate::ui::motion::paced(crate::ui::motion::FOUND);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
         #[cfg(debug_assertions)]
         if let Some(command) = self.debug_ask.take() {
             self.ask_to_send(command.clone(), command, window, cx);

@@ -12,6 +12,7 @@
   },
   "view": {
     "toggleAssistant": "Toggle &AI Assistant",
+    "commandPalette": "Find An&ything…",
     "searchSidebar": "Search the S&idebar",
     "sidebarLeft": "Sidebar on the &Left",
     "sidebarRight": "Sidebar on the &Right",

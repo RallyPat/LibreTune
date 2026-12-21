@@ -263,6 +263,19 @@ impl Panes {
         self.focused_tabs_mut().open(content, title);
     }
 
+    /// Show `content` beside the focused pane (the palette's ⌘↵): in a new
+    /// pane on its right, focused. If a pane has it open already, that
+    /// pane and tab are focused instead, as [`Panes::open`] does.
+    pub fn open_beside(&mut self, content: Content, title: impl Into<String>) {
+        if self.find(&content).is_some() {
+            self.open(content, title);
+            return;
+        }
+        let mut tabs = Tabs::empty();
+        tabs.open(content, title);
+        self.add_pane(self.focused, Edge::Right, tabs);
+    }
+
     /// ⌘T: a new tab at the end of the focused pane's tabs; the pane's own
     /// new tab if it has one already.
     pub fn open_new_tab(&mut self) {
@@ -770,6 +783,25 @@ mod tests {
         // Open nowhere, or not something with copies: the usual open.
         assert!(!panes.fill_new_tab(ini("AFR"), "AFR"));
         assert!(!panes.fill_new_tab(Content::Dashboard, "Dashboard"));
+    }
+
+    #[test]
+    fn opening_beside_makes_a_pane_on_the_right_unless_it_is_open() {
+        let mut panes = with_tabs(&["VE"]);
+        let before = shape(&panes);
+        panes.open_beside(ini("AFR"), "AFR");
+        assert_eq!(
+            shape(&panes),
+            [
+                before[0].trim_start_matches('*').to_string(),
+                "*AFR".to_string()
+            ]
+        );
+        // Open already: its pane is focused, nothing splits.
+        panes.focus(panes.order()[0]);
+        panes.open_beside(ini("AFR"), "AFR");
+        assert_eq!(panes.count(), 2);
+        assert_eq!(panes.focused(), panes.order()[1]);
     }
 
     #[test]

@@ -139,7 +139,9 @@ actions!(
         // View
         ToggleSidebar,
         ToggleAssistant,
-        /// ⌘K or "/": the sidebar's search, until M9's command palette.
+        /// ⌘K: find anything (the command palette).
+        CommandPalette,
+        /// "/": the sidebar's search.
         SearchSidebar,
         SidebarOnLeft,
         SidebarOnRight,
@@ -187,6 +189,7 @@ pub fn action_for(id: &str) -> Option<Box<dyn Action>> {
         "app.disconnect" => Box::new(Disconnect),
         "app.quit" => Box::new(Quit),
         "view.search_sidebar" => Box::new(SearchSidebar),
+        "view.command_palette" => Box::new(CommandPalette),
         "view.toggle_sidebar" => Box::new(ToggleSidebar),
         "view.toggle_assistant" => Box::new(ToggleAssistant),
         "view.text_larger" => Box::new(TextLarger),
@@ -299,6 +302,7 @@ pub fn menus(os: OperatingSystem, tool_entries: &[Entry], lang: &str) -> Vec<Men
         Menu::new(l("menu:view.title")).items([
             MenuItem::action(l("menu:view.toggleSidebar"), ToggleSidebar),
             MenuItem::action(l("menu:view.toggleAssistant"), ToggleAssistant),
+            MenuItem::action(l("menu:view.commandPalette"), CommandPalette),
             MenuItem::action(l("menu:view.searchSidebar"), SearchSidebar),
             MenuItem::action(l("menu:view.sidebarLeft"), SidebarOnLeft),
             MenuItem::action(l("menu:view.sidebarRight"), SidebarOnRight),

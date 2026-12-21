@@ -31,13 +31,13 @@ use libretune_core::protocol::ConnectionState;
 
 use crate::afr_cal_view::AfrCalView;
 use crate::app_menus::{
-    About, AddCheckpoint, AddMarker, CloseProject, CloseTab, CloseWindow, Connect, Disconnect,
-    ExportTune, FocusNextPane, FocusPreviousPane, GettingStarted, ImportTsProject, LoadTune,
-    MergePanes, Minimize, MoveTabLeft, MoveTabRight, MoveTabToNextPane, MoveTabToPreviousPane,
-    NewProject, NewTab, NextTab, OpenProject, OpenSettings, OpenTool, PreviousTab, Quit,
-    ReopenClosedTab, SearchIniOnline, SearchSidebar, ShowHistory, SidebarOnLeft, SidebarOnRight,
-    SplitDown, SplitRight, StopLogging, ToggleAssistant, ToggleFullScreen, ToggleLogging,
-    ToggleSidebar, UserManual, Zoom,
+    About, AddCheckpoint, AddMarker, CloseProject, CloseTab, CloseWindow, CommandPalette, Connect,
+    Disconnect, ExportTune, FocusNextPane, FocusPreviousPane, GettingStarted, ImportTsProject,
+    LoadTune, MergePanes, Minimize, MoveTabLeft, MoveTabRight, MoveTabToNextPane,
+    MoveTabToPreviousPane, NewProject, NewTab, NextTab, OpenProject, OpenSettings, OpenTool,
+    PreviousTab, Quit, ReopenClosedTab, SearchIniOnline, SearchSidebar, ShowHistory, SidebarOnLeft,
+    SidebarOnRight, SplitDown, SplitRight, StopLogging, ToggleAssistant, ToggleFullScreen,
+    ToggleLogging, ToggleSidebar, UserManual, Zoom,
 };
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
@@ -55,6 +55,7 @@ use crate::look::{AppData, Lt};
 use crate::menu_tree::{self, Kind, Node};
 use crate::new_tab::{NewTabView, Pick};
 use crate::notify::{self, Kind as Toast};
+use crate::palette::{Palette, PaletteEvent};
 use crate::panes::{self, drop_zone, Axis, Edge, PaneId, Panes, Zone};
 use crate::readouts::{
     channel_label, channel_units, logging_dot_lit, logging_label, shown, RateMeter,
@@ -73,6 +74,7 @@ use crate::ui::{
 };
 use crate::units::Units;
 use crate::welcome::{WelcomeEvent, WelcomeView};
+use libretune_backend::search_index::{FindKind, Findable};
 
 /// Realtime stream interval asked of the backend, in milliseconds.
 const STREAM_INTERVAL_MS: u64 = 50;
@@ -121,8 +123,22 @@ pub struct Workspace {
     was_live: bool,
     error: Option<String>,
     nodes: Vec<Node>,
-    /// The words inside each INI item (`Loaded::index`).
+    /// The words inside each INI item, for the sidebar's search (from
+    /// `findables`).
     search_index: HashMap<String, Vec<String>>,
+    /// Everything in the INI a search can go to (the backend's
+    /// `search_index`), read again each time the palette opens.
+    findables: Vec<Findable>,
+    /// The command palette (⌘K), made when first opened; shown while
+    /// `palette_open`.
+    palette: Option<Entity<Palette>>,
+    palette_open: bool,
+    _palette_events: Option<Subscription>,
+    /// Where the focus was before the palette took it.
+    palette_return: Option<FocusHandle>,
+    /// What the palette picked lately (its keys), latest first; kept with
+    /// the project's view state.
+    palette_recent: Vec<String>,
     /// The table and curve tabs at the front of their panes, by kind,
     /// target and copy: one coming to the front reads its values again.
     in_front: HashSet<(Kind, String, u32)>,
@@ -249,8 +265,8 @@ struct Loaded {
     menus: Vec<libretune_core::ini::Menu>,
     caps: libretune_core::ini::IniCapabilities,
     curves: HashSet<String>,
-    /// INI name → the words inside it, for the sidebar search.
-    index: HashMap<String, Vec<String>>,
+    /// Everything a search can go to.
+    findables: Vec<Findable>,
     /// The tune holds the ECU's values (see [`Workspace::tune_has_values`]).
     has_values: bool,
 }
@@ -342,6 +358,12 @@ impl Workspace {
             error: None,
             nodes: Vec::new(),
             search_index: HashMap::new(),
+            findables: Vec::new(),
+            palette: None,
+            palette_open: false,
+            _palette_events: None,
+            palette_return: None,
+            palette_recent: Vec::new(),
             views: TabViews::default(),
             in_front: HashSet::new(),
             found: menu_tree::Found::default(),
@@ -666,6 +688,10 @@ impl Workspace {
         match event {
             UiEvent::Realtime(values) => {
                 self.values = values;
+                // An open palette shows channels' values.
+                if let Some(p) = self.palette.as_ref().filter(|_| self.palette_open) {
+                    p.update(cx, |_, cx| cx.notify());
+                }
                 self.rate.tick(Instant::now());
                 // Only what shows live values redraws: the sidebar, tabs
                 // and tables are left as they were.
@@ -1395,7 +1421,8 @@ impl Workspace {
         let channels = self.channel_info.clone();
         self.dash.update(cx, |d, cx| d.set_channels(channels, cx));
         self.nodes = menu_tree::build(&loaded.menus, &loaded.curves);
-        self.search_index = loaded.index;
+        self.search_index = libretune_backend::search_index::words_by_target(&loaded.findables);
+        self.findables = loaded.findables;
         self.set_tools_menu(&loaded.caps, cx);
         self.caps = Some(loaded.caps);
         self.refresh_tree(cx);
@@ -1804,6 +1831,17 @@ impl Workspace {
                 states.views.insert(key, state);
             }
         };
+        let recent = match (&self.palette, self.palette_open) {
+            (Some(p), true) => p.read(cx).recent().to_vec(),
+            _ => self.palette_recent.clone(),
+        };
+        put(
+            "palette".into(),
+            crate::view_state::ViewState {
+                recent,
+                ..Default::default()
+            },
+        );
         for ((target, copy), view) in &self.views.tables {
             put(view_key("table", target, *copy), view.read(cx).view_state());
         }
@@ -2183,6 +2221,11 @@ impl Workspace {
         self.tab_scrolled_to.clear();
         self.nodes.clear();
         self.search_index.clear();
+        self.findables.clear();
+        // The next project's palette starts with its own picks.
+        self.palette = None;
+        self._palette_events = None;
+        self.palette_open = false;
         self.status = None;
         self.gauges.clear();
         self.channels.clear();
@@ -2208,7 +2251,8 @@ impl Workspace {
         let channels = self.channel_info.clone();
         self.dash.update(cx, |d, cx| d.set_channels(channels, cx));
         self.nodes = menu_tree::build(&loaded.menus, &loaded.curves);
-        self.search_index = loaded.index;
+        self.search_index = libretune_backend::search_index::words_by_target(&loaded.findables);
+        self.findables = loaded.findables;
         self.set_tools_menu(&loaded.caps, cx);
         self.caps = Some(loaded.caps);
         self.restore_panes(cx);
@@ -2823,8 +2867,265 @@ impl Workspace {
         };
         // Opening something shows it: leave a full-window Settings.
         self.leave_settings_window(cx);
+        let found_inside = self.found_inside(id, cx);
         self.panes.open(content, title);
         self.panes_changed(cx);
+        if let Some((target, field)) = found_inside {
+            self.reveal_field(&target, &field, cx);
+        }
+    }
+
+    /// A dialog row the sidebar's search found by a field inside it, not
+    /// by its own name: that field (its dialog and constant), to show.
+    fn found_inside(&self, id: &str, cx: &App) -> Option<(String, String)> {
+        let query = self.filter.read(cx).value().trim().to_lowercase();
+        let node = menu_tree::find(&self.nodes, id)?;
+        if query.is_empty()
+            || node.kind != Kind::Dialog
+            || node.label.to_lowercase().contains(&query)
+            || node.target.to_lowercase().contains(&query)
+        {
+            return None;
+        }
+        self.findables
+            .iter()
+            .filter(|f| f.kind == FindKind::Field && f.target == node.target && !f.hidden)
+            .find(|f| {
+                f.label.to_lowercase().contains(&query)
+                    || f.names.iter().any(|n| n.to_lowercase().contains(&query))
+            })
+            .and_then(|f| Some((f.target.clone(), f.field.clone()?)))
+    }
+
+    /// Scroll the focused pane's dialog `target` to field `field` and light
+    /// it (it was just opened or brought forward).
+    fn reveal_field(&mut self, target: &str, field: &str, cx: &mut Context<Self>) {
+        let dialog = Content::Ini {
+            kind: Kind::Dialog,
+            target: target.to_string(),
+        };
+        let Some(copy) = self
+            .panes
+            .focused_tabs()
+            .active()
+            .filter(|t| t.content == dialog)
+            .map(|t| t.copy)
+        else {
+            return;
+        };
+        if let Some((view, _)) = self.views.dialogs.get(&(target.to_string(), copy)) {
+            let field = field.to_string();
+            view.update(cx, |v, cx| v.reveal(field, cx));
+        }
+    }
+
+    /// ⌘K or the title bar's search: open the palette, or close it when
+    /// it's open.
+    pub fn open_palette(&mut self, cx: &mut Context<Self>) {
+        let this = cx.entity().downgrade();
+        let handle = self.window;
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = this.update(cx, |w, cx| w.toggle_palette(None, window, cx));
+            });
+        });
+    }
+
+    pub(crate) fn toggle_palette(
+        &mut self,
+        query: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.palette_open {
+            self.close_palette(window, cx);
+            return;
+        }
+        self.palette_return = window.focused(cx);
+        let palette = match &self.palette {
+            Some(p) => p.clone(),
+            None => {
+                let recent = self.palette_recent.clone();
+                let workspace = cx.entity().downgrade();
+                let p = cx.new(|cx| Palette::new(workspace, recent, window, cx));
+                self._palette_events = Some(cx.subscribe_in(&p, window, Self::on_palette));
+                self.palette = Some(p.clone());
+                p
+            }
+        };
+        let entries = self.palette_entries(window, cx);
+        palette.update(cx, |p, cx| {
+            p.set_entries(entries, cx);
+            p.start(query, window, cx);
+        });
+        self.palette_open = true;
+        cx.notify();
+        // The INI's conditions checked again against the tune as it is now.
+        let backend = self.backend.clone();
+        let handle = self.window;
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(index)) = backend.run(|b| async move { b.search_index().await }).await else {
+                return;
+            };
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = this.update(cx, |w, cx| {
+                    w.findables = index;
+                    if w.palette_open {
+                        let entries = w.palette_entries(window, cx);
+                        if let Some(p) = &w.palette {
+                            p.update(cx, |p, cx| p.set_entries(entries, cx));
+                        }
+                    }
+                });
+            });
+        })
+        .detach();
+    }
+
+    fn palette_entries(&self, window: &Window, cx: &App) -> Vec<crate::palette::Entry> {
+        let mut out: Vec<crate::palette::Entry> = self
+            .findables
+            .iter()
+            .cloned()
+            .map(crate::palette::Entry::from_findable)
+            .collect();
+        out.extend(crate::palette::commands(window, cx));
+        out.extend(crate::palette::settings());
+        out
+    }
+
+    fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette_open = false;
+        if let Some(p) = &self.palette {
+            self.palette_recent = p.read(cx).recent().to_vec();
+        }
+        match self.palette_return.take() {
+            Some(f) => window.focus(&f, cx),
+            None => window.focus(&self.focus, cx),
+        }
+        cx.notify();
+    }
+
+    fn on_palette(
+        &mut self,
+        _: &Entity<Palette>,
+        event: &PaletteEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            PaletteEvent::Close => self.close_palette(window, cx),
+            PaletteEvent::Go(entry, beside) => {
+                let (entry, beside) = (entry.clone(), *beside);
+                self.close_palette(window, cx);
+                match &entry.go {
+                    crate::palette::Go::Command(action) => {
+                        // Once the focus is back where it was, so the
+                        // command acts there.
+                        let action = action.boxed_clone();
+                        window.defer(cx, move |window, cx| window.dispatch_action(action, cx));
+                    }
+                    crate::palette::Go::Setting(section) => {
+                        self.open_settings_at(Some(*section), cx)
+                    }
+                    crate::palette::Go::Ini(found) => self.go_to_found(found, beside, cx),
+                }
+            }
+        }
+    }
+
+    /// Go to something the palette found in the INI.
+    pub(super) fn go_to_found(&mut self, found: &Findable, beside: bool, cx: &mut Context<Self>) {
+        if found.kind == FindKind::Channel {
+            let name = found.target.clone();
+            let title = self.channel_title(&name);
+            let mut list = self.channels.clone();
+            let message = match list.iter().position(|c| *c == name) {
+                Some(i) => {
+                    list.remove(i);
+                    format!("{title} is out of the status bar.")
+                }
+                None => {
+                    list.push(name);
+                    format!("{title} is in the status bar.")
+                }
+            };
+            self.set_status_channels(list, cx);
+            notify::toast(self.window, Toast::Info, message, cx);
+            return;
+        }
+        let kind = match found.kind {
+            FindKind::Table => Kind::Table,
+            FindKind::Curve => Kind::Curve,
+            FindKind::Builtin => Kind::Builtin,
+            FindKind::Help => Kind::Help,
+            FindKind::Dialog | FindKind::Field => Kind::Dialog,
+            FindKind::Channel => return,
+        };
+        let (content, title) = menu_tree::find_target(&self.nodes, &found.target)
+            .and_then(|n| self.node_content(&n.id))
+            .unwrap_or_else(|| {
+                let content = if found.target == "std_realtime" {
+                    Content::Dashboard
+                } else {
+                    Content::Ini {
+                        kind,
+                        target: found.target.clone(),
+                    }
+                };
+                let title = found.place.last().cloned().unwrap_or(found.label.clone());
+                (
+                    content,
+                    if found.field.is_some() {
+                        title
+                    } else {
+                        found.label.clone()
+                    },
+                )
+            });
+        self.leave_settings_window(cx);
+        if beside {
+            self.panes.open_beside(content, title);
+        } else {
+            self.panes.open(content, title);
+        }
+        self.panes_changed(cx);
+        if let Some(field) = &found.field {
+            if found.hidden {
+                notify::toast(
+                    self.window,
+                    Toast::Info,
+                    format!(
+                        "{} isn't shown now. {}",
+                        found.label,
+                        found
+                            .off
+                            .as_ref()
+                            .map(|c| format!("It needs {c}."))
+                            .unwrap_or_default()
+                    ),
+                    cx,
+                );
+            } else {
+                self.reveal_field(&found.target, field, cx);
+            }
+        }
+    }
+
+    /// A channel's live value as the status bar shows it ("850 rpm").
+    pub fn live_text(&self, name: &str, cx: &App) -> String {
+        let (value, units) = crate::readouts::shown(
+            self.values.get(name).copied(),
+            &self.channel_units_of(name),
+            None,
+            &Units::get(cx),
+        );
+        format!("{value} {units}").trim_end().to_string()
+    }
+
+    /// Whether the status bar shows channel `name`.
+    pub fn in_status_bar(&self, name: &str) -> bool {
+        self.channels.iter().any(|c| c == name)
     }
 
     /// Whether Settings opens as a tab: with a project open. On the
@@ -3244,6 +3545,12 @@ impl Workspace {
             .map(|AppData(dir)| crate::view_state::ViewStates::load(dir, &key))
             .unwrap_or_default();
         self.view_states_written = serde_json::to_string(&self.view_states).unwrap_or_default();
+        self.palette_recent = self
+            .view_states
+            .views
+            .get("palette")
+            .map(|v| v.recent.clone())
+            .unwrap_or_default();
         // Each log's lanes as it was left.
         let kept = cx
             .try_global::<AppData>()
@@ -3468,7 +3775,7 @@ impl Workspace {
         .detach();
     }
 
-    /// ⌘K or "/": into the sidebar's search (showing the sidebar, and
+    /// "/": into the sidebar's search (showing the sidebar, and
     /// leaving a full-window Settings, if need be).
     pub fn search_sidebar(&mut self, cx: &mut Context<Self>) {
         self.leave_settings_window(cx);
@@ -3725,6 +4032,7 @@ impl Workspace {
                 .when(!open, |row| {
                     row.child(div().flex_1().min_w_0()).child(search_button(
                         fit.search_prompt,
+                        crate::keys::Shown::now(cx).first("view.command_palette"),
                         crate::i18n::language(cx),
                         &lt,
                     ))
@@ -3812,6 +4120,7 @@ impl Workspace {
                     .child(div().flex_1().min_w_0())
                     .child(search_button(
                         fit.search_prompt,
+                        crate::keys::Shown::now(cx).first("view.command_palette"),
                         crate::i18n::language(cx),
                         &lt,
                     ))
@@ -5037,6 +5346,7 @@ impl Render for Workspace {
             .child(body)
             .children(status_bar)
             .children(self.loading_overlay(&lt))
+            .children(self.palette.clone().filter(|_| self.palette_open))
     }
 }
 
@@ -5212,7 +5522,7 @@ async fn load_session(
         caps: b.get_ini_capabilities().await?,
         curves: b.get_curves().await?.into_iter().map(|c| c.name).collect(),
         // Searching by name still works without it.
-        index: b.get_searchable_index().await.unwrap_or_default(),
+        findables: b.search_index().await.unwrap_or_default(),
         has_values: b.tune_has_values().await,
     })
 }
@@ -6088,6 +6398,7 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
         });
     }
     on::<OpenSettings>(&workspace, cx, |w, cx| w.open_settings(cx));
+    on::<CommandPalette>(&workspace, cx, |w, cx| w.open_palette(cx));
     on::<GettingStarted>(&workspace, cx, |w, cx| w.getting_started(false, 0, cx));
     on::<About>(&workspace, cx, |w, cx| {
         w.open_settings_at(Some(Section::About), cx)
@@ -6263,11 +6574,12 @@ pub(crate) fn burn_button(
             b.child(if burning { burning_label } else { burn_label })
         })
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .on_click(|_, window, cx| window.dispatch_action(Box::new(CommandPalette), cx))
 }
 
 /// Where the command palette will be (M9: PLAN "Command palette and the
 /// search index"); shown as the design draws it.
-fn search_button(with_prompt: bool, lang: &str, lt: &Lt) -> impl IntoElement {
+fn search_button(with_prompt: bool, keys: Option<String>, lang: &str, lt: &Lt) -> impl IntoElement {
     let (prompt, tip) = (
         crate::i18n::tr(lang, "common:bar.search"),
         SharedString::from(crate::i18n::tr(lang, "common:bar.searchTip")),
@@ -6287,12 +6599,12 @@ fn search_button(with_prompt: bool, lang: &str, lt: &Lt) -> impl IntoElement {
         .text_size(lt.text(text::SMALL))
         .child(Icon::empty().path(icon::SEARCH).size(px(14.)))
         .when(with_prompt, |b| b.child(prompt))
-        .child(
+        .children(keys.map(|keys| {
             div()
                 .font_family(text::NUM_FONT)
                 .text_size(lt.text(text::TINY))
-                .child("⌘K"),
-        )
+                .child(keys)
+        }))
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
 }
 

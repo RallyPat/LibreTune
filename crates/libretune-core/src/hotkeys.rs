@@ -173,11 +173,19 @@ pub const SHORTCUTS: &[Shortcut] = &[
         None,
     ),
     s(
+        "view.command_palette",
+        "Find anything (fields, tables, channels, commands)",
+        G::View,
+        S::App,
+        &["secondary-k"],
+        None,
+    ),
+    s(
         "view.search_sidebar",
         "Search the sidebar",
         G::View,
         S::App,
-        &["secondary-k", "/"],
+        &["/"],
         None,
     ),
     s(
@@ -708,7 +716,7 @@ mod tests {
     #[test]
     fn a_custom_binding_replaces_the_defaults_and_empty_unbinds() {
         let search = find("view.search_sidebar").unwrap();
-        assert_eq!(keys(search, &HashMap::new()), ["secondary-k", "/"]);
+        assert_eq!(keys(search, &HashMap::new()), ["/"]);
         let c = custom(&[("view.search_sidebar", "secondary-p"), ("app.quit", "")]);
         assert_eq!(keys(search, &c), ["secondary-p"]);
         assert!(keys(find("app.quit").unwrap(), &c).is_empty());

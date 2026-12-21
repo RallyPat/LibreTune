@@ -47,6 +47,7 @@ mod new_tab;
 mod notify;
 mod onboarding;
 mod online_ini;
+mod palette;
 mod panes;
 mod plugins_view;
 mod readouts;

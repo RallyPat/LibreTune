@@ -159,7 +159,7 @@ The GPUI migration is done when every box in this file is ticked
 - [x] Ctrl/⌘+O Load Tune — `hooks/useGlobalShortcuts.ts`
 - [x] Ctrl/⌘+S adds a named checkpoint *(changed: PLAN "Autosave and history")* — *built, hand-tested 2026-12-14*
 - [x] Ctrl/⌘+B Burn (only when connected and modified) — `hooks/useGlobalShortcuts.ts`
-- [x] Ctrl/⌘+K and "/" focus the sidebar search — `components/tuner-ui/Sidebar.tsx` *(until M9: then ⌘K opens the command palette)*
+- [x] Ctrl/⌘+K and "/" focus the sidebar search — `components/tuner-ui/Sidebar.tsx` *(since M9 (2026-12-21) ⌘K opens the command palette and "/" the sidebar search)*
 - [ ] Alt+letter opens a menu (title-bar menus) — `components/tuner-ui/MenuBar.tsx`
 - [x] Settings → Keyboard Shortcuts tab: rebindable actions — `components/dialogs/HotkeyEditor.tsx`, `components/HotkeyManager.ts` *(GPUI: Settings › Keyboard; the catalogue is core `hotkeys`, every app shortcut plus the table ones; built, hand-tested 2026-12-14)*
   - [x] Actions (22): table navigate ↑↓←→, Set Equal `=`, Increase `>`, Decrease `<`, Scale `*`, Interpolate `/`, Interpolate H `h`, Interpolate V `v`, Smooth `s`, Toggle Follow `f`, Copy Ctrl+C, Paste Ctrl+V; dialog Save Ctrl+S, Undo Ctrl+Z, Redo Ctrl+Y, Cancel Esc; navigation Next Tab Ctrl+Tab, Prev Tab Ctrl+Shift+Tab, Jump to Active `g`
@@ -277,7 +277,7 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 - [x] Opens as a tab: Back closes it; title from the menu label or the INI *(GPUI: a tab like tables (no Back: tabs close); the heading is the INI title, else the menu label; built, hand-tested 2026-12-14)*
 - [x] `topicHelp` button opens the help URL *(GPUI: a Help button: an http(s) link opens the browser, a `[Help]` topic name its tab; built, hand-tested 2026-12-14)*
 - [x] Description panel: label and help of the selected field, or "No description available" *(GPUI: click a row (or focus its field) and its label and help show in a note under the page; the row is marked; built, hand-tested 2026-12-14)* *(changed after the hand test, 2026-12-14: the panel is gone; a field's help is its "?" tooltip, as the user preferred)*
-- [ ] Search term from the sidebar scrolls to the matching field and flashes it for 2 s *(M9: needs the search index, which knows a field's dialog)*
+- [ ] Search term from the sidebar scrolls to the matching field and flashes it for 2 s *(GPUI: a row found by a field inside it opens its dialog scrolled to the field, which lights and fades over 1.6 s; built 2026-12-21 on the search index, waiting for the hand test)*
 - [x] "?" help icon on every field, or only fields with help (`show_all_help_icons`); hover shows the help, click puts it in the description panel — `components/dialogs/fields/DialogField.tsx` *(GPUI: a "?" after the label of fields with help, hover shows it, a click on the row puts it under the page; the show-on-every-field setting stays in "Decide" with its SettingsView; hover not tried; built, hand-tested 2026-12-14)*
 - [x] Refetches on `tune:loaded`; constant/menu refetch after each write — `components/dialogs/PanelComponents.tsx` *(GPUI: every open dialog page reads itself again on a tune load and after any dialog's write; built, hand-tested 2026-12-14)*
 
@@ -646,11 +646,11 @@ dropped.
 
 ## M9 — workspace
 
-- [ ] Command palette (#423) (no React equivalent; the sidebar search is closest). Waits for M9 so that everything it can go to exists — PLAN "Command palette and the search index"
-  - [ ] Search index in the backend: commands (with shortcuts), menu items, tables, curves, dialog fields, channels, settings; enable conditions kept and re-checked; replaces `get_searchable_index`
-  - [ ] ⌘K opens it (taking ⌘K over from the sidebar search); typing ranks matches, recently used first
-  - [ ] Running a command runs it; going to a field opens its dialog or table, scrolls to it and flashes it
-  - [ ] The sidebar search moves onto the same index
+- [ ] Command palette (#423) (no React equivalent; the sidebar search is closest). Waits for M9 so that everything it can go to exists — PLAN "Command palette and the search index" *(built 2026-12-21, waiting for the hand test)*
+  - [ ] Search index in the backend: commands (with shortcuts), menu items, tables, curves, dialog fields, channels, settings; enable conditions kept and re-checked; replaces `get_searchable_index` *(GPUI: backend `search_index` holds the INI's part (menu entries, every dialog field with its value, units, help and the condition it misses, tables and curves drawn in dialogs, channels), checked against the tune each time the palette opens; commands come from the app menus with their keys, settings from `settings_model`)*
+  - [ ] ⌘K opens it (taking ⌘K over from the sidebar search); typing ranks matches, recently used first *(GPUI: core `find_anything` on the fuzzy matcher; groups ordered by their best match; Tab narrows to one group, ">" to commands; recent picks kept per project)*
+  - [ ] Running a command runs it; going to a field opens its dialog or table, scrolls to it and flashes it *(GPUI: also ⌘Enter opens it beside; Enter on a channel adds it to the status bar or takes it out)*
+  - [ ] The sidebar search moves onto the same index *(GPUI: its words come from the same index; "/" focuses it)*
 - [x] Drag/split panes (#424) — built ahead of M9 (`panes.rs`), hand-tested 2026-12-17
   - [x] Drop a tab on a pane's edge to split it (side by side or top and bottom), in the middle to move it there; the target half is previewed while dragging
   - [x] Reorder by drag within a pane and move between panes; a pane left without tabs closes (not the last)

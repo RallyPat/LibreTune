@@ -12,6 +12,7 @@
   },
   "view": {
     "toggleAssistant": "&AI asszisztens be/ki",
+    "commandPalette": "Keresés &mindenben…",
     "searchSidebar": "Keresés az &oldalsávban",
     "sidebarLeft": "Oldalsáv &balra",
     "sidebarRight": "Oldalsáv &jobbra",

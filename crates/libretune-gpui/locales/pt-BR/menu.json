@@ -12,6 +12,7 @@
   },
   "view": {
     "toggleAssistant": "Alternar &Assistente de IA",
+    "commandPalette": "Pr&ocurar Qualquer Coisa…",
     "searchSidebar": "Pesquisar na Barra &Lateral",
     "sidebarLeft": "Barra Lateral à &Esquerda",
     "sidebarRight": "Barra Lateral à &Direita",

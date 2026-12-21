@@ -11,8 +11,10 @@
 //! - **Reveal** ([`reveal`]): a panel opens or closes by growing or
 //!   shrinking along one axis, its content clipped, not reflowed (the
 //!   sidebar). [`PANEL`].
-//! - **Fade** ([`fade_text`], [`ring_in`]): a label trades colour with a
-//!   moving indicator; a picked card or swatch's ring comes on. [`PANEL`].
+//! - **Fade** ([`fade_text`], [`ring_in`], [`found`]): a label trades colour
+//!   with a moving indicator; a picked card or swatch's ring comes on
+//!   ([`PANEL`]); a field found by a search is lit, then fades out
+//!   ([`FOUND`]).
 //!
 //! Never animated: live values (gauges, readouts, the status bar: data must
 //! not lag), hover (instant), table cells. Toasts animate in gpui-kit.
@@ -28,6 +30,8 @@ use gpui_kit::*;
 pub const FAST: Duration = Duration::from_millis(120);
 /// Things that move or resize: a sliding indicator (`--t-panel`).
 pub const PANEL: Duration = Duration::from_millis(180);
+/// How long a found field stays lit.
+pub const FOUND: Duration = Duration::from_millis(1600);
 /// How far appearing content rises, in px.
 const RISE: f32 = 4.;
 
@@ -378,4 +382,25 @@ mod tests {
         assert_eq!(mix(a, b, 1.), b);
         assert_eq!(mix(a, b, 0.).l, 0.2);
     }
+}
+
+/// A field found by a search, lit: an overlay to put over its row (which
+/// must be `relative`), `tint` with a 2 px `ring` round it, both fading out
+/// over [`FOUND`]. It takes no clicks and moves nothing. Add it under a new
+/// `key` each time the field is found, and leave it out once [`FOUND`] has
+/// passed.
+pub fn found(key: impl Into<SharedString>, tint: Hsla, ring: Hsla) -> AnimationElement<Div> {
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(px(6.))
+        .border_2()
+        .with_animation(
+            ElementId::Name(key.into()),
+            Animation::new(paced(FOUND)).with_easing(ease_in_out),
+            move |el, t| {
+                let left = 1. - t;
+                el.bg(tint.opacity(left)).border_color(ring.opacity(left))
+            },
+        )
 }

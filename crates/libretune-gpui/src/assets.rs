@@ -178,6 +178,9 @@ pub mod icon {
     /// The AFR delay test's tab; its steps done, under way, waiting.
     /// The ECU console tab.
     pub const CONSOLE: &str = "icons/terminal.svg";
+    /// The palette: a dialog field, a command.
+    pub const FIELD: &str = "icons/settings-2.svg";
+    pub const COMMAND: &str = "icons/zap.svg";
     /// A command that asks first.
     pub const WARNING: &str = "icons/triangle-alert.svg";
     pub const DELAY_TEST: &str = "icons/timer.svg";

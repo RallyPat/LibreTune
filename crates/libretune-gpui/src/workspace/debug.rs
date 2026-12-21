@@ -237,6 +237,35 @@ impl Workspace {
                 }
                 continue;
             }
+            // "Find:<constant>" goes to that field as the palette's Enter
+            // does: its dialog opens, scrolled to it, and it lights.
+            if let Some(name) = label.strip_prefix("Find:") {
+                if let Some(found) = self
+                    .findables
+                    .iter()
+                    .find(|f| f.field.as_deref() == Some(name))
+                    .cloned()
+                {
+                    self.go_to_found(&found, false, cx);
+                } else {
+                    eprintln!("[debug] no field {name} in the index");
+                }
+                continue;
+            }
+            // "Palette:words" opens the command palette with those words
+            // typed ("Palette" alone: empty).
+            if let Some(rest) = label.strip_prefix("Palette") {
+                let query = rest.strip_prefix(':').map(str::to_string);
+                let handle = self.window;
+                let this = cx.entity().downgrade();
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        let _ =
+                            this.update(cx, |w, cx| w.toggle_palette(query.as_deref(), window, cx));
+                    });
+                });
+                continue;
+            }
             // "Start:N" opens Getting Started at step N (from 1).
             if let Some(rest) = label.strip_prefix("Start") {
                 let step = rest

@@ -353,3 +353,17 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .tile.static{cursor:default} .tile.static:hover{background:var(--panel);border-color:var(--border)}
 .tile > .ic{width:32px;height:32px;display:grid;place-items:center;border-radius:8px;background:var(--accent-tint);color:var(--accent)}
 .tile b{font-size:13px;font-weight:600} .tile small{font-size:12px;color:var(--muted);line-height:1.4}
+/* Find anything, the command palette (⌘K, ui/palette.rs, Palette.dc.html, 2026-12): a floating .pick 820px wide, 96px from the top, over a dimmed window;
+   the search 54px tall; results in groups (.pick-group 11px semibold --faint), each a 40px .pick-row (icon, title with matched letters bold and underlined,
+   where it is on the right in --faint); the row Enter opens is filled with --accent in --on-accent; a row switched off by the tune is --faint.
+   A 290px aside describes the picked row; the footer (--chrome, 40px) has .key-hint keycaps and the count. */
+.pick{position:absolute;left:50%;top:96px;width:820px;margin-left:-410px;display:flex;flex-direction:column;background:var(--overlay);border:1px solid var(--border-strong);border-radius:12px;box-shadow:var(--shadow-pop),0 30px 80px rgba(0,0,0,.4);overflow:hidden}
+.pick-group{padding:10px 18px 4px;font-size:11px;font-weight:600;color:var(--faint)}
+.pick-row{display:grid;grid-template-columns:20px 1fr auto;align-items:center;gap:10px;height:40px;padding:0 12px;margin:0 6px;border-radius:7px;font-size:13px;cursor:pointer}
+.pick-row:hover{background:var(--raised)}
+.pick-row > .ico,.pick-row small{color:var(--faint)} .pick-row small{font-size:12px;white-space:nowrap}
+.pick-row.on{background:var(--accent);color:var(--on-accent)} .pick-row.on > .ico,.pick-row.on small{color:inherit;opacity:.85}
+.pick-row.off{color:var(--faint)}
+.pick-row b{font-weight:700;text-decoration:underline;text-underline-offset:3px}
+.key-hint{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+/* Motion, .fade (added 2026-12): a field found from the palette or the sidebar's search is lit with --accent-tint and a 2px --accent ring, which fade out over 1.6s. */

@@ -16,7 +16,7 @@ are much slower).
 ### Window and navigation
 
 - **Native menus** — the system menu bar on macOS, title-bar menus on Windows and Linux; INI menus only in the sidebar. Test: open each menu with and without a project. Look for: unbuilt features greyed out; Windows/Linux menus (not yet tried there).
-- **Sidebar search and icons** — ⌘/Ctrl+K or "/" searches, Enter opens the first result; nearly every menu label has an icon. Test: search "dwell", press Enter; expand all folders. Look for: rows found by a field name; missing or odd icons.
+- **Sidebar search and icons** — "/" searches, Enter opens the first result; a row found by a field inside opens at that field, lit *(waiting for the hand test)*; nearly every menu label has an icon. Test: search "dwell", press Enter; expand all folders. Look for: rows found by a field name; missing or odd icons.
 - **Open sidebar folders kept per project** — Test: open some folders, restart. Look for: the same folders open.
 - **The app reopens as it was left** — panes, tabs and each view's state come back after a quit or crash. Test: arrange tabs, scroll a table, quit, reopen. Look for: everything back in place.
 - **Every tab can close, the Dashboard too** — an empty pane says how to open something. Test: close all tabs. Look for: the Dashboard coming back from the title bar.
@@ -216,6 +216,10 @@ are much slower).
 - **Asks before quitting or closing busy work** — unburned changes, AutoTune, recording, capture or CAN bus. Test: start a recording, press ⌘Q.
 - **Text size, density, accent** — Test: Settings › Appearance with a table open beside it.
 
+- **Find anything (⌘K)** — one search over every dialog, table and field in the INI, the live channels, the app's commands and Settings, grouped, with the best group first and recent picks on top. Enter on a field opens its dialog scrolled to it and lit; ⌘Enter opens it beside; a switched-off field says which condition it needs. *(waiting for the hand test)* Test: ⌘K, "idle tar", Enter on a field; Tab to narrow; ">" for commands. Look for: the right field, lit; commands running where you were.
+
+![Find anything: fields, tables and live channels for "idle tar", the picked one described on the right.](screenshots/palette.png)
+
 ### Status bar
 
 - **"Not burned" item** — Test: change a value while connected, then burn. Look for: the item going away.
@@ -273,7 +277,7 @@ are much slower).
 
 - **Not yet seen on Windows/Linux** — title-bar menus with Alt access keys; translated menus and the language setting (i18n) are not built.
 - **Menus and toolbar** — Edit › Reset to Defaults, View › Dashboard and Theme ▸, Help › Keyboard Shortcuts; title-bar Open Tune, Connect and Settings.
-- **Sidebar and tabs** — greyed items with the reason their condition fails; search scrolling to the matching field (waits for the command palette); the dirty dot on tabs; status bar paging.
+- **Sidebar and tabs** — greyed items with the reason their condition fails (the palette says it); the dirty dot on tabs; status bar paging.
 - **Tables** — the big step, PageUp/PageDown and step sizes; the λ preview beside AFR tables; live readout for GPPWM and user tables; heatmap scheme choice; curve Scale and axis Min/Max; a gauge beside curves and in dialogs; liveGraph in dialogs; 3D wireframe, pan, picking, trail, axis box and info bar.
 - **Themes** — React's nine themes are replaced by Graphite and Ink (night and day); more themes come in M11.
 - **Dashboard (dropped with the redesign)** — free placement, backgrounds, images and the asset manager, snap / lock / align options, the legacy layout toggle and compatibility banner; hysteresis and per-light conditions in the designer.
@@ -282,6 +286,6 @@ are much slower).
 - **Logging** — a shareable graph setup file (dropped: each log keeps its lanes); fixed lane min/max, colour choice and peak markers.
 - **AutoTune** — switching tables mid-session; reference CSV load/save; target AFR, algorithm and load source choice; reference tables; the tune health card; editing filter values other than the coolant floor.
 - **FOME fast comms** — not carried over: on main the toggle is a checkbox nothing reads, so it switched nothing. It comes back when FOME says what it should do.
-- **Still to come in M9** — the command palette on a backend search index, pop-out windows and the assistant's pop-out.
+- **Still to come in M9** — pop-out windows and the assistant's pop-out.
 - **Plugins, kept as on main** — plugins aren't kept between runs and carry no manifest of their own; more waits for firmware makers' feedback.
 - **Not ported (unreachable in React)** — the SettingsView tab, New Tune / Open Tune dialogs, performance fields, quick start guide, action recorder, annotations panel, indicator panel settings, custom heatmap stops, volume and fuel-economy units; each still to be decided.
