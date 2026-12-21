@@ -184,6 +184,13 @@ are much slower).
 
 ![Settings › Language](screenshots/language.png)
 
+### Comparing
+
+- **Table Compare** — a tab instead of a dialog. B lists only tables the size of A (main listed all and failed after Compare), it compares as soon as both are picked, and the result is the table itself on A's axes, each cell showing B − A in blue (lower) or orange (higher), with main's High/Medium/Low counts. Main's ± colour was always the same (it read a field that doesn't exist). Test: Tools › Table Compare, two VE tables. Look for: the right cells coloured; Swap flips the signs. *(waiting for the hand test)*
+- **Tune File Diff** — A is the open tune as it is now, edits included; main compared two files, so after a merge the merged settings stayed listed. A list shows how many of its entries changed, and the biggest change. Taking settings from B is one step in the history (Undo puts them back), the open tables update, and with an ECU connected it offers Write and Burn (main changed the app's copy only, never the ECU). Test: Tools › Tune File Diff…, choose another tune for B, tick a few, Take. Look for: they leave the list; Undo brings them back. *(waiting for the hand test)*
+
+![Tune File Diff](screenshots/tune-diff.png)
+
 ## New
 
 ### Window and navigation
@@ -262,7 +269,7 @@ are much slower).
 - **Projects and history** — changing a project's definition from Settings; commit message format; git commits at markers, View Changes and branches in History; older restore point files; renaming on registered TS import; welcome-screen gauges; reconnect after firmware updates.
 - **Logging** — a shareable graph setup file (dropped: each log keeps its lanes); fixed lane min/max, colour choice and peak markers.
 - **AutoTune** — switching tables mid-session; reference CSV load/save; target AFR, algorithm and load source choice; reference tables; the tune health card; editing filter values other than the coolant floor.
-- **Still to come in M8** — the FOME fast comms toggle, Table Compare, Tune File Diff, onboarding, and the About page with its update check. Their Tools entries open a tab saying when they arrive.
+- **Still to come in M8** — the FOME fast comms toggle, onboarding, and the About page with its update check. Their Tools entries open a tab saying when they arrive.
 - **Still to come in M9** — the command palette on a backend search index, pop-out windows and the assistant's pop-out.
 - **Plugins, kept as on main** — plugins aren't kept between runs and carry no manifest of their own; more waits for firmware makers' feedback.
 - **Not ported (unreachable in React)** — the SettingsView tab, New Tune / Open Tune dialogs, performance fields, quick start guide, action recorder, annotations panel, indicator panel settings, custom heatmap stops, volume and fuel-economy units; each still to be decided.

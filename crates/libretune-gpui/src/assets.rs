@@ -193,6 +193,8 @@ pub mod icon {
     pub const FIRMWARE: &str = "icons/cpu.svg";
     pub const HOME: &str = "icons/house.svg";
     pub const EXTERNAL: &str = "icons/external-link.svg";
+    /// Swap two things (Table Compare's A and B).
+    pub const SWAP: &str = "icons/arrow-left-right.svg";
     /// Settings › Language.
     pub const LANGUAGE: &str = "icons/globe.svg";
     /// Plugins: their tab and each plugin.
@@ -397,7 +399,7 @@ const LUA: &[(&str, &[u8])] = icon_files!("file-code", "book-open", "send", "pan
 const ASSISTANT: &[(&str, &[u8])] = icon_files!("square-pen");
 
 /// The manual's icons: its first page, a page on the web.
-const MANUAL: &[(&str, &[u8])] = icon_files!("house", "external-link", "globe");
+const MANUAL: &[(&str, &[u8])] = icon_files!("house", "external-link", "globe", "arrow-left-right");
 
 fn own() -> impl Iterator<Item = &'static (&'static str, &'static [u8])> {
     EXTRA

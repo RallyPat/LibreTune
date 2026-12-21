@@ -287,6 +287,18 @@ TCP stands in for an ECU.
      toolbar and a few dialogs). The Portuguese and Hungarian of GPUI's own
      labels are drafts for a native speaker to check. Translating the rest
      of the app comes with M10's copy pass, once its wording settles.
+  10. Table Compare and Tune File Diff at parity. *Built 2026-12-21,
+     waiting for the hand test.* Two tabs (`table_compare_view.rs`,
+     `file_diff_view.rs`). Table Compare offers B only among tables the
+     size of A (backend `comparable_tables`, `same_size`), compares at once
+     and draws the result as the table with B − A on the diverging ramp.
+     Tune File Diff compares the open tune as it is now (backend
+     `compare_open_tune_with`, which copies the cache into a clone the way
+     saving does, `copy_cache_into_tune`) or two files; core `TuneDiff`
+     gained the filter, search, sort, severity and value display main kept
+     in React. A merge is one history entry ("Merged N settings from
+     file"), the open tabs read again, and with an ECU connected it offers
+     Write and Burn, as Load Tune does.
 - **M7 done (2026-12-18 – 2026-12-19)**: mockups agreed 2026-12-18 (the
   "AutoTune (M7)" row of the canvas). In six steps, each hand-tested:
   1. The AutoTune tab, watching: Start/Stop, the table picker (with a

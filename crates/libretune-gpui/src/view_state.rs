@@ -81,6 +81,12 @@ pub struct ViewState {
     /// The firmware tab: the mode, files, address, and the last write's log.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub firmware: Option<crate::firmware_view::SavedFirmware>,
+    /// Table Compare: the two tables.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table_compare: Option<crate::table_compare_view::SavedCompare>,
+    /// Tune File Diff: the files and how the list is shown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_diff: Option<crate::file_diff_view::SavedDiff>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

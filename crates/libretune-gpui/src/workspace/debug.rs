@@ -237,6 +237,26 @@ impl Workspace {
                 }
                 continue;
             }
+            // "Compare:A+B" opens Table Compare on tables A and B; "Diff" opens
+            // Tune File Diff with a made-up comparison (nothing is merged).
+            if let Some(rest) = label.strip_prefix("Compare") {
+                self.open_tool(views::COMPARE_TAB, cx);
+                if let (Some(v), Some((a, b))) = (
+                    &self.views.table_compare,
+                    rest.strip_prefix(':').and_then(|r| r.split_once('+')),
+                ) {
+                    let (a, b) = (a.to_string(), b.to_string());
+                    v.update(cx, |v, cx| v.debug_pick(a, b, cx));
+                }
+                continue;
+            }
+            if label == "Diff" {
+                self.open_tool(views::DIFF_TAB, cx);
+                if let Some((v, _)) = &self.views.file_diff {
+                    v.update(cx, |v, cx| v.debug_seed(cx));
+                }
+                continue;
+            }
             // "Firmware" opens the firmware tab; "Firmware:log" with a made-up
             // finished write, "Firmware:recovery" in recovery. Nothing is written.
             if let Some(rest) = label.strip_prefix("Firmware") {

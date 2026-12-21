@@ -1864,6 +1864,30 @@ impl Workspace {
         } else if let Some(left) = self.saved_view(&view_key("math", "", 0)) {
             put(view_key("math", "", 0), left);
         }
+        if let Some(view) = &self.views.table_compare {
+            let table_compare = Some(view.read(cx).saved_state());
+            put(
+                view_key("table_compare", "", 0),
+                crate::view_state::ViewState {
+                    table_compare,
+                    ..Default::default()
+                },
+            );
+        } else if let Some(left) = self.saved_view(&view_key("table_compare", "", 0)) {
+            put(view_key("table_compare", "", 0), left);
+        }
+        if let Some((view, _)) = &self.views.file_diff {
+            let file_diff = Some(view.read(cx).saved_state());
+            put(
+                view_key("file_diff", "", 0),
+                crate::view_state::ViewState {
+                    file_diff,
+                    ..Default::default()
+                },
+            );
+        } else if let Some(left) = self.saved_view(&view_key("file_diff", "", 0)) {
+            put(view_key("file_diff", "", 0), left);
+        }
         if let Some((view, _)) = &self.views.firmware {
             let firmware = Some(view.read(cx).saved_state());
             put(
@@ -2498,6 +2522,17 @@ impl Workspace {
         }
         if id == "enter_dfu" {
             self.enter_dfu(cx);
+            return;
+        }
+        if id == views::COMPARE_TAB || id == views::DIFF_TAB {
+            self.leave_settings_window(cx);
+            let title = if id == views::COMPARE_TAB {
+                "Table Compare"
+            } else {
+                "Tune Diff"
+            };
+            self.panes.open(views::tool_content(id), title);
+            self.panes_changed(cx);
             return;
         }
         if id == views::FIRMWARE_TAB {
@@ -4572,7 +4607,7 @@ impl Workspace {
         }
         // The Trigger and CAN bus tabs too.
         if let Some(t) = tab.as_ref().filter(|t| {
-            matches!(&t.content, Content::Tool { id } if id == views::TRIGGER_TAB || id == views::CAN_TAB || id == views::LINK_TAB || id == views::AUTOTUNE_TAB || id == views::DELAY_TAB || id == views::CONSOLE_TAB || id == views::LUA_TAB || id == views::MATH_TAB || id == views::PLUGINS_TAB || id == views::DYNO_TAB || id == views::MANUAL_TAB || id == views::FIRMWARE_TAB)
+            matches!(&t.content, Content::Tool { id } if id == views::TRIGGER_TAB || id == views::CAN_TAB || id == views::LINK_TAB || id == views::AUTOTUNE_TAB || id == views::DELAY_TAB || id == views::CONSOLE_TAB || id == views::LUA_TAB || id == views::MATH_TAB || id == views::PLUGINS_TAB || id == views::DYNO_TAB || id == views::MANUAL_TAB || id == views::FIRMWARE_TAB || id == views::COMPARE_TAB || id == views::DIFF_TAB)
         }) {
             return self
                 .tab_view(t)
@@ -5660,6 +5695,26 @@ impl Workspace {
         });
     }
 
+    /// Settings were taken from a tune file (Tune File Diff): say so, the
+    /// open tables read again, and with an ECU connected offer to send the
+    /// tune there.
+    pub fn tune_merged(&mut self, count: usize, file: &str, cx: &mut Context<Self>) {
+        let what = if count == 1 { "setting" } else { "settings" };
+        notify::toast(
+            self.window,
+            Toast::Success,
+            format!("Took {count} {what} from {file}. Undo puts them back."),
+            cx,
+        );
+        self.reload_all(cx);
+        self.offer_to_send(
+            "Send the merged tune to the ECU?",
+            "The ECU still runs the tune before the merge. Write and Burn puts the merged one \
+             on it.",
+            cx,
+        );
+    }
+
     /// A tune file became the project's: say so, and with an ECU
     /// connected offer to send it there.
     pub fn tune_file_loaded(&mut self, path: &str, cx: &mut Context<Self>) {
@@ -5674,6 +5729,17 @@ impl Workspace {
             cx,
         );
         self.reload_all(cx);
+        self.offer_to_send(
+            "Send the loaded tune to the ECU?",
+            "The ECU still runs its own tune. Write and Burn puts the loaded one on it, merged \
+             onto the ECU's pages.",
+            cx,
+        );
+    }
+
+    /// With an ECU connected, ask whether to write the project's tune to it
+    /// and burn (after a load or a merge).
+    fn offer_to_send(&mut self, title: &'static str, detail: &'static str, cx: &mut Context<Self>) {
         if !self.ecu_connected() {
             return;
         }
@@ -5683,11 +5749,8 @@ impl Workspace {
             let asked = window.update(cx, |_, window, cx| {
                 window.prompt(
                     PromptLevel::Info,
-                    "Send the loaded tune to the ECU?",
-                    Some(
-                        "The ECU still runs its own tune. Write and Burn puts the loaded one \
-                         on it, merged onto the ECU's pages.",
-                    ),
+                    title,
+                    Some(detail),
                     &["Write and Burn", "Not Now"],
                     cx,
                 )
@@ -6395,6 +6458,7 @@ fn content_icon(content: &Content) -> &'static str {
         Content::Tool { id } if id == views::DYNO_TAB => icon::DYNO,
         Content::Tool { id } if id == views::MANUAL_TAB => icon::MANUAL,
         Content::Tool { id } if id == views::FIRMWARE_TAB => icon::FIRMWARE,
+        Content::Tool { id } if id == views::COMPARE_TAB || id == views::DIFF_TAB => icon::COMPARE,
         Content::Tool { id } if id == views::PLUGINS_TAB => icon::PLUGIN,
         Content::Tool { id } if id == views::TRIGGER_TAB => icon::COMPOSITE_LOG,
         Content::Tool { id } if id == views::CAN_TAB => icon::CAN_BUS,
@@ -6425,6 +6489,16 @@ fn tool_tab(id: &str) -> (Option<&'static str>, &'static str, &'static str) {
             Some("Manual"),
             "user manual help documentation",
             icon::MANUAL,
+        ),
+        "table_compare" => (
+            Some("Table Compare"),
+            "compare tables difference",
+            icon::COMPARE,
+        ),
+        "tune_diff" => (
+            Some("Tune Diff"),
+            "compare tunes msq difference merge",
+            icon::COMPARE,
         ),
         "firmware_update" => (
             Some("Firmware"),

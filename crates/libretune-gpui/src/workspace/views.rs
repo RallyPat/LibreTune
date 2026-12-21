@@ -69,6 +69,15 @@ pub(super) fn firmware_tab() -> Content {
     }
 }
 
+/// Table Compare's tab id (Tools › Table Compare).
+pub(super) const COMPARE_TAB: &str = "table_compare";
+/// Tune File Diff's tab id (Tools › Tune File Diff…).
+pub(super) const DIFF_TAB: &str = "tune_diff";
+
+pub(super) fn tool_content(id: &'static str) -> Content {
+    Content::Tool { id: id.into() }
+}
+
 /// The user manual's tab id (Help › User Manual).
 pub(super) const MANUAL_TAB: &str = "manual";
 
@@ -146,6 +155,8 @@ pub(super) struct TabViews {
     pub(super) dyno: Option<Entity<crate::dyno_view::DynoView>>,
     pub(super) manual: Option<Entity<crate::manual_view::ManualView>>,
     pub(super) firmware: Option<(Entity<crate::firmware_view::FirmwareView>, Subscription)>,
+    pub(super) table_compare: Option<Entity<crate::table_compare_view::TableCompareView>>,
+    pub(super) file_diff: Option<(Entity<crate::file_diff_view::FileDiffView>, Subscription)>,
     /// The plugins tab, and its word that a plugin wrote to the tune.
     pub(super) plugins: Option<(Entity<crate::plugins_view::PluginsView>, Subscription)>,
     /// The views watched for their tabs' busy badges, by kind.
@@ -188,6 +199,8 @@ pub(super) struct Wanted {
     pub(super) dyno: bool,
     pub(super) manual: bool,
     pub(super) firmware: bool,
+    pub(super) table_compare: bool,
+    pub(super) file_diff: bool,
     pub(super) plugins: bool,
     /// The Log tabs' copy numbers.
     pub(super) logs: HashSet<u32>,
@@ -228,6 +241,8 @@ impl Wanted {
                 Content::Tool { id } if id == DYNO_TAB => wanted.dyno = true,
                 Content::Tool { id } if id == MANUAL_TAB => wanted.manual = true,
                 Content::Tool { id } if id == FIRMWARE_TAB => wanted.firmware = true,
+                Content::Tool { id } if id == COMPARE_TAB => wanted.table_compare = true,
+                Content::Tool { id } if id == DIFF_TAB => wanted.file_diff = true,
                 Content::Tool { id } if id == PLUGINS_TAB => wanted.plugins = true,
                 Content::Log => {
                     wanted.logs.insert(tab.copy);
@@ -328,6 +343,36 @@ impl Workspace {
             let backend = backend.clone();
             let saved = self.saved_view(&view_key("lua", "", 0)).and_then(|v| v.lua);
             self.views.lua = Some(cx.new(|cx| crate::lua_view::LuaView::new(backend, saved, cx)));
+        }
+        if !wanted.table_compare {
+            self.views.table_compare = None;
+        } else if self.views.table_compare.is_none() {
+            let backend = backend.clone();
+            let saved = self
+                .saved_view(&view_key("table_compare", "", 0))
+                .and_then(|v| v.table_compare);
+            self.views.table_compare =
+                Some(cx.new(|cx| {
+                    crate::table_compare_view::TableCompareView::new(backend, saved, cx)
+                }));
+        }
+        if !wanted.file_diff {
+            self.views.file_diff = None;
+        } else if self.views.file_diff.is_none() {
+            let backend = backend.clone();
+            let saved = self
+                .saved_view(&view_key("file_diff", "", 0))
+                .and_then(|v| v.file_diff);
+            let view = cx.new(|cx| crate::file_diff_view::FileDiffView::new(backend, saved, cx));
+            let events = cx.subscribe(
+                &view,
+                |this, _, event: &crate::file_diff_view::FileDiffEvent, cx| match event {
+                    crate::file_diff_view::FileDiffEvent::Merged { count, file } => {
+                        this.tune_merged(*count, file, cx)
+                    }
+                },
+            );
+            self.views.file_diff = Some((view, events));
         }
         if !wanted.firmware {
             self.views.firmware = None;
@@ -881,6 +926,12 @@ impl Workspace {
         if let Some(view) = &self.views.autotune {
             view.update(cx, |v, cx| v.tune_changed(cx));
         }
+        if let Some(view) = &self.views.table_compare {
+            view.update(cx, |v, cx| v.reload(cx));
+        }
+        if let Some((view, _)) = &self.views.file_diff {
+            view.update(cx, |v, cx| v.tune_changed(cx));
+        }
     }
 
     /// A dialog wrote a constant: other dialogs read theirs again (their
@@ -1001,6 +1052,16 @@ impl Workspace {
             Content::Tool { id } if id == PLUGINS_TAB => self
                 .views
                 .plugins
+                .as_ref()
+                .map(|(v, _)| v.clone().into_any_element()),
+            Content::Tool { id } if id == COMPARE_TAB => self
+                .views
+                .table_compare
+                .clone()
+                .map(|v| v.into_any_element()),
+            Content::Tool { id } if id == DIFF_TAB => self
+                .views
+                .file_diff
                 .as_ref()
                 .map(|(v, _)| v.clone().into_any_element()),
             Content::Tool { id } if id == FIRMWARE_TAB => self

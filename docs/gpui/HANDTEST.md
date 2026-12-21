@@ -75,6 +75,14 @@ ECU unless they say otherwise.
   Magyar, then English. Look for: the menus, the top bar and the status
   bar change at once; nothing cut off; the choice kept after a restart.
 
+- [ ] **Table Compare** — Tools › Table Compare: pick two tables of the
+  same size, Swap. Look for: B offers only same-size tables; cells
+  coloured where they differ; the picks kept after a restart.
+- [ ] **Tune File Diff** — Tools › Tune File Diff…: choose a second tune
+  for B, try the filters, search and sort; tick a few and Take them.
+  Look for: they leave the list and the tables show them; Undo puts them
+  back; with an ECU connected, the Write and Burn offer.
+
 ## Hardware
 
 - [ ] **CAN bus on a real SLCAN adapter** (from about 2026-12-31) — the CAN

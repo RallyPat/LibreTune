@@ -10,7 +10,7 @@ pub mod migration;
 mod range;
 
 pub use cache::{PageState, TuneCache};
-pub use diff::{TuneDiff, TuneDifference};
+pub use diff::{show_value, DiffFilter, DiffSort, Severity, TuneDiff, TuneDifference};
 pub use file::{
     AnnotationTag, ConstantManifestEntry, IniMetadata, TuneAnnotation, TuneFile, TuneValue,
 };
