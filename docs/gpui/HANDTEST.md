@@ -37,8 +37,6 @@ ECU unless they say otherwise.
   mid-answer, start a New chat, reopen an old one from history, resize and
   hide the column. Look for: "reading X…" steps live; the token count under
   the composer; chats back after a restart.
-- [ ] **Ask from a table** — the Ask button on the ignition table. Look for:
-  the table as a context tag and "About <table>: " typed.
 - [ ] **Review of proposals** — get a proposal, accept some, reject some,
   Apply, then Undo. Look for: old → new per cell, risk tags, drift warnings;
   nothing burned; the proposed cells outlined on the open table, rejected

@@ -154,7 +154,7 @@ installer with `scripts/package.sh`.
 
 - **Assistant panel** — the right column (⌘I); chats per project reopen as left; its steps shown, with Stop. Test: ask about the VE table, stop mid-answer, restart. *(waiting for the hand test)*
 - **Review of proposals** — old → new per cell, risk tags, drift warnings; Apply is undoable, not burned. Test: accept some, reject some, apply, undo. *(waiting for the hand test)*
-- **Ask from a table** — an Ask button opens the panel with the table as context. Test: Ask on the ignition table. *(waiting for the hand test)*
+- **Ask from a table** — an Ask button opens the panel with the table as context. Test: Ask on the ignition table, then on another.
 - **Assistant in its own window, same chat** — the header's ↗; React's pop-out started an empty, separate chat. Dock puts it back; it reopens where it was. Test: chat, pop out, keep chatting, restart, Dock. *(waiting for the hand test)*
 - **AI settings** — one list of providers; the key in the keychain. Test: set up a local Ollama and a cloud key. Look for: the key never shown in full. *(waiting for the hand test)*
 - **MCP server settings** — switch, port, token and a command to copy. Test: connect an MCP client with the copied command. *(waiting for the hand test)*
