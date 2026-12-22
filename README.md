@@ -1,6 +1,10 @@
-<img src="branding/libretune-logo.svg" alt="" width="96" height="96">
+<div align="center">
+
+<img src="branding/libretune-logo.svg" alt="The LibreTune logo" width="128" height="128">
 
 # LibreTune
+
+**Modern, open-source ECU tuning software**
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPL_v3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![CI](https://github.com/RallyPat/LibreTune/actions/workflows/ci.yml/badge.svg)](https://github.com/RallyPat/LibreTune/actions/workflows/ci.yml)
@@ -9,7 +13,14 @@
 
 [![](https://dcbadge.limes.pink/api/server/5X7tFUfqCr)](https://discord.gg/5X7tFUfqCr)
 
-Modern, open-source ECU tuning software for Speeduino, rusEFI, epicEFI, and other INI-compatible aftermarket engine control units. Written in Rust, with a native desktop UI drawn on the graphics card (GPUI): no browser inside.
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/split-light.png">
+  <img src="docs/screenshots/split-dark.png" alt="LibreTune: the live dashboard beside the VE table, with the engine's trail across the cells">
+</picture>
+
+</div>
+
+LibreTune tunes Speeduino, rusEFI, epicEFI, and other INI-compatible aftermarket engine control units. Written in Rust, with a native desktop UI drawn on the graphics card (GPUI): no browser inside.
 
 > ⚠️ **Pre-release software.** LibreTune is under active development and has not shipped a stable release yet. The [nightly build](https://github.com/RallyPat/LibreTune/releases/tag/nightly) is the recommended way to run it — it is rebuilt whenever there are new commits and published only after the full test suite passes. Expect rough edges, and keep backups of your tunes. Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) and the [CHANGELOG](CHANGELOG.md) for what's landed recently.
 
@@ -36,8 +47,6 @@ Download the latest **[nightly build](https://github.com/RallyPat/LibreTune/rele
 - **Linux (AppImage)**: if it will not launch, make sure it is executable and that FUSE is available (most desktop distros ship it).
 
 </details>
-
-![The dashboard: instrument cards, with the engine traces below](docs/src/screenshots/dashboard.png)
 
 ## Features
 
@@ -78,13 +87,15 @@ For full documentation, open the manual (**Help → User Manual**, no internet n
 
 ## Screenshots
 
-| Start Here | Reviewing AutoTune | Log |
-|:----------:|:------------------:|:---:|
-| ![Start Here](docs/src/screenshots/start-here.png) | ![Reviewing AutoTune's changes](docs/src/screenshots/autotune-review.png) | ![A log](docs/src/screenshots/log.png) |
-
-| Find my ECU | AI assistant | Lua editor |
-|:-----------:|:------------:|:----------:|
-| ![Find my ECU](docs/src/screenshots/find-ecu.png) | ![Reviewing the assistant's proposals](docs/src/screenshots/assistant-review.png) | ![The Lua editor](docs/src/screenshots/lua.png) |
+| Dashboard | Tables |
+|:---------:|:------:|
+| ![The dashboard: instrument cards, with the engine traces below](docs/screenshots/dashboard-light.png) | ![The VE table as a heatmap, with the live cell and its trail](docs/screenshots/table-light.png) |
+| **AutoTune** | **Data log** |
+| ![AutoTune's proposed changes, why samples were left out, and the slice through a cell](docs/screenshots/autotune-light.png) | ![A log while recording: lanes of channels and the values at the cursor](docs/screenshots/log-light.png) |
+| **Start Here** | **Find my ECU** |
+| ![Start Here: the steps from a new project to a tuned engine](docs/src/screenshots/start-here.png) | ![Find my ECU: the ports, and the one that answered](docs/src/screenshots/find-ecu.png) |
+| **AI assistant** | **Lua editor** |
+| ![The assistant's proposed changes, accepted or rejected one by one](docs/src/screenshots/assistant-review.png) | ![The Lua editor with completion and the function reference](docs/src/screenshots/lua.png) |
 
 ## Supported ECUs
 
@@ -163,6 +174,10 @@ cargo fmt --all -- --check                     # formatting
 ```
 
 [scripts/pre-push.sh](scripts/pre-push.sh) runs all of CI's checks. Both Git hooks are opt-in: `scripts/setup-git-hooks.ps1` (or `.sh`) turns on the pre-commit format check, and `./scripts/pre-push.sh --install-hook` runs the checks before every push.
+
+## Logo
+
+A cam lobe and a rotary engine's rotor in one shape: piston or rotary, LibreTune tunes both. Blue and orange are the colours of a heatmap's cool and hot cells. The files, and which one to use where, are in [branding](branding/README.md).
 
 ## License
 
