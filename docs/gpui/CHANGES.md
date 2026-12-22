@@ -17,7 +17,7 @@ installer with `scripts/package.sh`.
 
 ### Window and navigation
 
-- **Native menus** — the system menu bar on macOS, title-bar menus on Windows and Linux; INI menus only in the sidebar. Test: open each menu with and without a project. Look for: unbuilt features greyed out; Windows/Linux menus (not yet tried there).
+- **Native menus** — the system menu bar on macOS, title-bar menus on Windows and Linux; INI menus only in the sidebar. Test: open each menu with and without a project. Look for: unbuilt features greyed out; the title-bar menus on Windows and a real Linux desktop (testers wanted).
 - **Sidebar search and icons** — "/" searches, Enter opens the first result; a row found by a field inside opens at that field, lit *(waiting for the hand test)*; nearly every menu label has an icon. Test: search "dwell", press Enter; expand all folders. Look for: rows found by a field name; missing or odd icons.
 - **Open sidebar folders kept per project** — Test: open some folders, restart. Look for: the same folders open.
 - **The app reopens as it was left** — panes, tabs and each view's state come back after a quit or crash. Test: arrange tabs, scroll a table, quit, reopen. Look for: everything back in place.
@@ -301,7 +301,7 @@ installer with `scripts/package.sh`.
 
 ## Left out or not yet built
 
-- **Not yet seen on Windows/Linux** — it compiles on Linux (Ubuntu 22.04); no window has been opened there, and nothing has been built on Windows.
+- **Linux and Windows need testers** — on Linux the demo has run on Ubuntu 24.04 (arm64) on a virtual display only; no window has been opened on Windows. Test: install it, open the demo, connect an ECU over USB. Look for: a blank window (seen on Ubuntu 22.04 with software graphics), smooth scrolling and gauges on Intel, AMD and NVIDIA cards, Wayland and X11, file dialogs, the serial port showing up.
 - **`.rpm` packages** — the packaging tool can't make them; Fedora users have the AppImage.
 - **Menus and toolbar** — Edit › Reset to Defaults, View › Dashboard and Theme ▸, Help › Keyboard Shortcuts; title-bar Open Tune, Connect and Settings.
 - **Sidebar and tabs** — greyed items with the reason their condition fails (the palette says it); the dirty dot on tabs; status bar paging.
