@@ -1993,14 +1993,26 @@ impl SettingsView {
                 .child(group_heading(title, Some(count), lt))
         };
         // The shown list also spans the search box's height, so both lists
-        // end level.
-        let list_box = |id: &'static str, height: f32| {
-            section_box(lt)
-                .id(id)
-                .h(px(height))
-                .overflow_y_scrollbar()
-                .p(px(4.))
-        };
+        // end level. The scroll area needs the id as well: it's named after
+        // its line in the source otherwise, and the two lists would share
+        // one scroll position.
+        // The frame stays put while the rows scroll in it.
+        let list_box =
+            |id: &'static str, height: f32, rows: Vec<AnyElement>, none: &'static str| {
+                let empty = rows.is_empty();
+                section_box(lt).h(px(height)).child(
+                    v_flex()
+                        .id(id)
+                        .size_full()
+                        .overflow_y_scrollbar()
+                        .id(id)
+                        .p(px(4.))
+                        .children(rows)
+                        .when(empty, |l| {
+                            l.child(div().p(px(10.)).text_color(colors.muted).child(none))
+                        }),
+                )
+            };
         let name_cell = |title: String, name: Option<String>| {
             h_flex()
                 .flex_1()
@@ -2086,35 +2098,21 @@ impl SettingsView {
             .flex_wrap()
             .items_start()
             .gap(px(16.))
-            .child(
-                column("Shown", chosen.len()).child(
-                    list_box("chosen-channels", 404.)
-                        .children(chosen_rows)
-                        .when(chosen.is_empty(), |l| {
-                            l.child(
-                                div()
-                                    .p(px(10.))
-                                    .text_color(colors.muted)
-                                    .child("None yet: add some from the list beside."),
-                            )
-                        }),
-                ),
-            )
+            .child(column("Shown", chosen.len()).child(list_box(
+                "chosen-channels",
+                404.,
+                chosen_rows.map(IntoElement::into_any_element).collect(),
+                "None yet: add some from the list beside.",
+            )))
             .child(
                 column("Available", addable_count)
                     .child(search_field(&self.channel_search, lt))
-                    .child(
-                        list_box("addable-channels", 360.)
-                            .children(addable_rows)
-                            .when(listed == 0, |l| {
-                                l.child(
-                                    div()
-                                        .p(px(10.))
-                                        .text_color(colors.muted)
-                                        .child("No channel matches the search."),
-                                )
-                            }),
-                    )
+                    .child(list_box(
+                        "addable-channels",
+                        360.,
+                        addable_rows.map(IntoElement::into_any_element).collect(),
+                        "No channel matches the search.",
+                    ))
                     .children(
                         if full {
                             Some(format!(

@@ -3402,12 +3402,7 @@ impl Workspace {
             let _ = handle.update(cx, |_, window, cx| {
                 let workspace = this.clone();
                 let view = cx.new(|cx| {
-                    SettingsView::new(
-                        section.unwrap_or(Section::Appearance),
-                        workspace,
-                        window,
-                        cx,
-                    )
+                    SettingsView::new(section.unwrap_or_default(), workspace, window, cx)
                 });
                 let _ = this.update(cx, |w, cx| {
                     w.settings = Some(view);

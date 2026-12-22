@@ -128,6 +128,35 @@ impl Workspace {
                 cx,
             );
         }
+        // LIBRETUNE_DEBUG_WHEEL="900,500,-600": after some seconds, turn the
+        // mouse wheel by that much at that point of the window.
+        if let Ok(at) = std::env::var("LIBRETUNE_DEBUG_WHEEL") {
+            let n: Vec<f32> = at
+                .split(',')
+                .filter_map(|v| v.trim().parse().ok())
+                .collect();
+            if let [x, y, by] = n[..] {
+                let handle = self.window;
+                cx.spawn(async move |_, cx| {
+                    cx.background_executor().timer(Duration::from_secs(8)).await;
+                    let _ = handle.update(cx, |_, window, cx| {
+                        let position = gpui_kit::point(px(x), px(y));
+                        let moved = gpui_kit::MouseMoveEvent {
+                            position,
+                            ..Default::default()
+                        };
+                        let turned = gpui_kit::ScrollEvent {
+                            position,
+                            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(by))),
+                            ..Default::default()
+                        };
+                        window.dispatch_event(gpui_kit::PlatformInput::MouseMove(moved), cx);
+                        window.dispatch_event(gpui_kit::PlatformInput::Scroll(turned), cx);
+                    });
+                })
+                .detach();
+            }
+        }
         // LIBRETUNE_DEBUG_SEARCH="fuel": start with that in the sidebar search.
         if let Ok(query) = std::env::var("LIBRETUNE_DEBUG_SEARCH") {
             let filter = self.filter.clone();

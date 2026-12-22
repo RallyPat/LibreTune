@@ -3,8 +3,10 @@
 
 /// The Settings window's sections, in the order its list shows them
 /// (`Appearance.dc.html`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Section {
+    /// The first in the list, and where Settings opens.
+    #[default]
     General,
     Appearance,
     Connection,
@@ -577,6 +579,11 @@ mod tests {
 
     fn titles(found: &[&Topic]) -> Vec<&'static str> {
         found.iter().map(|t| t.title).collect()
+    }
+
+    #[test]
+    fn settings_open_at_the_top_of_the_list() {
+        assert_eq!(Section::default(), Section::ALL[0]);
     }
 
     #[test]

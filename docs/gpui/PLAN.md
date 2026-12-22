@@ -31,6 +31,8 @@ LIBRETUNE_DEBUG_OPEN="Trigger,Settings:Units" cargo run -p libretune-gpui
 LIBRETUNE_DEBUG_SEARCH="dwell" cargo run -p libretune-gpui   # start with a sidebar search
 LIBRETUNE_DEBUG_TOAST=1 cargo run -p libretune-gpui            # one toast of each kind and the error dialog
 LIBRETUNE_DEBUG_OPEN=Settings LIBRETUNE_DEBUG_SETTINGS_SEARCH="status bar" cargo run -p libretune-gpui
+# Turn the mouse wheel at a point of the window (x,y,by), 8 s after the start:
+LIBRETUNE_DEBUG_WHEEL="900,500,-600" cargo run -p libretune-gpui
 ```
 
 `LIBRETUNE_DEBUG_OPEN` (debug builds only) opens tabs at start by sidebar

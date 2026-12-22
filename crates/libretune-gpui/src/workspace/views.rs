@@ -630,8 +630,7 @@ impl Workspace {
                 let settings = settings.then(|| {
                     let workspace = this.clone();
                     cx.new(|cx| {
-                        let mut view =
-                            SettingsView::new(Section::Appearance, workspace, window, cx);
+                        let mut view = SettingsView::new(Section::default(), workspace, window, cx);
                         view.restore_view(saved, cx);
                         view
                     })
