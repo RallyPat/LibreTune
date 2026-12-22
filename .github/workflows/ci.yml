@@ -2,8 +2,7 @@ name: CI
 
 on:
   push:
-    # gpui goes when the branch is merged.
-    branches: [main, gpui]
+    branches: [main]
   pull_request:
     branches: [main]
   # By hand, for a branch with no pull request yet.

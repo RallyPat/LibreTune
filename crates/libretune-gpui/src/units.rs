@@ -25,11 +25,18 @@ fn path(app_data: &Path) -> PathBuf {
     app_data.join("units.json")
 }
 
-/// The saved units, or metric when there are none or they can't be read.
+/// The saved units. When there are none or they can't be read: the system
+/// LibreTune 0.1 was set to (it kept each unit out of this app's reach), or
+/// metric.
 pub fn load(app_data: &Path) -> UnitPrefs {
-    std::fs::read_to_string(path(app_data))
-        .ok()
+    let read = |file: PathBuf| std::fs::read_to_string(file).ok();
+    read(path(app_data))
         .and_then(|json| serde_json::from_str(&json).ok())
+        .or_else(|| {
+            let settings: serde_json::Value =
+                serde_json::from_str(&read(app_data.join("settings.json"))?).ok()?;
+            (settings["units_system"] == "imperial").then(UnitPrefs::imperial)
+        })
         .unwrap_or_default()
 }
 
@@ -76,5 +83,19 @@ mod tests {
         std::fs::write(path(&dir), "{not json").unwrap();
         assert_eq!(load(&dir), UnitPrefs::metric());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Someone updating from LibreTune 0.1 has only its settings.json.
+    #[test]
+    fn the_first_start_takes_the_system_libretune_0_1_was_set_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join("settings.json");
+        std::fs::write(&settings, r#"{"units_system": "metric"}"#).unwrap();
+        assert_eq!(load(dir.path()), UnitPrefs::metric());
+        std::fs::write(&settings, r#"{"units_system": "imperial"}"#).unwrap();
+        assert_eq!(load(dir.path()), UnitPrefs::imperial());
+        // The choice made here wins once there is one.
+        save(&UnitPrefs::metric(), dir.path()).unwrap();
+        assert_eq!(load(dir.path()), UnitPrefs::metric());
     }
 }

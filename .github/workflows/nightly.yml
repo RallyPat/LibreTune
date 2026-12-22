@@ -91,7 +91,7 @@ jobs:
 
       - name: Build and package (Linux)
         shell: bash
-        run: scripts/package.sh --version '0.1.0-nightly.${{ needs.check-changes.outputs.date_stamp }}' --target x86_64-unknown-linux-gnu
+        run: scripts/package.sh --version '0.2.0-nightly.${{ needs.check-changes.outputs.date_stamp }}' --target x86_64-unknown-linux-gnu
 
       - name: Check AppImage glibc baseline
         run: scripts/check-appimage-glibc.sh 2.35 dist/*.AppImage
@@ -120,7 +120,7 @@ jobs:
 
       - name: Build (Windows, portable)
         shell: bash
-        run: scripts/package.sh --version '0.1.0-nightly.${{ needs.check-changes.outputs.date_stamp }}' --target x86_64-pc-windows-msvc --portable
+        run: scripts/package.sh --version '0.2.0-nightly.${{ needs.check-changes.outputs.date_stamp }}' --target x86_64-pc-windows-msvc --portable
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -151,11 +151,11 @@ jobs:
 
       - name: Build and package (Apple Silicon)
         shell: bash
-        run: scripts/package.sh --version '0.1.0-nightly.${{ needs.check-changes.outputs.date_stamp }}' --target aarch64-apple-darwin
+        run: scripts/package.sh --version '0.2.0-nightly.${{ needs.check-changes.outputs.date_stamp }}' --target aarch64-apple-darwin
 
       - name: Build and package (Intel)
         shell: bash
-        run: scripts/package.sh --version '0.1.0-nightly.${{ needs.check-changes.outputs.date_stamp }}' --target x86_64-apple-darwin
+        run: scripts/package.sh --version '0.2.0-nightly.${{ needs.check-changes.outputs.date_stamp }}' --target x86_64-apple-darwin
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

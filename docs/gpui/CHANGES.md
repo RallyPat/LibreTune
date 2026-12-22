@@ -28,6 +28,8 @@ installer with `scripts/package.sh`.
 - **Undo and Redo reach the focused view** — Edit › Undo/Redo undo the last tune change. Test: edit a table, press ⌘Z outside it. Look for: the change undone.
 - **Title bar instead of a toolbar** — items wrap instead of hiding. Test: narrow the window. Look for: nothing lost.
 
+- **Updating from 0.1** — opens the same projects, dashboards, settings, definitions and assistant key, from the folders 0.1 used; metric or imperial carries over. The theme, single units, vehicle specs, AutoTune's options and the AFR calibration start fresh (they were in the web view's storage). *(waiting for the hand test)* Test: back up `Documents/LibreTuneProjects`, then install over 0.1.2. Look for: the last project opening with its tune, history and dashboard.
+
 ### Settings and appearance
 
 ![Settings › Appearance: ten themes, each with a night and a day side.](screenshots/settings-appearance.png)
@@ -268,7 +270,6 @@ installer with `scripts/package.sh`.
 - **Open the last project at startup** — Settings › General. Test: turn it off, restart.
 - **Open another project while one is open** — no Close Project first.
 - **Lost-link detection** — the link closes with a message; auto-connect picks it up again. Test: unplug the ECU while connected.
-- **Own data folders** — `LibreTune-gpui` and `LibreTuneProjects-gpui`, never the Tauri app's. Test: run both apps. Look for: neither changing the other's files.
 
 ### Logging
 

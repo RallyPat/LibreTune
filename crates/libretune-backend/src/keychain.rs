@@ -10,7 +10,7 @@
 //! sessions, or any backend failure, callers fall back to the previous
 //! plaintext behavior rather than breaking the assistant.
 
-pub use backend::{delete, keep_in_memory, load, store, use_service};
+pub use backend::{delete, keep_in_memory, load, store};
 
 /// The OS keychain.
 #[cfg(not(any(test, feature = "test-support")))]
@@ -21,17 +21,8 @@ mod backend {
     const SERVICE: &str = "LibreTune";
     const ACCOUNT: &str = "ai_api_key";
 
-    /// The service name an app chose over [`SERVICE`].
-    static CHOSEN: OnceLock<&'static str> = OnceLock::new();
     /// Set: the key is kept in this process only (a test run's).
     static MEMORY: OnceLock<Mutex<Option<String>>> = OnceLock::new();
-
-    /// Keep the key under `service` instead of "LibreTune": an app with
-    /// settings of its own keeps its key apart too. Call before any key
-    /// is read; later calls change nothing.
-    pub fn use_service(service: &'static str) {
-        let _ = CHOSEN.set(service);
-    }
 
     /// Never touch the OS keychain in this process: a run on scratch data
     /// keeps its key in memory, so it can't read or replace the user's.
@@ -46,8 +37,7 @@ mod backend {
     }
 
     fn entry() -> Result<keyring::Entry, String> {
-        let service = CHOSEN.get().copied().unwrap_or(SERVICE);
-        keyring::Entry::new(service, ACCOUNT).map_err(|e| format!("keychain unavailable: {e}"))
+        keyring::Entry::new(SERVICE, ACCOUNT).map_err(|e| format!("keychain unavailable: {e}"))
     }
 
     /// Store `key` in the OS keychain, replacing any previous value.
@@ -117,7 +107,6 @@ mod backend {
     }
 
     /// Tests are always in memory: nothing to choose.
-    pub fn use_service(_: &'static str) {}
     pub fn keep_in_memory() {}
 }
 

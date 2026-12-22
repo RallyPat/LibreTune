@@ -42,7 +42,7 @@ jobs:
             echo "APP_VERSION=${VERSION#v}" >> "$GITHUB_OUTPUT"
           else
             # Numeric: the .msi takes no other pre-release.
-            echo "APP_VERSION=0.1.0-${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+            echo "APP_VERSION=0.2.0-${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Require updater signing key for tagged releases

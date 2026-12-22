@@ -60,9 +60,7 @@ impl Section {
             Section::General => "What opens at startup, the demo ECU, and Discord.",
             Section::Appearance => "Changes apply immediately.",
             Section::Connection => "How LibreTune finds and talks to the ECU.",
-            Section::Units => {
-                "How values are shown: gauges, the status bar, and later tables and dialogs."
-            }
+            Section::Units => "How values are shown, everywhere in the app.",
             Section::Tables => "How tables and curves show where the engine is.",
             Section::Dashboards => "How the gauges follow the ECU.",
             Section::DataLogging => "What gets logged, and where.",

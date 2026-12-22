@@ -15,53 +15,65 @@ use std::sync::{Arc, Mutex};
 use futures::channel::mpsc;
 use futures::StreamExt;
 use libretune_backend::{Backend, Event, Host};
+use libretune_core::project::{IniRepository, Project};
 
 /// The demo ECU's definition, built in so every installed copy has it.
 const DEMO_INI: &[u8] = include_bytes!("../../libretune-core/resources/demo.ini");
 
-/// Where the app keeps its files.
+/// The app's folder in the system's data folder. LibreTune 0.1 was a Tauri
+/// app, and Tauri names this folder after the app's identifier: with the
+/// same name, people who update keep their settings, dashboards and logs.
+const APP_DATA: &str = "com.libretune.app";
+
+/// Where the app keeps its files: the places LibreTune 0.1 kept them.
 #[derive(Debug, Clone)]
 pub struct Paths {
     pub app_data: PathBuf,
     pub projects: PathBuf,
+    /// The library of ECU definitions.
+    pub library: PathBuf,
     /// Another INI for demo mode to load, instead of the built-in one.
     pub demo_ini: Option<PathBuf>,
 }
 
 impl Paths {
-    /// Folders of their own, so this app never touches the Tauri app's
-    /// settings or projects while both exist.
     pub fn for_this_app() -> Self {
-        let data = dirs::data_dir().unwrap_or_else(std::env::temp_dir);
-        let documents = dirs::document_dir().unwrap_or_else(|| data.clone());
         // Debug builds: LIBRETUNE_DEBUG_DATA=<folder> keeps a test run's
-        // settings and layouts out of the real ones.
+        // settings, projects and definitions out of the real ones.
         #[cfg(debug_assertions)]
-        let app_data = std::env::var_os("LIBRETUNE_DEBUG_DATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| data.join("LibreTune-gpui"));
-        #[cfg(not(debug_assertions))]
-        let app_data = data.join("LibreTune-gpui");
-        // Debug builds: LIBRETUNE_DEBUG_INI=<file> runs the demo on another
-        // ECU definition (a Speeduino one, for its calibration presets).
-        #[cfg(debug_assertions)]
-        let demo_ini = std::env::var_os("LIBRETUNE_DEBUG_INI").map(PathBuf::from);
-        #[cfg(not(debug_assertions))]
-        let demo_ini = None;
-        // A run on scratch data keeps its projects there too.
-        #[cfg(debug_assertions)]
-        let projects = match std::env::var_os("LIBRETUNE_DEBUG_DATA") {
-            Some(dir) => PathBuf::from(dir).join("projects"),
-            None => documents.join("LibreTuneProjects-gpui"),
-        };
-        #[cfg(not(debug_assertions))]
-        let projects = documents.join("LibreTuneProjects-gpui");
+        if let Some(dir) = std::env::var_os("LIBRETUNE_DEBUG_DATA") {
+            return Self::all_in(PathBuf::from(dir));
+        }
+        let app_data = dirs::data_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join(APP_DATA);
         Self {
+            projects: Project::projects_dir().unwrap_or_else(|_| app_data.join("projects")),
+            library: IniRepository::default_path().unwrap_or_else(|_| app_data.join("definitions")),
             app_data,
-            projects,
-            demo_ini,
+            demo_ini: debug_ini(),
         }
     }
+
+    /// Everything in one folder, for a run on scratch data.
+    #[cfg(debug_assertions)]
+    fn all_in(dir: PathBuf) -> Self {
+        Self {
+            projects: dir.join("projects"),
+            library: dir.join("definitions"),
+            app_data: dir,
+            demo_ini: debug_ini(),
+        }
+    }
+}
+
+/// Debug builds: LIBRETUNE_DEBUG_INI=<file> runs the demo on another ECU
+/// definition (a Speeduino one, for its calibration presets).
+fn debug_ini() -> Option<PathBuf> {
+    #[cfg(debug_assertions)]
+    return std::env::var_os("LIBRETUNE_DEBUG_INI").map(PathBuf::from);
+    #[cfg(not(debug_assertions))]
+    None
 }
 
 /// What the UI reads from the backend.
@@ -124,10 +136,8 @@ impl Host for GpuiHost {
         self.paths.projects.clone()
     }
 
-    /// A library of its own, like the settings: the default one is the
-    /// Tauri app's (and a debug run on scratch data keeps it there).
     fn ini_repository_dir(&self) -> PathBuf {
-        self.paths.app_data.join("definitions")
+        self.paths.library.clone()
     }
 
     /// The built-in definition, written to the app's folder: the backend
@@ -227,12 +237,14 @@ impl BackendHandle {
 mod tests {
     use super::*;
     use futures::executor::block_on;
+    use std::path::Path;
 
     fn paths() -> Paths {
         let tmp = std::env::temp_dir().join("libretune-gpui-bridge-test");
         Paths {
             app_data: tmp.join("data"),
             projects: tmp.join("projects"),
+            library: tmp.join("library"),
             demo_ini: Some(tmp.join("none.ini")),
         }
     }
@@ -294,16 +306,27 @@ mod tests {
         );
     }
 
+    /// Someone updating from LibreTune 0.1 finds everything where that
+    /// version kept it. Only names are looked at: nothing is read there.
+    #[test]
+    fn the_folders_are_those_of_libretune_0_1() {
+        let paths = Paths::for_this_app();
+        assert_eq!(
+            paths.app_data,
+            dirs::data_dir().unwrap().join("com.libretune.app")
+        );
+        assert!(paths.projects.ends_with("LibreTuneProjects"));
+        assert!(paths
+            .library
+            .ends_with(Path::new("LibreTune").join("definitions")));
+    }
+
     #[test]
     fn host_paths_and_a_missing_demo_ini() {
         let (host, _ui) = GpuiHost::new(paths());
         assert!(host.app_data_dir().ends_with("data"));
         assert!(host.projects_dir().ends_with("projects"));
-        // Not the Tauri app's library.
-        assert_eq!(
-            host.ini_repository_dir(),
-            host.app_data_dir().join("definitions")
-        );
+        assert!(host.ini_repository_dir().ends_with("library"));
         assert!(host.demo_ini_path().unwrap_err().contains("none.ini"));
     }
 
@@ -313,6 +336,7 @@ mod tests {
         let (host, _ui) = GpuiHost::new(Paths {
             app_data: dir.path().join("not made yet"),
             projects: dir.path().join("projects"),
+            library: dir.path().join("library"),
             demo_ini: None,
         });
         let path = host.demo_ini_path().unwrap();

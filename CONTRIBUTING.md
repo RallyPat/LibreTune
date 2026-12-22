@@ -213,7 +213,7 @@ About LibreTune shows the version and the build id, for bug reports.
 
 - **Version**: the workspace's (`Cargo.toml`), unless `LIBRETUNE_VERSION` is set
   when building. The workflows set it: a release's tag, or
-  `0.1.0-nightly.<date>`.
+  `0.2.0-nightly.<date>`.
 - **Build id**: the commit's date and hash, `2026.12.11+g0042ec2`
   (`crates/libretune-gpui/build.rs`)
 

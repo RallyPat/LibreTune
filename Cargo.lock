@@ -4401,7 +4401,7 @@ dependencies = [
 
 [[package]]
 name = "libretune-backend"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -4429,7 +4429,7 @@ dependencies = [
 
 [[package]]
 name = "libretune-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4465,7 +4465,7 @@ dependencies = [
 
 [[package]]
 name = "libretune-gpui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",

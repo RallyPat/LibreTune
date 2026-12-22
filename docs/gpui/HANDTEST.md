@@ -162,6 +162,12 @@ ECU unless they say otherwise.
   Finder; the version in Settings › About; the Demo ECU opening; a plugin
   running (macOS used to end the signed app there); the manual's
   Open in browser (its pages are only on the web once this is merged).
+- [ ] **Updating from 0.1.2** — on a computer with 0.1.2 and real projects:
+  back up `Documents/LibreTuneProjects` and the `com.libretune.app` folder in
+  the app data folder first, then install this version over it. Look for: the
+  last project, its tune, versions and restore points, your dashboards,
+  settings and definitions; the assistant's key still there (macOS may ask
+  once to let the new app read it); no offer to "update" to 0.1.2.
 - [ ] **The new logo and icon** — the Mac app above, and Settings › About.
   Look for: the icon on its dark tile in the Dock, Finder, ⌘Tab and the
   `.dmg`, no grey box around it; the logo without a background in About, in a

@@ -23,6 +23,9 @@ relevant.
 - The program is called `libretune` (was `libretune-app`). Installers keep
   their names and upgrade an installed 0.1 copy, which can also update itself
   to this version. They are made by `scripts/package.sh` with `cargo-packager`.
+- The version is 0.2.0. Projects, settings, dashboards and definitions stay
+  where 0.1 kept them. The theme, single units, vehicle specs, AutoTune's
+  options and the AFR calibration start fresh.
 - `docs/src` is the new manual, and the developer pages are in
   `docs/technical`.
 

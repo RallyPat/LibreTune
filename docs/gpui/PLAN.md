@@ -66,10 +66,11 @@ app data folder.
 
 At start it reopens what was open when it quit: the demo ECU, else the last
 project, else the welcome screen (New Project, Open Project…, Demo ECU and
-the recent projects). It keeps its settings and projects in folders of its
-own (`LibreTune-gpui` in the app data folder, `LibreTuneProjects-gpui` in
-Documents), never the Tauri app's; a `LIBRETUNE_DEBUG_DATA` run keeps its
-projects in `<folder>/projects`.
+the recent projects). Settings, dashboards and projects are where LibreTune
+0.1 keeps them (`com.libretune.app` in the app data folder,
+`LibreTuneProjects` in Documents, the INI library in `LibreTune/definitions`);
+a `LIBRETUNE_DEBUG_DATA` run keeps everything in its own folder, and
+`LIBRETUNE_DEBUG_KEYCHAIN=off` keeps a run off the system keychain.
 `LIBRETUNE_DEBUG_START=demo|welcome|last|<project folder>` picks what opens
 (a screenshot run starts the demo unless told otherwise);
 `LIBRETUNE_DEBUG_NEW_PROJECT=1` opens the New Project wizard on the welcome screen (`=offline`: the definition-first dialog) and
@@ -198,10 +199,16 @@ TCP stands in for an ECU.
      22.04's software renderer (Mesa 23.2) the window stays blank, as frames
      are drawn but never shown; not tried on 22.04 with a real graphics card.
      Windows and x86_64 Linux are built by CI on the fork, on every push to
-     `gpui` (take `gpui` out of `ci.yml` before the PR).
-  3. Before the PR: use LibreTune's own folders and keychain entry instead of
-     `LibreTune-gpui` / `LibreTuneProjects-gpui`, so people upgrading find
-     their projects. Left for last, as it points test copies at real ones.
+     `gpui` until 2026-12-22; from then on by the pull request.
+  3. LibreTune's own folders and keychain entry. *Done 2026-12-22*: the
+     folders above, instead of the `LibreTune-gpui` ones used until now.
+     Tried on data written by v0.1.2's own code: the project with its tune,
+     git history, restore point, math channels and chat, the dashboards, the
+     INI library and the settings are all there, and only `settings.json`
+     changes (new entries). What 0.1 kept in the webview's storage can't be
+     read: the theme, single units (metric or imperial carries over), vehicle
+     specs, AutoTune's options and the AFR calibration start fresh.
+     The version is 0.2.0, or test builds would be offered 0.1.2 as an update.
   4. The new logo and app icon. *Built 2026-12-22, waiting for the hand
      test.* The shape alone, without a background, for Windows, Linux, About
      and the README; on a dark tile for macOS, which puts its own behind an

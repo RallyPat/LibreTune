@@ -104,11 +104,12 @@ fn main() {
     // A crash is reported at the next start.
     crash::install(app_data.clone());
     let last_crash = crash::take(&app_data);
-    // The assistant's API key: this app's own keychain entry, as its
-    // settings are its own. A run on scratch data never touches it.
-    libretune_backend::keychain::use_service("LibreTune-gpui");
+    // The assistant's API key is in the system keychain. A run on scratch
+    // data never touches it.
+    // Debug builds: LIBRETUNE_DEBUG_KEYCHAIN=off does the same for a run on
+    // the usual folders (of another HOME, say).
     #[cfg(debug_assertions)]
-    if screenshot_run() {
+    if screenshot_run() || std::env::var_os("LIBRETUNE_DEBUG_KEYCHAIN").is_some() {
         libretune_backend::keychain::keep_in_memory();
     }
     let (host, events) = GpuiHost::new(paths);
