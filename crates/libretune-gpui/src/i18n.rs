@@ -2,47 +2,35 @@
 //! main: the menus, the top bar and a few dialogs are translated; the rest
 //! is English for now, and so are labels a language hasn't translated yet.
 //!
-//! The strings are main's locale files (`libretune-app/src/i18n/locales`),
-//! embedded at build time, with GPUI's own labels on top
-//! (`libretune-gpui/locales/<language>/{menu,common}.json`: main's tests want every
-//! language of its files to have the same keys, so they stay apart). The language comes from Settings, else the system's, else
-//! English; changing it rebuilds the menus and redraws every window.
+//! The strings are in `libretune-gpui/locales/<language>/`, one JSON file a
+//! namespace, embedded at build time. The language comes from Settings, else
+//! the system's, else English; changing it rebuilds the menus and redraws
+//! every window.
 
 use std::sync::OnceLock;
 
 use gpui_kit::*;
 use libretune_core::i18n::{plain_label, Catalog, LANGUAGES};
 
-macro_rules! main_files {
+macro_rules! locale_files {
     ($($lang:literal),*) => {
         &[$(
-            ($lang, "common", include_str!(concat!("../../libretune-app/src/i18n/locales/", $lang, "/common.json"))),
-            ($lang, "menu", include_str!(concat!("../../libretune-app/src/i18n/locales/", $lang, "/menu.json"))),
-            ($lang, "dialog", include_str!(concat!("../../libretune-app/src/i18n/locales/", $lang, "/dialog.json"))),
-            ($lang, "errors", include_str!(concat!("../../libretune-app/src/i18n/locales/", $lang, "/errors.json"))),
-        )*]
-    };
-}
-
-macro_rules! own_files {
-    ($($lang:literal),*) => {
-        &[$(
-            ($lang, "menu", include_str!(concat!("../locales/", $lang, "/menu.json"))),
             ($lang, "common", include_str!(concat!("../locales/", $lang, "/common.json"))),
+            ($lang, "menu", include_str!(concat!("../locales/", $lang, "/menu.json"))),
+            ($lang, "dialog", include_str!(concat!("../locales/", $lang, "/dialog.json"))),
+            ($lang, "errors", include_str!(concat!("../locales/", $lang, "/errors.json"))),
         )*]
     };
 }
 
-/// Main's locale files: (language, namespace, JSON).
-const MAIN: &[(&str, &str, &str)] = main_files!("en", "pt-BR", "hu-HU");
-/// GPUI's own labels, added on top of main's.
-const OWN: &[(&str, &str, &str)] = own_files!("en", "pt-BR", "hu-HU");
+/// The locale files: (language, namespace, JSON).
+const FILES: &[(&str, &str, &str)] = locale_files!("en", "pt-BR", "hu-HU");
 
 fn catalog() -> &'static Catalog {
     static CATALOG: OnceLock<Catalog> = OnceLock::new();
     CATALOG.get_or_init(|| {
         let mut c = Catalog::default();
-        for (lang, ns, json) in MAIN.iter().chain(OWN) {
+        for (lang, ns, json) in FILES {
             if let Err(e) = c.add(lang, ns, json) {
                 eprintln!("[i18n] locale file: {e}");
             }
@@ -75,7 +63,7 @@ pub fn switch(code: &'static str, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// The string for `key` (`namespace:dotted.path`) in `lang`, with main's
+/// The string for `key` (`namespace:dotted.path`) in `lang`, with the
 /// menu marks (`&`, a tab and the shortcut) taken out.
 pub fn tr(lang: &str, key: &str) -> String {
     plain_label(catalog().get(lang, key))
@@ -98,7 +86,7 @@ pub fn english_menus() -> Vec<(String, String)> {
     let keys = catalog().keys();
     keys.filter_map(|k| {
         let (menu, item) = k.strip_prefix("menu:")?.split_once('.')?;
-        // Main's file also has items this app doesn't show.
+        // The file also has items this app doesn't show.
         let shown = menu == "tools" || include_str!("app_menus.rs").contains(k);
         (item != "title" && shown).then(|| (tr("en", &format!("menu:{menu}.title")), tr("en", k)))
     })
@@ -127,42 +115,35 @@ pub fn languages() -> &'static [(&'static str, &'static str, &'static str)] {
 
 #[cfg(test)]
 mod tests {
-    use super::{catalog, tr, MAIN, OWN};
-    use libretune_core::i18n::Catalog;
+    use super::{catalog, tr, FILES};
     use libretune_core::i18n::LANGUAGES;
 
     #[test]
     fn every_locale_file_reads_and_every_language_is_offered() {
-        for (lang, ns, json) in MAIN.iter().chain(OWN) {
+        for (lang, ns, json) in FILES {
             assert!(
                 serde_json::from_str::<serde_json::Value>(json).is_ok(),
                 "{lang}/{ns}"
             );
         }
         for (code, _, _) in LANGUAGES {
-            assert!(MAIN.iter().any(|(l, _, _)| l == code), "{code}");
-            assert!(OWN.iter().any(|(l, _, _)| l == code), "{code}");
+            assert!(FILES.iter().any(|(l, _, _)| l == code), "{code}");
         }
         assert!(catalog().keys().count() > 100);
     }
 
     #[test]
-    fn gpui_s_own_labels_are_in_every_language() {
-        // As main's tests ask of its files: the same keys in each language.
-        // (GPUI's own files; main's are for main's tests to check.)
-        let keys = |lang: &str| {
-            let mut c = Catalog::default();
-            for (_, ns, json) in OWN.iter().filter(|(l, _, _)| *l == lang) {
-                c.add("en", ns, json).unwrap();
+    fn the_menus_and_common_words_are_in_every_language() {
+        // The dialogs may wait for a translator (English shows); a label
+        // English doesn't have is a leftover.
+        let c = catalog();
+        for key in c.keys() {
+            assert!(c.has("en", key), "{key} is not in English");
+            if key.starts_with("menu:") || key.starts_with("common:") {
+                for (code, _, _) in LANGUAGES {
+                    assert!(c.has(code, key), "{code} lacks {key}");
+                }
             }
-            let mut k: Vec<String> = c.keys().map(str::to_string).collect();
-            k.sort();
-            k
-        };
-        let english = keys("en");
-        assert!(english.len() > 60);
-        for (code, _, _) in LANGUAGES {
-            assert_eq!(keys(code), english, "{code}");
         }
     }
 
@@ -170,7 +151,7 @@ mod tests {
     fn menu_labels_come_without_marks_and_fall_back_to_english() {
         assert_eq!(tr("en", "menu:file.burnToEcu"), "Burn to ECU");
         assert_eq!(tr("pt-BR", "menu:ecu.addMarker"), "Adicionar Marcador");
-        // main's pt-BR has no "Review" on the load audit: English shows.
+        // pt-BR has no "Review" on the load audit: English shows.
         assert_eq!(tr("pt-BR", "dialog:loadAudit.review"), "Review");
         assert_eq!(tr("hu-HU", "menu:edit.title"), "Szerkeszt");
     }

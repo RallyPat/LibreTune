@@ -10,7 +10,7 @@ use libretune_core::ini::{set_default_symbols, EcuDefinition, TableRole};
 use std::path::PathBuf;
 
 fn demo_ini() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../libretune-app/src-tauri/resources/demo.ini")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/demo.ini")
 }
 
 fn declared_target(def: &EcuDefinition) -> Vec<String> {

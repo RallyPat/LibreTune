@@ -22,7 +22,7 @@ use crate::ui::{button, primary_button, section_box, section_header, warn_note};
 
 const REPO: &str = "https://github.com/RallyPat/LibreTune";
 const DOCS: &str = "https://github.com/RallyPat/LibreTune/tree/main/docs";
-const LOGO: &[u8] = include_bytes!("../../libretune-app/src-tauri/icons/128x128@2x.png");
+const LOGO: &[u8] = include_bytes!("../app-icon/128x128@2x.png");
 
 /// Where the update check is.
 #[derive(Debug, Clone, Default, PartialEq)]

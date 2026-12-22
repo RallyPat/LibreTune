@@ -877,6 +877,7 @@ impl Workspace {
             UiEvent::Backend(libretune_backend::Event::LoadAudit(summary)) => {
                 self.load_audit(summary.errors, summary.warnings, cx)
             }
+            UiEvent::OpenUrl(url) => cx.open_url(&url),
             UiEvent::Backend(_) => {}
         }
         cx.notify();

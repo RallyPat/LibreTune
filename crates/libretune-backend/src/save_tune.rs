@@ -333,6 +333,36 @@ mod tests {
         assert_eq!(*session.current_tune_path.lock().await, Some(expected));
     }
 
+    /// `load_tune` takes `current_project`, then `current_tune_path`; saving
+    /// must not hold the path while it waits for the project, or the two
+    /// deadlock.
+    #[tokio::test]
+    async fn saving_lets_go_of_the_tunes_path_before_taking_the_project() {
+        use std::time::Duration;
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = std::sync::Arc::new(Backend::for_test());
+        let def = parse(TEST_INI);
+        *session.current_tune.lock().await = Some(sample_tune(&def, None));
+        *session.definition.lock().await = Some(def);
+        let target = session.app_data_dir().join("saved.msq");
+
+        let project = session.current_project.lock().await;
+        let s = session.clone();
+        let path = target.to_string_lossy().into_owned();
+        let saver = tokio::spawn(async move { s.save_tune(Some(path)).await });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!saver.is_finished(), "it waits for the project");
+        assert!(session.current_tune_path.try_lock().is_ok());
+
+        drop(project);
+        tokio::time::timeout(Duration::from_secs(5), saver)
+            .await
+            .expect("saving did not finish")
+            .unwrap()
+            .unwrap();
+        assert!(target.is_file());
+    }
+
     /// TEST_INI with a string constant after veRow.
     fn ini_with_string() -> String {
         TEST_INI.replace(

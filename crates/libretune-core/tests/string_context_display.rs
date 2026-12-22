@@ -7,8 +7,7 @@ use std::path::PathBuf;
 
 #[test]
 fn demo_ini_gppwm_gauge_title_resolves_with_string_context() {
-    let demo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../libretune-app/src-tauri/resources/demo.ini");
+    let demo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/demo.ini");
     if !demo.exists() {
         // Workspace layout may differ in some CI checkouts; skip rather than fail.
         eprintln!("demo.ini not found at {:?}, skipping", demo);

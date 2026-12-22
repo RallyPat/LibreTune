@@ -20,7 +20,7 @@ pub type Browser = Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 
 /// The demo INI the desktop app bundles.
 pub fn bundled_demo_ini() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../libretune-app/src-tauri/resources/demo.ini")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../libretune-core/resources/demo.ini")
 }
 
 impl RecordingHost {

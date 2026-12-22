@@ -10,8 +10,7 @@ use std::time::Duration;
 /// The INI demo mode actually loads, so these tests fail if the simulator
 /// stops coping with a real-world definition rather than a tidy fixture.
 fn demo_definition() -> EcuDefinition {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../libretune-app/src-tauri/resources/demo.ini");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/demo.ini");
     EcuDefinition::from_file(&path).expect("the bundled demo INI parses")
 }
 

@@ -2270,7 +2270,7 @@ fn color_swatches(
 
 /// Where the translations live, for "Missing a language or a word?".
 const TRANSLATE_URL: &str =
-    "https://github.com/RallyPat/LibreTune/tree/main/crates/libretune-app/src/i18n/locales";
+    "https://github.com/RallyPat/LibreTune/tree/main/crates/libretune-gpui/locales";
 
 fn section_icon(section: Section) -> &'static str {
     match section {

@@ -471,4 +471,37 @@ vehicleName = string, ASCII, 8, 16
         );
         assert!(numeric_context_from_tune(None).is_empty());
     }
+
+    /// Every table and constant writer holds the connection through seconds
+    /// of paced serial I/O, then takes `current_tune`. Building the context
+    /// used to take them the other way round, which deadlocked; it now only
+    /// tries the connection.
+    #[tokio::test]
+    async fn the_context_builds_while_a_writer_holds_the_connection() {
+        use std::time::Duration;
+        let session = std::sync::Arc::new(crate::Backend::for_test());
+        *session.definition.lock().await =
+            Some(crate::test_fixtures::parse(crate::test_fixtures::TEST_INI));
+        *session.connection.lock().await = Some(libretune_core::protocol::Connection::new(
+            libretune_core::protocol::ConnectionConfig::default(),
+        ));
+
+        let (held, holding) = tokio::sync::oneshot::channel();
+        let s = session.clone();
+        let writer = tokio::spawn(async move {
+            let _conn = s.connection.lock().await;
+            held.send(()).unwrap();
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            let _tune = s.current_tune.lock().await;
+        });
+        holding.await.unwrap();
+
+        let built = tokio::time::timeout(
+            Duration::from_secs(5),
+            super::build_string_context_filtered(&session, None),
+        )
+        .await;
+        assert!(built.is_ok(), "deadlocked against a writer");
+        writer.await.unwrap();
+    }
 }

@@ -16,13 +16,16 @@ use futures::channel::mpsc;
 use futures::StreamExt;
 use libretune_backend::{Backend, Event, Host};
 
+/// The demo ECU's definition, built in so every installed copy has it.
+const DEMO_INI: &[u8] = include_bytes!("../../libretune-core/resources/demo.ini");
+
 /// Where the app keeps its files.
 #[derive(Debug, Clone)]
 pub struct Paths {
     pub app_data: PathBuf,
     pub projects: PathBuf,
-    /// The INI demo mode loads.
-    pub demo_ini: PathBuf,
+    /// Another INI for demo mode to load, instead of the built-in one.
+    pub demo_ini: Option<PathBuf>,
 }
 
 impl Paths {
@@ -39,17 +42,12 @@ impl Paths {
             .unwrap_or_else(|| data.join("LibreTune-gpui"));
         #[cfg(not(debug_assertions))]
         let app_data = data.join("LibreTune-gpui");
-        // TODO(M11): ship it as a resource once the Tauri app is gone.
-        let demo_ini = PathBuf::from(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../libretune-app/src-tauri/resources/demo.ini"
-        ));
         // Debug builds: LIBRETUNE_DEBUG_INI=<file> runs the demo on another
         // ECU definition (a Speeduino one, for its calibration presets).
         #[cfg(debug_assertions)]
-        let demo_ini = std::env::var_os("LIBRETUNE_DEBUG_INI")
-            .map(PathBuf::from)
-            .unwrap_or(demo_ini);
+        let demo_ini = std::env::var_os("LIBRETUNE_DEBUG_INI").map(PathBuf::from);
+        #[cfg(not(debug_assertions))]
+        let demo_ini = None;
         // A run on scratch data keeps its projects there too.
         #[cfg(debug_assertions)]
         let projects = match std::env::var_os("LIBRETUNE_DEBUG_DATA") {
@@ -73,12 +71,15 @@ pub enum UiEvent {
     Realtime(HashMap<String, f64>),
     /// Any other backend event, in the order it was sent.
     Backend(Event),
+    /// Open this page in the browser (ChatGPT's sign-in).
+    OpenUrl(String),
 }
 
 enum Message {
     /// New realtime values are waiting in [`Shared::latest`].
     Realtime,
     Event(Event),
+    OpenUrl(String),
 }
 
 #[derive(Default)]
@@ -129,15 +130,31 @@ impl Host for GpuiHost {
         self.paths.app_data.join("definitions")
     }
 
+    /// The built-in definition, written to the app's folder: the backend
+    /// reads definitions from files. Written again when this version's
+    /// differs from the one there.
     fn demo_ini_path(&self) -> Result<PathBuf, String> {
-        if self.paths.demo_ini.exists() {
-            Ok(self.paths.demo_ini.clone())
-        } else {
-            Err(format!(
-                "demo INI not found at {}",
-                self.paths.demo_ini.display()
-            ))
+        if let Some(path) = &self.paths.demo_ini {
+            return match path.exists() {
+                true => Ok(path.clone()),
+                false => Err(format!("demo INI not found at {}", path.display())),
+            };
         }
+        let path = self.paths.app_data.join("demo.ini");
+        if std::fs::read(&path).is_ok_and(|have| have == DEMO_INI) {
+            return Ok(path);
+        }
+        std::fs::create_dir_all(&self.paths.app_data)
+            .and_then(|()| std::fs::write(&path, DEMO_INI))
+            .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+        Ok(path)
+    }
+
+    /// The browser is the UI's to open: any thread may ask here.
+    fn open_url(&self, url: &str) -> Result<(), String> {
+        self.tx
+            .unbounded_send(Message::OpenUrl(url.to_string()))
+            .map_err(|_| "The app is closing".to_string())
     }
 
     fn emit(&self, event: Event) {
@@ -162,6 +179,7 @@ impl UiEvents {
         loop {
             match self.rx.next().await? {
                 Message::Event(event) => return Some(UiEvent::Backend(event)),
+                Message::OpenUrl(url) => return Some(UiEvent::OpenUrl(url)),
                 Message::Realtime => {
                     // Clear the flag before taking the values: an update that
                     // lands in between queues a new message rather than being
@@ -215,7 +233,7 @@ mod tests {
         Paths {
             app_data: tmp.join("data"),
             projects: tmp.join("projects"),
-            demo_ini: tmp.join("none.ini"),
+            demo_ini: Some(tmp.join("none.ini")),
         }
     }
 
@@ -267,6 +285,16 @@ mod tests {
     }
 
     #[test]
+    fn a_page_the_backend_opens_reaches_the_ui() {
+        let (host, mut ui) = GpuiHost::new(paths());
+        host.open_url("https://example.com/sign-in").unwrap();
+        assert_eq!(
+            block_on(ui.next()),
+            Some(UiEvent::OpenUrl("https://example.com/sign-in".into()))
+        );
+    }
+
+    #[test]
     fn host_paths_and_a_missing_demo_ini() {
         let (host, _ui) = GpuiHost::new(paths());
         assert!(host.app_data_dir().ends_with("data"));
@@ -280,8 +308,19 @@ mod tests {
     }
 
     #[test]
-    fn the_bundled_demo_ini_exists() {
-        assert!(Paths::for_this_app().demo_ini.exists());
+    fn the_built_in_demo_ini_is_written_where_the_backend_can_read_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, _ui) = GpuiHost::new(Paths {
+            app_data: dir.path().join("not made yet"),
+            projects: dir.path().join("projects"),
+            demo_ini: None,
+        });
+        let path = host.demo_ini_path().unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), DEMO_INI);
+        // An older version's copy is replaced.
+        std::fs::write(&path, "old").unwrap();
+        assert_eq!(host.demo_ini_path().unwrap(), path);
+        assert_eq!(std::fs::read(&path).unwrap(), DEMO_INI);
     }
 
     #[test]

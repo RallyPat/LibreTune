@@ -1,6 +1,6 @@
 //! The app's translations: the languages, the lookup and English fallback.
 //!
-//! The strings are the locale files main's i18n uses (`common`, `menu`,
+//! The strings are the app's locale files (`common`, `menu`,
 //! `dialog`, `errors`; nested JSON, one file per namespace and language).
 //! A key is `namespace:dotted.path`, as in i18next. A string missing from
 //! a language falls back to English, then to the key itself, so a new label
