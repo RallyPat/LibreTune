@@ -22,6 +22,7 @@
 //! | `surface.rs` | [`table_surface`] ([`SurfaceLook`]), [`surface_marks`] ([`Picked`]), [`surface_info`] | `.surface`, `.surface-info` |
 //! | `motion.rs` | [`motion::sliding`], [`motion::reveal`], [`motion::appear`], [`motion::fade_in`], [`motion::fade_text`], [`motion::ring_in`], [`motion::found`] | motion: `.slide`, `.reveal`, `.appear`, `.fade` |
 //! | `data.rs` | [`chip`], [`data_head`], [`data_number`], [`link_chip`], [`spread_bars`], [`stat_tile`], [`stretch_strip`] ([`Stretch`]), [`progress`] | `.chip.page`, `.dt th`, `.dt td.num`, `.linkchip`, `.spread`, `.stat`, `.strip`, `.progress` |
+//! | `steps.rs` | [`step_mark`], [`step_row`] ([`StepMark`]), [`progress_ring`] | `.mk`, `.gs`, `.ring` |
 //! | `side.rs` | [`side_edge`], [`side_toggle`], [`slice_toggle`] ([`SideColumn`], [`SideDrag`]) | `.side`, `.side .edge` |
 //! | `chrome.rs` | [`bar_button`], [`bar_separator`], [`menu_row`], [`menu_row_keyed`], [`menu_heading`] | the title bar's `.bt`, `.menu-item`, `.menu-head` |
 //!
@@ -48,6 +49,7 @@ mod palette;
 pub mod pen;
 mod plot;
 mod side;
+mod steps;
 mod surface;
 
 pub use button::*;
@@ -63,4 +65,5 @@ pub use menu::*;
 pub use palette::*;
 pub use plot::*;
 pub use side::*;
+pub use steps::*;
 pub use surface::*;

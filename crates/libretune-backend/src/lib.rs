@@ -55,6 +55,7 @@ pub mod firmware_update;
 pub mod generate_table;
 pub mod get_table_data;
 pub mod git;
+pub mod guide;
 pub mod history;
 pub mod host;
 pub mod hotkeys;

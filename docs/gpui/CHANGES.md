@@ -198,11 +198,11 @@ are much slower).
 
 ![Settings › About](screenshots/about.png)
 
-### Getting Started
+### Start Here
 
-- **Getting Started** — main's first-start onboarding, with the steps listed beside the current one so any can be opened, and text that names menus and keys that exist (main's pointed at "Tuning → AutoTune" and called AutoTune AI). Each step has its button: Try the demo, New Project…, Keyboard settings, Open the manual. Help › Getting Started opens it again. Test: a first start on fresh app data, or Help › Getting Started. Look for: Get Started or the tick keeps it away next start; closing it without either brings it back. *(waiting for the hand test)*
+- **Start Here instead of the onboarding cards** — main shows seven cards once. Here a short welcome leads to the demo or a new project, then a tab goes along: make a project, connect, check the sensors, record a log, AutoTune, burn. Each step says what it needs and has its button; steps tick themselves, and the status bar names the next one. Help › Start Here. *(waiting for the hand test)* Test: a first start on fresh app data, Try the Demo; then record a short log. Look for: the log's step ticking by itself after Stop; the tab opening once per project, never when the box under the list is unticked.
 
-![Getting Started](screenshots/getting-started.png)
+![Start Here: the steps to a tuned engine, the next one open beside them.](screenshots/start-here.png)
 
 ## New
 
@@ -240,6 +240,7 @@ are much slower).
 
 ### Projects and connecting
 
+- **Sensor check** — in Start Here: coolant, air, manifold pressure, throttle, battery and engine speed beside what each should be with the engine off, and what's wrong when one isn't, with a way to its settings. *(waiting for the hand test)* Test: ECU connected, ignition on, engine off; press the throttle once. Look for: a sensible verdict on each; none given while the engine runs.
 - **Open the last project at startup** — Settings › General. Test: turn it off, restart.
 - **Open another project while one is open** — no Close Project first.
 - **Lost-link detection** — the link closes with a message; auto-connect picks it up again. Test: unplug the ECU while connected.

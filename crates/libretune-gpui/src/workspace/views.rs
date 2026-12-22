@@ -87,6 +87,15 @@ pub(super) fn manual_tab() -> Content {
     }
 }
 
+/// Start Here's tab id (Help › Start Here).
+pub(super) const GUIDE_TAB: &str = "start_here";
+
+pub(super) fn guide_tab() -> Content {
+    Content::Tool {
+        id: GUIDE_TAB.into(),
+    }
+}
+
 /// The dyno tab id (Tools › Dyno Data…).
 pub(super) const DYNO_TAB: &str = "dyno";
 
@@ -154,6 +163,8 @@ pub(super) struct TabViews {
     pub(super) math: Option<(Entity<crate::math_view::MathView>, Subscription)>,
     pub(super) dyno: Option<Entity<crate::dyno_view::DynoView>>,
     pub(super) manual: Option<Entity<crate::manual_view::ManualView>>,
+    /// Start Here, while its tab is open.
+    pub(super) guide: Option<Entity<crate::guide_view::GuideView>>,
     pub(super) firmware: Option<(Entity<crate::firmware_view::FirmwareView>, Subscription)>,
     pub(super) table_compare: Option<Entity<crate::table_compare_view::TableCompareView>>,
     pub(super) file_diff: Option<(Entity<crate::file_diff_view::FileDiffView>, Subscription)>,
@@ -198,6 +209,7 @@ pub(super) struct Wanted {
     pub(super) math: bool,
     pub(super) dyno: bool,
     pub(super) manual: bool,
+    pub(super) guide: bool,
     pub(super) firmware: bool,
     pub(super) table_compare: bool,
     pub(super) file_diff: bool,
@@ -240,6 +252,7 @@ impl Wanted {
                 Content::Tool { id } if id == MATH_TAB => wanted.math = true,
                 Content::Tool { id } if id == DYNO_TAB => wanted.dyno = true,
                 Content::Tool { id } if id == MANUAL_TAB => wanted.manual = true,
+                Content::Tool { id } if id == GUIDE_TAB => wanted.guide = true,
                 Content::Tool { id } if id == FIRMWARE_TAB => wanted.firmware = true,
                 Content::Tool { id } if id == COMPARE_TAB => wanted.table_compare = true,
                 Content::Tool { id } if id == DIFF_TAB => wanted.file_diff = true,
@@ -400,6 +413,17 @@ impl Workspace {
                 },
             );
             self.views.firmware = Some((view, events));
+        }
+        if !wanted.guide {
+            self.views.guide = None;
+        } else if self.views.guide.is_none() {
+            let saved = self
+                .saved_view(&view_key("guide", "", 0))
+                .and_then(|v| v.guide);
+            let (backend, guide) = (backend.clone(), self.guide.clone());
+            let this = cx.entity().downgrade();
+            self.views.guide =
+                Some(cx.new(|_| crate::guide_view::GuideView::new(backend, this, guide, saved)));
         }
         if !wanted.manual {
             self.views.manual = None;
@@ -1066,6 +1090,9 @@ impl Workspace {
                 .firmware
                 .as_ref()
                 .map(|(v, _)| v.clone().into_any_element()),
+            Content::Tool { id } if id == GUIDE_TAB => {
+                self.views.guide.clone().map(|v| v.into_any_element())
+            }
             Content::Tool { id } if id == MANUAL_TAB => {
                 self.views.manual.clone().map(|v| v.into_any_element())
             }

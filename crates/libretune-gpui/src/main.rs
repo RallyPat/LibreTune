@@ -21,6 +21,7 @@ mod dialog_view;
 mod dyno_view;
 mod file_diff_view;
 mod firmware_view;
+mod guide_view;
 mod help_view;
 mod history_view;
 mod i18n;
@@ -45,7 +46,6 @@ mod new_ecu;
 mod new_project;
 mod new_tab;
 mod notify;
-mod onboarding;
 mod online_ini;
 mod palette;
 mod panes;
@@ -211,14 +211,6 @@ fn main() {
                 }
                 let workspace = cx.new(|cx| Workspace::new(backend, events, layout, window, cx));
                 workspace::install_actions(workspace.downgrade(), cx);
-                // First start: Getting Started, until finished or turned off.
-                #[cfg(debug_assertions)]
-                let greet = !screenshot_run();
-                #[cfg(not(debug_assertions))]
-                let greet = true;
-                if greet {
-                    workspace.update(cx, |w, cx| w.getting_started(true, 0, cx));
-                }
                 workspace
             })
             .detach();

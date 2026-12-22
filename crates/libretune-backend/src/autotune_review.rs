@@ -108,6 +108,8 @@ impl Backend {
         let written = self.update_table_data(table_name, values).await;
         self.record_history(Source::AutoTune).await;
         written?;
+        // The demo has no change history to see it in.
+        let _ = self.guide_done(crate::guide::GuideStep::AutoTune).await;
         {
             let mut st = state.lock().await;
             for p in &picked {

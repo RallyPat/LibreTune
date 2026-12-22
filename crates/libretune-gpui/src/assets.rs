@@ -16,6 +16,15 @@ const EXTRA: &[(&str, &[u8])] = &[
         "icons/square-arrow-down-left.svg",
         include_bytes!("../assets/icons/square-arrow-down-left.svg"),
     ),
+    (
+        "icons/skip-forward.svg",
+        include_bytes!("../assets/icons/skip-forward.svg"),
+    ),
+    ("icons/map.svg", include_bytes!("../assets/icons/map.svg")),
+    (
+        "icons/mouse-pointer-2.svg",
+        include_bytes!("../assets/icons/mouse-pointer-2.svg"),
+    ),
     ("icons/info.svg", include_bytes!("../assets/icons/info.svg")),
     (
         "icons/grid-3x3.svg",
@@ -202,6 +211,9 @@ pub mod icon {
     pub const EXTERNAL: &str = "icons/external-link.svg";
     /// A pop-out's Dock: back into the main window.
     pub const DOCK: &str = "icons/square-arrow-down-left.svg";
+    /// Start Here: its tab, a skipped step.
+    pub const GUIDE: &str = "icons/flag.svg";
+    pub const SKIP: &str = "icons/skip-forward.svg";
     /// Swap two things (Table Compare's A and B).
     pub const SWAP: &str = "icons/arrow-left-right.svg";
     /// Settings › Language.

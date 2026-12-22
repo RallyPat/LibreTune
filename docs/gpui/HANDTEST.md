@@ -88,11 +88,6 @@ ECU unless they say otherwise.
   Documentation open the browser; the check answers (or, with Wi-Fi off,
   says it couldn't). At start, a toast only if a newer version exists.
 
-- [ ] **Getting Started** — it should open at the first start after this
-  build. Walk the steps, click a step in the list, try a step's button.
-  Look for: closing it without Get Started brings it back next start;
-  Get Started or the tick doesn't; Help › Getting Started always opens it.
-
 ## Workspace (M9, from 2026-12-21)
 
 - [ ] **Find anything (⌘K)** — press ⌘K (or click the title bar's search),
@@ -118,6 +113,20 @@ ECU unless they say otherwise.
 - [ ] **Sidebar search finds fields** — "/" then a word that's only a
   field's name (e.g. "dwell"), Enter. Look for: the dialog opens at that
   field, lit.
+
+## Guidance (M10, from 2026-12-22)
+
+- [ ] **Start Here** — Help › Start Here with nothing open (the welcome),
+  then Try the Demo. Click steps in the list, skip one and take it up
+  again, record a short log, press the status bar's "Next: …". Then open a
+  project of your own. Look for: the log's step ticks a few seconds after
+  Stop; the tab opens by itself once per project and not again; unticking
+  the box under the list hides the status bar's item; the step you were on
+  is there after a restart; in a narrow pane the step is above the list.
+- [ ] **Sensor check** — Start Here › Check the sensors, with an ECU,
+  ignition on, engine off. Look for: readings in your units; each verdict
+  fits; press the throttle once and its row turns to a tick; Settings on a
+  wrong one searches for its settings; Looks Right ticks the step.
 
 ## Hardware
 

@@ -33,11 +33,11 @@ use libretune_core::protocol::ConnectionState;
 use crate::afr_cal_view::AfrCalView;
 use crate::app_menus::{
     About, AddCheckpoint, AddMarker, CloseProject, CloseTab, CloseWindow, CommandPalette, Connect,
-    Disconnect, ExportTune, FocusNextPane, FocusPreviousPane, GettingStarted, ImportTsProject,
-    LoadTune, MergePanes, Minimize, MoveTabLeft, MoveTabRight, MoveTabToNextPane,
-    MoveTabToPreviousPane, NewProject, NewTab, NextTab, OpenProject, OpenSettings, OpenTool,
-    PreviousTab, Quit, ReopenClosedTab, SearchIniOnline, SearchSidebar, ShowHistory, SidebarOnLeft,
-    SidebarOnRight, SplitDown, SplitRight, StopLogging, ToggleAssistant, ToggleFullScreen,
+    Disconnect, ExportTune, FocusNextPane, FocusPreviousPane, ImportTsProject, LoadTune,
+    MergePanes, Minimize, MoveTabLeft, MoveTabRight, MoveTabToNextPane, MoveTabToPreviousPane,
+    NewProject, NewTab, NextTab, OpenProject, OpenSettings, OpenTool, PreviousTab, Quit,
+    ReopenClosedTab, SearchIniOnline, SearchSidebar, ShowHistory, SidebarOnLeft, SidebarOnRight,
+    SplitDown, SplitRight, StartHere, StopLogging, ToggleAssistant, ToggleFullScreen,
     ToggleLogging, ToggleSidebar, UserManual, Zoom,
 };
 use crate::assets::icon;
@@ -180,6 +180,8 @@ pub struct Workspace {
     panes: Panes,
     /// Whose pane layout this is (saved per project); set once loaded.
     project_key: Option<String>,
+    /// How far the project is on its way to a tuned engine (Start Here).
+    guide: Option<libretune_backend::guide::Guide>,
     /// The open project; `None` for the demo ECU or with nothing open.
     project: Option<CurrentProjectInfo>,
     /// The projects folder's projects, latest first: the title bar's
@@ -317,6 +319,7 @@ impl Workspace {
         Self::listen(events, cx);
         Self::tick(cx);
         Self::poll_logging(backend.clone(), cx);
+        Self::keep_guide_fresh(cx);
         Self::poll_ports(backend.clone(), cx);
         Self::keep_online_listing_fresh(backend.clone(), cx);
         Self::keep_view_states_saved(cx);
@@ -400,6 +403,7 @@ impl Workspace {
             new_tab_coming: false,
             log_tabs_pending: false,
             project_key: None,
+            guide: None,
             project: None,
             watch: Default::default(),
             serial_port: None,
@@ -737,6 +741,9 @@ impl Workspace {
                 if let Some(delay) = &self.views.delay {
                     delay.update(cx, |d, cx| d.set_live(&self.values, cx));
                 }
+                if let Some(guide) = &self.views.guide {
+                    guide.update(cx, |g, cx| g.set_live(&self.values, &self.channel_info, cx));
+                }
                 if let Some((math, _)) = &self.views.math {
                     math.update(cx, |m, cx| m.set_live(&self.values, cx));
                 }
@@ -899,6 +906,7 @@ impl Workspace {
                 None => {
                     this.busy = None;
                     this.show_welcome(cx);
+                    this.greet_first_start(cx);
                 }
             });
         })
@@ -1070,37 +1078,147 @@ impl Workspace {
         self.then_connect = Some((req, link));
     }
 
-    /// File › Search for INI Online….
-    /// Getting Started over the window, at `step`. `first_start`: only if
-    /// it hasn't been finished or turned off.
-    pub fn getting_started(&mut self, first_start: bool, step: usize, cx: &mut Context<Self>) {
-        let this = cx.entity().downgrade();
-        let backend = self.backend.clone();
-        let handle = self.window;
-        let done = backend.run(|b| async move { b.is_onboarding_completed() });
-        cx.spawn(async move |_, cx| {
-            let done = done.await.unwrap_or(true);
-            if first_start && done {
-                return;
+    /// Help › Start Here: its tab. With nothing open there is no project to
+    /// guide: the greeting instead.
+    pub fn start_here(&mut self, cx: &mut Context<Self>) {
+        if self.guide.is_none() {
+            let this = cx.entity().downgrade();
+            let _ = self.window.update(cx, |_, window, cx| {
+                crate::guide_view::greet(this, window, cx);
+            });
+            return;
+        }
+        self.leave_settings_window(cx);
+        self.panes.open(views::guide_tab(), "Start Here");
+        self.panes_changed(cx);
+    }
+
+    /// Nothing is open at this start: greet, until Start Here is finished
+    /// or turned off.
+    fn greet_first_start(&mut self, cx: &mut Context<Self>) {
+        // A greeting would cover what a screenshot run came to see.
+        #[cfg(debug_assertions)]
+        if crate::screenshot_run() && std::env::var_os("LIBRETUNE_DEBUG_GREET").is_none() {
+            return;
+        }
+        let done = self
+            .backend
+            .run(|b| async move { b.is_onboarding_completed() });
+        cx.spawn(async move |this, cx| {
+            if !done.await.unwrap_or(true) {
+                let _ = this.update(cx, |w, cx| {
+                    if w.guide.is_none() {
+                        w.start_here(cx);
+                    }
+                });
             }
-            let _ = handle.update(cx, |_, window, cx| {
-                crate::onboarding::open(backend, this, done, step, window, cx);
+        })
+        .detach();
+    }
+
+    /// A button of Start Here (or of the greeting).
+    pub fn guide_act(&mut self, act: crate::guide_view::Act, cx: &mut Context<Self>) {
+        use crate::guide_view::Act;
+        match act {
+            Act::Demo => self.open(Opening::Demo, cx),
+            Act::NewProject => self.new_project(cx),
+            Act::OpenProject => self.open_project_folder(cx),
+            Act::Connect => self.open_connect(cx),
+            Act::Record => self.toggle_logging(cx),
+            Act::OpenLog => self.open_log(cx),
+            Act::AutoTune => self.open_tool(views::AUTOTUNE_TAB, cx),
+            Act::Burn => self.burn(cx),
+            Act::Checkpoint => self.add_checkpoint(cx),
+            Act::Manual => self.open_tool(views::MANUAL_TAB, cx),
+            Act::Assistant => self.focus_assistant(cx),
+            Act::Tool(id) => self.open_tool(id, cx),
+            Act::Find(words) => {
+                let handle = self.window;
+                let this = cx.entity().downgrade();
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        let words = Some(words).filter(|w| !w.is_empty());
+                        let _ = this.update(cx, |w, cx| w.toggle_palette(words, window, cx));
+                    });
+                });
+            }
+        }
+    }
+
+    /// Ask the backend how far the project is on its way to a tuned engine:
+    /// Start Here and the status bar's next step.
+    pub fn refresh_guide(&mut self, cx: &mut Context<Self>) {
+        let guide = self.backend.run(|b| async move { b.guide().await });
+        let key = self.project_key.clone();
+        cx.spawn(async move |this, cx| {
+            let Ok(guide) = guide.await else {
+                return;
+            };
+            let _ = this.update(cx, |w, cx| {
+                if w.project_key != key || w.guide == guide {
+                    return;
+                }
+                w.guide = guide.clone();
+                if let Some(view) = &w.views.guide {
+                    view.update(cx, |v, cx| v.set_guide(guide, cx));
+                }
+                w.open_guide_once(cx);
+                w.regions.status.update(cx, |_, cx| cx.notify());
             });
         })
         .detach();
     }
 
-    /// A Getting Started step's button.
-    pub fn getting_started_go(&mut self, to: crate::onboarding::Go, cx: &mut Context<Self>) {
-        use crate::onboarding::Go;
-        match to {
-            Go::Demo => self.open(Opening::Demo, cx),
-            Go::NewProject => self.new_project(cx),
-            Go::Keyboard => self.open_settings_at(Some(Section::Keyboard), cx),
-            Go::Manual => self.open_tool(views::MANUAL_TAB, cx),
+    /// The first time a project opens, until the guide is finished or
+    /// turned off, Start Here opens by itself.
+    fn open_guide_once(&mut self, cx: &mut Context<Self>) {
+        #[cfg(debug_assertions)]
+        if crate::screenshot_run() && std::env::var_os("LIBRETUNE_DEBUG_GREET").is_none() {
+            return;
         }
+        let Some(g) = &mut self.guide else {
+            return;
+        };
+        if g.hidden || g.shown || g.next().is_none() {
+            return;
+        }
+        g.shown = true;
+        let shown = self.backend.run(|b| async move { b.guide_shown().await });
+        cx.spawn(async move |_, _| {
+            let _ = shown.await;
+        })
+        .detach();
+        self.start_here(cx);
     }
 
+    /// Logs, burns and checkpoints come from all over the app: how far the
+    /// project is gets asked every few seconds while anything shows it.
+    fn keep_guide_fresh(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_secs(3)).await;
+            let asked = this.update(cx, |w, cx| {
+                let shows = w.views.guide.is_some() || w.guide_chip().is_some();
+                if shows && w.guide.is_some() {
+                    w.refresh_guide(cx);
+                }
+            });
+            if asked.is_err() {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    /// The next step, for the status bar, while the guide is on.
+    /// With its number, and how many there are.
+    fn guide_chip(&self) -> Option<(libretune_backend::guide::GuideStep, usize, usize)> {
+        let g = self.guide.as_ref().filter(|g| !g.hidden)?;
+        let next = g.next()?;
+        let at = g.steps.iter().position(|(s, _)| *s == next)?;
+        Some((next, at + 1, g.steps.len()))
+    }
+
+    /// File › Search for INI Online….
     pub fn search_ini_online(&mut self, cx: &mut Context<Self>) {
         let this = cx.entity().downgrade();
         let backend = self.backend.clone();
@@ -1995,6 +2113,18 @@ impl Workspace {
         } else if let Some(left) = self.saved_view(&view_key("manual", "", 0)) {
             put(view_key("manual", "", 0), left);
         }
+        if let Some(view) = &self.views.guide {
+            let guide = Some(view.read(cx).saved_state());
+            put(
+                view_key("guide", "", 0),
+                crate::view_state::ViewState {
+                    guide,
+                    ..Default::default()
+                },
+            );
+        } else if let Some(left) = self.saved_view(&view_key("guide", "", 0)) {
+            put(view_key("guide", "", 0), left);
+        }
         if let Some(view) = &self.views.dyno {
             let dyno = Some(view.read(cx).saved_state());
             put(
@@ -2223,6 +2353,7 @@ impl Workspace {
         self.save_log_tabs(cx);
         cx.set_global(crate::log_tabs::KeptLanes::default());
         self.project_key = None;
+        self.guide = None;
         self.view_states = Default::default();
         self.project = None;
         self.settings = None;
@@ -2276,6 +2407,7 @@ impl Workspace {
             _ => false,
         };
         self.watch.arm();
+        self.refresh_guide(cx);
         self.check_temperature_units(cx);
         self.restore_folders(cx);
         self.refresh_tree(cx);
@@ -2635,6 +2767,10 @@ impl Workspace {
             self.leave_settings_window(cx);
             self.panes.open(views::firmware_tab(), "Firmware");
             self.panes_changed(cx);
+            return;
+        }
+        if id == views::GUIDE_TAB {
+            self.start_here(cx);
             return;
         }
         if id == views::MANUAL_TAB {
@@ -5014,7 +5150,7 @@ impl Workspace {
         }
         // The Trigger and CAN bus tabs too.
         if let Some(t) = tab.as_ref().filter(|t| {
-            matches!(&t.content, Content::Tool { id } if id == views::TRIGGER_TAB || id == views::CAN_TAB || id == views::LINK_TAB || id == views::AUTOTUNE_TAB || id == views::DELAY_TAB || id == views::CONSOLE_TAB || id == views::LUA_TAB || id == views::MATH_TAB || id == views::PLUGINS_TAB || id == views::DYNO_TAB || id == views::MANUAL_TAB || id == views::FIRMWARE_TAB || id == views::COMPARE_TAB || id == views::DIFF_TAB)
+            matches!(&t.content, Content::Tool { id } if id == views::TRIGGER_TAB || id == views::CAN_TAB || id == views::LINK_TAB || id == views::AUTOTUNE_TAB || id == views::DELAY_TAB || id == views::CONSOLE_TAB || id == views::LUA_TAB || id == views::MATH_TAB || id == views::PLUGINS_TAB || id == views::DYNO_TAB || id == views::MANUAL_TAB || id == views::GUIDE_TAB || id == views::FIRMWARE_TAB || id == views::COMPARE_TAB || id == views::DIFF_TAB)
         }) {
             return self
                 .tab_view(t)
@@ -5245,6 +5381,38 @@ impl Workspace {
                     .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                     .on_click(cx.listener(|this, _, _, cx| this.open_log(cx)))
             })
+            .children(self.guide_chip().map(|(step, number, of)| {
+                let next = crate::guide_view::next_label(step);
+                h_flex()
+                    .id("status-guide")
+                    .flex_none()
+                    .h(px(20.))
+                    .pl(px(5.))
+                    .pr(px(9.))
+                    .gap(px(7.))
+                    .rounded_full()
+                    .bg(colors.accent_tint)
+                    .text_color(colors.text)
+                    .cursor_pointer()
+                    .child(crate::ui::progress_ring(
+                        (number - 1) as f32 / of as f32,
+                        13.,
+                        &lt,
+                    ))
+                    .child(format!("Next: {next}"))
+                    .child(
+                        div()
+                            .text_color(colors.muted)
+                            .child(format!("Step {number} of {of}")),
+                    )
+                    .tooltip(|window, cx| Tooltip::new("Open Start Here").build(window, cx))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.start_here(cx);
+                        if let Some(view) = &this.views.guide {
+                            view.update(cx, |v, cx| v.show(None, false, cx));
+                        }
+                    }))
+            }))
             .child(
                 div()
                     .id("app-version")
@@ -6463,7 +6631,7 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
     }
     on::<OpenSettings>(&workspace, cx, |w, cx| w.open_settings(cx));
     on::<CommandPalette>(&workspace, cx, |w, cx| w.open_palette(cx));
-    on::<GettingStarted>(&workspace, cx, |w, cx| w.getting_started(false, 0, cx));
+    on::<StartHere>(&workspace, cx, |w, cx| w.start_here(cx));
     on::<About>(&workspace, cx, |w, cx| {
         w.open_settings_at(Some(Section::About), cx)
     });
@@ -6879,6 +7047,7 @@ fn content_icon(content: &Content) -> &'static str {
         Content::Tool { id } if id == views::MATH_TAB => icon::MATH,
         Content::Tool { id } if id == views::DYNO_TAB => icon::DYNO,
         Content::Tool { id } if id == views::MANUAL_TAB => icon::MANUAL,
+        Content::Tool { id } if id == views::GUIDE_TAB => icon::GUIDE,
         Content::Tool { id } if id == views::FIRMWARE_TAB => icon::FIRMWARE,
         Content::Tool { id } if id == views::COMPARE_TAB || id == views::DIFF_TAB => icon::COMPARE,
         Content::Tool { id } if id == views::PLUGINS_TAB => icon::PLUGIN,
@@ -6907,6 +7076,11 @@ fn tool_tab(id: &str) -> (Option<&'static str>, &'static str, &'static str) {
         "lua_editor" => (Some("Lua script"), "lua editor script", icon::LUA),
         "math_channels" => (Some("Math channels"), "formula virtual channel", icon::MATH),
         "dyno" => (Some("Dyno"), "dynamometer power torque hp", icon::DYNO),
+        "start_here" => (
+            Some("Start Here"),
+            "getting started guide first steps newcomer help",
+            icon::GUIDE,
+        ),
         "manual" => (
             Some("Manual"),
             "user manual help documentation",

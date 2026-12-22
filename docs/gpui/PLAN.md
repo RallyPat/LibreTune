@@ -124,6 +124,23 @@ TCP stands in for an ECU.
   dialogs, dashboard, project and connection flows. `parity.md` has their
   rows ticked; the ones still open are not built yet, belong to a later
   milestone, can't be tried on macOS, or are left out pending a decision.
+- **M10 in progress**: mockups agreed 2026-12-22 (the "Guidance (M10)" row
+  of the canvas).
+  1. Start Here. *Built 2026-12-22, waiting for the hand test.* A tab
+     (`guide_view.rs`, `ui/steps.rs`) with six steps, five on the demo,
+     which has nothing to burn. Backend `guide.rs` works out what's done
+     from the project itself (connected, burned and named a checkpoint: its
+     change history; logs: the folder; AutoTune: when changes are taken),
+     keeps it in `guide/<project>.json` so a done step stays done, and is
+     asked every 3 s while the tab or the status bar's "Next: …" shows. The
+     tab opens by itself once per project unless `onboarding_completed`
+     (main's setting) is on. The sensor check is a page of the tab; core
+     `sensor_check` judges the readings, and says nothing it can't know
+     with the engine turning. The welcome shows only when nothing opens.
+  2. Show me where, and the tour of the window.
+  3. The Connect wizard.
+  4. The manual's pages rewritten for this app.
+  5. The copy pass: the rest of the app translated.
 - **M9 built (2026-12-21), waiting for the hand tests** in
   `HANDTEST.md`, after the "Palette" and "Windows" boards of the canvas. Panes and the quit prompt were built early (M1).
   1. Find anything, the command palette (#423). *Built 2026-12-21,
@@ -348,7 +365,7 @@ TCP stands in for an ECU.
      until finished or turned off, and from Help › Getting Started. The
      copy is new: main's named menus that don't exist. Backend
      `set_onboarding_completed` lets "Don't show this at start" be
-     unticked.
+     unticked. *Replaced 2026-12-22 by M10's Start Here.*
   13. FOME fast comms: not built, by decision. Main's toggle is a local
      checkbox nothing reads; there is no faster path behind it. Ask FOME
      what it should be (with the plugin questions).

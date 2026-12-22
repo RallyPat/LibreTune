@@ -297,13 +297,19 @@ impl Workspace {
                 });
                 continue;
             }
-            // "Start:N" opens Getting Started at step N (from 1).
+            // "Start" opens Start Here; "Start:sensors" its sensor check;
+            // "Start:N" at step N (from 1).
             if let Some(rest) = label.strip_prefix("Start") {
-                let step = rest
-                    .strip_prefix(':')
-                    .and_then(|n| n.parse::<usize>().ok())
-                    .unwrap_or(1);
-                self.getting_started(false, step.saturating_sub(1), cx);
+                use libretune_backend::guide::GuideStep;
+                self.panes.open(views::guide_tab(), "Start Here");
+                self.panes_changed(cx);
+                if let Some(view) = &self.views.guide {
+                    let step = rest
+                        .strip_prefix(':')
+                        .and_then(|n| n.parse::<usize>().ok())
+                        .and_then(|n| GuideStep::ALL.get(n.wrapping_sub(1)).copied());
+                    view.update(cx, |v, cx| v.show(step, rest == ":sensors", cx));
+                }
                 continue;
             }
             // "About" opens Settings › About; "About:new" with a made-up newer

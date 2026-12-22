@@ -367,3 +367,8 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .pick-row b{font-weight:700;text-decoration:underline;text-underline-offset:3px}
 .key-hint{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
 /* Motion, .fade (added 2026-12): a field found from the palette or the sidebar's search is lit with --accent-tint and a 2px --accent ring, which fade out over 1.6s. */
+/* Start Here (added 2026-12) */
+.mk{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;flex-shrink:0;border-radius:50%;border:1px solid var(--border-strong);color:var(--faint);font-size:11px;font-weight:600;box-sizing:border-box}
+.mk.done{border:0;background:var(--ok-tint);color:var(--ok)} .mk.now{border:0;background:var(--accent);color:var(--on-accent)}
+.gs{display:flex;align-items:center;gap:12px;padding:11px 16px} .gs.on{background:var(--accent-tint)}
+.gs b{font-size:14px;font-weight:600} .gs small{font-size:12px;color:var(--muted)}
