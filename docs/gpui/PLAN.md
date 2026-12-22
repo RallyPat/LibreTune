@@ -161,7 +161,9 @@ TCP stands in for an ECU.
      with the keys as they are set (Help › Keyboard Shortcuts opens it).
      Open in browser is gone until the pages are on the web (M11). The
      empty Settings › AutoTune page went too: its set-up is on the tab.
-  5. The copy pass: the rest of the app translated.
+  5. The copy pass: the rest of the app translated. *After the hand tests
+     of M8–M10, which will still change wording: about 2,350 strings, into
+     Portuguese and Hungarian, each needing a native speaker's check.*
 - **M9 built (2026-12-21), waiting for the hand tests** in
   `HANDTEST.md`, after the "Palette" and "Windows" boards of the canvas. Panes and the quit prompt were built early (M1).
   1. Find anything, the command palette (#423). *Built 2026-12-21,
