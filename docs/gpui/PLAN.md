@@ -40,6 +40,9 @@ real app data (appearance, layout, pane layouts), so test runs never change
 the user's. Such a run is a screenshot run: its window floats without focus,
 doesn't bring the app forward, and lets clicks through (macOS), so it never
 takes input meant for the user's own LibreTune window.
+`LIBRETUNE_DEBUG_MENUS=1` puts the menus in the title bar on macOS too, to
+check it as Windows and Linux have it. `LIBRETUNE_LOG=info` (release builds
+too) prints what GPUI logs, such as the graphics card it chose.
 `LIBRETUNE_DEBUG_SLOW_MOTION=30` slows every animation 30 times, to see one
 or screenshot it mid-way; `LIBRETUNE_DEBUG_OPEN=…,Sidebar` toggles the
 sidebar two seconds after start, and `…,Folders` opens or closes every
@@ -187,8 +190,13 @@ TCP stands in for an ECU.
      (`LIBRETUNE_DEBUG_OPEN=About:install` in a debug build made with
      `LIBRETUNE_UPDATE_FEED` and `LIBRETUNE_UPDATE_KEY`). The macOS signature
      needs `packaging/entitlements.plist`, or loading a plugin ends the app.
-     Compiled on Ubuntu 22.04; Windows and the Linux installers
-     need a CI run, and Actions are off on the fork.
+     The `.deb` and AppImage are made on Ubuntu 22.04 (arm64), and the app
+     runs on 24.04 on a virtual display. That run found the title bar pushed
+     out of the window by the menus, menus that never refreshed, and a
+     program running on unseen when no window could open; all fixed. Under
+     22.04's software renderer (Mesa 23.2) the window stays blank, as frames
+     are drawn but never shown; not tried on 22.04 with a real graphics card.
+     Windows and x86_64 Linux need a CI run, and Actions are off on the fork.
   3. Before the PR: use LibreTune's own folders and keychain entry instead of
      `LibreTune-gpui` / `LibreTuneProjects-gpui`, so people upgrading find
      their projects. Left for last, as it points test copies at real ones.

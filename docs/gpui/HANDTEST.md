@@ -167,8 +167,9 @@ ECU unless they say otherwise.
 - [ ] **Sign in with ChatGPT** — Settings › AI Assistant, ChatGPT plan,
   Continue. It never opened the browser before 2026-12-22. Look for: the
   sign-in page opening, and the account listed after it.
-- [ ] **Windows and Linux** — install and open it on each; the title-bar menus,
-  a serial connection, file dialogs. Look for: one LibreTune where the Tauri app
+- [ ] **Windows and Linux** — install and open it on each (Ubuntu 22.04 with a
+  real graphics card too); the title-bar menus, a changed shortcut or language
+  showing in them, the narrowest window, a serial connection, file dialogs. Look for: one LibreTune where the Tauri app
   was installed before.
 - [ ] **Install and restart** — needs a signed release, or a build with a test
   feed (CONTRIBUTING.md, Release Builds). Change a value first. Look for: the

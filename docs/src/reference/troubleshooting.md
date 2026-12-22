@@ -40,6 +40,14 @@ It depends on another one. Find it with ⌘K (Ctrl+K) to see what it needs.
 
 See [If it uses no samples](../autotune/autotune.md#if-it-uses-no-samples).
 
+## The window doesn't open, or stays blank (Linux)
+
+LibreTune draws with the graphics card, through Vulkan or OpenGL.
+
+- Install the graphics driver: `mesa-vulkan-drivers` on Debian and Ubuntu, or your card's own.
+- In a virtual machine, turn on 3D acceleration. Without it, use Ubuntu 24.04 or newer: older software drivers can leave the window blank.
+- Start it from a terminal with `LIBRETUNE_LOG=info libretune` to see which graphics card it found. Include that in a report.
+
 ## LibreTune crashed
 
 It shows a report the next time it starts. **Copy for Bug Report** copies it, for an [issue on GitHub](https://github.com/RallyPat/LibreTune/issues). Your changes up to the crash are kept.

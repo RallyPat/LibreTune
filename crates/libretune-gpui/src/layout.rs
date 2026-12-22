@@ -212,9 +212,14 @@ pub struct TitleFit {
 /// plus about 20 px.
 const FIT_STEPS: [f32; 4] = [1120.0, 965.0, 660.0, 625.0];
 
-pub fn title_fit(window_width: f32, text_scale: f32) -> TitleFit {
+/// What the menus and the window's own buttons take beyond macOS's traffic
+/// lights, where the menus are in the title bar (Windows, Linux).
+const MENUS_WIDTH: f32 = 290.0;
+
+pub fn title_fit(window_width: f32, text_scale: f32, menus: bool) -> TitleFit {
+    let taken = if menus { MENUS_WIDTH } else { 0.0 };
     // Larger text takes more room, so each step comes at a wider window.
-    let at = |step: usize| window_width >= FIT_STEPS[step] * text_scale.max(1.0);
+    let at = |step: usize| window_width >= (FIT_STEPS[step] + taken) * text_scale.max(1.0);
     TitleFit {
         search_prompt: at(0),
         view_labels: at(1),
@@ -241,6 +246,13 @@ mod tests {
             height: 800.0,
             state: WindowState::Normal,
         }
+    }
+
+    #[test]
+    fn menus_in_the_title_bar_leave_less_room_for_its_labels() {
+        assert!(title_fit(1200.0, 1.0, false).search_prompt);
+        assert!(!title_fit(1200.0, 1.0, true).search_prompt);
+        assert!(title_fit(1440.0, 1.0, true).search_prompt);
     }
 
     #[test]
@@ -369,7 +381,7 @@ mod tests {
 
     #[test]
     fn title_text_goes_step_by_step_as_the_window_narrows() {
-        let wide = title_fit(1440.0, 1.0);
+        let wide = title_fit(1440.0, 1.0, false);
         assert!(
             wide.search_prompt
                 && wide.view_labels
@@ -378,7 +390,7 @@ mod tests {
                 && wide.history
         );
         let count = |w: f32| {
-            let f = title_fit(w, 1.0);
+            let f = title_fit(w, 1.0, false);
             [
                 f.search_prompt,
                 f.view_labels,
@@ -400,16 +412,16 @@ mod tests {
             last = now;
         }
         assert_eq!(count(600.0), 0, "a very narrow window shows icons only");
-        let min_window = title_fit(720.0, 1.0);
+        let min_window = title_fit(720.0, 1.0, false);
         assert!(min_window.burn_label && min_window.history && !min_window.view_labels);
-        assert!(!title_fit(1080.0, 1.0).search_prompt);
-        assert!(title_fit(1080.0, 1.0).view_labels);
+        assert!(!title_fit(1080.0, 1.0, false).search_prompt);
+        assert!(title_fit(1080.0, 1.0, false).view_labels);
         assert!(
-            !title_fit(1250.0, 1.2).search_prompt,
+            !title_fit(1250.0, 1.2, false).search_prompt,
             "larger text narrows earlier"
         );
         assert!(
-            title_fit(1250.0, 0.93).search_prompt,
+            title_fit(1250.0, 0.93, false).search_prompt,
             "smaller text never widens the steps"
         );
     }

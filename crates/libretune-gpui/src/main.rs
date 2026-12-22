@@ -36,6 +36,7 @@ mod leaving;
 mod link_view;
 mod locks;
 mod log_link;
+mod log_output;
 mod log_prefs;
 mod log_rename;
 mod log_tabs;
@@ -92,6 +93,7 @@ use crate::look::{AppData, Density, Look, Mode, TextSize};
 use crate::workspace::Workspace;
 
 fn main() {
+    log_output::install();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("libretune-backend")
@@ -191,7 +193,7 @@ fn main() {
                 focus: !screenshot_run(),
                 ..options
             };
-            gpui_kit::open_window(options, cx, move |window, cx| {
+            let opened = gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.set_global(MainWindow(window.window_handle().window_id()));
                 #[cfg(all(debug_assertions, target_os = "macos"))]
                 if screenshot_run() {
@@ -218,6 +220,15 @@ fn main() {
                 let workspace = cx.new(|cx| Workspace::new(backend, events, layout, window, cx));
                 workspace::install_actions(workspace.downgrade(), cx);
                 workspace
+            });
+            // With no window there is nothing to show an error in, and
+            // nothing to close: without this the program would run on unseen.
+            cx.spawn(async move |_| {
+                if let Err(e) = opened.await {
+                    eprintln!("LibreTune couldn't open its window: {e:#}");
+                    eprintln!("{NO_WINDOW_HELP}");
+                    std::process::exit(1);
+                }
             })
             .detach();
             #[cfg(debug_assertions)]
@@ -242,6 +253,13 @@ fn main() {
         });
     drop(runtime);
 }
+
+const NO_WINDOW_HELP: &str = if cfg!(target_os = "linux") {
+    "It draws with Vulkan or OpenGL: check that the graphics driver is installed \
+     (mesa-vulkan-drivers on Debian and Ubuntu). LIBRETUNE_LOG=info says what it found."
+} else {
+    "Check that the graphics driver is up to date. LIBRETUNE_LOG=info says what it found."
+};
 
 /// The main window, to quit when it closes (not when a tab's own
 /// window does).
@@ -331,7 +349,12 @@ const APP_ID: &str = "com.libretune.app";
 /// Its windows on Linux: the name of the .desktop file.
 pub(crate) const WINDOW_CLASS: &str = "libretune";
 
-const MIN_WIDTH: f32 = 720.0;
+// Wider where the menus are in the title bar, beside the window's buttons.
+const MIN_WIDTH: f32 = if cfg!(target_os = "macos") {
+    720.0
+} else {
+    820.0
+};
 const MIN_HEIGHT: f32 = 480.0;
 
 /// App-wide actions: the ones that don't need the window.

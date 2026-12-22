@@ -11,9 +11,10 @@
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
+use gpui_kit::component::menu::AppMenuBar;
 use gpui_kit::{
-    App, Global, KeyBinding, KeyBindingContextPredicate, Keystroke, OperatingSystem, SharedString,
-    Unbind,
+    App, Entity, Global, KeyBinding, KeyBindingContextPredicate, Keystroke, OperatingSystem,
+    SharedString, Unbind, WeakEntity,
 };
 use libretune_core::hotkeys::{self, Scope, Shortcut, SHORTCUTS};
 
@@ -158,6 +159,31 @@ fn apply(cx: &mut App) {
     refresh_menus(cx);
 }
 
+/// Whether File, Edit… are in the title bar: everywhere but on macOS, which
+/// has them at the top of the screen. LIBRETUNE_DEBUG_MENUS=1 puts them there
+/// on macOS too (debug builds), to check the bar as Windows and Linux have it.
+fn menus_in_window() -> bool {
+    #[cfg(debug_assertions)]
+    if std::env::var_os("LIBRETUNE_DEBUG_MENUS").is_some() {
+        return true;
+    }
+    cfg!(not(target_os = "macos"))
+}
+
+/// The menu bar drawn in the main window, to refresh with the menus.
+struct InWindow(WeakEntity<AppMenuBar>);
+
+impl Global for InWindow {}
+
+/// The menu bar for the main window's title bar, if it goes there.
+pub fn menu_bar(cx: &mut App) -> Option<Entity<AppMenuBar>> {
+    menus_in_window().then(|| {
+        let bar = AppMenuBar::new(cx);
+        cx.set_global(InWindow(bar.downgrade()));
+        bar
+    })
+}
+
 /// Rebuild the app menus: after keys change, or the Tools menu does.
 pub fn refresh_menus(cx: &mut App) {
     let os = cx.platform_info().os;
@@ -167,13 +193,22 @@ pub fn refresh_menus(cx: &mut App) {
         .unwrap_or_default();
     let lang = crate::i18n::language(cx);
     cx.set_menus(menus(os, &tools, lang));
-    #[cfg(not(target_os = "macos"))]
+    if !menus_in_window() {
+        return;
+    }
     gpui_kit::component::GlobalState::global_mut(cx).set_app_menus(
         menus(os, &tools, lang)
             .into_iter()
             .map(|m| m.owned())
             .collect(),
     );
+    // The bar keeps its own copy of the menus. Deferred: one of its own
+    // items may be what changed them.
+    cx.defer(|cx| {
+        if let Some(bar) = cx.try_global::<InWindow>().and_then(|w| w.0.upgrade()) {
+            bar.update(cx, |bar, cx| bar.reload(cx));
+        }
+    });
 }
 
 /// The shortcuts' keys as they are now (the user's own, else the

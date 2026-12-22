@@ -266,8 +266,7 @@ pub struct Workspace {
     /// Changes written to the ECU since the last burn: they go at
     /// key-off unless burned. The Burn button fills with the accent.
     unburned: bool,
-    #[cfg(not(target_os = "macos"))]
-    menu_bar: Entity<gpui_kit::component::menu::AppMenuBar>,
+    menu_bar: Option<Entity<gpui_kit::component::menu::AppMenuBar>>,
 }
 
 /// What the backend gives us once the ECU is up.
@@ -444,8 +443,7 @@ impl Workspace {
             burning: false,
             unburned: false,
             leave_confirmed: false,
-            #[cfg(not(target_os = "macos"))]
-            menu_bar: gpui_kit::component::menu::AppMenuBar::new(cx),
+            menu_bar: crate::keys::menu_bar(cx),
         }
     }
 
@@ -4280,6 +4278,7 @@ impl Workspace {
         let fit = title_fit(
             f32::from(window.viewport_size().width),
             lt.look.text_size.scale(),
+            self.menu_bar.is_some(),
         );
         let name = self.session_name().unwrap_or("LibreTune").to_string();
         let signature = self
@@ -4304,9 +4303,12 @@ impl Workspace {
             .h(px(TITLE_BAR_HEIGHT))
             .bg(colors.chrome)
             .border_color(colors.border);
-        #[cfg(not(target_os = "macos"))]
-        let bar = bar.child(self.menu_bar.clone());
-        bar.child(
+        // The menu bar fills what holds it, so it gets a box of its own
+        // width: straight in the bar, it pushed everything else out of it.
+        bar.when_some(self.menu_bar.clone(), |bar, menus| {
+            bar.child(div().flex_none().h_full().child(menus))
+        })
+        .child(
             h_flex()
                 .flex_1()
                 .min_w_0()

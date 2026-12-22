@@ -30,6 +30,8 @@ serde_json = { workspace = true }
 # The user manual, read into the binary (MIT).
 rust-embed = "8.14"
 dirs = "5"
+# GPUI logs through it (log_output.rs).
+log = "0.4"
 chrono = { workspace = true }
 
 [build-dependencies]
