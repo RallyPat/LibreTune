@@ -165,9 +165,8 @@ TCP stands in for an ECU.
      with the keys as they are set (Help › Keyboard Shortcuts opens it).
      Open in browser works once the pages are on main. The
      empty Settings › AutoTune page went too: its set-up is on the tab.
-  5. The copy pass: the rest of the app translated. *After the hand tests
-     of M8–M10, which will still change wording: about 2,350 strings, into
-     Portuguese and Hungarian, each needing a native speaker's check.*
+  5. Dropped 2026-12-22: translating the rest of the app (about 2,350
+     strings) isn't part of this work. It's open for contributors.
 - **M11 started (2026-12-22)**, after the "More themes" row of the canvas.
   1. More themes. *Built 2026-12-22, waiting for the hand test.* Eight:
      Carbon, Slate, Ember, Lager, Cobalt, Dusk, Pine and Contrast, each a
@@ -201,6 +200,8 @@ TCP stands in for an ECU.
   3. Before the PR: use LibreTune's own folders and keychain entry instead of
      `LibreTune-gpui` / `LibreTuneProjects-gpui`, so people upgrading find
      their projects. Left for last, as it points test copies at real ones.
+  4. Before the PR: the new app icon and logo, designed separately, into
+     `app-icon`, the installers, About, `branding/` and the README.
 - **M9 built (2026-12-21), waiting for the hand tests** in
   `HANDTEST.md`, after the "Palette" and "Windows" boards of the canvas. Panes and the quit prompt were built early (M1).
   1. Find anything, the command palette (#423). *Built 2026-12-21,
@@ -398,7 +399,7 @@ TCP stands in for an ECU.
      Translated: every menu, the top bar and the status bar (main: menus,
      toolbar and a few dialogs). The Portuguese and Hungarian of GPUI's own
      labels are drafts for a native speaker to check. Translating the rest
-     of the app comes with M10's copy pass, once its wording settles.
+     of the app is left to contributors.
   10. Table Compare and Tune File Diff at parity. *Built 2026-12-21,
      waiting for the hand test.* Two tabs (`table_compare_view.rs`,
      `file_diff_view.rs`). Table Compare offers B only among tables the

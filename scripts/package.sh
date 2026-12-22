@@ -63,6 +63,21 @@ package() { # package <formats>
   env -u CARGO_PACKAGER_SIGN_PRIVATE_KEY cargo packager --config "$work/Packager.toml" --formats "$1"
 }
 
+# The AppImage starts through AppRun, which cargo-packager 0.11.8 downloads as
+# 0764: only its owner could run the result, and appimagetool refuses it. The
+# packager uses the copy already in its cache, so put a 0755 one there.
+readable_apprun() {
+  local dir="${XDG_CACHE_HOME:-$HOME/.cache}/.cargo-packager/AppImage"
+  local file="$dir/AppRun-$arch"
+  mkdir -p "$dir"
+  if [ ! -f "$file" ]; then
+    curl -fsSL --retry 3 -o "$file.part" \
+      "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-$arch"
+    mv "$file.part" "$file"
+  fi
+  chmod 755 "$file"
+}
+
 made=()
 take() { # take <glob> <name in dist/>
   local IFS= files # a path with a space stays one path
@@ -80,6 +95,7 @@ updatable=()
 case "$target" in
   *-linux-*)
     formats="${formats:-appimage,deb}"
+    case ",$formats," in *,appimage,*) readable_apprun ;; esac
     package "$formats"
     case ",$formats," in *,appimage,*)
       take "$work/*.AppImage" "LibreTune_${version}_$deb.AppImage"

@@ -302,6 +302,7 @@ installer with `scripts/package.sh`.
 ## Left out or not yet built
 
 - **Linux and Windows need testers** — on Linux the demo has run on Ubuntu 24.04 (arm64) on a virtual display only; no window has been opened on Windows. Test: install it, open the demo, connect an ECU over USB. Look for: a blank window (seen on Ubuntu 22.04 with software graphics), smooth scrolling and gauges on Intel, AMD and NVIDIA cards, Wayland and X11, file dialogs, the serial port showing up.
+- **Translating the rest of the app** — settings pages, dialogs and messages (about 2,350 strings) are in English only; open for contributors, like a native speaker's check of the drafted Portuguese and Hungarian menu labels.
 - **`.rpm` packages** — the packaging tool can't make them; Fedora users have the AppImage.
 - **Menus and toolbar** — Edit › Reset to Defaults, View › Dashboard and Theme ▸, Help › Keyboard Shortcuts; title-bar Open Tune, Connect and Settings.
 - **Sidebar and tabs** — greyed items with the reason their condition fails (the palette says it); the dirty dot on tabs; status bar paging.
