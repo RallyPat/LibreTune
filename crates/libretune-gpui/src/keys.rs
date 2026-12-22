@@ -226,15 +226,13 @@ fn tip_text(label: &str, keys: &[String]) -> String {
     }
 }
 
-/// Keys as this platform shows them: "⌘⇧S" on macOS, "Ctrl+Shift+S"
+/// Keys as this platform shows them: "⇧⌘S" on macOS, "Ctrl+Shift+S"
 /// elsewhere.
 pub fn display(keys: &str, os: OperatingSystem) -> String {
-    keys.split_whitespace()
-        .map(|stroke| {
-            Keystroke::parse_with_os(stroke, os)
-                .map(|k| k.display(os).to_string())
-                .unwrap_or_else(|_| stroke.to_string())
-        })
+    let plus = if os == OperatingSystem::Mac { "" } else { "+" };
+    caps(keys, os)
+        .iter()
+        .map(|stroke| stroke.join(plus))
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -332,10 +330,11 @@ mod tests {
         let linux = OperatingSystem::Linux;
         let stroke = Keystroke::parse_with_os("ctrl-tab", linux).unwrap();
         assert_eq!(recorded(&stroke, linux), "secondary-tab");
-        assert_eq!(display("secondary-shift-s", mac), "⌘⇧S");
-        assert_eq!(display("secondary-b", linux), "ctrl-B");
+        assert_eq!(display("secondary-shift-s", mac), "⇧⌘S");
+        assert_eq!(display("secondary-b", linux), "Ctrl+B");
         assert_eq!(caps("secondary-shift-s", mac), [["⇧", "⌘", "S"]]);
         assert_eq!(caps("secondary-shift-s", linux), [["Ctrl", "Shift", "S"]]);
+        assert_eq!(display("secondary-shift-s", linux), "Ctrl+Shift+S");
         assert_eq!(caps("ctrl-tab", mac), [["⌃", "⇥"]]);
         assert_eq!(caps("/", linux), [["/"]]);
         assert_eq!(caps("cmd-}", mac), [["⌘", "}"]]);

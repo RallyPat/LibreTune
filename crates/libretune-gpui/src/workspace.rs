@@ -35,12 +35,12 @@ use self::hints::Spot;
 use crate::afr_cal_view::AfrCalView;
 use crate::app_menus::{
     About, AddCheckpoint, AddMarker, CloseProject, CloseTab, CloseWindow, CommandPalette, Connect,
-    Disconnect, ExportTune, FocusNextPane, FocusPreviousPane, ImportTsProject, LoadTune,
-    MergePanes, Minimize, MoveTabLeft, MoveTabRight, MoveTabToNextPane, MoveTabToPreviousPane,
-    NewProject, NewTab, NextTab, OpenProject, OpenSettings, OpenTool, PreviousTab, Quit,
-    ReopenClosedTab, SearchIniOnline, SearchSidebar, ShowHistory, SidebarOnLeft, SidebarOnRight,
-    SplitDown, SplitRight, StartHere, StopLogging, ToggleAssistant, ToggleFullScreen,
-    ToggleLogging, ToggleSidebar, TourWindow, UserManual, Zoom,
+    Disconnect, ExportTune, FocusNextPane, FocusPreviousPane, ImportTsProject, KeyboardShortcuts,
+    LoadTune, MergePanes, Minimize, MoveTabLeft, MoveTabRight, MoveTabToNextPane,
+    MoveTabToPreviousPane, NewProject, NewTab, NextTab, OpenProject, OpenSettings, OpenTool,
+    PreviousTab, Quit, ReopenClosedTab, SearchIniOnline, SearchSidebar, ShowHistory, SidebarOnLeft,
+    SidebarOnRight, SplitDown, SplitRight, StartHere, StopLogging, ToggleAssistant,
+    ToggleFullScreen, ToggleLogging, ToggleSidebar, TourWindow, UserManual, Zoom,
 };
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
@@ -6771,6 +6771,12 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
     on::<PreviousTab>(&workspace, cx, |w, cx| w.cycle_tab(false, cx));
     on::<ReopenClosedTab>(&workspace, cx, |w, cx| w.reopen_tab(cx));
     on::<UserManual>(&workspace, cx, |w, cx| w.open_tool(views::MANUAL_TAB, cx));
+    on::<KeyboardShortcuts>(&workspace, cx, |w, cx| {
+        w.open_tool(views::MANUAL_TAB, cx);
+        if let Some(v) = &w.views.manual {
+            v.update(cx, |v, cx| v.open("reference/shortcuts", None, cx));
+        }
+    });
     on::<MoveTabLeft>(&workspace, cx, |w, cx| w.shift_tab(false, cx));
     on::<MoveTabRight>(&workspace, cx, |w, cx| w.shift_tab(true, cx));
     {

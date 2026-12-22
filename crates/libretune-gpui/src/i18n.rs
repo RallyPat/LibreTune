@@ -91,6 +91,20 @@ pub fn t(cx: &App, key: &str) -> SharedString {
     tr(language(cx), key).into()
 }
 
+/// The menus' English items, as (menu title, item), for the tests that
+/// check what the manual names.
+#[cfg(test)]
+pub fn english_menus() -> Vec<(String, String)> {
+    let keys = catalog().keys();
+    keys.filter_map(|k| {
+        let (menu, item) = k.strip_prefix("menu:")?.split_once('.')?;
+        // Main's file also has items this app doesn't show.
+        let shown = menu == "tools" || include_str!("app_menus.rs").contains(k);
+        (item != "title" && shown).then(|| (tr("en", &format!("menu:{menu}.title")), tr("en", k)))
+    })
+    .collect()
+}
+
 /// How much of the app's English `lang` has its own words for, 0–1.
 pub fn coverage(lang: &str) -> f32 {
     let c = catalog();

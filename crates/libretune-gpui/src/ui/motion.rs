@@ -357,6 +357,27 @@ pub fn fade_text(
         .into_any_element()
 }
 
+/// A field found by a search, lit: an overlay to put over its row (which
+/// must be `relative`), `tint` with a 2 px `ring` round it, both fading out
+/// over [`FOUND`]. It takes no clicks and moves nothing. Add it under a new
+/// `key` each time the field is found, and leave it out once [`FOUND`] has
+/// passed.
+pub fn found(key: impl Into<SharedString>, tint: Hsla, ring: Hsla) -> AnimationElement<Div> {
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(px(6.))
+        .border_2()
+        .with_animation(
+            ElementId::Name(key.into()),
+            Animation::new(paced(FOUND)).with_easing(ease_in_out),
+            move |el, t| {
+                let left = 1. - t;
+                el.bg(tint.opacity(left)).border_color(ring.opacity(left))
+            },
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::{lerp, mix};
@@ -382,25 +403,4 @@ mod tests {
         assert_eq!(mix(a, b, 1.), b);
         assert_eq!(mix(a, b, 0.).l, 0.2);
     }
-}
-
-/// A field found by a search, lit: an overlay to put over its row (which
-/// must be `relative`), `tint` with a 2 px `ring` round it, both fading out
-/// over [`FOUND`]. It takes no clicks and moves nothing. Add it under a new
-/// `key` each time the field is found, and leave it out once [`FOUND`] has
-/// passed.
-pub fn found(key: impl Into<SharedString>, tint: Hsla, ring: Hsla) -> AnimationElement<Div> {
-    div()
-        .absolute()
-        .inset_0()
-        .rounded(px(6.))
-        .border_2()
-        .with_animation(
-            ElementId::Name(key.into()),
-            Animation::new(paced(FOUND)).with_easing(ease_in_out),
-            move |el, t| {
-                let left = 1. - t;
-                el.bg(tint.opacity(left)).border_color(ring.opacity(left))
-            },
-        )
 }

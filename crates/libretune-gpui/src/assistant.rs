@@ -1397,8 +1397,8 @@ impl Assistant {
                 "It writes into the editor for you to accept. Only you send a script to the ECU."
                     .to_string()
             } else {
-                "It explains but doesn't write the script: that needs the Config tier in \
-                 Settings › AI Assistant."
+                "It explains but doesn't write the script: for that, allow \
+                 configuration changes in Settings › AI Assistant."
                     .to_string()
             }
         } else if self.chat.tokens > 0 {

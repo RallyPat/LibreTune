@@ -62,7 +62,7 @@ ECU unless they say otherwise.
   matching the curves; the runs back after a restart.
 - [ ] **User manual** — Help › User Manual. Search "wideband", open a
   result, follow a link to another page and one to a heading, Back, Home,
-  Previous / Next, Open in browser, hide and resize the contents. Look for:
+  Previous / Next, hide and resize the contents. Look for:
   "On this page" following the scroll; web links opening the browser; the
   same page and place after a restart.
 - [ ] **Firmware** (a board you're happy to re-flash) — Tools › Update
@@ -142,6 +142,11 @@ ECU unless they say otherwise.
   rail moving on through matching and reading; a held port says so and its
   help opens; Bluetooth ports are only asked when pressed; nothing connects
   by itself behind the dialog.
+- [ ] **The manual's own pages** — Help › User Manual: read Your First
+  Project, Tables and Reviewing the Changes with the app beside them;
+  rebind a key, then Help › Keyboard Shortcuts. Look for: anything the
+  text names that isn't on screen, or that works differently; your own key
+  in the list; pictures sharp.
 
 ## Hardware
 

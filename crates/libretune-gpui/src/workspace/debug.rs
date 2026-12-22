@@ -407,7 +407,7 @@ impl Workspace {
                 }
                 continue;
             }
-            // "Manual" opens the manual; "Manual:features/autotune#filters"
+            // "Manual" opens the manual; "Manual:tuning/tables#the-axes"
             // at that page and heading.
             if let Some(rest) = label.strip_prefix("Manual") {
                 self.open_tool(views::MANUAL_TAB, cx);

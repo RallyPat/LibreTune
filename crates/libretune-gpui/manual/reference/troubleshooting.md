@@ -1,0 +1,45 @@
+# Troubleshooting
+
+## The ECU isn't found
+
+Try **Find My ECU…** in **ECU › Connect…** first. It says what is wrong with each port.
+
+- **No port at all**: another cable (many only charge), another USB socket, then the driver. See [Installation](../getting-started/installation.md#usb-drivers).
+- **No answer**: turn the ignition on, wait a few seconds, and look again.
+- **Another program has the port**: close other tuning software and serial monitors.
+- **On Linux, "permission denied"**: add yourself to the `dialout` group. See [Installation](../getting-started/installation.md#linux).
+
+## It connects, then drops
+
+Usually electrical noise. Use a short, shielded cable, keep it away from the ignition coils, and check the ECU's ground. A laptop on its charger can add noise as well; try it on the battery.
+
+## Gauges are slow or stop
+
+Look at **Tools › Data Link**. If many reads fail, it is the link: the cable, noise or Bluetooth. If not, try another **Runtime packet mode** in **Settings › Connection** and connect again. For Speeduino and MegaSquirt that is Burst.
+
+## Values look wrong
+
+- **Everything is wrong**: the definition doesn't match the firmware. Connect again and read what LibreTune says about it.
+- **Only temperatures**: check **Temperatures in the definition** in **Settings › Units**, then the sensor's [calibration](../tuning/calibration.md).
+- **Only one sensor**: its calibration, then its wiring.
+
+## My change is gone
+
+- **After turning the ignition off**: it wasn't [burned](../tuning/burning.md). The project still has it; connect and use the project's tune.
+- **After opening the project**: look in **File › Tune History…**. Every change is there.
+
+## A cell won't change
+
+It may be locked: right-click it. Or the value is at the limit the definition gives; the line under the grid says so.
+
+## A setting is greyed out
+
+It depends on another one. Find it with ⌘K (Ctrl+K) to see what it needs.
+
+## AutoTune does nothing
+
+See [If it uses no samples](../autotune/autotune.md#if-it-uses-no-samples).
+
+## LibreTune crashed
+
+It shows a report the next time it starts. **Copy for Bug Report** copies it, for an [issue on GitHub](https://github.com/RallyPat/LibreTune/issues). Your changes up to the crash are kept.

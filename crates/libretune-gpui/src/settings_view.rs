@@ -382,7 +382,6 @@ impl SettingsView {
                         .children(Section::ALL.iter().enumerate().map(|(i, section)| {
                             let section = *section;
                             let active = !searching && section == self.section;
-                            let built = section.arrives().is_none();
                             let search = self.search.clone();
                             h_flex()
                                 .id(("section", i))
@@ -391,11 +390,7 @@ impl SettingsView {
                                 .rounded(px(6.))
                                 .text_size(lt.text(text::ROW))
                                 .cursor_pointer()
-                                .text_color(if built || active {
-                                    colors.text
-                                } else {
-                                    colors.muted
-                                })
+                                .text_color(colors.text)
                                 .when(active, |s| s.font_weight(FontWeight::SEMIBOLD))
                                 .when(active && !measured, |s| s.bg(colors.accent_tint))
                                 .when(!active, |s| s.hover(|s| s.bg(colors.raised)))
@@ -452,9 +447,6 @@ impl SettingsView {
         v_flex()
             .gap(px(12.))
             .child(page_heading(section.label(), section.summary(), lt))
-            .when_some(section.arrives(), |page, milestone| {
-                page.child(note(format!("These settings arrive {milestone}."), lt))
-            })
             .child(v_flex().children(rows))
             .into_any_element()
     }
@@ -491,20 +483,7 @@ impl SettingsView {
     }
 
     fn topic_row(&self, topic: &Topic, lt: &Lt, cx: &mut Context<Self>) -> AnyElement {
-        let Some(setting) = topic.setting else {
-            let arrives = topic.section.arrives().unwrap_or("later");
-            return setting_row(
-                lt,
-                topic.title,
-                topic.hint,
-                div()
-                    .text_size(lt.text(text::SMALL))
-                    .text_color(lt.colors.faint)
-                    .child(format!("Arrives {arrives}")),
-                None,
-            )
-            .into_any_element();
-        };
+        let setting = topic.setting;
         let library = matches!(setting, Setting::Definitions | Setting::IncludeFolders);
         if library && self.definitions.is_none() {
             return div().into_any_element();
@@ -2309,7 +2288,6 @@ fn section_icon(section: Section) -> &'static str {
         Section::Tables => icon::TABLE,
         Section::Dashboards => icon::DASHBOARD,
         Section::DataLogging => icon::LOG,
-        Section::AutoTune => icon::AUTOTUNE,
         Section::Assistant => icon::ASSISTANT,
         Section::Keyboard => icon::KEYBOARD,
         Section::Language => icon::LANGUAGE,

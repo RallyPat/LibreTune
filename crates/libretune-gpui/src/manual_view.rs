@@ -1,5 +1,5 @@
-//! The user manual's tab (Help › User Manual): the pages main ships
-//! (`libretune-app/public/manual`, read into the binary), as the "Manual"
+//! The user manual's tab (Help › User Manual): this app's own pages
+//! (`libretune-gpui/manual`, read into the binary), as the "Manual"
 //! board has it. The contents on the left (mdBook's `SUMMARY.md`, grouped
 //! by its parts; resizes, hides, searches every page), the page in the
 //! middle (Markdown, cut at its `##` headings so a link with `#anchor`
@@ -12,9 +12,10 @@ use std::sync::Arc;
 
 use gpui_kit::base::text::{TextView, TextViewStyle};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon};
+use gpui_kit::component::{h_flex, v_flex, Disableable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use libretune_core::hotkeys;
 use libretune_core::manual::{
     neighbours, page_order, page_sections, parse_summary, resolve_file, resolve_link,
     search_manual, section_of, ManualGroup, ManualHit, ManualLink, ManualSection,
@@ -23,19 +24,18 @@ use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 
 use crate::assets::icon;
+use crate::keys;
 use crate::look::Lt;
 use crate::theme::text;
-use crate::ui::{
-    button, icon_path_button, search_field, side_edge, SideColumn, SideDrag, SideFold,
-};
+use crate::ui::{icon_path_button, search_field, side_edge, SideColumn, SideDrag, SideFold};
 
-/// The manual's files, as main serves them.
+/// The manual's files: this app's own (main's describe the Tauri app).
 #[derive(RustEmbed)]
-#[folder = "../libretune-app/public/manual/"]
+#[folder = "manual/"]
 struct ManualFiles;
 
-/// The manual's pages on the web, for Open in browser.
-const ONLINE: &str = "https://github.com/RallyPat/LibreTune/blob/main/docs/src";
+/// Where a page lists the shortcuts, with the keys they have now.
+const SHORTCUTS_HERE: &str = "<!-- shortcuts -->";
 
 /// The first page (Home).
 const HOME: &str = "introduction";
@@ -73,6 +73,46 @@ fn read(path: &str) -> Option<String> {
     ManualFiles::get(path).map(|f| String::from_utf8_lossy(&f.data).into_owned())
 }
 
+/// The page at `path` (without `.md`), its shortcut list filled in.
+fn read_page(path: &str, cx: &App) -> Option<String> {
+    let md = read(&format!("{path}.md"))?;
+    if !md.contains(SHORTCUTS_HERE) {
+        return Some(md);
+    }
+    let table = shortcuts_md(&keys::custom(cx), cx.platform_info().os);
+    Some(md.replace(SHORTCUTS_HERE, &table))
+}
+
+/// Every shortcut with its keys now, a table a group.
+fn shortcuts_md(custom: &HashMap<String, String>, os: OperatingSystem) -> String {
+    let mut md = String::new();
+    for group in [
+        hotkeys::Group::General,
+        hotkeys::Group::View,
+        hotkeys::Group::TabsAndPanes,
+        hotkeys::Group::TableEditing,
+    ] {
+        md += &format!("## {}\n\n| Keys | Does |\n|------|------|\n", group.label());
+        for s in keys::in_group(group) {
+            let shown: Vec<_> = hotkeys::keys(s, custom)
+                .iter()
+                .map(|k| {
+                    keys::display(k, os)
+                        .replace('\\', "\\\\")
+                        .replace('*', "\\*")
+                })
+                .collect();
+            let shown = match shown.is_empty() {
+                true => "Not set".to_string(),
+                false => shown.join(" or "),
+            };
+            md += &format!("| {shown} | {} |\n", s.label);
+        }
+        md.push('\n');
+    }
+    md
+}
+
 pub struct ManualView {
     groups: Vec<ManualGroup>,
     /// Page path → (its group's title, its own title).
@@ -97,7 +137,7 @@ pub struct ManualView {
 }
 
 impl ManualView {
-    pub fn new(saved: Option<SavedManual>, _cx: &mut Context<Self>) -> Self {
+    pub fn new(saved: Option<SavedManual>, cx: &mut Context<Self>) -> Self {
         let saved = saved.unwrap_or_default();
         let groups = read("SUMMARY.md")
             .map(|s| parse_summary(&s))
@@ -127,10 +167,15 @@ impl ManualView {
             jumped: true,
             _subs: Vec::new(),
         };
-        view.load(&saved.page);
-        view.scroll.scroll_to_top_of_item(saved.section);
+        // A page since taken out of the manual: start at Home.
+        if view.titles.contains_key(&saved.page) {
+            view.load(&saved.page, cx);
+            view.scroll.scroll_to_top_of_item(saved.section);
+        } else {
+            view.load(HOME, cx);
+        }
         if !view.query.is_empty() {
-            view.find();
+            view.find(cx);
         }
         view
     }
@@ -144,9 +189,9 @@ impl ManualView {
         }
     }
 
-    fn load(&mut self, page: &str) {
+    fn load(&mut self, page: &str, cx: &App) {
         self.page = page.to_string();
-        self.sections = read(&format!("{page}.md"))
+        self.sections = read_page(page, cx)
             .map(|md| page_sections(&md))
             .unwrap_or_default();
     }
@@ -155,7 +200,7 @@ impl ManualView {
     pub fn open(&mut self, page: &str, anchor: Option<&str>, cx: &mut Context<Self>) {
         if page != self.page {
             self.back.push((self.page.clone(), self.scroll.top_item()));
-            self.load(page);
+            self.load(page, cx);
         }
         let at = anchor
             .and_then(|a| section_of(&self.sections, a))
@@ -167,7 +212,7 @@ impl ManualView {
 
     fn go_back(&mut self, cx: &mut Context<Self>) {
         if let Some((page, at)) = self.back.pop() {
-            self.load(&page);
+            self.load(&page, cx);
             self.scroll.scroll_to_top_of_item(at);
             self.jumped = true;
             cx.notify();
@@ -182,7 +227,7 @@ impl ManualView {
         }
     }
 
-    fn find(&mut self) {
+    fn find(&mut self, cx: &App) {
         let corpus = self.corpus.get_or_insert_with(|| {
             let order: Vec<(String, String)> = page_order(&self.groups)
                 .iter()
@@ -190,9 +235,7 @@ impl ManualView {
                 .collect();
             order
                 .into_iter()
-                .filter_map(|(path, title)| {
-                    read(&format!("{path}.md")).map(|text| (path, title, text))
-                })
+                .filter_map(|(path, title)| read_page(&path, cx).map(|text| (path, title, text)))
                 .collect()
         });
         self.hits = search_manual(corpus, &self.query, 40);
@@ -212,7 +255,7 @@ impl ManualView {
             cx.subscribe_in(&input, window, |this, input, e: &InputEvent, _, cx| {
                 if let InputEvent::Change = e {
                     this.query = input.read(cx).value().trim().to_string();
-                    this.find();
+                    this.find(cx);
                     cx.notify();
                 }
             }),
@@ -527,15 +570,6 @@ impl ManualView {
                     }))
                     .child(h)
             }))
-            .child(
-                div().mt(px(14.)).child(
-                    button("manual-online", "Open in browser")
-                        .icon(Icon::empty().path(icon::EXTERNAL))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            cx.open_url(&format!("{ONLINE}/{}.md", this.page))
-                        })),
-                ),
-            )
     }
 }
 
@@ -545,7 +579,7 @@ impl ManualView {
 impl ManualView {
     pub fn debug_search(&mut self, query: &str, cx: &mut Context<Self>) {
         self.query = query.to_string();
-        self.find();
+        self.find(cx);
         cx.notify();
     }
 }
@@ -695,27 +729,124 @@ impl Render for ManualView {
 
 #[cfg(test)]
 mod tests {
-    use super::{read, ManualFiles, SavedManual, HOME};
-    use libretune_core::manual::{page_order, parse_summary};
+    use std::collections::HashMap;
+
+    use gpui_kit::OperatingSystem;
+    use libretune_core::hotkeys::SHORTCUTS;
+    use libretune_core::manual::{
+        page_order, page_sections, parse_summary, resolve_file, resolve_link, section_of,
+        ManualLink,
+    };
+
+    use super::{read, shortcuts_md, ManualFiles, SavedManual, HOME, SHORTCUTS_HERE};
+    use crate::settings_model::Section;
+
+    /// Every page in the contents: its path and text.
+    fn pages() -> Vec<(String, String)> {
+        let groups = parse_summary(&read("SUMMARY.md").expect("SUMMARY.md"));
+        page_order(&groups)
+            .iter()
+            .map(|e| {
+                let text = read(&format!("{}.md", e.path));
+                (
+                    e.path.clone(),
+                    text.unwrap_or_else(|| panic!("no page {}", e.path)),
+                )
+            })
+            .collect()
+    }
+
+    /// What stands between `open` and `close`, everywhere in `text`.
+    fn between<'a>(text: &'a str, open: &str, close: &str) -> Vec<&'a str> {
+        text.split(open)
+            .skip(1)
+            .filter_map(|rest| rest.split(close).next())
+            .collect()
+    }
 
     #[test]
-    fn every_page_in_the_contents_is_in_the_binary() {
-        let groups = parse_summary(&read("SUMMARY.md").expect("SUMMARY.md"));
-        let order = page_order(&groups);
-        assert!(order.len() > 30, "{}", order.len());
-        assert_eq!(order[0].path, HOME);
-        let missing: Vec<_> = order
-            .iter()
-            .filter(|e| ManualFiles::get(&format!("{}.md", e.path)).is_none())
-            .map(|e| e.path.as_str())
-            .collect();
-        assert!(missing.is_empty(), "{missing:?}");
+    fn the_contents_and_the_files_agree() {
+        let pages = pages();
+        assert!(pages.len() > 30, "{}", pages.len());
+        assert_eq!(pages[0].0, HOME);
+        for file in ManualFiles::iter().filter(|f| f.ends_with(".md") && f != "SUMMARY.md") {
+            let path = file.trim_end_matches(".md");
+            assert!(
+                pages.iter().any(|(p, _)| p == path),
+                "{file} isn't in the contents"
+            );
+        }
+    }
+
+    #[test]
+    fn every_link_and_picture_leads_somewhere() {
+        for (page, text) in pages() {
+            for href in between(&text, "](", ")") {
+                if href.ends_with(".png") {
+                    let file = resolve_file(&page, href).unwrap_or_default();
+                    assert!(ManualFiles::get(&file).is_some(), "{page}: {href}");
+                    continue;
+                }
+                match resolve_link(&page, href) {
+                    Some(ManualLink::Web(_)) => {}
+                    Some(ManualLink::Page { path, anchor }) => {
+                        let target = read(&format!("{path}.md"));
+                        let target = target.unwrap_or_else(|| panic!("{page}: {href}"));
+                        if let Some(a) = anchor {
+                            assert!(
+                                section_of(&page_sections(&target), &a).is_some(),
+                                "{page}: {href}"
+                            );
+                        }
+                    }
+                    None => panic!("{page}: {href}"),
+                }
+            }
+        }
+    }
+
+    /// `**File › New Project…**` has to be in the File menu, and
+    /// `**Settings › Units**` a section of the settings.
+    #[test]
+    fn the_menus_named_are_the_apps() {
+        let menus = crate::i18n::english_menus();
+        let mut seen = 0;
+        for (page, text) in pages() {
+            for bold in text.split("**").skip(1).step_by(2) {
+                let Some((menu, item)) = bold.split_once(" › ") else {
+                    continue;
+                };
+                if menu == "⋯" {
+                    continue;
+                }
+                seen += 1;
+                let known = if menu == "Settings" {
+                    Section::ALL.iter().any(|s| s.label() == item)
+                } else {
+                    menus.iter().any(|(m, i)| m == menu && i == item)
+                };
+                assert!(known, "{page}: {bold}");
+            }
+        }
+        assert!(seen > 40, "{seen}");
+    }
+
+    #[test]
+    fn the_shortcuts_page_lists_every_shortcut_with_its_keys_now() {
+        let page = read("reference/shortcuts.md").unwrap();
+        assert!(page.contains(SHORTCUTS_HERE));
+        let custom = HashMap::from([("app.burn".to_string(), "f9".to_string())]);
+        let md = shortcuts_md(&custom, OperatingSystem::Linux);
+        for s in SHORTCUTS {
+            assert!(md.contains(&format!("| {} |", s.label)), "{}", s.label);
+        }
+        assert!(md.contains("| F9 | Burn to ECU |"), "{md}");
     }
 
     #[test]
     fn the_tab_keeps_its_page_and_place() {
         let saved = SavedManual {
-            page: "features/autotune".into(),
+            page: "autotune/autotune".into(),
             section: 3,
             search: "lambda".into(),
             ..Default::default()

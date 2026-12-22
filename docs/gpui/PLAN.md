@@ -150,7 +150,17 @@ TCP stands in for an ECU.
      answered; it tells silence, noise and a held port apart. USB ports are
      asked by themselves once the wizard is open, others when pressed. The
      Connect dialog stays, with Find My ECU… in it.
-  4. The manual's pages rewritten for this app.
+  4. The manual's pages rewritten for this app. *Built 2026-12-22, waiting
+     for the hand test.* 38 short pages in `libretune-gpui/manual`, read
+     into the binary instead of main's, which stay as they are for the
+     Tauri app. They follow a newcomer's order (Getting Started, Tuning,
+     AutoTune, Watching and Logging, Your Tune's Files, Tools, AI
+     Assistant, Reference); what only developers need stays in `docs/src`.
+     Tests check every link, heading and picture, and that each menu item
+     and Settings section named exists. The shortcuts page is filled in
+     with the keys as they are set (Help › Keyboard Shortcuts opens it).
+     Open in browser is gone until the pages are on the web (M11). The
+     empty Settings › AutoTune page went too: its set-up is on the tab.
   5. The copy pass: the rest of the app translated.
 - **M9 built (2026-12-21), waiting for the hand tests** in
   `HANDTEST.md`, after the "Palette" and "Windows" boards of the canvas. Panes and the quit prompt were built early (M1).
@@ -319,8 +329,8 @@ TCP stands in for an ECU.
      lands on its heading. Links to other pages open here (core
      `resolve_link`, relative to the page), web links in the browser; Back,
      Home, Previous / Next, Open in browser. The page, where on it, the
-     search and the column come back with the tab. The pages' own text is
-     main's: rewriting it for this app is in M10.
+     search and the column come back with the tab. The pages' own text was
+     main's until M10 rewrote it.
   8. Firmware, screens at parity (asked: the screens only; I never write
      firmware myself, the hand test does). *Built 2026-12-21, waiting for
      the hand test.* Tools › Update ECU Firmware… opens a tab
@@ -777,7 +787,7 @@ Measured on the demo, release build: ~3 % CPU on the dashboard.
 | M8 | The rest: AI assistant, MCP settings, firmware update, console, Lua editor, WASM plugins, math channels, dyno, 3D table, manual viewer, i18n | `parity.md` complete |
 | M9 | Workspace: the search index and the command palette on it (#423, see "Command palette and the search index"), drag/split panes and pop-outs (#424), save prompt on quit (rest of #425) | ⌘K finds any command, menu item, table, field, channel or setting, and going to a field opens its dialog at it |
 | M10 | Guidance (asked 2026-12-17): a first-run walk-through and wizards that hold a newcomer's hand (connect, a first tune, a first log, AutoTune), and help finding their way around (where things are, what to do next); the manual's pages rewritten for this app (they still describe main's menus, keys and screens). Designed first: mockups on the canvas and a Mobbin look, agreed before any is built | A newcomer gets from first launch to a connected, logging, tuning ECU without the manual |
-| M11 | More themes (asked 2026-12-21): today there are two, Graphite and Ink, each with a night and a day palette; add more, each from the design tokens (`lt.css`) and picked in Settings › Appearance like these. Hardware pass (FOME board, Speeduino), remove Tauri (the manual's pages and the locale files move out of `libretune-app` first: the GPUI app reads them from there), PR (the relicense to GPL-3.0-or-later landed on main with #441, 2026-12-17) | |
+| M11 | More themes (asked 2026-12-21): today there are two, Graphite and Ink, each with a night and a day palette; add more, each from the design tokens (`lt.css`) and picked in Settings › Appearance like these. Hardware pass (FOME board, Speeduino), remove Tauri (the locale files move out of `libretune-app` first: the GPUI app reads them from there; `docs/src` takes the GPUI manual's pages, and the manual tab gets Open in browser back), PR (the relicense to GPL-3.0-or-later landed on main with #441, 2026-12-17) | |
 
 ## Early risks
 

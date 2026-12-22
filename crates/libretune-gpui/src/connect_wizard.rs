@@ -62,7 +62,7 @@ const HELP: [(&str, &str); 4] = [
     ),
     (
         "It answers, but not as an ECU",
-        "The board may have no firmware yet, or one that stopped. Tools › Firmware shows what's \
+        "The board may have no firmware yet, or one that stopped. Tools › Update ECU Firmware… shows what's \
          on it and how to put one there.",
     ),
 ];

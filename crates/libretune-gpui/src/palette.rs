@@ -232,7 +232,6 @@ pub fn settings() -> Vec<Entry> {
     Section::ALL
         .iter()
         .flat_map(|s| settings_model::topics(*s))
-        .filter(|t| t.setting.is_some())
         .map(|t| Entry {
             key: format!("set:{}:{}", t.section.label(), t.title),
             group: Group::Settings,

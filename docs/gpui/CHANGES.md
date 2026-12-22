@@ -169,7 +169,8 @@ are much slower).
 
 ### User manual
 
-- **Manual tab** — the same pages as main, now in a tab: the contents grouped like the online manual (Getting Started, Core Features…), a search over every page, "On this page" for long pages, links to a heading landing on it, and Back. It reopens at the page and place it was left. Test: Help › User Manual, search "wideband", open a result, follow a link, Back. Look for: the heading list follows the scroll; web links open the browser. *(waiting for the hand test)*
+- **Rewritten for this app** — 38 short pages in the order a newcomer needs them, with this app's menus, buttons and screens (main's 57 000 words describe React's, and some features that aren't reachable). The shortcuts page lists your own keys as they are set; Help › Keyboard Shortcuts opens it. Developer pages stay in `docs/src`. Test: follow a page you know well step by step, such as Your First Project or Reviewing the Changes. Look for: anything named that isn't there, or works differently. *(waiting for the hand test)*
+- **Manual tab** — in a tab: the contents grouped like the online manual (Getting Started, Tuning…), a search over every page, "On this page" for long pages, links to a heading landing on it, and Back. It reopens at the page and place it was left. Test: Help › User Manual, search "wideband", open a result, follow a link, Back. Look for: the heading list follows the scroll; web links open the browser. *(waiting for the hand test)*
 
 ![The manual tab](screenshots/manual.png)
 

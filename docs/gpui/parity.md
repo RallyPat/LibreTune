@@ -81,7 +81,7 @@ The GPUI migration is done when every box in this file is ticked
   - [x] Check for Updates… (opens About, which checks right away)
 - Help menu — `menus/buildMenuItems.ts`
   - [x] User Manual
-  - [ ] Keyboard Shortcuts (manual at `reference/shortcuts`)
+  - [ ] Keyboard Shortcuts (manual at `reference/shortcuts`) *(GPUI: the page lists the keys as they are set now; built 2026-12-22, waiting for the hand test)*
   - [x] About LibreTune
 - [x] By design, no INI `[Menu]` entries in the menu bar (PLAN "Look"): they live only in the sidebar, so the `show_ecu_menus_in_menubar` setting and the three-zone divider layout are dropped — `menus/buildMenuItems.ts`
 
