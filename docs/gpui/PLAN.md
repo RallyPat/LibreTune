@@ -196,7 +196,8 @@ TCP stands in for an ECU.
      program running on unseen when no window could open; all fixed. Under
      22.04's software renderer (Mesa 23.2) the window stays blank, as frames
      are drawn but never shown; not tried on 22.04 with a real graphics card.
-     Windows and x86_64 Linux need a CI run, and Actions are off on the fork.
+     Windows and x86_64 Linux are built by CI on the fork, on every push to
+     `gpui` (take `gpui` out of `ci.yml` before the PR).
   3. Before the PR: use LibreTune's own folders and keychain entry instead of
      `LibreTune-gpui` / `LibreTuneProjects-gpui`, so people upgrading find
      their projects. Left for last, as it points test copies at real ones.
