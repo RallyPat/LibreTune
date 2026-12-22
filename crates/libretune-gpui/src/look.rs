@@ -12,17 +12,86 @@ use gpui_kit::component::theme::{Theme, ThemeMode};
 use gpui_kit::{px, App, Global, Pixels, WindowAppearance};
 use serde::{Deserialize, Serialize};
 
-use crate::theme::{
-    text, Accent, Colors, Metrics, Palette, COMFORTABLE, COMPACT, GRAPHITE_DAY, GRAPHITE_NIGHT,
-    INK_DAY, INK_NIGHT,
-};
+use crate::theme::{self, text, Accent, Colors, Metrics, Palette, COMFORTABLE, COMPACT};
 
+/// A theme: a night and a day palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Variant {
     #[default]
     Graphite,
     Ink,
+    Carbon,
+    Slate,
+    Ember,
+    Lager,
+    Cobalt,
+    Dusk,
+    Pine,
+    Contrast,
+}
+
+impl Variant {
+    /// Every theme, in the picker's order.
+    pub const ALL: [Variant; 10] = [
+        Variant::Graphite,
+        Variant::Ink,
+        Variant::Carbon,
+        Variant::Slate,
+        Variant::Ember,
+        Variant::Lager,
+        Variant::Cobalt,
+        Variant::Dusk,
+        Variant::Pine,
+        Variant::Contrast,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Variant::Graphite => "Graphite",
+            Variant::Ink => "Ink",
+            Variant::Carbon => "Carbon",
+            Variant::Slate => "Slate",
+            Variant::Ember => "Ember",
+            Variant::Lager => "Lager",
+            Variant::Cobalt => "Cobalt",
+            Variant::Dusk => "Dusk",
+            Variant::Pine => "Pine",
+            Variant::Contrast => "Contrast",
+        }
+    }
+
+    /// What it is like, or what it is for.
+    pub fn hint(self) -> &'static str {
+        match self {
+            Variant::Graphite => "Neutral greys and a clear blue.",
+            Variant::Ink => "Cooler, blue-tinted, with teal.",
+            Variant::Carbon => "True black, no tint. Only the data has colour.",
+            Variant::Slate => "A softer grey night, for eyes that find black harsh.",
+            Variant::Ember => "Warm and dim, like old instrument lighting. For driving at night.",
+            Variant::Lager => "Amber gold on asphalt grey, with cool steel.",
+            Variant::Cobalt => "Deep indigo and a bright, clear blue.",
+            Variant::Dusk => "Plum greys and an orchid accent.",
+            Variant::Pine => "Green greys with a moss accent.",
+            Variant::Contrast => "For bright sun, and for red-green colour blindness.",
+        }
+    }
+
+    /// The (night, day) palettes.
+    pub fn palettes(self) -> (Palette, Palette) {
+        match self {
+            Variant::Graphite => (theme::GRAPHITE_NIGHT, theme::GRAPHITE_DAY),
+            Variant::Ink => (theme::INK_NIGHT, theme::INK_DAY),
+            Variant::Carbon => (theme::CARBON_NIGHT, theme::CARBON_DAY),
+            Variant::Slate => (theme::SLATE_NIGHT, theme::SLATE_DAY),
+            Variant::Ember => (theme::EMBER_NIGHT, theme::EMBER_DAY),
+            Variant::Lager => (theme::LAGER_NIGHT, theme::LAGER_DAY),
+            Variant::Cobalt => (theme::COBALT_NIGHT, theme::COBALT_DAY),
+            Variant::Dusk => (theme::DUSK_NIGHT, theme::DUSK_DAY),
+            Variant::Pine => (theme::PINE_NIGHT, theme::PINE_DAY),
+            Variant::Contrast => (theme::CONTRAST_NIGHT, theme::CONTRAST_DAY),
+        }
+    }
 }
 
 /// Night, day, or whatever the system uses.
@@ -131,20 +200,13 @@ impl Look {
 
     /// The (night, day) palettes of the chosen theme.
     pub fn palettes(&self) -> (Palette, Palette) {
-        match self.variant {
-            Variant::Graphite => (GRAPHITE_NIGHT, GRAPHITE_DAY),
-            Variant::Ink => (INK_NIGHT, INK_DAY),
-        }
+        self.variant.palettes()
     }
 
     /// The colours this look would have with `variant`, at night or by day
     /// (for the Settings window's previews).
     pub fn colors_for(&self, variant: Variant, night: bool) -> Colors {
-        let (n, d) = Look {
-            variant,
-            ..self.clone()
-        }
-        .palettes();
+        let (n, d) = variant.palettes();
         let accent = self
             .accent
             .as_deref()
@@ -293,6 +355,20 @@ mod tests {
         assert_eq!(TextSize::Larger.step(1), TextSize::Larger);
         assert_eq!(TextSize::Small.step(-5), TextSize::Small);
         assert!(TextSize::ALL.iter().all(|t| !t.label().is_empty()));
+    }
+
+    #[test]
+    fn every_theme_is_in_the_picker_once_and_has_its_own_palettes() {
+        for (i, a) in Variant::ALL.iter().enumerate() {
+            assert!(a.hint().ends_with('.'), "{a:?}");
+            let saved = serde_json::to_string(a).unwrap();
+            assert_eq!(saved, format!("\"{}\"", a.name().to_lowercase()));
+            for b in &Variant::ALL[i + 1..] {
+                assert_ne!(a.name(), b.name());
+                assert_ne!(a.palettes().0, b.palettes().0);
+                assert_ne!(a.palettes().1, b.palettes().1);
+            }
+        }
     }
 
     #[test]

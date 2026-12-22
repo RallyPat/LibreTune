@@ -42,14 +42,14 @@ use crate::look::{AppData, Lt};
 use crate::theme::text;
 use crate::ui::{
     button, grid_cell, grid_corner, grid_editor, grid_frame, grid_head, grid_row, grid_trail,
-    keep_cell_in_view, menu_heading, menu_row_keyed, note, number_field, page_heading,
+    held_button, keep_cell_in_view, menu_heading, menu_row_keyed, note, number_field, page_heading,
     primary_button, segmented, surface_info, surface_marks, table_surface, tool_button,
     toolbar_divider, toolbar_row, CellLook, Picked, SurfaceLook, CELL_MAX_W, CELL_MIN_W,
     HAND_SCROLL_HOLD, HEAD_W,
 };
 use crate::units::Units;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Disableable as _, Selectable as _};
+use gpui_kit::component::Disableable as _;
 use libretune_core::table_surface::{self, Camera, Surface};
 
 /// Increase/Decrease repeats closer together than this are one change to
@@ -2690,17 +2690,20 @@ impl TableView {
                 })
             })
             .child(
-                tool_button("table-follow", "icons/crosshair.svg", "Follow")
-                    .selected(self.follow)
-                    .tooltip(tip(
-                        if self.follow {
-                            "Following the live position: click to stop"
-                        } else {
-                            "Show the live position and its trail"
-                        },
-                        "table.follow",
-                    ))
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_follow(cx))),
+                held_button(
+                    tool_button("table-follow", "icons/crosshair.svg", "Follow"),
+                    self.follow,
+                    lt,
+                )
+                .tooltip(tip(
+                    if self.follow {
+                        "Following the live position: click to stop"
+                    } else {
+                        "Show the live position and its trail"
+                    },
+                    "table.follow",
+                ))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_follow(cx))),
             )
             .into_any_element()
     }

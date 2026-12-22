@@ -641,18 +641,11 @@ impl SettingsView {
                 )
                 .icons(&[icon::NIGHT, icon::DAY, icon::SYSTEM])
                 .into_any_element(),
-                Some(theme_cards(lt).into_any_element()),
+                None,
             ),
             Setting::Theme => (
-                segmented(
-                    "variant",
-                    vec![("Graphite", Variant::Graphite), ("Ink", Variant::Ink)],
-                    look.variant,
-                    lt,
-                    |v, cx| look::change(cx, |l| l.variant = v),
-                )
-                .into_any_element(),
-                None,
+                div().into_any_element(),
+                Some(theme_cards(lt).into_any_element()),
             ),
             Setting::Accent => (accent_picker(lt).into_any_element(), None),
             Setting::Palette => (
@@ -2300,111 +2293,120 @@ fn close(workspace: &WeakEntity<Workspace>, cx: &mut App) {
     let _ = workspace.update(cx, |w, cx| w.close_settings(cx));
 }
 
-/// One card per theme and time of day, drawn in that theme's own colours.
-/// Picking one sets the theme and night or day.
+/// One card per theme: its night side and its day side in its own colours,
+/// its name and what it is for. Picking one leaves Mode alone.
 fn theme_cards(lt: &Lt) -> impl IntoElement {
-    let look = lt.look.clone();
+    let look = &lt.look;
     let colors = lt.colors;
-    let size = lt.text(text::CONTROL);
-    let cards = [
-        (Variant::Graphite, true),
-        (Variant::Graphite, false),
-        (Variant::Ink, true),
-        (Variant::Ink, false),
-    ];
     h_flex()
         .flex_wrap()
+        .items_stretch()
         .gap(px(12.))
-        .children(
-            cards
-                .into_iter()
-                .enumerate()
-                .map(move |(i, (variant, night))| {
-                    let selected = look.variant == variant
-                        && match look.mode {
-                            Mode::Night => night,
-                            Mode::Day => !night,
-                            Mode::System => true,
-                        };
-                    let name = match variant {
-                        Variant::Graphite => "Graphite",
-                        Variant::Ink => "Ink",
-                    };
-                    let label = format!("{name} · {}", if night { "night" } else { "day" });
-                    let card = v_flex()
-                        .id(("theme-card", i))
-                        .w(px(180.))
-                        .rounded(px(9.))
-                        .overflow_hidden()
-                        .border_2()
-                        .border_color(colors.border)
-                        .cursor_pointer()
-                        .child(theme_preview(&look.colors_for(variant, night)))
-                        .child(div().px(px(10.)).py(px(6.)).text_size(size).child(label))
-                        .on_click(move |_, _, cx| {
-                            look::change(cx, |l| {
-                                l.variant = variant;
-                                l.mode = if night { Mode::Night } else { Mode::Day };
-                            })
-                        });
-                    if selected {
-                        ring_in(
-                            format!("theme-ring-{i}"),
-                            card,
-                            colors.border,
-                            colors.accent,
+        .children(Variant::ALL.map(|variant| {
+            let card = v_flex()
+                .id(("theme-card", variant as usize))
+                .w(px(180.))
+                .rounded(px(9.))
+                .overflow_hidden()
+                .border_2()
+                .border_color(colors.border)
+                .bg(colors.panel)
+                .cursor_pointer()
+                .hover(|c| c.bg(colors.raised))
+                .child(
+                    h_flex()
+                        // The card's corners don't clip what is in it.
+                        .child(theme_preview(&look.colors_for(variant, true)).rounded_tl(px(7.)))
+                        .child(theme_preview(&look.colors_for(variant, false)).rounded_tr(px(7.))),
+                )
+                .child(
+                    v_flex()
+                        .px(px(10.))
+                        .pt(px(8.))
+                        .pb(px(10.))
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .text_size(lt.text(text::ROW))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(variant.name()),
                         )
-                        .into_any_element()
-                    } else {
-                        card.into_any_element()
-                    }
-                }),
-        )
+                        .child(
+                            div()
+                                .text_size(lt.text(text::SMALL))
+                                .text_color(colors.muted)
+                                .line_height(relative(1.4))
+                                .child(variant.hint()),
+                        ),
+                )
+                .on_click(move |_, _, cx| look::change(cx, |l| l.variant = variant));
+            if look.variant == variant {
+                ring_in(
+                    format!("theme-ring-{}", variant as usize),
+                    card,
+                    colors.border,
+                    colors.accent,
+                )
+                .into_any_element()
+            } else {
+                card.into_any_element()
+            }
+        }))
 }
 
-/// A tiny window in `c`'s colours: sidebar, heading, heatmap, a button.
-fn theme_preview(c: &Colors) -> impl IntoElement {
-    const PATTERN: [[usize; 8]; 4] = [
-        [0, 2, 4, 6, 0, 2, 4, 6],
-        [3, 5, 7, 1, 3, 5, 7, 1],
-        [6, 0, 2, 4, 6, 0, 2, 4],
-        [1, 3, 5, 7, 1, 3, 5, 7],
-    ];
+/// Half a theme's card, a tiny window in `c`'s colours: sidebar, heading,
+/// heatmap, a button and the three meaning colours.
+fn theme_preview(c: &Colors) -> Div {
+    const PATTERN: [[usize; 4]; 4] = [[0, 2, 4, 6], [1, 3, 3, 5], [7, 1, 2, 6], [6, 2, 1, 7]];
     let heat = c.heat;
     let bar = |color: Hsla| div().h(px(4.)).rounded(px(2.)).bg(color);
+    let dot = |color: Hsla| div().size(px(6.)).rounded_full().bg(color);
     h_flex()
-        .h(px(84.))
+        .flex_1()
+        .min_w_0()
+        .h(px(92.))
         .bg(c.bg)
         .child(
             v_flex()
-                .w(px(40.))
+                .w(px(20.))
                 .h_full()
+                .flex_shrink_0()
                 .gap(px(5.))
-                .px(px(6.))
-                .py(px(8.))
-                .bg(c.panel)
+                .px(px(4.))
+                .py(px(9.))
+                .when(c.dark, |d| d.rounded_tl(px(7.)))
+                .bg(c.chrome)
                 .border_r_1()
                 .border_color(c.border)
-                .children([c.border, c.border, c.accent, c.border, c.border].map(bar)),
+                .children(
+                    [
+                        c.border_strong,
+                        c.border_strong,
+                        c.accent,
+                        c.border_strong,
+                        c.border_strong,
+                    ]
+                    .map(bar),
+                ),
         )
         .child(
             v_flex()
                 .flex_1()
-                .gap(px(6.))
+                .min_w_0()
+                .gap(px(7.))
                 .p(px(8.))
-                .child(
-                    div()
-                        .h(px(5.))
-                        .w(relative(0.6))
-                        .rounded(px(2.))
-                        .bg(c.text.opacity(0.8)),
-                )
+                .child(div().h(px(5.)).w(relative(0.7)).rounded(px(2.)).bg(c.text))
                 .child(v_flex().gap(px(2.)).children(PATTERN.map(|line| {
                     h_flex().gap(px(2.)).children(
-                        line.map(|i| div().flex_1().h(px(8.)).rounded(px(2.)).bg(heat[i])),
+                        line.map(|i| div().flex_1().h(px(9.)).rounded(px(2.)).bg(heat[i])),
                     )
                 })))
-                .child(div().h(px(12.)).w(px(34.)).rounded(px(3.)).bg(c.accent)),
+                .child(
+                    h_flex()
+                        .gap(px(4.))
+                        .child(div().h(px(11.)).w(px(22.)).rounded(px(3.)).bg(c.accent))
+                        .children([c.ok, c.warn, c.danger].map(dot)),
+                ),
         )
 }
 

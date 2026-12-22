@@ -48,12 +48,6 @@ pub struct CellLook {
     pub proposed: bool,
 }
 
-/// The lines between cells (`--cell-line`).
-fn cell_line(lt: &Lt) -> Hsla {
-    let alpha = if lt.colors.dark { 0.18 } else { 0.07 };
-    gpui_kit::black().opacity(alpha)
-}
-
 /// The grid's frame: rows go inside, top to bottom.
 pub fn grid_frame(lt: &Lt) -> Div {
     div()
@@ -163,7 +157,7 @@ pub fn grid_cell(label: impl Into<SharedString>, look: CellLook, lt: &Lt) -> Div
         .bg(bg)
         .border_r_1()
         .border_b_1()
-        .border_color(cell_line(lt))
+        .border_color(lt.colors.cell_line)
         .font_family(text::NUM_FONT)
         .text_size(lt.text(text::CELL))
         .font_weight(if look.live {

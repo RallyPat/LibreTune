@@ -9,6 +9,9 @@
 use gpui_kit::component::theme::{ThemeConfig, ThemeSet};
 use gpui_kit::{Hsla, Rgba};
 
+mod palettes;
+pub use palettes::*;
+
 /// One palette of the design system: every colour token of an `lt.css`
 /// block, as `#rrggbb`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -36,6 +39,8 @@ pub struct Palette {
     pub series: [&'static str; 6],
     pub cell_text: &'static str,
     pub live_ring: &'static str,
+    /// Opacity of the black lines between table cells (`--cell-line`).
+    pub line_alpha: f32,
     /// Opacity of the accent / meaning tints (`--accent-tint` etc.).
     pub tint_alpha: f32,
     pub dark: bool,
@@ -70,6 +75,7 @@ pub const GRAPHITE_NIGHT: Palette = Palette {
     ],
     cell_text: "#f2f4f6",
     live_ring: "#ffffff",
+    line_alpha: 0.18,
     tint_alpha: 0.16,
     dark: true,
 };
@@ -103,6 +109,7 @@ pub const GRAPHITE_DAY: Palette = Palette {
     ],
     cell_text: "#1b1f24",
     live_ring: "#15181c",
+    line_alpha: 0.07,
     tint_alpha: 0.12,
     dark: false,
 };
@@ -245,6 +252,11 @@ impl Palette {
         with_alpha(hex, self.tint_alpha)
     }
 
+    /// Whether borders are meant to be seen as lines in their own right.
+    fn strong_borders(&self) -> bool {
+        contrast(self.border_strong, self.bg) > 4.5
+    }
+
     /// Text drawn on a meaning colour (ok / warn / danger backgrounds).
     fn on_meaning(&self) -> &'static str {
         if self.dark {
@@ -369,7 +381,10 @@ impl Palette {
             ("drop_target.background", p.tint(p.accent)),
             ("progress_bar.background", p.accent.to_string()),
             ("slider.bar.background", p.accent.to_string()),
-            ("slider.thumb.background", "#ffffff".to_string()),
+            (
+                "slider.thumb.background",
+                knob(p.accent, p.on_accent).to_string(),
+            ),
             ("switch.background", p.raised.to_string()),
             ("skeleton.background", p.raised.to_string()),
             ("scrollbar.background", "#00000000".to_string()),
@@ -390,6 +405,7 @@ impl Palette {
             .collect();
         if let Some(a) = accent {
             let tint = with_alpha(&a.accent, p.tint_alpha);
+            let knob = knob(&a.accent, &a.on_accent).to_string();
             for (key, value) in [
                 ("ring", &a.accent),
                 ("primary.background", &a.accent),
@@ -408,6 +424,7 @@ impl Palette {
                 ("drag_border", &a.accent),
                 ("progress_bar.background", &a.accent),
                 ("slider.bar.background", &a.accent),
+                ("slider.thumb.background", &knob),
                 ("chart.1", &a.accent),
                 ("list.active.background", &tint),
                 ("drop_target.background", &tint),
@@ -418,6 +435,18 @@ impl Palette {
                 "selection.background".into(),
                 with_alpha(&a.accent, 0.32).into(),
             );
+        }
+        // gpui-kit mixes its buttons' fills from the border colour, which
+        // turns grey and heavy where borders are strong (Contrast).
+        if p.strong_borders() {
+            let accent = accent.map_or(p.accent, |a| &a.accent);
+            for (key, value) in [
+                ("button.background", p.panel.to_string()),
+                ("button.hover.background", p.raised.to_string()),
+                ("button.active.background", p.tint(accent)),
+            ] {
+                colors.insert(key.into(), value.into());
+            }
         }
         let set = serde_json::json!({
             "name": "LibreTune",
@@ -529,6 +558,8 @@ pub struct Colors {
     pub accent: Hsla,
     pub accent_hover: Hsla,
     pub accent_tint: Hsla,
+    /// A switch's knob or a radio's dot on the accent.
+    pub knob: Hsla,
     pub ok: Hsla,
     pub ok_tint: Hsla,
     pub warn: Hsla,
@@ -540,6 +571,9 @@ pub struct Colors {
     pub series: [Hsla; 6],
     pub cell_text: Hsla,
     pub live_ring: Hsla,
+    pub cell_line: Hsla,
+    /// Borders seen as lines in their own right (Contrast): not for fills.
+    pub strong_borders: bool,
     pub dark: bool,
 }
 
@@ -570,6 +604,7 @@ impl Colors {
             accent: c(acc),
             accent_hover: c(hover),
             accent_tint: tint(acc),
+            knob: c(knob(acc, on)),
             ok: c(p.ok),
             ok_tint: tint(p.ok),
             warn: c(p.warn),
@@ -581,8 +616,38 @@ impl Colors {
             series,
             cell_text: c(p.cell_text),
             live_ring: c(p.live_ring),
+            cell_line: gpui_kit::black().opacity(p.line_alpha),
+            strong_borders: p.strong_borders(),
             dark: p.dark,
         }
+    }
+}
+
+/// WCAG contrast between two colours (`#rrggbb`), 1 to 21.
+fn contrast(a: &str, b: &str) -> f32 {
+    let luminance = |hex: &str| {
+        let c = rgba_from_hex(hex);
+        let l = |v: f32| {
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * l(c.r) + 0.7152 * l(c.g) + 0.0722 * l(c.b)
+    };
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// What sits on an accent fill without being text (a switch's knob, a
+/// radio's dot): white, or the accent's text colour when the accent is too
+/// light for white to show.
+fn knob<'a>(accent: &str, on_accent: &'a str) -> &'a str {
+    if contrast("#ffffff", accent) < 2.0 {
+        on_accent
+    } else {
+        "#ffffff"
     }
 }
 
@@ -680,6 +745,18 @@ mod tests {
         }
     }
 
+    /// The themes with whole blocks in `lt.css`: class, night, day.
+    const OTHERS: [(&str, Palette, Palette); 8] = [
+        ("carbon", CARBON_NIGHT, CARBON_DAY),
+        ("slate", SLATE_NIGHT, SLATE_DAY),
+        ("ember", EMBER_NIGHT, EMBER_DAY),
+        ("lager", LAGER_NIGHT, LAGER_DAY),
+        ("cobalt", COBALT_NIGHT, COBALT_DAY),
+        ("dusk", DUSK_NIGHT, DUSK_DAY),
+        ("pine", PINE_NIGHT, PINE_DAY),
+        ("contrast", CONTRAST_NIGHT, CONTRAST_DAY),
+    ];
+
     #[test]
     fn night_palette_is_lt_css() {
         assert_matches_css(&GRAPHITE_NIGHT, ".lt");
@@ -697,6 +774,58 @@ mod tests {
     }
 
     #[test]
+    fn the_other_palettes_are_lt_css() {
+        for (name, night, day) in OTHERS {
+            assert_matches_css(&night, &format!(".lt.{name}"));
+            assert_matches_css(&day, &format!(".lt.{name}.day"));
+            assert!(night.dark && !day.dark, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_other_palettes_are_readable() {
+        for (name, night, day) in OTHERS {
+            // Contrast is held to the stricter level.
+            let strict = name == "contrast";
+            let least = if strict { 7.0 } else { 4.5 };
+            let cell = if strict { 6.5 } else { 4.5 };
+            for p in [night, day] {
+                let check = |what: &str, on: &str, min: f32| {
+                    let ratio = contrast(what, on);
+                    assert!(ratio >= min, "{name}: {what} on {on} is {ratio:.2}");
+                };
+                for ground in [p.bg, p.panel, p.raised] {
+                    check(p.text, ground, 7.0);
+                    check(p.muted, ground, least);
+                    check(p.faint, ground, 3.0);
+                }
+                check(p.on_accent, p.accent, least);
+                for meaning in [p.accent, p.ok, p.warn, p.danger] {
+                    check(meaning, p.panel, least);
+                }
+                for fill in p.heat.iter().chain(&p.div) {
+                    check(p.cell_text, fill, cell);
+                }
+                for line in p.series {
+                    check(line, p.panel, 3.0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_knob_shows_on_a_light_accent() {
+        assert_eq!(knob("#5b9cff", "#0a1424"), "#ffffff");
+        assert_eq!(knob("#ededed", "#0a0a0a"), "#0a0a0a");
+        for (name, night, day) in OTHERS {
+            for p in [night, day] {
+                let ratio = contrast(knob(p.accent, p.on_accent), p.accent);
+                assert!(ratio >= 2.0, "{name}: {ratio:.2}");
+            }
+        }
+    }
+
+    #[test]
     fn palettes_become_valid_gpui_kit_themes() {
         let night = GRAPHITE_NIGHT.theme_config("n", None, 14.0);
         let day = INK_DAY.theme_config("d", None, 15.0);
@@ -704,6 +833,20 @@ mod tests {
         assert!(!day.mode.is_dark());
         assert_eq!(night.font_size, Some(14.0));
         assert_eq!(day.font_size, Some(15.0));
+    }
+
+    #[test]
+    fn only_contrast_sets_its_own_button_fills() {
+        let fill = |p: &Palette| {
+            let colors = p.theme_config("t", None, 14.0).colors;
+            serde_json::to_value(&colors).unwrap()["button.active.background"].clone()
+        };
+        assert_eq!(fill(&CONTRAST_DAY), "#0046b824");
+        assert!(fill(&CONTRAST_NIGHT).is_string());
+        assert!(fill(&GRAPHITE_NIGHT).is_null() && fill(&INK_DAY).is_null());
+        for (name, night, day) in OTHERS.iter().filter(|(name, ..)| *name != "contrast") {
+            assert!(fill(night).is_null() && fill(day).is_null(), "{name}");
+        }
     }
 
     #[test]

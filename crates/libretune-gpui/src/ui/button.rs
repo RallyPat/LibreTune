@@ -1,8 +1,10 @@
 //! Buttons on pages (`.btn.page`), built on gpui-kit's `Button`.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Icon, IconName};
+use gpui_kit::component::{Icon, IconName, Selectable as _};
 use gpui_kit::*;
+
+use crate::look::Lt;
 
 /// A page button (`.btn.page`, 32 px): what pages use. Keep gpui-kit's
 /// `.small()` (24 px, `.btn.sm`) for chrome strips only (the tab strip).
@@ -21,6 +23,18 @@ pub fn tool_button(
         .outline()
         .icon(Icon::empty().path(icon_path))
         .label(label)
+}
+
+/// An outlined button that stays in while `on` (`.btn.on`), e.g. Follow.
+/// gpui-kit fills it from the border colour, too heavy where a theme's
+/// borders are strong: there it takes the accent's tint.
+pub fn held_button(button: Button, on: bool, lt: &Lt) -> Button {
+    let button = button.selected(on);
+    if on && lt.colors.strong_borders {
+        button.bg(lt.colors.accent_tint)
+    } else {
+        button
+    }
 }
 
 /// The page's main action (`.btn.primary.page`, 32 px): filled with the

@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon, IconName, Selectable as _};
+use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use libretune_backend::autotune_misc::AutoTuneHeatEntry;
@@ -26,8 +26,8 @@ use crate::table_prefs::TablePrefs;
 use crate::table_view::Shown;
 use crate::theme::text;
 use crate::ui::{
-    button, icon_button, icon_path_button, keep_cell_in_view, note, page_heading, primary_button,
-    section_box, section_header, segmented, tag, Tone,
+    button, held_button, icon_button, icon_path_button, keep_cell_in_view, note, page_heading,
+    primary_button, section_box, section_header, segmented, tag, Tone,
 };
 use crate::units::Units;
 
@@ -390,18 +390,20 @@ impl AutoTuneView {
             },
         )
         .icons(&[icon::CHANGES, icon::COVERAGE, icon::BEFORE]);
-        let smooth = button("autotune-smooth", "Smooth the Changes")
-            .icon(Icon::empty().path(icon::SMOOTH))
-            .selected(self.smoothed)
-            .tooltip(if self.smoothed {
-                "Smoothed: each change evened with its neighbours'. Click to take them as measured."
-            } else {
-                "Even each change with its neighbours', weighted by their samples"
-            })
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.smoothed = !this.smoothed;
-                cx.notify();
-            }));
+        let smooth = held_button(
+            button("autotune-smooth", "Smooth the Changes").icon(Icon::empty().path(icon::SMOOTH)),
+            self.smoothed,
+            lt,
+        )
+        .tooltip(if self.smoothed {
+            "Smoothed: each change evened with its neighbours'. Click to take them as measured."
+        } else {
+            "Even each change with its neighbours', weighted by their samples"
+        })
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.smoothed = !this.smoothed;
+            cx.notify();
+        }));
         h_flex()
             .w_full()
             .items_start()

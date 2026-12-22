@@ -28,14 +28,14 @@ are much slower).
 
 ### Settings and appearance
 
-![Settings › Appearance: the two themes, Graphite and Ink, each night and day, and the accent the palette is built from.](screenshots/settings-appearance.png)
+![Settings › Appearance: ten themes, each with a night and a day side.](screenshots/settings-appearance.png)
 
 - **Settings is a view, changes apply at once** — no Cancel / Apply / OK; a tab when a project is open. Test: change units with a table open beside it. Look for: the table follows at once.
 - **Settings search finds single settings** — Test: search "fahrenheit". Look for: the temperature unit setting.
 - **Unit preferences apply everywhere** — dashboard, status bar, tables, curves and dialogs (React only used them in the AI assistant). Test: switch to °F and PSI, open a dashboard, a table and a dialog. Look for: ranges converted; typed values taken in those units.
 - **Temperatures in the definition** — the INI's CELSIUS switch is a per-project setting, asked once. Test: open a project on an INI that branches on CELSIUS. Look for: the question once; no auto-connect meanwhile.
 - **Keyboard shortcut editor** — real key capture, clashes asked about, custom keys replace the defaults. Test: rebind Burn, open the Edit menu. Look for: the new key shown; the old key no longer burning.
-- **Themes** — Graphite and Ink, each night and day, following the system or fixed (React has nine). Test: switch appearance with a table and the dashboard open. Look for: readable heatmaps and cards in all four.
+- **Themes** — ten (React has nine), and each has a night and a day side that follows the system or stays fixed: Graphite, Ink, Carbon (true black), Slate (softer grey), Ember (warm and dim, for night driving), Lager, Cobalt, Dusk, Pine, and Contrast (bright sun, red-green colour blindness). Tests hold the eight newest to a minimum text contrast, numbers on heatmaps included. Test: go through them with a table and the dashboard open, night and day. Look for: anything hard to read; Contrast outdoors.
 - **Status bar channels and toasts** — channels apply at once; toasts stack bottom right; no loading flash. Test: reorder channels; `LIBRETUNE_DEBUG_TOAST=1` in a debug build. Look for: no restart needed; one toast of each kind.
 
 ### Tables and curves
@@ -295,7 +295,7 @@ are much slower).
 - **Menus and toolbar** — Edit › Reset to Defaults, View › Dashboard and Theme ▸, Help › Keyboard Shortcuts; title-bar Open Tune, Connect and Settings.
 - **Sidebar and tabs** — greyed items with the reason their condition fails (the palette says it); the dirty dot on tabs; status bar paging.
 - **Tables** — the big step, PageUp/PageDown and step sizes; the λ preview beside AFR tables; live readout for GPPWM and user tables; heatmap scheme choice; curve Scale and axis Min/Max; a gauge beside curves and in dialogs; liveGraph in dialogs; 3D wireframe, pan, picking, trail, axis box and info bar.
-- **Themes** — React's nine themes are replaced by Graphite and Ink (night and day); more themes come in M11.
+- **Themes** — React's Synthwave, Solarized, Nord and Dracula have no counterpart; an own accent colour goes on any theme.
 - **Dashboard (dropped with the redesign)** — free placement, backgrounds, images and the asset manager, snap / lock / align options, the legacy layout toggle and compatibility banner; hysteresis and per-light conditions in the designer.
 - **Port editor dropped** — `std_port_edit` notes that pins are set in the ECU's own dialogs.
 - **Projects and history** — changing a project's definition from Settings; commit message format; git commits at markers, View Changes and branches in History; older restore point files; renaming on registered TS import; welcome-screen gauges; reconnect after firmware updates.

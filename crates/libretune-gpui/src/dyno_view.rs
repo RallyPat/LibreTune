@@ -4,7 +4,7 @@
 //! (resizes, hides), one run drawn firm and another to compare dashed, with
 //! the average difference and its curves.
 
-use gpui_kit::component::{h_flex, v_flex, Icon, Selectable as _};
+use gpui_kit::component::{h_flex, v_flex, Icon};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use libretune_core::datalog::dyno::{
@@ -17,8 +17,9 @@ use crate::bridge::BackendHandle;
 use crate::look::Lt;
 use crate::theme::text;
 use crate::ui::{
-    button, icon_path_button, note, section_box, section_header, segmented, series_plot, side_edge,
-    stat_tile, warn_note, Series, SeriesMark, SeriesPlot, SideColumn, SideDrag, SideFold,
+    button, held_button, icon_path_button, note, section_box, section_header, segmented,
+    series_plot, side_edge, stat_tile, warn_note, Series, SeriesMark, SeriesPlot, SideColumn,
+    SideDrag, SideFold,
 };
 
 /// Which curves the chart draws.
@@ -534,7 +535,7 @@ impl DynoView {
                             if against { "Compared" } else { "Compare" },
                         )
                         .icon(Icon::empty().path(icon::COMPARE))
-                        .when(against, |b| b.selected(true))
+                        .map(|b| held_button(b, against, lt))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.set_against(i, cx)

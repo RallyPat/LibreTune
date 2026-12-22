@@ -148,6 +148,15 @@ ECU unless they say otherwise.
   text names that isn't on screen, or that works differently; your own key
   in the list; pictures sharp.
 
+## Themes (M11, from 2026-12-22)
+
+- [ ] **Ten themes** — Settings › Appearance: pick each card, in Night and in
+  Day, with a table, the dashboard, a log and AutoTune open in turn. Try an
+  accent of your own on Carbon. Look for: anything hard to read; switches,
+  sliders and pressed buttons (Follow) clear in Carbon and Contrast; Ember
+  in a dark car and Contrast in the sun; the theme still there after a
+  restart.
+
 ## Hardware
 
 - [ ] **CAN bus on a real SLCAN adapter** (from about 2026-12-31) — the CAN

@@ -297,7 +297,7 @@ pub fn switch(
                 .left(px(if on { 16. } else { 1. }))
                 .size(px(16.))
                 .rounded_full()
-                .bg(gpui_kit::white())
+                .bg(if on { colors.knob } else { gpui_kit::white() })
                 .shadow_sm(),
         )
 }
@@ -391,7 +391,7 @@ pub fn choice_row(
                 .items_center()
                 .justify_center()
                 .when(checked, |d| {
-                    d.child(div().size(px(6.)).rounded_full().bg(gpui_kit::white()))
+                    d.child(div().size(px(6.)).rounded_full().bg(colors.knob))
                 }),
         )
         .child(

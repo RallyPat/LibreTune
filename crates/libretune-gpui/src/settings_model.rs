@@ -231,8 +231,9 @@ pub const TOPICS: &[Topic] = &[
     topic(
         S::Appearance,
         "Theme",
-        "A starting point. Each has a night and a day palette.",
-        "graphite ink variant colours colors",
+        "Each has a night and a day side. Mode picks which one shows.",
+        "graphite ink carbon black slate ember orange lager amber cobalt indigo dusk pine green \
+         contrast sun colour color blind variant colours colors",
         T::Theme,
     ),
     topic(

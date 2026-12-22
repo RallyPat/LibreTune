@@ -164,6 +164,15 @@ TCP stands in for an ECU.
   5. The copy pass: the rest of the app translated. *After the hand tests
      of M8–M10, which will still change wording: about 2,350 strings, into
      Portuguese and Hungarian, each needing a native speaker's check.*
+- **M11 started (2026-12-22)**, after the "More themes" row of the canvas.
+  1. More themes. *Built 2026-12-22, waiting for the hand test.* Eight:
+     Carbon, Slate, Ember, Lager, Cobalt, Dusk, Pine and Contrast, each a
+     whole night and day palette in `lt.css` and `theme/palettes.rs`. Tests
+     hold them to `lt.css` and to a minimum contrast, stricter for
+     Contrast. The picker shows one card per theme, night and day side by
+     side; Mode alone picks the side. A knob or dot on a very light accent
+     is dark (`Colors::knob`), and a held button in a theme with strong
+     borders takes the accent's tint (`ui::held_button`).
 - **M9 built (2026-12-21), waiting for the hand tests** in
   `HANDTEST.md`, after the "Palette" and "Windows" boards of the canvas. Panes and the quit prompt were built early (M1).
   1. Find anything, the command palette (#423). *Built 2026-12-21,
@@ -789,7 +798,7 @@ Measured on the demo, release build: ~3 % CPU on the dashboard.
 | M8 | The rest: AI assistant, MCP settings, firmware update, console, Lua editor, WASM plugins, math channels, dyno, 3D table, manual viewer, i18n | `parity.md` complete |
 | M9 | Workspace: the search index and the command palette on it (#423, see "Command palette and the search index"), drag/split panes and pop-outs (#424), save prompt on quit (rest of #425) | ⌘K finds any command, menu item, table, field, channel or setting, and going to a field opens its dialog at it |
 | M10 | Guidance (asked 2026-12-17): a first-run walk-through and wizards that hold a newcomer's hand (connect, a first tune, a first log, AutoTune), and help finding their way around (where things are, what to do next); the manual's pages rewritten for this app (they still describe main's menus, keys and screens). Designed first: mockups on the canvas and a Mobbin look, agreed before any is built | A newcomer gets from first launch to a connected, logging, tuning ECU without the manual |
-| M11 | More themes (asked 2026-12-21): today there are two, Graphite and Ink, each with a night and a day palette; add more, each from the design tokens (`lt.css`) and picked in Settings › Appearance like these. Hardware pass (FOME board, Speeduino), remove Tauri (the locale files move out of `libretune-app` first: the GPUI app reads them from there; `docs/src` takes the GPUI manual's pages, and the manual tab gets Open in browser back), PR (the relicense to GPL-3.0-or-later landed on main with #441, 2026-12-17) | |
+| M11 | More themes (asked 2026-12-21; built 2026-12-22, ten in all). Hardware pass (FOME board, Speeduino), remove Tauri (the locale files move out of `libretune-app` first: the GPUI app reads them from there; `docs/src` takes the GPUI manual's pages, and the manual tab gets Open in browser back), PR (the relicense to GPL-3.0-or-later landed on main with #441, 2026-12-17) | |
 
 ## Early risks
 
