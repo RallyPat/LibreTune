@@ -67,26 +67,11 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace -- -D warnings
 
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: crates/libretune-app/package-lock.json
-
-      - name: Frontend type check
-        working-directory: crates/libretune-app
-        run: |
-          npm ci
-          npm run check:tauri-sync
-          npx tsc --noEmit
-          npm run lint
-
   build-linux:
     name: Build Linux
     needs: [check-changes, test]
     # Build on the OLDEST supported Ubuntu, not ubuntu-latest. The AppImage
-    # bundles WebKitGTK/GLib/etc. from the build host but relies on the user's
+    # bundles some libraries from the build host but relies on the user's
     # system glibc, so every bundled lib must link against a glibc no newer
     # than the oldest distro we support. ubuntu-latest moved to 26.04
     # (glibc 2.43), which broke the AppImage on Ubuntu 24.04 / Mint 22
@@ -102,41 +87,20 @@ jobs:
 
       - uses: ./.github/actions/setup-linux-deps
 
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: crates/libretune-app/package-lock.json
+      - uses: ./.github/actions/setup-packager
 
-      - name: Install frontend dependencies
-        working-directory: crates/libretune-app
-        run: npm ci
-
-      - name: Stamp nightly version
-        working-directory: crates/libretune-app/src-tauri
-        run: |
-          DATE_STAMP=${{ needs.check-changes.outputs.date_stamp }}
-          sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"0.1.0-nightly.${DATE_STAMP}\"/" tauri.conf.json
-          echo "Version stamped as 0.1.0-nightly.${DATE_STAMP}"
-
-      - name: Build Tauri app (Linux)
-        working-directory: crates/libretune-app
-        run: npx tauri build --target x86_64-unknown-linux-gnu
+      - name: Build and package (Linux)
+        shell: bash
+        run: scripts/package.sh --version '0.1.0-nightly.${{ needs.check-changes.outputs.date_stamp }}' --target x86_64-unknown-linux-gnu
 
       - name: Check AppImage glibc baseline
-        run: scripts/check-appimage-glibc.sh 2.35
-
-      - uses: ./.github/actions/collect-tauri-artifacts
-        with:
-          platform: linux
-          dest: crates/libretune-app/artifacts/linux
+        run: scripts/check-appimage-glibc.sh 2.35 dist/*.AppImage
 
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-x86_64-${{ needs.check-changes.outputs.date_stamp }}
-          path: crates/libretune-app/artifacts/linux/*
+          path: dist/*
           if-no-files-found: error
           retention-days: 7
 
@@ -152,31 +116,17 @@ jobs:
         with:
           cache_key: nightly-windows
 
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: crates/libretune-app/package-lock.json
+      - uses: ./.github/actions/setup-packager
 
-      - name: Install frontend dependencies
-        working-directory: crates/libretune-app
-        run: npm ci
-
-      - name: Build Tauri app (Windows - Portable)
-        working-directory: crates/libretune-app
-        run: npx tauri build --target x86_64-pc-windows-msvc --no-bundle
-
-      - uses: ./.github/actions/collect-tauri-artifacts
-        with:
-          platform: windows
-          dest: crates/libretune-app/artifacts/windows
+      - name: Build (Windows, portable)
+        shell: bash
+        run: scripts/package.sh --version '0.1.0-nightly.${{ needs.check-changes.outputs.date_stamp }}' --target x86_64-pc-windows-msvc --portable
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-x86_64-${{ needs.check-changes.outputs.date_stamp }}
-          path: crates/libretune-app/artifacts/windows/*
+          path: dist/*
           if-no-files-found: error
           retention-days: 7
 
@@ -192,47 +142,26 @@ jobs:
         with:
           cache_key: nightly-macos
 
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: crates/libretune-app/package-lock.json
-
-      - name: Install frontend dependencies
-        working-directory: crates/libretune-app
-        run: npm ci
-
-      - name: Stamp nightly version
-        working-directory: crates/libretune-app/src-tauri
-        run: |
-          DATE_STAMP=${{ needs.check-changes.outputs.date_stamp }}
-          sed -i '' "s/\"version\": \"[^\"]*\"/\"version\": \"0.1.0-nightly.${DATE_STAMP}\"/" tauri.conf.json
-          echo "Version stamped as 0.1.0-nightly.${DATE_STAMP}"
-
       - name: Add Rust targets
         run: |
           rustup target add aarch64-apple-darwin
           rustup target add x86_64-apple-darwin
 
-      - name: Build Tauri app (macOS ARM)
-        working-directory: crates/libretune-app
-        run: npx tauri build --target aarch64-apple-darwin
+      - uses: ./.github/actions/setup-packager
 
-      - name: Build Tauri app (macOS Intel)
-        working-directory: crates/libretune-app
-        run: npx tauri build --target x86_64-apple-darwin
+      - name: Build and package (Apple Silicon)
+        shell: bash
+        run: scripts/package.sh --version '0.1.0-nightly.${{ needs.check-changes.outputs.date_stamp }}' --target aarch64-apple-darwin
 
-      - uses: ./.github/actions/collect-tauri-artifacts
-        with:
-          platform: macos
-          dest: crates/libretune-app/artifacts/macos
+      - name: Build and package (Intel)
+        shell: bash
+        run: scripts/package.sh --version '0.1.0-nightly.${{ needs.check-changes.outputs.date_stamp }}' --target x86_64-apple-darwin
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-aarch64-x86_64-${{ needs.check-changes.outputs.date_stamp }}
-          path: crates/libretune-app/artifacts/macos/*
+          path: dist/*
           if-no-files-found: error
           retention-days: 7
 
@@ -260,9 +189,6 @@ jobs:
           done
           for f in artifacts/linux-x86_64-*/*.deb; do
             [ -f "$f" ] && cp "$f" "release/LibreTune-nightly-${DATE_STAMP}-linux-x86_64.deb"
-          done
-          for f in artifacts/linux-x86_64-*/*.rpm; do
-            [ -f "$f" ] && cp "$f" "release/LibreTune-nightly-${DATE_STAMP}-linux-x86_64.rpm"
           done
           for f in artifacts/windows-x86_64-*/*.exe; do
             [ -f "$f" ] && cp "$f" "release/LibreTune-nightly-${DATE_STAMP}-windows-x86_64-portable.exe"
@@ -296,7 +222,7 @@ jobs:
             Build date: ${{ needs.check-changes.outputs.date_stamp }}
 
             ### Downloads
-            - **Linux**: AppImage (portable), DEB, RPM
+            - **Linux**: AppImage (portable), DEB
             - **Windows**: Portable EXE (no installation required)
             - **macOS**: separate DMGs per architecture — use `aarch64` for
               Apple Silicon (M1 and newer) and `x64` for Intel Macs. These are

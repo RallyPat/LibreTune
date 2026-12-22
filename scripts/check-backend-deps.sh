@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# libretune-backend must not depend on a UI toolkit: the Tauri app and the
-# planned GPUI app both sit on top of it. Fails if one shows up anywhere in
-# its (non-dev) dependency tree.
+# libretune-backend must not depend on a UI toolkit, so its logic can be
+# tested, and used, without one. Fails if one shows up anywhere in its
+# (non-dev) dependency tree.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -11,7 +11,7 @@ found="$(cargo tree -q -p libretune-backend -e normal --prefix none --format '{p
 if [[ -n "$found" ]]; then
   echo "libretune-backend depends on a UI toolkit:" >&2
   echo "$found" | sed 's/^/  /' >&2
-  echo "Keep toolkit code in the app crates; see crates/libretune-backend/src/lib.rs." >&2
+  echo "Keep toolkit code in the app crate; see crates/libretune-backend/src/lib.rs." >&2
   exit 1
 fi
 echo "libretune-backend: no UI toolkit dependencies"

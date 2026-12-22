@@ -8,7 +8,7 @@ updates:
       - /
       - /.github/actions/setup-rust
       - /.github/actions/setup-linux-deps
-      - /.github/actions/collect-tauri-artifacts
+      - /.github/actions/setup-packager
     schedule:
       interval: weekly
     groups:

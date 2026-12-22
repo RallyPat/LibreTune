@@ -82,8 +82,8 @@ Cite the **file, line and commit hash** you relied on (`speeduino/speeduino@af85
 1. **Write the test first** from a verbatim INI line (or a short excerpt),
    naming its source and commit in a comment. It must **fail on `main`**: run it
    before the fix and keep the failure output for the PR.
-2. Fix it in `libretune-core`. Keep logic out of `src-tauri` and React. The UI is
-   being moved off Tauri, so tests and behaviour belong in core.
+2. Fix it in `libretune-core`. Keep logic out of `libretune-gpui`: tests and
+   behaviour belong in core.
 3. **Measure the effect on real INIs:**
 
    ```bash

@@ -4,8 +4,8 @@
 #   scripts/coverage.sh                            # what CI reports
 #   scripts/coverage.sh -p libretune-core --files  # one crate, per-file table
 #
-# The Tauri app crate is left out by default: it needs the WebKit system
-# libraries to build on Linux, and its logic is moving into library crates.
+# The app crate is left out by default: it is drawing and input, and the logic
+# worth measuring lives in the library crates.
 # Needs cargo-llvm-cov:
 #   cargo install cargo-llvm-cov --locked && rustup component add llvm-tools-preview
 set -euo pipefail
@@ -36,7 +36,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 if [ ${#packages[@]} -eq 0 ]; then
-    packages=(--workspace --exclude libretune-app)
+    packages=(--workspace --exclude libretune-gpui)
 fi
 
 out=target/coverage
