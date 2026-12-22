@@ -133,7 +133,7 @@ TCP stands in for an ECU.
   milestone, can't be tried on macOS, or are left out pending a decision.
 - **M10 in progress**: mockups agreed 2026-12-22 (the "Guidance (M10)" row
   of the canvas).
-  1. Start Here. *Built 2026-12-22, waiting for the hand test.* A tab
+  1. Start Here. *Built 2026-12-22, hand-tested 2026-12-22.* A tab
      (`guide_view.rs`, `ui/steps.rs`) with six steps, five on the demo,
      which has nothing to burn. Backend `guide.rs` works out what's done
      from the project itself (connected, burned and named a checkpoint: its
@@ -144,21 +144,20 @@ TCP stands in for an ECU.
      (main's setting) is on. The sensor check is a page of the tab; core
      `sensor_check` judges the readings, and says nothing it can't know
      with the engine turning. The welcome shows only when nothing opens.
-  2. Show me where, and the tour of the window. *Built 2026-12-22, waiting
-     for the hand test.* `workspace/hints.rs`: controls keep their place as
+  2. Show me where, and the tour of the window. *Built 2026-12-22, hand-tested
+     2026-12-22.* `workspace/hints.rs`: controls keep their place as
      they're laid out (`marked`, `spot`), and an overlay in the workspace
      dims round the one a hint names, its hole left open to the pointer. A
      step's hints go on when their control is pressed; the tour's don't.
      The sensor step has none: its button leads straight there.
-  3. The Connect wizard. *Built 2026-12-22, waiting for the hand test (not
-     yet tried on an ECU).* `connect_wizard.rs`, over the workspace's own
+  3. The Connect wizard. *Built 2026-12-22, hand-tested the same day.* `connect_wizard.rs`, over the workspace's own
      connect. Backend `probe_port` asks a port for a signature, the
      project's speed and 115 200 first, the slower ones only when no port
      answered; it tells silence, noise and a held port apart. USB ports are
      asked by themselves once the wizard is open, others when pressed. The
      Connect dialog stays, with Find My ECU… in it.
-  4. The manual's pages rewritten for this app. *Built 2026-12-22, waiting
-     for the hand test.* 38 short pages in `docs/src`, read
+  4. The manual's pages rewritten for this app. *Built 2026-12-22, hand-tested
+     2026-12-22.* 38 short pages in `docs/src`, read
      into the binary instead of main's, which stay as they are for the
      Tauri app. They follow a newcomer's order (Getting Started, Tuning,
      AutoTune, Watching and Logging, Your Tune's Files, Tools, AI
@@ -171,7 +170,7 @@ TCP stands in for an ECU.
   5. Dropped 2026-12-22: translating the rest of the app (about 2,350
      strings) isn't part of this work. It's open for contributors.
 - **M11 started (2026-12-22)**, after the "More themes" row of the canvas.
-  1. More themes. *Built 2026-12-22, waiting for the hand test.* Eight:
+  1. More themes. *Built 2026-12-22, hand-tested 2026-12-22.* Eight:
      Carbon, Slate, Ember, Lager, Cobalt, Dusk, Pine and Contrast, each a
      whole night and day palette in `lt.css` and `theme/palettes.rs`. Tests
      hold them to `lt.css` and to a minimum contrast, stricter for
@@ -179,7 +178,7 @@ TCP stands in for an ECU.
      side; Mode alone picks the side. A knob or dot on a very light accent
      is dark (`Colors::knob`), and a held button in a theme with strong
      borders takes the accent's tint (`ui::held_button`).
-  2. Remove Tauri. *Built 2026-12-22, waiting for the hand test.* The demo
+  2. Remove Tauri. *Built 2026-12-22, hand-tested 2026-12-22.* The demo
      definition, translations and icons moved out of `libretune-app` first,
      then the manual became `docs/src`. `scripts/package.sh` makes the
      installers with `cargo-packager`, by the same makers as Tauri's bundler:
@@ -210,15 +209,15 @@ TCP stands in for an ECU.
      read: the theme, single units (metric or imperial carries over), vehicle
      specs, AutoTune's options and the AFR calibration start fresh.
      The version is 0.2.0, or test builds would be offered 0.1.2 as an update.
-  4. The new logo and app icon. *Built 2026-12-22, waiting for the hand
-     test.* The shape alone, without a background, for Windows, Linux, About
+  4. The new logo and app icon. *Built 2026-12-22, hand-tested
+     2026-12-22.* The shape alone, without a background, for Windows, Linux, About
      and the README; on a dark tile for macOS, which puts its own behind an
      icon that has none. `branding/` has the vectors and says which file is
      made from which.
-- **M9 built (2026-12-21), waiting for the hand tests** in
+- **M9 built (2026-12-21), hand-tested 2026-12-22** in
   `HANDTEST.md`, after the "Palette" and "Windows" boards of the canvas. Panes and the quit prompt were built early (M1).
   1. Find anything, the command palette (#423). *Built 2026-12-21,
-     waiting for the hand test.* Backend `search_index`: every menu entry,
+     hand-tested 2026-12-22.* Backend `search_index`: every menu entry,
      every field of their dialogs (label, constant, value, units, help,
      the condition it misses, hidden or not), tables and curves drawn
      inside dialogs, and the live channels, checked against the tune each
@@ -232,8 +231,8 @@ TCP stands in for an ECU.
      channel goes into or out of the status bar; recent picks are kept per
      project. The sidebar's search reads its words from the same index and
      opens a dialog found by a field at that field.
-  2. Tabs in windows of their own (#424). *Built 2026-12-21, waiting for
-     the hand test.* `workspace/popouts.rs`: the tab menu's Open in New
+  2. Tabs in windows of their own (#424). *Built 2026-12-21, hand-tested
+     2026-12-22.* `workspace/popouts.rs`: the tab menu's Open in New
      Window, the ↗ on the active tab or a double click moves the tab out
      of its pane into `Panes::popped`, kept with the layout with its
      window's place. The window draws the tab's own view (so nothing is
@@ -243,19 +242,19 @@ TCP stands in for an ECU.
      brings its window forward (the Dashboard is never drawn twice). A
      project closing closes the windows and leaves the tabs popped; the
      main window closing quits.
-  3. The AI assistant in a window of its own. *Built 2026-12-21, waiting
-     for the hand test.* The panel's ↗ moves the same `Assistant` (one
+  3. The AI assistant in a window of its own. *Built 2026-12-21, hand-tested
+     2026-12-22.* The panel's ↗ moves the same `Assistant` (one
      chat, never two) into a 460 × 720 window; its header becomes the
      title bar, with Dock in place of Hide. Closing the window hides the
      assistant; ⌘I and a table's Ask bring it forward. Whether it is out,
      and where, is in `layout.json`. With this, M9 is built.
-- **M8 built (2026-12-19 to 2026-12-21), waiting for the hand tests**
+- **M8 built (2026-12-19 to 2026-12-21), hand-tested 2026-12-22**
   in `HANDTEST.md`: console and Lua mockups agreed
   2026-12-19 (the "Console" and "Lua script" boards of the canvas, from
   FOME's real commands and replies). In order: the console, the Lua tab
   (with its reference and room for the assistant), the assistant, then the
   rest.
-  1. The ECU console. *Built 2026-12-19, waiting for the hand test.*
+  1. The ECU console. *Built 2026-12-19, hand-tested 2026-12-22.*
      Tools › ECU Console opens a tab (`console_view.rs`): the transcript
      (time, the command in accent, error replies in warn), the line with
      completion from the ECU's commands (Tab), ↑ ↓ through earlier
@@ -268,7 +267,7 @@ TCP stands in for an ECU.
      be used (demo, no console on this ECU, not connected). The transcript
      and the commands sent are kept with the tab. The simulator answers a
      scripted console (`script_console`) for the tests.
-  2. The Lua tab. *Built 2026-12-20, waiting for the hand test.*
+  2. The Lua tab. *Built 2026-12-20, hand-tested 2026-12-22.*
      Tools › ECU Lua Editor opens it (`lua_view.rs`): the editor with Lua
      highlighting (gpui-component's tree-sitter-lua, coloured from the
      palette), the line an error stopped the script at marked, "Changed
@@ -298,7 +297,7 @@ TCP stands in for an ECU.
      arguments (FOME prints the first), no `onTick`. The header counts the
      problems; Send to ECU asks first when the script won't load. Next, the
      assistant runs its Lua through the same check.
-  3. The AI assistant. *Built 2026-12-20, waiting for the hand test.*
+  3. The AI assistant. *Built 2026-12-20, hand-tested 2026-12-22.*
      Settings › AI Assistant (`settings_ai.rs`, backend `ai_setup`): one
      list of choices (ChatGPT plan, Anthropic, OpenAI, Google, Ollama, LM
      Studio, another OpenAI-compatible server), each opening to what it
@@ -317,8 +316,8 @@ TCP stands in for an ECU.
      with the restore point and commit kept in the chat, proposed cells
      outlined on open tables (and tables inside dialog pages), and an Ask
      button on every table.
-  3b. The assistant writes Lua. *Built 2026-12-21, waiting for the hand
-     test.* The "Lua script" board: the same right-hand column, not a
+  3b. The assistant writes Lua. *Built 2026-12-21, hand-tested
+     2026-12-22.* The "Lua script" board: the same right-hand column, not a
      second one. With the Lua tab in front a turn carries the script and
      the ECU's latest output (backend `lua_prompt`) and offers the Lua
      tools (core `lua_catalogue`, kept out of the MCP list):
@@ -330,7 +329,7 @@ TCP stands in for an ECU.
      "N lines from the assistant", Reject (puts the old text back), Accept;
      kept with the tab until decided. The Lua header wraps instead of
      pushing its buttons off the edge when the column is open.
-  4. Math channels. *Built 2026-12-21, waiting for the hand test.* The
+  4. Math channels. *Built 2026-12-21, hand-tested 2026-12-22.* The
      "Math channels" board: the tab (`math_view.rs`) with the list on the
      left (live value and formula; resizes, hides) and the open channel on
      the right: name, unit, decimals (new, saved as `digits`), the formula
@@ -347,7 +346,7 @@ TCP stands in for an ECU.
      unsaved draft come back as left.
   5. Plugins, parity only (asked 2026-12-21: firmware makers such as FOME
      have their own ideas, so plugins wait for their feedback). *Built
-     2026-12-21, waiting for the hand test.* The tab (`plugins_view.rs`):
+     2026-12-21, hand-tested 2026-12-22.* The tab (`plugins_view.rs`):
      add a `.wasm` file, the consent step inline (the four permissions, none
      ticked, each saying what it allows), the list (version, state,
      description, what it was granted, how often it ran), Run with the last
@@ -358,7 +357,7 @@ TCP stands in for an ECU.
      need a connection (the snapshot comes from the tune). The board's extra
      ideas (switches, dashboard cards, review of proposed tables, updates)
      wait for that feedback.
-  6. Dyno. *Built 2026-12-21, waiting for the hand test.* Tools › Dyno
+  6. Dyno. *Built 2026-12-21, hand-tested 2026-12-22.* Tools › Dyno
      Data… opens a tab (`dyno_view.rs`): runs added from a dynamometer's
      CSV, TXT or TSV export (several at once), power and torque against RPM
      on two axes (`ui::series_plot`, laid out by core `dyno_chart`), the
@@ -370,7 +369,7 @@ TCP stands in for an ECU.
      "pulls found in a log" (power estimated from how fast the car gained
      speed, the car's weight and gearing, a weather correction) isn't on
      main; it is left for later.
-  7. The user manual. *Built 2026-12-21, waiting for the hand test.*
+  7. The user manual. *Built 2026-12-21, hand-tested 2026-12-22.*
      Help › User Manual opens a tab (`manual_view.rs`) with the pages main
      ships, read into the binary (`rust-embed` on
      `libretune-app/public/manual`). The contents on the left come from
@@ -385,8 +384,8 @@ TCP stands in for an ECU.
      search and the column come back with the tab. The pages' own text was
      main's until M10 rewrote it.
   8. Firmware, screens at parity (asked: the screens only; I never write
-     firmware myself, the hand test does). *Built 2026-12-21, waiting for
-     the hand test.* Tools › Update ECU Firmware… opens a tab
+     firmware myself, the hand test does). *Built 2026-12-21; the page tried by hand,
+     writing to a board not yet.* Tools › Update ECU Firmware… opens a tab
      (`firmware_view.rs`) laid out like the "Firmware" board, with main's
      content: Update (the file, the backend's guidance and risk, the
      companion file it notices, the flash address for a raw `.bin`, the high
@@ -401,8 +400,8 @@ TCP stands in for an ECU.
      Mode… asks, then sends the INI's DFU command (20 s limit). The board's
      downloads from the firmware projects' releases, release notes and
      "go back to the old version" aren't on main: left for later, as upstream #444 (list and download per board) and #445 (flash without outside tools).
-  9. Translations at parity. *Built 2026-12-21, waiting for the hand
-     test.* Settings › Language, as the "Language" board draws it (English,
+  9. Translations at parity. *Built 2026-12-21, hand-tested
+     2026-12-22.* Settings › Language, as the "Language" board draws it (English,
      Português (Brasil), Magyar, each with how much of the app it covers;
      none chosen: the system's language), applied at once. The
      strings are main's locale files, embedded, with GPUI's own labels on
@@ -414,7 +413,7 @@ TCP stands in for an ECU.
      labels are drafts for a native speaker to check. Translating the rest
      of the app is left to contributors.
   10. Table Compare and Tune File Diff at parity. *Built 2026-12-21,
-     waiting for the hand test.* Two tabs (`table_compare_view.rs`,
+     hand-tested 2026-12-22.* Two tabs (`table_compare_view.rs`,
      `file_diff_view.rs`). Table Compare offers B only among tables the
      size of A (backend `comparable_tables`, `same_size`), compares at once
      and draws the result as the table with B − A on the diverging ramp.
@@ -425,8 +424,8 @@ TCP stands in for an ECU.
      in React. A merge is one history entry ("Merged N settings from
      file"), the open tabs read again, and with an ECU connected it offers
      Write and Burn, as Load Tune does.
-  11. About and the update check at parity. *Built 2026-12-21, waiting
-     for the hand test.* Settings › About (`about.rs`), as the boards put
+  11. About and the update check at parity. *Built 2026-12-21, hand-tested
+     2026-12-22.* Settings › About (`about.rs`), as the boards put
      it in the Settings list; Help › About and Tools › Check for Updates…
      open it (the latter checking at once). Core `updates` reads main's
      release feed (`latest.json`) and compares versions; backend
@@ -434,7 +433,7 @@ TCP stands in for an ECU.
      toast when there's news. Installing in place needs a signed package,
      so it waits for M11; until then the button opens the release page.
   12. Getting Started (main's onboarding) at parity. *Built 2026-12-21,
-     waiting for the hand test.* `onboarding.rs`: seven steps in a dialog
+     hand-tested 2026-12-22.* `onboarding.rs`: seven steps in a dialog
      laid out as the Quick start board lays out its steps, opened at start
      until finished or turned off, and from Help › Getting Started. The
      copy is new: main's named menus that don't exist. Backend

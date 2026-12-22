@@ -9,7 +9,7 @@ migration step. The full checklist is [parity.md](parity.md); the design
 decisions are in [PLAN.md](PLAN.md).
 
 Entries marked *(waiting for the hand test)* are built but not yet tried by
-hand; [HANDTEST.md](HANDTEST.md) gathers them into one checklist. Run the app with
+hand; [HANDTEST.md](HANDTEST.md) is the checklist. Run the app with
 `cargo run --release -p libretune-gpui` (debug builds are much slower), or make an
 installer with `scripts/package.sh`.
 
@@ -18,7 +18,7 @@ installer with `scripts/package.sh`.
 ### Window and navigation
 
 - **Native menus** — the system menu bar on macOS, title-bar menus on Windows and Linux; INI menus only in the sidebar. Test: open each menu with and without a project. Look for: unbuilt features greyed out; the title-bar menus on Windows and a real Linux desktop (testers wanted).
-- **Sidebar search and icons** — "/" searches, Enter opens the first result; a row found by a field inside opens at that field, lit *(waiting for the hand test)*; nearly every menu label has an icon. Test: search "dwell", press Enter; expand all folders. Look for: rows found by a field name; missing or odd icons.
+- **Sidebar search and icons** — "/" searches, Enter opens the first result; a row found by a field inside opens at that field, lit; nearly every menu label has an icon. Test: search "dwell", press Enter; expand all folders. Look for: rows found by a field name; missing or odd icons.
 - **Open sidebar folders kept per project** — Test: open some folders, restart. Look for: the same folders open.
 - **The app reopens as it was left** — panes, tabs and each view's state come back after a quit or crash. Test: arrange tabs, scroll a table, quit, reopen. Look for: everything back in place.
 - **Every tab can close, the Dashboard too** — an empty pane says how to open something. Test: close all tabs. Look for: the Dashboard coming back from the title bar.
@@ -147,34 +147,34 @@ installer with `scripts/package.sh`.
 
 ![The ECU console: the transcript, the ECU's own command list, and a command that changes the ECU asking first.](screenshots/console.png)
 
-- **ECU console** — Tools › ECU Console: Tab completion and a Commands panel from the ECU's `help`; risky commands ask first. Test: on a FOME board, run `help`, `triggerinfo`, then a command that asks. *(waiting for the hand test)*
-- **Lua editor** — Tools › ECU Lua Editor: highlighting, the error line, changes against the ECU's copy, Send to ECU, an Output pane. Test: on a FOME board, read, change and send the script. Look for: output and errors appearing. *(waiting for the hand test)*
+- **ECU console** — Tools › ECU Console: Tab completion and a Commands panel from the ECU's `help`; risky commands ask first. Test: on a FOME board, run `help`, `triggerinfo`, then a command that asks.
+- **Lua editor** — Tools › ECU Lua Editor: highlighting, the error line, changes against the ECU's copy, Send to ECU, an Output pane. Test: on a FOME board, read, change and send the script. Look for: output and errors appearing.
 
 ### AI assistant
 
 ![The assistant's review: each proposed change with old → new, accepted or rejected one by one before anything is written.](screenshots/assistant-review.png)
 
-- **Assistant panel** — the right column (⌘I); chats per project reopen as left; its steps shown, with Stop. Test: ask about the VE table, stop mid-answer, restart. *(waiting for the hand test)*
-- **Review of proposals** — old → new per cell, risk tags, drift warnings; Apply is undoable, not burned. Test: accept some, reject some, apply, undo. *(waiting for the hand test)*
+- **Assistant panel** — the right column (⌘I); chats per project reopen as left; its steps shown, with Stop. Test: ask about the VE table, stop mid-answer, restart.
+- **Review of proposals** — old → new per cell, risk tags, drift warnings; Apply is undoable, not burned. Test: accept some, reject some, apply, undo.
 - **Ask from a table** — an Ask button opens the panel with the table as context. Test: Ask on the ignition table, then on another.
-- **Assistant in its own window, same chat** — the header's ↗; React's pop-out started an empty, separate chat. Dock puts it back; it reopens where it was. Test: chat, pop out, keep chatting, restart, Dock. *(waiting for the hand test)*
-- **AI settings** — one list of providers; the key in the keychain. Test: set up a local Ollama and a cloud key. Look for: the key never shown in full. *(waiting for the hand test)*
-- **MCP server settings** — switch, port, token and a command to copy. Test: connect an MCP client with the copied command. *(waiting for the hand test)*
+- **Assistant in its own window, same chat** — the header's ↗; React's pop-out started an empty, separate chat. Dock puts it back; it reopens where it was. Test: chat, pop out, keep chatting, restart, Dock.
+- **AI settings** — one list of providers; the key in the keychain. Test: set up a local Ollama and a cloud key. Look for: the key never shown in full.
+- **MCP server settings** — switch, port, token and a command to copy. Test: connect an MCP client with the copied command.
 
 ### Plugins
 
-- **Plugins tab** — the same WASM plugins as main: add a `.wasm` file, grant permissions one by one, run, remove. Each permission says what it allows, the result of the last run shows under the plugin (what it returned, settings it wrote, actions it asked for), and adding one works offline (main asks for a connection). Test: Tools › Plugins…, add a plugin, tick one permission, Run. Look for: only the ticked permission listed; settings a plugin writes show as unburned. *(waiting for the hand test)*
+- **Plugins tab** — the same WASM plugins as main: add a `.wasm` file, grant permissions one by one, run, remove. Each permission says what it allows, the result of the last run shows under the plugin (what it returned, settings it wrote, actions it asked for), and adding one works offline (main asks for a connection). Test: Tools › Plugins…, add a plugin, tick one permission, Run. Look for: only the ticked permission listed; settings a plugin writes show as unburned.
 
 ### Dyno
 
-- **Dyno tab** — the dynamometer runs main imports (CSV, TXT, TSV), now with power and torque on their own axes instead of one shared scale, kW · Nm next to hp · lb·ft, and a compare that draws the other run dashed with the average change and the difference curves below. Several files can be added at once, and the runs come back when the tab reopens. Test: Tools › Dyno Data…, add two exports of the same car, click one, Compare the other. Look for: peaks marked at the right RPM; the change's sign matches the curves. *(waiting for the hand test)*
+- **Dyno tab** — the dynamometer runs main imports (CSV, TXT, TSV), now with power and torque on their own axes instead of one shared scale, kW · Nm next to hp · lb·ft, and a compare that draws the other run dashed with the average change and the difference curves below. Several files can be added at once, and the runs come back when the tab reopens. Test: Tools › Dyno Data…, add two exports of the same car, click one, Compare the other. Look for: peaks marked at the right RPM; the change's sign matches the curves.
 
 ![The dyno tab: two runs compared](screenshots/dyno.png)
 
 ### User manual
 
-- **Rewritten for this app** — 38 short pages in the order a newcomer needs them, with this app's menus, buttons and screens (main's 57 000 words describe React's, and some features that aren't reachable). The shortcuts page lists your own keys as they are set; Help › Keyboard Shortcuts opens it. They replace main's in `docs/src`; developer pages are in `docs/technical`. Test: follow a page you know well step by step, such as Your First Project or Reviewing the Changes. Look for: anything named that isn't there, or works differently. *(waiting for the hand test)*
-- **Manual tab** — in a tab: the contents grouped like the online manual (Getting Started, Tuning…), a search over every page, "On this page" for long pages, links to a heading landing on it, Back, and Open in browser. It reopens at the page and place it was left. Test: Help › User Manual, search "wideband", open a result, follow a link, Back. Look for: the heading list follows the scroll; web links open the browser. *(waiting for the hand test)*
+- **Rewritten for this app** — 38 short pages in the order a newcomer needs them, with this app's menus, buttons and screens (main's 57 000 words describe React's, and some features that aren't reachable). The shortcuts page lists your own keys as they are set; Help › Keyboard Shortcuts opens it. They replace main's in `docs/src`; developer pages are in `docs/technical`. Test: follow a page you know well step by step, such as Your First Project or Reviewing the Changes. Look for: anything named that isn't there, or works differently.
+- **Manual tab** — in a tab: the contents grouped like the online manual (Getting Started, Tuning…), a search over every page, "On this page" for long pages, links to a heading landing on it, Back, and Open in browser. It reopens at the page and place it was left. Test: Help › User Manual, search "wideband", open a result, follow a link, Back. Look for: the heading list follows the scroll; web links open the browser.
 
 ![The manual tab](screenshots/manual.png)
 
@@ -186,14 +186,14 @@ installer with `scripts/package.sh`.
 
 ### Translations
 
-- **Language setting** — Settings › Language: English, Português (Brasil) or Magyar, each with how much of the app it covers, applied at once without a restart; with none chosen the system's language is used. Every menu, the top bar and the status bar are translated (main: the menus, the toolbar and a few dialogs); INI text and channel names stay as the ECU gives them. GPUI's own new menu labels are drafted in Portuguese and Hungarian and need a native speaker's check. Test: switch languages and open each menu. Look for: nothing left in English that main translated; no label cut off in the top bar. *(waiting for the hand test)*
+- **Language setting** — Settings › Language: English, Português (Brasil) or Magyar, each with how much of the app it covers, applied at once without a restart; with none chosen the system's language is used. Every menu, the top bar and the status bar are translated (main: the menus, the toolbar and a few dialogs); INI text and channel names stay as the ECU gives them. GPUI's own new menu labels are drafted in Portuguese and Hungarian and need a native speaker's check. Test: switch languages and open each menu. Look for: nothing left in English that main translated; no label cut off in the top bar.
 
 ![Settings › Language](screenshots/language.png)
 
 ### Comparing
 
-- **Table Compare** — a tab instead of a dialog. B lists only tables the size of A (main listed all and failed after Compare), it compares as soon as both are picked, and the result is the table itself on A's axes, each cell showing B − A in blue (lower) or orange (higher), with main's High/Medium/Low counts. Main's ± colour was always the same (it read a field that doesn't exist). Test: Tools › Table Compare, two VE tables. Look for: the right cells coloured; Swap flips the signs. *(waiting for the hand test)*
-- **Tune File Diff** — A is the open tune as it is now, edits included; main compared two files, so after a merge the merged settings stayed listed. A list shows how many of its entries changed, and the biggest change. Taking settings from B is one step in the history (Undo puts them back), the open tables update, and with an ECU connected it offers Write and Burn (main changed the app's copy only, never the ECU). Test: Tools › Tune File Diff…, choose another tune for B, tick a few, Take. Look for: they leave the list; Undo brings them back. *(waiting for the hand test)*
+- **Table Compare** — a tab instead of a dialog. B lists only tables the size of A (main listed all and failed after Compare), it compares as soon as both are picked, and the result is the table itself on A's axes, each cell showing B − A in blue (lower) or orange (higher), with main's High/Medium/Low counts. Main's ± colour was always the same (it read a field that doesn't exist). Test: Tools › Table Compare, two VE tables. Look for: the right cells coloured; Swap flips the signs.
+- **Tune File Diff** — A is the open tune as it is now, edits included; main compared two files, so after a merge the merged settings stayed listed. A list shows how many of its entries changed, and the biggest change. Taking settings from B is one step in the history (Undo puts them back), the open tables update, and with an ECU connected it offers Write and Burn (main changed the app's copy only, never the ECU). Test: Tools › Tune File Diff…, choose another tune for B, tick a few, Take. Look for: they leave the list; Undo brings them back.
 
 ![Tune File Diff](screenshots/tune-diff.png)
 
@@ -203,7 +203,7 @@ installer with `scripts/package.sh`.
 
 ### About and updates
 
-- **About** — a Settings section instead of a dialog: version and build, GitHub and Documentation, the licence, and the update check. Help › About LibreTune and Tools › Check for Updates… open it. A newer release shows its notes. The quiet check at start stays, as a toast. Test: Help › About LibreTune, Check now. Look for: "LibreTune 0.1.0 is the newest" or the newer version's notes; offline, a plain "Couldn't check". *(waiting for the hand test)*
+- **About** — a Settings section instead of a dialog: version and build, GitHub and Documentation, the licence, and the update check. Help › About LibreTune and Tools › Check for Updates… open it. A newer release shows its notes. The quiet check at start stays, as a toast. Test: Help › About LibreTune, Check now. Look for: "LibreTune 0.1.0 is the newest" or the newer version's notes; offline, a plain "Couldn't check".
 
 ![Settings › About](screenshots/about.png)
 
@@ -217,7 +217,7 @@ installer with `scripts/package.sh`.
 
 ### Start Here
 
-- **Start Here instead of the onboarding cards** — main shows seven cards once. Here a short welcome leads to the demo or a new project, then a tab goes along: make a project, connect, check the sensors, record a log, AutoTune, burn. Each step says what it needs and has its button; steps tick themselves, and the status bar names the next one. Help › Start Here. *(waiting for the hand test)* Test: a first start on fresh app data, Try the Demo; then record a short log. Look for: the log's step ticking by itself after Stop; the tab opening once per project, never when the box under the list is unticked.
+- **Start Here instead of the onboarding cards** — main shows seven cards once. Here a short welcome leads to the demo or a new project, then a tab goes along: make a project, connect, check the sensors, record a log, AutoTune, burn. Each step says what it needs and has its button; steps tick themselves, and the status bar names the next one. Help › Start Here. Test: a first start on fresh app data, Try the Demo; then record a short log. Look for: the log's step ticking by itself after Stop; the tab opening once per project, never when the box under the list is unticked.
 
 ![Start Here: the steps to a tuned engine, the next one open beside them.](screenshots/start-here.png)
 
@@ -232,24 +232,24 @@ installer with `scripts/package.sh`.
 - **Busy dot on tabs** — for work running out of sight. Test: start recording, switch tabs.
 - **Browser-style tab keys** — ⌘1–⌘9, ⇧⌘T reopens closed tabs. Test: close three tabs, reopen them. Look for: each back where it was.
 - **Asks before quitting or closing busy work** — unburned changes, AutoTune, recording, capture or CAN bus. Test: start a recording, press ⌘Q.
-- **Tabs in windows of their own** — the tab menu's Open in New Window, the ↗ on the active tab, or a double click; the window has Burn and Dock, shows the same view (no copy to sync), and comes back where it was after a restart. Opening a popped item brings its window forward. *(waiting for the hand test)* Test: pop out the Dashboard and a table, edit the table, quit and reopen, Dock. Look for: live values in both windows; the Dashboard never twice.
+- **Tabs in windows of their own** — the tab menu's Open in New Window, the ↗ on the active tab, or a double click; the window has Burn and Dock, shows the same view (no copy to sync), and comes back where it was after a restart. Opening a popped item brings its window forward. Test: pop out the Dashboard and a table, edit the table, quit and reopen, Dock. Look for: live values in both windows; the Dashboard never twice.
 
 ![The Dashboard in a window of its own, with Burn and Dock in its header.](screenshots/popout-dashboard.png)
 
 - **Text size, density, accent** — Test: Settings › Appearance with a table open beside it.
 
-- **Find anything (⌘K)** — one search over every dialog, table and field in the INI, the live channels, the app's commands and Settings, grouped, with the best group first and recent picks on top. Enter on a field opens its dialog scrolled to it and lit; ⌘Enter opens it beside; a switched-off field says which condition it needs. *(waiting for the hand test)* Test: ⌘K, "idle tar", Enter on a field; Tab to narrow; ">" for commands. Look for: the right field, lit; commands running where you were.
+- **Find anything (⌘K)** — one search over every dialog, table and field in the INI, the live channels, the app's commands and Settings, grouped, with the best group first and recent picks on top. Enter on a field opens its dialog scrolled to it and lit; ⌘Enter opens it beside; a switched-off field says which condition it needs. Test: ⌘K, "idle tar", Enter on a field; Tab to narrow; ">" for commands. Look for: the right field, lit; commands running where you were.
 
 ![Find anything: fields, tables and live channels for "idle tar", the picked one described on the right.](screenshots/palette.png)
 
-- **Tour and Show me where** — Help › Tour of the Window walks round five places; a Start Here step's Show me where points at the real control with the rest dimmed, and pressing the control goes on. *(waiting for the hand test)* Test: the tour with → and Esc; Show me where on the log step, pressing Log. Look for: the ring exactly on the control, also after resizing the window.
+- **Tour and Show me where** — Help › Tour of the Window walks round five places; a Start Here step's Show me where points at the real control with the rest dimmed, and pressing the control goes on. Test: the tour with → and Esc; Show me where on the log step, pressing Log. Look for: the ring exactly on the control, also after resizing the window.
 
 ![The tour: the window dimmed but for its search, with a card that says what it's for.](screenshots/tour.png)
 
 ### Status bar
 
 - **"Not burned" item** — Test: change a value while connected, then burn. Look for: the item going away.
-- **The connection in the status bar connects** — press "Not connected". *(waiting for the hand test)*
+- **The connection in the status bar connects** — press "Not connected".
 
 ### Tables and curves
 
@@ -262,11 +262,11 @@ installer with `scripts/package.sh`.
 
 ### Projects and connecting
 
-- **Find my ECU** — a four-step wizard asks every USB port who's there, finds the speed, says when another program holds a port or the board isn't an ECU, warns when the firmware isn't the project's, then connects and reads the tune. From Start Here or Connect…'s Find My ECU. *(waiting for the hand test)* Test: start it with the ECU unplugged, plug it in. Look for: it's found without picking a port or speed; with another program on the port, the help for that opens.
+- **Find my ECU** — a four-step wizard asks every USB port who's there, finds the speed, says when another program holds a port or the board isn't an ECU, warns when the firmware isn't the project's, then connects and reads the tune. From Start Here or Connect…'s Find My ECU. Test: start it with the ECU unplugged, plug it in. Look for: it's found without picking a port or speed; with another program on the port, the help for that opens.
 
 ![Find my ECU: the ports, the one that answered, and the help for when none does.](screenshots/find-ecu.png)
 
-- **Sensor check** — in Start Here: coolant, air, manifold pressure, throttle, battery and engine speed beside what each should be with the engine off, and what's wrong when one isn't, with a way to its settings. *(waiting for the hand test)* Test: ECU connected, ignition on, engine off; press the throttle once. Look for: a sensible verdict on each; none given while the engine runs.
+- **Sensor check** — in Start Here: coolant, air, manifold pressure, throttle, battery and engine speed beside what each should be with the engine off, and what's wrong when one isn't, with a way to its settings. Test: ECU connected, ignition on, engine off; press the throttle once. Look for: a sensible verdict on each; none given while the engine runs.
 - **Open the last project at startup** — Settings › General. Test: turn it off, restart.
 - **Open another project while one is open** — no Close Project first.
 - **Lost-link detection** — the link closes with a message; auto-connect picks it up again. Test: unplug the ECU while connected.
@@ -290,19 +290,19 @@ installer with `scripts/package.sh`.
 
 ![The Lua editor: the reference beside it, completion and hover, and the assistant's lines marked green to accept or reject.](screenshots/lua.png)
 
-- **Editor help** — completion, hover cards, and underlines for syntax errors, functions FOME lacks and misspellings. Test: type a misspelt function and `tostring(x)`. Look for: both underlined. (Checked in the demo; on a real FOME board *(waiting for the hand test)*.)
-- **The assistant writes Lua** — it puts a checked script in the editor with Accept / Reject (Config tier; nothing runs until Send to ECU). Test: on a FOME board, ask for a small script, accept, send; then ask it to fix an ECU error. Look for: only real FOME functions. *(waiting for the hand test)*
-- **Lua reference panel** — FOME's Lua functions, searchable, beside the editor. Test: search "Timer". *(waiting for the hand test)*
+- **Editor help** — completion, hover cards, and underlines for syntax errors, functions FOME lacks and misspellings. Test: type a misspelt function and `tostring(x)`. Look for: both underlined.
+- **The assistant writes Lua** — it puts a checked script in the editor with Accept / Reject (Config tier; nothing runs until Send to ECU). Test: on a FOME board, ask for a small script, accept, send; then ask it to fix an ECU error. Look for: only real FOME functions.
+- **Lua reference panel** — FOME's Lua functions, searchable, beside the editor. Test: search "Timer".
 
 ### Math channels
 
 ![Math channels: the list with live values, the formula with completion, and its last 30 s.](screenshots/math-channels.png)
 
-- **Math channels tab** — Tools › Math Channels…: a list with each channel's live value and formula; an editor with name, unit, decimals and a formula field that completes ECU channels, other math channels and functions, underlines unknown names (each reads 0), previews the value and a 30 s graph, and lists what uses it under "Used in". Delete… says what uses it; import and export to a JSON file. Improved over main: renaming keeps its place, decimals are new, bad or clashing names are refused with a reason, and unsaved work comes back after a restart. Test: Tools › Math Channels…, New channel, type a formula with a typo in a channel name, then save and put it on a dashboard gauge. Look for: the underline, the live graph, the dashboard listed under "Used in". *(waiting for the hand test)*
+- **Math channels tab** — Tools › Math Channels…: a list with each channel's live value and formula; an editor with name, unit, decimals and a formula field that completes ECU channels, other math channels and functions, underlines unknown names (each reads 0), previews the value and a 30 s graph, and lists what uses it under "Used in". Delete… says what uses it; import and export to a JSON file. Improved over main: renaming keeps its place, decimals are new, bad or clashing names are refused with a reason, and unsaved work comes back after a restart. Test: Tools › Math Channels…, New channel, type a formula with a typo in a channel name, then save and put it on a dashboard gauge. Look for: the underline, the live graph, the dashboard listed under "Used in".
 
 ### AI assistant
 
-- **Proposed cells on open tables** — outlined, rejected ones struck through. Test: get a proposal with the table open. *(waiting for the hand test)*
+- **Proposed cells on open tables** — outlined, rejected ones struck through. Test: get a proposal with the table open.
 
 ## Left out or not yet built
 
