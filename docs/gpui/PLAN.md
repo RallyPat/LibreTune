@@ -203,9 +203,10 @@ TCP stands in for an ECU.
   3. LibreTune's own folders and keychain entry. *Done 2026-12-22*: the
      folders above, instead of the `LibreTune-gpui` ones used until now.
      Tried on data written by v0.1.2's own code: the project with its tune,
-     git history, restore point, math channels and chat, the dashboards, the
-     INI library and the settings are all there, and only `settings.json`
-     changes (new entries). What 0.1 kept in the webview's storage can't be
+     math channels and chat, the dashboards, the INI library and the settings
+     are all there, and only `settings.json` changes (new entries). Its git
+     history and restore point still read with core, but History doesn't list
+     them. What 0.1 kept in the webview's storage can't be
      read: the theme, single units (metric or imperial carries over), vehicle
      specs, AutoTune's options and the AFR calibration start fresh.
      The version is 0.2.0, or test builds would be offered 0.1.2 as an update.

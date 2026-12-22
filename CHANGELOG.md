@@ -25,7 +25,8 @@ relevant.
   to this version. They are made by `scripts/package.sh` with `cargo-packager`.
 - The version is 0.2.0. Projects, settings, dashboards and definitions stay
   where 0.1 kept them. The theme, single units, vehicle specs, AutoTune's
-  options and the AFR calibration start fresh.
+  options and the AFR calibration start fresh, and History doesn't list 0.1's
+  restore points and versions (they stay in the project's folder).
 - `docs/src` is the new manual, and the developer pages are in
   `docs/technical`.
 

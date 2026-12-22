@@ -28,7 +28,7 @@ installer with `scripts/package.sh`.
 - **Undo and Redo reach the focused view** — Edit › Undo/Redo undo the last tune change. Test: edit a table, press ⌘Z outside it. Look for: the change undone.
 - **Title bar instead of a toolbar** — items wrap instead of hiding. Test: narrow the window. Look for: nothing lost.
 
-- **Updating from 0.1** — opens the same projects, dashboards, settings, definitions and assistant key, from the folders 0.1 used; metric or imperial carries over. The theme, single units, vehicle specs, AutoTune's options and the AFR calibration start fresh (they were in the web view's storage). *(waiting for the hand test)* Test: back up `Documents/LibreTuneProjects`, then install over 0.1.2. Look for: the last project opening with its tune, history and dashboard.
+- **Updating from 0.1** — opens the same projects, dashboards, settings, definitions and assistant key, from the folders 0.1 used; metric or imperial carries over. The theme, single units, vehicle specs, AutoTune's options and the AFR calibration start fresh (they were in the web view's storage). History starts empty: 0.1's restore points and git versions stay in the project's folder but aren't listed (Load Tune… › Choose File… opens a restore point). *(waiting for the hand test)* Test: back up `Documents/LibreTuneProjects`, then install over 0.1.2. Look for: the last project opening with its tune and your dashboard.
 
 ### Settings and appearance
 

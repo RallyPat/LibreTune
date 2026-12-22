@@ -165,8 +165,8 @@ ECU unless they say otherwise.
 - [ ] **Updating from 0.1.2** — on a computer with 0.1.2 and real projects:
   back up `Documents/LibreTuneProjects` and the `com.libretune.app` folder in
   the app data folder first, then install this version over it. Look for: the
-  last project, its tune, versions and restore points, your dashboards,
-  settings and definitions; the assistant's key still there (macOS may ask
+  last project and its tune, your dashboards, settings and definitions; an old
+  restore point (`restorePoints` in the project) opening through Load Tune…; the assistant's key still there (macOS may ask
   once to let the new app read it); no offer to "update" to 0.1.2.
 - [ ] **The new logo and icon** — the Mac app above, and Settings › About.
   Look for: the icon on its dark tile in the Dock, Finder, ⌘Tab and the
