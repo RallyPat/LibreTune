@@ -66,6 +66,7 @@
     "quit": "Quit LibreTune"
   },
   "help": {
-    "startHere": "&Start Here"
+    "startHere": "&Start Here",
+    "tour": "&Tour of the Window"
   }
 }

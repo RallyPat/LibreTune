@@ -106,6 +106,7 @@ actions!(
         Quit,
         About,
         StartHere,
+        TourWindow,
         OpenSettings,
         // macOS app menu
         HideApp,
@@ -358,6 +359,7 @@ pub fn menus(os: OperatingSystem, tool_entries: &[Entry], lang: &str) -> Vec<Men
     }
     let mut help = vec![
         MenuItem::action(l("menu:help.startHere"), StartHere),
+        MenuItem::action(l("menu:help.tour"), TourWindow),
         MenuItem::action(l("menu:help.userManual"), UserManual),
     ];
     if !mac {

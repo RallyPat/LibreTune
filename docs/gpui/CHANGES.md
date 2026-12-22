@@ -225,9 +225,14 @@ are much slower).
 
 ![Find anything: fields, tables and live channels for "idle tar", the picked one described on the right.](screenshots/palette.png)
 
+- **Tour and Show me where** — Help › Tour of the Window walks round five places; a Start Here step's Show me where points at the real control with the rest dimmed, and pressing the control goes on. *(waiting for the hand test)* Test: the tour with → and Esc; Show me where on the log step, pressing Log. Look for: the ring exactly on the control, also after resizing the window.
+
+![The tour: the window dimmed but for its search, with a card that says what it's for.](screenshots/tour.png)
+
 ### Status bar
 
 - **"Not burned" item** — Test: change a value while connected, then burn. Look for: the item going away.
+- **The connection in the status bar connects** — press "Not connected". *(waiting for the hand test)*
 
 ### Tables and curves
 

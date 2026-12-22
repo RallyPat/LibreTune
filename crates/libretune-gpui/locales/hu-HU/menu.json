@@ -66,6 +66,7 @@
     "quit": "Kilépés a LibreTune-ból"
   },
   "help": {
-    "startHere": "&Kezdje itt"
+    "startHere": "&Kezdje itt",
+    "tour": "Az &ablak bemutatása"
   }
 }

@@ -297,6 +297,34 @@ impl Workspace {
                 });
                 continue;
             }
+            // "Tour:2" shows the tour's second stop; "Show:4:2" the second
+            // hint of Start Here's fourth step.
+            let mut parts = label.split(':');
+            if let Some(kind @ ("Tour" | "Show")) = parts.next() {
+                let mut numbers = parts.filter_map(|n| n.parse::<usize>().ok());
+                if kind == "Tour" {
+                    self.show_tour(cx);
+                } else if let Some(step) = numbers.next().and_then(|n| {
+                    libretune_backend::guide::GuideStep::ALL
+                        .get(n.wrapping_sub(1))
+                        .copied()
+                }) {
+                    self.show_step(step, cx);
+                }
+                let on = numbers.next().unwrap_or(1);
+                let handle = self.window;
+                let this = cx.entity().downgrade();
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        let _ = this.update(cx, |w, cx| {
+                            for _ in 1..on {
+                                w.step_hint(false, window, cx);
+                            }
+                        });
+                    });
+                });
+                continue;
+            }
             // "Start" opens Start Here; "Start:sensors" its sensor check;
             // "Start:N" at step N (from 1).
             if let Some(rest) = label.strip_prefix("Start") {

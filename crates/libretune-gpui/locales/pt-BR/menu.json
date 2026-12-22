@@ -66,6 +66,7 @@
     "quit": "Encerrar LibreTune"
   },
   "help": {
-    "startHere": "&Comece Aqui"
+    "startHere": "&Comece Aqui",
+    "tour": "&Conhecer a Janela"
   }
 }

@@ -825,7 +825,8 @@ impl Render for LogView {
                                 .flex_wrap()
                                 .items_stretch()
                                 .gap(px(20.))
-                                .child(tile_slot().child(self.start_tile(&lt, cx)))
+                                .child(tile_slot().relative().child(self.start_tile(&lt, cx)).child(
+ crate::workspace::hints::spot(crate::workspace::hints::Spot::Record)))
                                 .child(tile_slot().child(
                                     tile(
                                         "log-open",

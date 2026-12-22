@@ -127,6 +127,13 @@ ECU unless they say otherwise.
   ignition on, engine off. Look for: readings in your units; each verdict
   fits; press the throttle once and its row turns to a tick; Settings on a
   wrong one searches for its settings; Looks Right ticks the step.
+- [ ] **Tour and Show me where** — Start Here › Tour the window (or
+  Help › Tour of the Window): Next, Back, → ← and Esc; resize the window
+  while a card is up; hide the sidebar first once. Then Show me where on
+  the log step: press Log itself, then Start. Also press "Not connected"
+  in the status bar. Look for: the ring on the control; the control works
+  through the dimmed window and moves the hints on; the tour's controls
+  can be tried without ending it; Connect… opens from the status bar.
 
 ## Hardware
 

@@ -3,6 +3,7 @@
 
 #[cfg(debug_assertions)]
 mod debug;
+pub(crate) mod hints;
 mod popouts;
 mod views;
 
@@ -30,6 +31,7 @@ use libretune_backend::ini_meta::GaugeInfo;
 use libretune_backend::types::{ConnectionStatus, CurrentProjectInfo, SignatureMatchType};
 use libretune_core::protocol::ConnectionState;
 
+use self::hints::Spot;
 use crate::afr_cal_view::AfrCalView;
 use crate::app_menus::{
     About, AddCheckpoint, AddMarker, CloseProject, CloseTab, CloseWindow, CommandPalette, Connect,
@@ -38,7 +40,7 @@ use crate::app_menus::{
     NewProject, NewTab, NextTab, OpenProject, OpenSettings, OpenTool, PreviousTab, Quit,
     ReopenClosedTab, SearchIniOnline, SearchSidebar, ShowHistory, SidebarOnLeft, SidebarOnRight,
     SplitDown, SplitRight, StartHere, StopLogging, ToggleAssistant, ToggleFullScreen,
-    ToggleLogging, ToggleSidebar, UserManual, Zoom,
+    ToggleLogging, ToggleSidebar, TourWindow, UserManual, Zoom,
 };
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
@@ -180,6 +182,8 @@ pub struct Workspace {
     panes: Panes,
     /// Whose pane layout this is (saved per project); set once loaded.
     project_key: Option<String>,
+    /// The hints over the window (Show me where, the tour).
+    hints: Option<hints::Showing>,
     /// How far the project is on its way to a tuned engine (Start Here).
     guide: Option<libretune_backend::guide::Guide>,
     /// The open project; `None` for the demo ECU or with nothing open.
@@ -403,6 +407,7 @@ impl Workspace {
             new_tab_coming: false,
             log_tabs_pending: false,
             project_key: None,
+            hints: None,
             guide: None,
             project: None,
             watch: Default::default(),
@@ -1132,6 +1137,8 @@ impl Workspace {
             Act::Manual => self.open_tool(views::MANUAL_TAB, cx),
             Act::Assistant => self.focus_assistant(cx),
             Act::Tool(id) => self.open_tool(id, cx),
+            Act::Tour => self.show_tour(cx),
+            Act::Show(step) => self.show_step(step, cx),
             Act::Find(words) => {
                 let handle = self.window;
                 let this = cx.entity().downgrade();
@@ -1207,6 +1214,11 @@ impl Workspace {
             }
         })
         .detach();
+    }
+
+    /// Nothing is open: the welcome screen.
+    fn nothing_open(&self) -> bool {
+        self.welcome.is_some()
     }
 
     /// The next step, for the status bar, while the guide is on.
@@ -4192,7 +4204,10 @@ impl Workspace {
                         b.on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
                     }),
                 )
-                .child(self.project_switcher(name, signature, fit.signature, open, &lt, cx))
+                .child(hints::marked(
+                    Spot::Projects,
+                    self.project_switcher(name, signature, fit.signature, open, &lt, cx),
+                ))
                 // No Save button: changes are kept as they happen (M5).
                 // The welcome screen has nothing to burn, undo or show.
                 .when(!open, |row| {
@@ -4204,7 +4219,8 @@ impl Workspace {
                     ))
                 })
                 .when(open, |row| {
-                    row.child(
+                    row.child(hints::marked(
+                        Spot::Burn,
                         burn_button(
                             "burn",
                             fit.burn_label,
@@ -4215,7 +4231,7 @@ impl Workspace {
                             &lt,
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.burn(cx))),
-                    )
+                    ))
                     .when(fit.history, |row| {
                         // Undo and redo walk the tune's change history, or
                         // the open table's own steps (as Cmd+Z does).
@@ -4257,7 +4273,8 @@ impl Workspace {
                             this.panes_changed(cx);
                         })),
                     )
-                    .child(
+                    .child(hints::marked(
+                        Spot::AutoTune,
                         bar_button(
                             "autotune",
                             icon::AUTOTUNE,
@@ -4267,8 +4284,9 @@ impl Workspace {
                             &lt,
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.open_tool("autotune", cx))),
-                    )
-                    .child(
+                    ))
+                    .child(hints::marked(
+                        Spot::Log,
                         bar_button(
                             "log",
                             icon::LOG,
@@ -4282,13 +4300,16 @@ impl Workspace {
                             &lt,
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.open_log(cx))),
-                    )
+                    ))
                     .child(div().flex_1().min_w_0())
-                    .child(search_button(
-                        fit.search_prompt,
-                        crate::keys::Shown::now(cx).first("view.command_palette"),
-                        crate::i18n::language(cx),
-                        &lt,
+                    .child(hints::marked(
+                        Spot::Search,
+                        search_button(
+                            fit.search_prompt,
+                            crate::keys::Shown::now(cx).first("view.command_palette"),
+                            crate::i18n::language(cx),
+                            &lt,
+                        ),
                     ))
                     .child(
                         bar_button(
@@ -4354,6 +4375,7 @@ impl Workspace {
             .gap(px(8.))
             .px(px(8.))
             .py(px(10.))
+            .child(hints::spot(Spot::Sidebar))
             .child(
                 h_flex()
                     .gap(px(6.))
@@ -4976,9 +4998,13 @@ impl Workspace {
                 })
         });
         h_flex()
+            .relative()
             .h(px(lt.metrics.tab))
             .flex_shrink_0()
             .bg(colors.chrome)
+            .when(self.panes.focused() == pane, |b| {
+                b.child(hints::spot(Spot::Tabs))
+            })
             .border_b_1()
             .border_color(colors.border)
             .child(
@@ -5334,7 +5360,23 @@ impl Workspace {
             .text_size(lt.text(text::SMALL))
             .text_color(colors.muted)
             .whitespace_nowrap()
-            .child(h_flex().gap(px(6.)).child(dot(color)).child(state))
+            .relative()
+            .child(hints::spot(Spot::Status))
+            .child(hints::marked(
+                Spot::Link,
+                h_flex()
+                    .id("status-link")
+                    .gap(px(6.))
+                    .child(dot(color))
+                    .child(state)
+                    // Not connected: pressing it connects.
+                    .when(self.project.is_some() && !self.connected(), |s| {
+                        s.cursor_pointer()
+                            .hover(|s| s.text_color(colors.text))
+                            .tooltip(|window, cx| Tooltip::new("Connect…").build(window, cx))
+                            .on_click(cx.listener(|this, _, _, cx| this.open_connect(cx)))
+                    }),
+            ))
             .child(channels)
             .child(
                 div()
@@ -5577,6 +5619,7 @@ impl Render for Workspace {
             .child(title_bar)
             .child(body)
             .children(status_bar)
+            .children(self.hints_overlay(window, cx))
             .children(self.loading_overlay(&lt))
             .children(self.palette.clone().filter(|_| self.palette_open))
     }
@@ -6632,6 +6675,7 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
     on::<OpenSettings>(&workspace, cx, |w, cx| w.open_settings(cx));
     on::<CommandPalette>(&workspace, cx, |w, cx| w.open_palette(cx));
     on::<StartHere>(&workspace, cx, |w, cx| w.start_here(cx));
+    on::<TourWindow>(&workspace, cx, |w, cx| w.show_tour(cx));
     on::<About>(&workspace, cx, |w, cx| {
         w.open_settings_at(Some(Section::About), cx)
     });

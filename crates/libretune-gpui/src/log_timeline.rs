@@ -1291,14 +1291,15 @@ impl Timeline {
             // Viewing a log: a new recording is a click away (it opens in
             // this tab).
             .when(!self.recording, |t| {
-                t.child(
+                t.child(crate::workspace::hints::marked(
+                    crate::workspace::hints::Spot::Record,
                     button("log-record", "Record")
                         .icon(Icon::empty().path(icon::RECORD))
                         .tooltip(crate::keys::tip("Start a new recording", "log.record", cx))
                         .on_click(|_, window, cx| {
                             window.dispatch_action(Box::new(crate::app_menus::ToggleLogging), cx)
                         }),
-                )
+                ))
             })
             .child(div().flex_1())
             .when(self.lens == Lens::Timeline, |t| {

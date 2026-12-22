@@ -49,6 +49,10 @@ pub enum Act {
     Assistant,
     /// Search or run a command, with these words typed.
     Find(&'static str),
+    /// The tour of the window.
+    Tour,
+    /// Point at the control a step is done with.
+    Show(GuideStep),
     /// A tool of the Tools menu, by id.
     Tool(&'static str),
 }
@@ -440,6 +444,7 @@ impl GuideView {
     fn around(&self, g: &Guide, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = lt.colors;
         let mut rows: Vec<(&'static str, &'static str, Act)> = vec![
+            (icon::TOUR, "Tour the window", Act::Tour),
             (
                 icon::SEARCH,
                 "Find any table, setting or command",
@@ -718,30 +723,38 @@ impl GuideView {
                         .on_click(go(Act::Checkpoint)),
                 ),
         };
-        row.child(div().flex_1())
-            .when(
-                state == StepState::Todo && step != GuideStep::Project,
-                |r| {
-                    r.child(
-                        button("guide-skip", "Skip for now")
-                            .ghost()
-                            .icon(Icon::empty().path(icon::SKIP))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.settle(step, false, true, cx)
-                            })),
-                    )
-                },
+        let shows = crate::workspace::hints::for_step(step).is_some()
+            && !(g.demo && step == GuideStep::Connect);
+        row.when(shows, |r| {
+            r.child(
+                tool_button("guide-show", icon::POINT_AT, "Show me where")
+                    .on_click(go(Act::Show(step))),
             )
-            .when(state == StepState::Skipped, |r| {
+        })
+        .child(div().flex_1())
+        .when(
+            state == StepState::Todo && step != GuideStep::Project,
+            |r| {
                 r.child(
-                    button("guide-unskip", "Take it up again")
+                    button("guide-skip", "Skip for now")
                         .ghost()
-                        .icon(Icon::empty().path(icon::REFRESH))
+                        .icon(Icon::empty().path(icon::SKIP))
                         .on_click(
-                            cx.listener(move |this, _, _, cx| this.settle(step, false, false, cx)),
+                            cx.listener(move |this, _, _, cx| this.settle(step, false, true, cx)),
                         ),
                 )
-            })
+            },
+        )
+        .when(state == StepState::Skipped, |r| {
+            r.child(
+                button("guide-unskip", "Take it up again")
+                    .ghost()
+                    .icon(Icon::empty().path(icon::REFRESH))
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.settle(step, false, false, cx)),
+                    ),
+            )
+        })
     }
 
     /// Every step done: what there is now.

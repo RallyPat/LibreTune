@@ -137,7 +137,12 @@ TCP stands in for an ECU.
      (main's setting) is on. The sensor check is a page of the tab; core
      `sensor_check` judges the readings, and says nothing it can't know
      with the engine turning. The welcome shows only when nothing opens.
-  2. Show me where, and the tour of the window.
+  2. Show me where, and the tour of the window. *Built 2026-12-22, waiting
+     for the hand test.* `workspace/hints.rs`: controls keep their place as
+     they're laid out (`marked`, `spot`), and an overlay in the workspace
+     dims round the one a hint names, its hole left open to the pointer. A
+     step's hints go on when their control is pressed; the tour's don't.
+     The sensor step has none: its button leads straight there.
   3. The Connect wizard.
   4. The manual's pages rewritten for this app.
   5. The copy pass: the rest of the app translated.

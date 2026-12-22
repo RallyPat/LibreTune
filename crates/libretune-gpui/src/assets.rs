@@ -211,9 +211,11 @@ pub mod icon {
     pub const EXTERNAL: &str = "icons/external-link.svg";
     /// A pop-out's Dock: back into the main window.
     pub const DOCK: &str = "icons/square-arrow-down-left.svg";
-    /// Start Here: its tab, a skipped step.
+    /// Start Here: its tab, a skipped step, the tour, Show me where.
     pub const GUIDE: &str = "icons/flag.svg";
     pub const SKIP: &str = "icons/skip-forward.svg";
+    pub const TOUR: &str = "icons/map.svg";
+    pub const POINT_AT: &str = "icons/mouse-pointer-2.svg";
     /// Swap two things (Table Compare's A and B).
     pub const SWAP: &str = "icons/arrow-left-right.svg";
     /// Settings › Language.
