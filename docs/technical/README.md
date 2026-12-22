@@ -9,6 +9,7 @@ This section provides in-depth technical documentation for LibreTune's core algo
 - **[Table Operations](./table-operations.md)** - Interpolation, smoothing, scaling, and re-binning algorithms
 
 ### Data Formats
+- **[INI File Format](./ini-format.md)** - The sections of an ECU definition file
 - **[INI Parser](./ini-parser.md)** - ECU definition file parsing, expression evaluation, and validation
 
 ### Communication
@@ -19,6 +20,7 @@ This section provides in-depth technical documentation for LibreTune's core algo
 - **[Lua Scripting](./lua-scripting.md)** - Sandboxed runtime, API reference, and security model
 - **[Plugin System](./plugin-system.md)** - WASM plugin host, permissions, and sandboxing
 - **[Port Editor](./port-editor.md)** - Pin assignment UI and conflict detection rules
+- **[Action Scripting](./action-scripting.md)** - The actions a script or the AI assistant can make
 - **[AI Assistant](./ai-assistant.md)** - Bring-your-own-LLM agent loop, provider trait, validation extensions
 
 ## Philosophy
@@ -51,10 +53,12 @@ crates/
 ├── libretune-backend/       # App state and operations, no UI toolkit
 │   └── src/                 # One module per topic (connection, tables,
 │                            # AutoTune, logging, …), tested without a UI
-└── libretune-app/           # Tauri desktop application
-    ├── src-tauri/           # Tauri shell: one-line commands under
-    │   │                    # src/commands/ that forward to the backend
-    └── src/                 # React frontend (TypeScript)
+└── libretune-gpui/          # The desktop app (GPUI)
+    ├── src/                 # One module per tab, dialog and panel
+    │   ├── ui/              # The app's own components (see ui/mod.rs)
+    │   └── workspace/       # The main window: panes, menus, pop-outs
+    ├── locales/             # Translations, one folder per language
+    └── app-icon/            # The icon in every size
 ```
 
 ## Performance Characteristics
@@ -72,12 +76,12 @@ crates/
 LibreTune uses Rust's ownership system and tokio async runtime for safe concurrent operations:
 
 - **ECU Communication** - Single connection per project, guarded by `Arc<Mutex<Connection>>`
-- **Realtime Streaming** - Background tokio task emits events to frontend
+- **Realtime Streaming** - Background tokio task emits events to the UI
 - **AutoTune State** - Mutex-protected state in `libretune_backend::Backend`
 - **Settings** - Atomic file writes with temporary files and rename
 
 ## See Also
 
-- [CONTRIBUTING.md](../contributing.md) - Developer setup and contribution guidelines
-- [INI File Format](../reference/ini-format.md) - User-facing INI format documentation
-- [Supported ECUs](../reference/supported-ecus.md) - ECU platform compatibility matrix
+- [CONTRIBUTING.md](../../CONTRIBUTING.md) - Developer setup and contribution guidelines
+- [Supported ECUs](../src/reference/supported-ecus.md) - The user manual's page
+- [Design system and migration notes](../gpui/PLAN.md) - How the GPUI app was built

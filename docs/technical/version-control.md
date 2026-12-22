@@ -389,14 +389,12 @@ pub fn prune_restore_points(&self, keep: usize) -> Result<(), String> {
 - Git integration: `crates/libretune-core/src/project/version_control.rs`
 - Migration detection: `crates/libretune-core/src/tune/migration.rs`
 - Fingerprinting: `crates/libretune-core/src/ini/mod.rs` (compute_structural_hash)
-- Frontend UI: 
-  - `crates/libretune-app/src/components/dialogs/MigrationReportDialog.tsx`
-  - `crates/libretune-app/src/components/tuner-ui/TuneHistoryPanel.tsx`
+- UI:
+  - `crates/libretune-gpui/src/tune_files.rs` (the migration report)
+  - `crates/libretune-gpui/src/history_view.rs`
 - Backend: `crates/libretune-backend/src/git.rs` (history, diff, checkout, branches), `crates/libretune-backend/src/tune_migration.rs`
 
 ## See Also
 
-- [Version Control](../projects/version-control.md) - User guide for Git features
-- [Change Annotations](../projects/change-annotations.md) - Annotating tune changes
-- [Restore Points](../projects/restore-points.md) - Using restore points
-- [Settings & Preferences](../getting-started/settings.md) - Configuring auto-commit
+- [History and Checkpoints](../src/tune/history.md) - The user manual's page
+- [Settings](../src/reference/settings.md) - When changes are committed

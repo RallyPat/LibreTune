@@ -1,116 +1,106 @@
-# Global Keyboard Shortcuts
+# Keyboard Shortcuts
 
-Complete reference for LibreTune keyboard shortcuts.
+Change any of these in **Settings › Keyboard**. In LibreTune, this page shows your own keys.
 
-## File Operations
+<!-- shortcuts -->
 
-| Shortcut | Action |
-|----------|--------|
-| Ctrl+N | New project |
-| Ctrl+O | Open project / Load tune |
-| Ctrl+S | Save tune |
-| Ctrl+Shift+S | Save tune as |
-| Ctrl+B | Burn to ECU |
-| Ctrl+, | Settings |
-| Ctrl+Q | Quit application |
+## General
 
-On macOS use ⌘ in place of Ctrl. Settings… is in the **LibreTune** menu there,
-as on every Mac app.
+| Windows and Linux | macOS | Does |
+|------|------|------|
+| Ctrl+, | ⌘, | Settings |
+| Ctrl+N | ⌘N | New project / connect ECU |
+| Ctrl+O | ⌘O | Load tune |
+| Ctrl+S | ⌘S | Add a checkpoint |
+| Ctrl+Shift+S | ⇧⌘S | Export tune |
+| Ctrl+B | ⌘B | Burn to ECU |
+| Ctrl+Shift+C | ⇧⌘C | Connect |
+| Ctrl+Shift+D | ⇧⌘D | Disconnect |
+| Ctrl+Q | ⌘Q | Quit LibreTune |
+| Ctrl+L | ⌘L | Start or stop logging |
+| Space | Space | Add a marker to the log |
 
-## Menu Navigation
+## View
 
-The top menu bar supports Windows-style **Alt + access key** navigation. Each
-menu has one underlined letter (the access key); press `Alt` plus that letter to
-open the menu, then use `Arrow` keys to move and `Enter` to select.
+| Windows and Linux | macOS | Does |
+|------|------|------|
+| Ctrl+K | ⌘K | Find anything (fields, tables, channels, commands) |
+| / | / | Search the sidebar |
+| Ctrl+\\ | ⌘\\ or ⌃⌘S | Show or hide the sidebar |
+| Ctrl+I | ⌘I | Show or hide the AI assistant |
+| Ctrl+= or Ctrl+Shift+= | ⌘= or ⇧⌘= | Larger text |
+| Ctrl+- | ⌘- | Smaller text |
+| Ctrl+0 | ⌘0 | Default text size |
 
-| Shortcut | Action |
-|----------|--------|
-| Alt+F | Open the File menu |
-| Alt+E | Open the Edit menu |
-| Alt+V | Open the View menu |
-| Alt+T | Open the Tools menu |
-| Alt+(letter) | Open the ECU menu with that underlined letter |
-| ← / → | Move between top-level menus |
-| ↑ / ↓ | Move within an open menu |
-| Enter | Activate the highlighted menu item |
-| Esc | Close the open menu |
+## Tabs and panes
 
-> Access keys are part of the translated menu labels, so they may differ by
-> language (e.g. Hungarian *Szerkeszt* opens with `Alt+S` instead of `Alt+E`).
+| Windows and Linux | macOS | Does |
+|------|------|------|
+| Ctrl+T | ⌘T | New tab |
+| Ctrl+W | ⌘W | Close tab |
+| Ctrl+Shift+T | ⇧⌘T | Reopen closed tab |
+| Ctrl+Tab or Ctrl+PgDn | ⌃⇥ or ⌥⌘→ or ⌘} | Next tab |
+| Ctrl+Shift+Tab or Ctrl+PgUp | ⌃⇧⇥ or ⌥⌘← or ⌘{ | Previous tab |
+| Ctrl+Shift+PgUp | ⌃⇧PgUp | Move tab left |
+| Ctrl+Shift+PgDn | ⌃⇧PgDn | Move tab right |
+| Ctrl+1 | ⌘1 | Tab 1 |
+| Ctrl+2 | ⌘2 | Tab 2 |
+| Ctrl+3 | ⌘3 | Tab 3 |
+| Ctrl+4 | ⌘4 | Tab 4 |
+| Ctrl+5 | ⌘5 | Tab 5 |
+| Ctrl+6 | ⌘6 | Tab 6 |
+| Ctrl+7 | ⌘7 | Tab 7 |
+| Ctrl+8 | ⌘8 | Tab 8 |
+| Ctrl+9 | ⌘9 | Last tab |
+| Ctrl+Alt+\\ | ⌥⌘\\ | Split right |
+| Ctrl+Alt+- | ⌥⌘- | Split down |
+| Ctrl+Alt+→ | ⌃⌥→ | Next pane |
+| Ctrl+Alt+← | ⌃⌥← | Previous pane |
+| Ctrl+Alt+Shift+→ | ⌥⇧⌘→ | Move tab to the next pane |
+| Ctrl+Alt+Shift+← | ⌥⇧⌘← | Move tab to the previous pane |
+| Ctrl+Shift+W | ⇧⌘W | Close window |
+| Ctrl+M | ⌘M | Minimize |
 
-## ECU Connection
+## Table editing
 
-| Shortcut | Action |
-|----------|--------|
-| Ctrl+Shift+C | Connect to ECU |
-| Ctrl+Shift+D | Disconnect from ECU |
+| Windows and Linux | macOS | Does |
+|------|------|------|
+| Ctrl+Z | ⌘Z | Undo |
+| Ctrl+Shift+Z | ⇧⌘Z | Redo |
+| = | = | Set Equal |
+| > or . | > or . | Increase selected cells |
+| < or , | < or , | Decrease selected cells |
+| \* | \* | Multiply selected cells |
+| / | / | Interpolate between corners |
+| H | H | Interpolate across rows |
+| V | V | Interpolate down columns |
+| S | S | Smooth |
+| F | F | Follow the live position |
+| G | G | Jump to the live position |
+| Ctrl+C | ⌘C | Copy cells |
+| Ctrl+V | ⌘V | Paste cells |
 
-## Navigation
+<!-- /shortcuts -->
 
-| Shortcut | Action |
-|----------|--------|
-| Ctrl+1-9 | Switch to tab 1-9 |
-| Ctrl+Tab | Next tab |
-| Ctrl+Shift+Tab | Previous tab |
-| Ctrl+W | Close current tab (in a pop-out window: close that window) |
-| Ctrl+Shift+W | Close window (macOS) |
-| F11 | Toggle full screen |
+## In every table and curve
 
-## Table Editor
+| Keys | Does |
+|------|------|
+| Arrows | Move the selection; with Shift, make it bigger |
+| A number, Enter or F2 | Edit the selected cells |
+| Esc | Leave the cells as they were |
 
-| Shortcut | Action |
-|----------|--------|
-| Arrow keys | Navigate cells |
-| Enter | Edit cell |
-| Delete | Clear cell |
-| = | Set equal (average) |
-| * | Scale selection |
-| / | Interpolate |
-| S | Smooth selection |
-| Ctrl+A | Select all |
-| Ctrl+C | Copy |
-| Ctrl+V | Paste |
-| Ctrl+Shift+V | Paste special |
-| Ctrl+Z | Undo |
-| Ctrl+Y | Redo |
-| F | Toggle follow mode |
-| 3 | Toggle 3D view |
+## In a log
 
-## AutoTune
+| Keys | Does |
+|------|------|
+| Space | Play or pause; while recording, add a marker |
+| Left and Right | Move the cursor |
 
-AutoTune has no dedicated shortcuts; its controls are all buttons. Use the
-global tab shortcuts to switch between it and a table.
+## In dialogs and searches
 
-| Shortcut | Action |
-|----------|--------|
-| Ctrl+Tab | Next tab |
-| Ctrl+Shift+Tab | Previous tab |
-
-## Dashboard
-
-| Shortcut | Action |
-|----------|--------|
-| Ctrl+D | Switch to dashboard |
-| Escape | Exit designer mode |
-
-## Data Logging
-
-| Shortcut | Action |
-|----------|--------|
-| Ctrl+L | Start/Stop logging |
-
-## Help
-
-| Shortcut | Action |
-|----------|--------|
-| F1 | Open help |
-| Ctrl+? | Keyboard shortcuts |
-
-## Dialogs
-
-| Shortcut | Action |
-|----------|--------|
-| Escape | Close dialog |
-| Enter | Confirm dialog |
-| Tab | Next field |
-| Shift+Tab | Previous field |
+| Keys | Does |
+|------|------|
+| Tab | Go to the next field; in Find Anything, narrow to one group |
+| Enter | Open or confirm |
+| Esc | Close the dialog on top |

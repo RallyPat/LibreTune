@@ -1,5 +1,5 @@
-//! The user manual's tab (Help › User Manual): this app's own pages
-//! (`libretune-gpui/manual`, read into the binary), as the "Manual"
+//! The user manual's tab (Help › User Manual): the pages in `docs/src`
+//! (an mdBook, read into the binary), as the "Manual"
 //! board has it. The contents on the left (mdBook's `SUMMARY.md`, grouped
 //! by its parts; resizes, hides, searches every page), the page in the
 //! middle (Markdown, cut at its `##` headings so a link with `#anchor`
@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use gpui_kit::base::text::{TextView, TextViewStyle};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::{h_flex, v_flex, Disableable as _};
+use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use libretune_core::hotkeys;
@@ -27,15 +27,21 @@ use crate::assets::icon;
 use crate::keys;
 use crate::look::Lt;
 use crate::theme::text;
-use crate::ui::{icon_path_button, search_field, side_edge, SideColumn, SideDrag, SideFold};
+use crate::ui::{
+    button, icon_path_button, search_field, side_edge, SideColumn, SideDrag, SideFold,
+};
 
-/// The manual's files: this app's own (main's describe the Tauri app).
+/// The manual's files.
 #[derive(RustEmbed)]
-#[folder = "manual/"]
+#[folder = "../../docs/src/"]
 struct ManualFiles;
 
-/// Where a page lists the shortcuts, with the keys they have now.
-const SHORTCUTS_HERE: &str = "<!-- shortcuts -->";
+/// The manual's pages on the web, for Open in browser.
+const ONLINE: &str = "https://github.com/RallyPat/LibreTune/blob/main/docs/src";
+
+/// Around the shortcuts in a page: in the file the ones the app comes with
+/// (for reading it on the web), in the app the user's own.
+const SHORTCUTS_HERE: (&str, &str) = ("<!-- shortcuts -->", "<!-- /shortcuts -->");
 
 /// The first page (Home).
 const HOME: &str = "introduction";
@@ -76,37 +82,65 @@ fn read(path: &str) -> Option<String> {
 /// The page at `path` (without `.md`), its shortcut list filled in.
 fn read_page(path: &str, cx: &App) -> Option<String> {
     let md = read(&format!("{path}.md"))?;
-    if !md.contains(SHORTCUTS_HERE) {
-        return Some(md);
-    }
-    let table = shortcuts_md(&keys::custom(cx), cx.platform_info().os);
-    Some(md.replace(SHORTCUTS_HERE, &table))
+    let table = || shortcuts_md(&keys::custom(cx), &[cx.platform_info().os]);
+    Some(with_shortcuts(md, table))
 }
 
-/// Every shortcut with its keys now, a table a group.
-fn shortcuts_md(custom: &HashMap<String, String>, os: OperatingSystem) -> String {
+/// `md` with `table` in place of its shortcuts, if it lists them.
+fn with_shortcuts(md: String, table: impl Fn() -> String) -> String {
+    let (open, close) = SHORTCUTS_HERE;
+    match (md.split_once(open), md.split_once(close)) {
+        (Some((before, _)), Some((_, after))) => format!("{before}{}{after}", table()),
+        _ => md,
+    }
+}
+
+/// The page's address on the web.
+fn online(page: &str) -> String {
+    format!("{ONLINE}/{page}.md")
+}
+
+/// Every shortcut with its keys now, a table a group, a column for each of
+/// `systems`.
+fn shortcuts_md(custom: &HashMap<String, String>, systems: &[OperatingSystem]) -> String {
     let mut md = String::new();
+    let heads = match systems {
+        [_] => "Keys".to_string(),
+        many => many
+            .iter()
+            .map(|os| match os {
+                OperatingSystem::Mac => "macOS",
+                _ => "Windows and Linux",
+            })
+            .collect::<Vec<_>>()
+            .join(" | "),
+    };
+    let rule = "------|".repeat(systems.len() + 1);
     for group in [
         hotkeys::Group::General,
         hotkeys::Group::View,
         hotkeys::Group::TabsAndPanes,
         hotkeys::Group::TableEditing,
     ] {
-        md += &format!("## {}\n\n| Keys | Does |\n|------|------|\n", group.label());
+        md += &format!("## {}\n\n| {heads} | Does |\n|{rule}\n", group.label());
         for s in keys::in_group(group) {
-            let shown: Vec<_> = hotkeys::keys(s, custom)
-                .iter()
-                .map(|k| {
-                    keys::display(k, os)
-                        .replace('\\', "\\\\")
-                        .replace('*', "\\*")
-                })
-                .collect();
-            let shown = match shown.is_empty() {
-                true => "Not set".to_string(),
-                false => shown.join(" or "),
-            };
-            md += &format!("| {shown} | {} |\n", s.label);
+            md.push('|');
+            for os in systems {
+                let shown: Vec<_> = hotkeys::keys(s, custom)
+                    .iter()
+                    .map(|k| {
+                        keys::display(k, *os)
+                            .replace('\\', "\\\\")
+                            .replace('*', "\\*")
+                    })
+                    .collect();
+                let shown = match shown.is_empty() {
+                    true => "Not set".to_string(),
+                    false => shown.join(" or "),
+                };
+                md += &format!(" {shown} |");
+            }
+            md += &format!(" {} |\n", s.label);
         }
         md.push('\n');
     }
@@ -570,6 +604,13 @@ impl ManualView {
                     }))
                     .child(h)
             }))
+            .child(
+                div().mt(px(14.)).child(
+                    button("manual-online", "Open in browser")
+                        .icon(Icon::empty().path(icon::EXTERNAL))
+                        .on_click(cx.listener(|this, _, _, cx| cx.open_url(&online(&this.page)))),
+                ),
+            )
     }
 }
 
@@ -738,7 +779,9 @@ mod tests {
         ManualLink,
     };
 
-    use super::{read, shortcuts_md, ManualFiles, SavedManual, HOME, SHORTCUTS_HERE};
+    use super::{
+        online, read, shortcuts_md, with_shortcuts, ManualFiles, SavedManual, HOME, SHORTCUTS_HERE,
+    };
     use crate::settings_model::Section;
 
     /// Every page in the contents: its path and text.
@@ -834,13 +877,47 @@ mod tests {
     #[test]
     fn the_shortcuts_page_lists_every_shortcut_with_its_keys_now() {
         let page = read("reference/shortcuts.md").unwrap();
-        assert!(page.contains(SHORTCUTS_HERE));
         let custom = HashMap::from([("app.burn".to_string(), "f9".to_string())]);
-        let md = shortcuts_md(&custom, OperatingSystem::Linux);
+        let md = with_shortcuts(page, || shortcuts_md(&custom, &[OperatingSystem::Linux]));
+        assert!(!md.contains("macOS |"), "the file's own table is replaced");
+        assert!(md.contains("## In every table and curve"), "the rest stays");
         for s in SHORTCUTS {
             assert!(md.contains(&format!("| {} |", s.label)), "{}", s.label);
         }
         assert!(md.contains("| F9 | Burn to ECU |"), "{md}");
+    }
+
+    /// The page as read on the web has the keys the app comes with. They
+    /// differ a little by system, so each system's tests check its column.
+    #[test]
+    fn the_shortcuts_page_on_the_web_is_up_to_date() {
+        let page = read("reference/shortcuts.md").unwrap();
+        let written = between(&page, SHORTCUTS_HERE.0, SHORTCUTS_HERE.1)[0].trim();
+        let systems = [OperatingSystem::Linux, OperatingSystem::Mac];
+        let now = shortcuts_md(&HashMap::new(), &systems);
+        let column = if cfg!(target_os = "macos") { 2 } else { 1 };
+        let cells = |md: &str| -> Vec<(String, String)> {
+            let rows = md.trim().lines().map(|l| {
+                let cells: Vec<_> = l.split(" |").map(|c| c.trim_matches(['|', ' '])).collect();
+                match cells.len() {
+                    0..=3 => (l.to_string(), String::new()),
+                    _ => (cells[column - 1].to_string(), cells[2].to_string()),
+                }
+            });
+            rows.collect()
+        };
+        assert!(
+            cells(written) == cells(&now),
+            "put this in docs/src/reference/shortcuts.md, keeping the other system's column:\n{now}"
+        );
+    }
+
+    #[test]
+    fn a_page_has_an_address_on_the_web() {
+        assert_eq!(
+            online("tuning/tables"),
+            "https://github.com/RallyPat/LibreTune/blob/main/docs/src/tuning/tables.md"
+        );
     }
 
     #[test]

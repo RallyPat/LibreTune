@@ -451,10 +451,9 @@ Common error cases:
 - Implementation: `crates/libretune-core/src/table_ops.rs`
 - Tests: `crates/libretune-core/tests/table_ops.rs`
 - Backend: `crates/libretune-backend/src/table_ops.rs` (smooth_table, rebin_table, etc.)
-- UI integration: `crates/libretune-app/src/components/tables/TableEditor2D.tsx`
+- UI integration: `crates/libretune-gpui/src/table_view.rs`
 
 ## See Also
 
-- [2D Table Editing](../features/table-editing/2d-tables.md) - User guide for table operations
-- [3D Visualization](../features/table-editing/3d-visualization.md) - Visualizing interpolated surfaces
+- [Tables](../src/tuning/tables.md) - The user manual's page
 - [AutoTune Algorithm](./autotune-algorithm.md) - Uses interpolation for data correlation

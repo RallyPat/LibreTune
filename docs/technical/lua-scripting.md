@@ -28,7 +28,7 @@ LibreTune includes a sandboxed Lua 5.4 runtime for advanced automation and custo
 
 **Single-Threaded**:
 ```
-User clicks "Run" → Tauri command → Rust executor → mlua → Lua VM → Result
+User clicks "Run" → `Backend::run_lua_script` → mlua → Lua VM → Result
 ```
 
 **Timeout Protection**:
@@ -452,11 +452,10 @@ print("Smooth transition created")
 
 - Lua runtime: `crates/libretune-core/src/lua/mod.rs`
 - Backend: `crates/libretune-backend/src/system.rs` (`run_lua_script`)
-- Console UI: `crates/libretune-app/src/components/console/LuaConsole.tsx`
+- Console UI: `crates/libretune-gpui/src/lua_view.rs`
 - Dependencies: `mlua = { version = "0.10", features = ["lua54", "vendored"] }`
 
 ## See Also
 
-- [Lua Scripting User Guide](../features/lua-scripting.md) - Basic usage and examples
-- [Action Manager](../features/tools.md#action-manager) - Recording and replaying actions
+- [Lua Scripts](../src/tools/lua.md) - The user manual's page
 - [Table Operations](./table-operations.md) - Built-in table manipulation functions

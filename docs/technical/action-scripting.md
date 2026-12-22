@@ -247,17 +247,6 @@ impl ActionRecorder {
 }
 ```
 
-### Tauri Commands
-
-| Command | Purpose |
-|---------|---------|
-| `get_action_history()` | Get list of recorded actions |
-| `clear_action_history()` | Clear all recorded actions |
-| `export_action_script(filename)` | Export actions to JSON file |
-| `import_action_script(filename)` | Import actions from JSON file |
-| `replay_actions()` | Execute all actions in sequence |
-| `replay_action(index)` | Execute single action by index |
-
 ## Limitations
 
 - **No Nested Conditions**: Conditions cannot reference other conditions
@@ -294,6 +283,5 @@ impl ActionRecorder {
 
 ## See Also
 
-- [Action Management](../features/tools.md#action-manager) - UI guide
 - [Table Operations](./table-operations.md) - Cell editing details
-- [Contributing](../contributing.md) - How to extend action types
+- [Contributing](../../CONTRIBUTING.md) - How to extend action types

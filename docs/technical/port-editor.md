@@ -212,5 +212,5 @@ Same as naturally aspirated, but may include:
 ## See Also
 
 - [ECU Protocol](./ecu-protocol.md) - Pin communication details
-- [Troubleshooting](../reference/troubleshooting.md) - General ECU issues
+- [Troubleshooting](../src/reference/troubleshooting.md) - General ECU issues
 - Your ECU's documentation for specific pinout diagrams

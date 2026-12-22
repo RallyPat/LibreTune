@@ -442,10 +442,10 @@ fn validate_command(cmd: u8) -> Result<(), ProtocolError> {
   - `commands.rs` - Command/response structures
   - `serial.rs` - Serial port abstraction
 - Backend: `crates/libretune-backend/src/connect_to_ecu.rs`, `crates/libretune-backend/src/connection.rs`, `crates/libretune-backend/src/sync_ecu_data.rs`, `crates/libretune-backend/src/console.rs`
-- Console UI: `crates/libretune-app/src/components/console/EcuConsole.tsx`
+- Console UI: `crates/libretune-gpui/src/console_view.rs`
 
 ## See Also
 
-- [Connecting to Your ECU](../getting-started/connecting.md) - User guide for connection setup
-- [Supported ECUs](../reference/supported-ecus.md) - Platform-specific protocol details
-- [Diagnostic Loggers](../features/diagnostic-loggers.md) - Using tooth/composite loggers
+- [Connecting to Your ECU](../src/getting-started/connecting.md) - The user manual's page
+- [Supported ECUs](../src/reference/supported-ecus.md) - What each platform supports
+- [Trigger Loggers](../src/tools/trigger.md) - Using the tooth and composite loggers

@@ -41,8 +41,7 @@ crates/libretune-core/src/
 
 The app side lives in `crates/libretune-backend/src/agent.rs` (`Backend` methods
 behind `agent_status`, `agent_send_message`, `agent_apply_proposals` and the chat
-commands), plus `keychain.rs` (OS-keychain storage for the API key). The Tauri
-commands in `crates/libretune-app/src-tauri/src/commands/agent.rs` only forward.
+calls), plus `keychain.rs` (OS-keychain storage for the API key).
 
 ## The Agent Loop
 
@@ -86,9 +85,9 @@ conversations. Read results are fed back as tool-result messages so the model ca
 reason over actual table/constant data before emitting its final reply.
 
 An optional `TurnObserver` (`on_model_call` / `on_read_tool` / `on_complete`)
-lets the command layer surface progress without the core knowing about Tauri
-— `agent_send_message` implements it by emitting `agent:progress` events that
-the chat panel renders as live "reading veTable1…" activity.
+lets the backend show progress without the core knowing about it —
+`agent_send_message` implements it by emitting `AgentProgress` events, which
+the chat draws as live "reading veTable1…" activity.
 
 ## The Provider Trait
 
@@ -196,23 +195,16 @@ existence checks. It now validates:
 - **Table cell-index bounds** (`x_index`/`y_index` vs `x_size`/`y_size`)
 - **Bits-type enumeration** (value must be a valid option index)
 
-## Frontend
+## The Panel
 
-- `components/agent/AgentSidePanel.tsx` — the docked right-hand panel (header,
-  resize handle, pop-out/collapse buttons, collapsible review queue, chat
-  switcher, per-chat token counter).
-- `components/agent/ChatPanel.tsx` — the conversational transcript + input;
-  listens for `agent:progress` (live activity), sends `unit_prefs` per turn,
-  and accepts `extraContext` / `prefill` for the Ask AI flow.
-- `components/agent/ProposalQueue.tsx` — the per-item review surface; renders
-  pin-conflict and batch warnings and the apply outcome note.
-- `components/tables/TableToolbar.tsx` — the **Ask AI** button; emits the
-  `agent:ask` event with table/title/axes/selection. `App.tsx` opens the
-  panel on that event; `AgentSidePanel` injects the context into the next
-  turn's system prompt and pre-fills the input.
-- `components/common/RiskAcknowledgement.tsx` — reusable risk-ack primitive.
-- The panel can pop out via the existing `WebviewWindow` + hash-routing system
-  (see `PopOutWindow.tsx`, type `agent`).
+- `libretune-gpui/src/assistant.rs` — the panel on the right of the main
+  window: the chat, live activity, the review queue with pin-conflict and
+  batch warnings, saved chats. The same view moves to a window of its own.
+- `libretune-gpui/src/settings_ai.rs` — Settings › AI Assistant: the provider
+  and model, the "at your own risk" acknowledgement, what the assistant may
+  do, and the MCP server.
+- **Ask AI** on a table opens the panel with that table and selection as the
+  next message's context.
 
 ## API Key Storage
 
@@ -228,7 +220,7 @@ assistant never breaks.
 
 - The core layer uses a typed `LlmError` enum (`Network`, `Auth`, `RateLimit`,
   `Parse`, `ApiError`, `Config`).
-- Tauri commands flatten to `Result<T, String>` at the boundary.
+- `Backend` methods return `BackendResult<T>`; the UI shows the message.
 - Settings saves are per-setting (one failure does not abort the others).
 - Read-tool failures are returned to the *model* as `{"error": …}` JSON so it
   can fall back to reasoning; a wrong datalog name additionally lists the

@@ -442,6 +442,6 @@ Typical INI files:
 
 ## See Also
 
-- [INI File Format](../reference/ini-format.md) - User-facing INI documentation
-- [Supported ECUs](../reference/supported-ecus.md) - ECU-specific INI patterns
+- [INI File Format](./ini-format.md) - The sections of a definition
+- [Supported ECUs](../src/reference/supported-ecus.md) - The user manual's page
 - [Tune Migration](./version-control.md#tune-migration) - Handling INI version changes

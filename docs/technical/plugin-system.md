@@ -17,7 +17,7 @@ The WASM plugin system provides:
 ```
 ┌─────────────────────────────────────┐
 │      LibreTune Application          │
-│  (Rust + React + Tauri Frontend)    │
+│           (Rust + GPUI)             │
 └────────────────┬────────────────────┘
                  │
          ┌───────▼────────┐
@@ -258,5 +258,4 @@ View logs in the application log output or the terminal where LibreTune was star
 
 ## See Also
 
-- [Java to WASM Migration Guide](../reference/java-to-wasm-migration.md)
-- [Plugin Development Tutorial](./plugin-development.md) (coming soon)
+- [Java to WASM Migration Guide](./java-to-wasm-migration.md)

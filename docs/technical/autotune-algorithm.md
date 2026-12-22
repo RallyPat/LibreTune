@@ -41,7 +41,7 @@ The AFR sensor reading at time T corresponds to fuel injected at time T-Δ, wher
 **Delay resolution order** (first match wins):
 
 1. **Fixed measured delay** — `lambda_delay_ms > 0` in settings. This is
-   where a value from the [AFR Delay Test](../features/tools.md) belongs:
+   where a value from the [AFR Delay Test](../src/autotune/delay-test.md) belongs:
    real exhausts commonly measure 400–1000 ms, far beyond the RPM curve.
 2. **Per-cell delay table** — `reference_tables.lambda_delay_table`
    (`[row][col]` matching the VE table layout), when present.
@@ -332,11 +332,11 @@ AutoTune typically converges to within 5% of optimal VE values after:
 
 - Implementation: `crates/libretune-core/src/autotune/`
 - Backend: `crates/libretune-backend/src/start_autotune.rs`, `crates/libretune-backend/src/autotune_misc.rs`, and `feed_autotune_data` in `crates/libretune-backend/src/realtime_stream.rs`
-- UI component: `crates/libretune-app/src/components/tuner-ui/AutoTune.tsx`
+- UI: `crates/libretune-gpui/src/autotune_view.rs` and `autotune_setup.rs`
 - Tests: `crates/libretune-core/tests/autotune_heatmap.rs`
 
 ## See Also
 
-- [AutoTune Usage Guide](../features/autotune/usage-guide.md) - Step-by-step tuning workflow
-- [Filters and Authority](../features/autotune/filters.md) - Configuring AutoTune settings
-- [Understanding Recommendations](../features/autotune/recommendations.md) - Interpreting heatmaps
+- [AutoTune](../src/autotune/autotune.md) - The user manual, step by step
+- [Set-up and Filters](../src/autotune/setup.md) - Which samples count
+- [Reviewing the Changes](../src/autotune/review.md) - Accepting them

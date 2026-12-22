@@ -66,7 +66,7 @@ Java plugins used Swing components such as `JPanel`, `JTextField`, and `JButton`
 - Use existing LibreTune UI components for output
 
 **Option B — Native UI Integration**
-- Add a new LibreTune UI panel or dialog (React/TypeScript)
+- Add a new LibreTune UI panel or dialog (Rust, in `libretune-gpui`)
 - Connect to the plugin via events or shared data
 - Best for complex UI workflows
 
