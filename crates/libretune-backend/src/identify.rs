@@ -7,6 +7,7 @@ use libretune_core::protocol::{Connection, ConnectionConfig, ProtocolError};
 use serde::Serialize;
 
 use crate::online_ini::OnlineIniEntryResponse;
+use crate::signature::compare_signatures_with_prefix;
 use crate::types::SignatureMatchType;
 use crate::{Backend, BackendResult};
 
@@ -45,6 +46,66 @@ pub fn published_ini_url(signature: &str) -> Option<(String, &'static str)> {
         ));
     }
     None
+}
+
+/// What a serial port said when asked for an ECU's signature.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Probe {
+    Answered {
+        signature: String,
+        baud: u32,
+        /// How it goes with the loaded definition; `None` without one.
+        fits: Option<SignatureMatchType>,
+    },
+    /// Nothing at any speed asked.
+    Silent,
+    /// Something came back that no ECU says: another device, or a speed
+    /// that wasn't asked.
+    Garbled,
+    /// The port couldn't be opened because another program has it.
+    Busy,
+    /// It couldn't be opened, or failed: why.
+    Failed(String),
+}
+
+/// How long each question waits for its answer.
+const PROBE_TIMEOUT_MS: u64 = 1000;
+
+/// Whether `text` could be a signature: a few printable characters, among
+/// them a run of letters. The legacy protocol has no checksum, so at the
+/// wrong speed line noise comes back as an "answer".
+pub fn looks_like_signature(text: &str) -> bool {
+    let text = clean_signature(text);
+    let run = text
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .map(str::len)
+        .max()
+        .unwrap_or(0);
+    text.chars().all(|c| c.is_ascii_graphic() || c == ' ')
+        && text.chars().any(|c| c.is_ascii_alphabetic())
+        && run >= 3
+}
+
+/// What an error from opening or asking a port says about it.
+fn probe_error(e: &str) -> Probe {
+    let lower = e.to_lowercase();
+    if [
+        "busy",
+        "access is denied",
+        "access denied",
+        "exclusive lock",
+    ]
+    .iter()
+    .any(|w| lower.contains(w))
+    {
+        Probe::Busy
+    } else if lower.contains("timeout") || lower.contains("timed out") {
+        Probe::Silent
+    } else if lower.contains("invalid response") || lower.contains("crc") {
+        Probe::Garbled
+    } else {
+        Probe::Failed(e.to_string())
+    }
 }
 
 /// Where a definition for the ECU came from.
@@ -110,6 +171,78 @@ impl Backend {
                 .to_string()
                 .into()),
         }
+    }
+
+    /// Ask the serial port `port` for an ECU at each of `speeds` until one
+    /// answers. Every connection is closed again; nothing is written.
+    pub async fn probe_port(&self, port: String, speeds: Vec<u32>) -> Probe {
+        self.probe_with(speeds, move |baud| {
+            let config = ConnectionConfig {
+                port_name: port.clone(),
+                baud_rate: baud,
+                timeout_ms: PROBE_TIMEOUT_MS,
+                ..Default::default()
+            };
+            (config, |conn: &mut Connection| conn.connect())
+        })
+        .await
+    }
+
+    /// [`Backend::probe_port`], with `reach` giving the way to the ECU at a
+    /// speed (tests pass a simulator's channel).
+    async fn probe_with<R, F>(&self, speeds: Vec<u32>, reach: R) -> Probe
+    where
+        R: Fn(u32) -> (ConnectionConfig, F),
+        F: FnOnce(&mut Connection) -> Result<(), ProtocolError> + Send + 'static,
+    {
+        // As the loaded definition speaks: asking a Speeduino the way a
+        // rusEFI is asked gets another answer.
+        let (protocol, endianness, ecu_type, expected) = {
+            let def = self.definition.lock().await;
+            let def = def.as_ref();
+            (
+                def.map(|d| d.protocol.clone()),
+                def.map(|d| d.endianness).unwrap_or_default(),
+                def.map(|d| d.ecu_type).unwrap_or(EcuType::Unknown),
+                def.map(|d| (d.signature.clone(), d.signature_prefix.clone())),
+            )
+        };
+        let mut outcome = Probe::Silent;
+        for baud in speeds {
+            let (config, open) = reach(baud);
+            let answer = crate::connect_to_ecu::handshake_on_thread(
+                config,
+                protocol.clone(),
+                endianness,
+                ecu_type,
+                open,
+            )
+            .await;
+            match answer {
+                Ok(mut conn) => {
+                    let signature = conn.signature().map(clean_signature).unwrap_or_default();
+                    conn.disconnect();
+                    if looks_like_signature(&signature) {
+                        let fits = expected.as_ref().map(|(ini, prefix)| {
+                            compare_signatures_with_prefix(&signature, ini, prefix.as_deref())
+                        });
+                        return Probe::Answered {
+                            signature,
+                            baud,
+                            fits,
+                        };
+                    }
+                    outcome = Probe::Garbled;
+                }
+                Err(e) => match probe_error(&e) {
+                    // The same at any speed.
+                    p @ (Probe::Busy | Probe::Failed(_)) => return p,
+                    Probe::Garbled => outcome = Probe::Garbled,
+                    _ => {}
+                },
+            }
+        }
+        outcome
     }
 
     /// The definition for `signature`: from the library (an exact match,
@@ -178,10 +311,13 @@ impl Backend {
 
 #[cfg(test)]
 mod tests {
-    use super::{clean_signature, published_ini_url, FoundIn};
+    use super::{
+        clean_signature, looks_like_signature, probe_error, published_ini_url, FoundIn, Probe,
+    };
     use crate::test_fixtures::{parse, INI_SYMBOLS, TEST_INI};
+    use crate::types::SignatureMatchType;
     use crate::Backend;
-    use libretune_core::protocol::ConnectionConfig;
+    use libretune_core::protocol::{Connection, ConnectionConfig, ProtocolError};
     use libretune_core::simulator::EcuSimulator;
 
     #[test]
@@ -231,6 +367,99 @@ mod tests {
             session.connection.lock().await.is_none(),
             "nothing installed"
         );
+    }
+
+    #[test]
+    fn line_noise_is_no_signature() {
+        for real in [
+            "speeduino 202501",
+            "MS3 Format 0566.07 ",
+            "rusEFI master.1",
+            "FOME\0",
+        ] {
+            assert!(looks_like_signature(real), "{real}");
+        }
+        for noise in [
+            "",
+            "\u{fffd}x\u{fffd}",
+            "~ x",
+            "12",
+            "\0\0\0",
+            "é speeduino",
+        ] {
+            assert!(!looks_like_signature(noise), "{noise}");
+        }
+    }
+
+    #[test]
+    fn a_ports_error_says_what_is_wrong_with_it() {
+        assert_eq!(
+            probe_error("Serial port error: Device or resource busy"),
+            Probe::Busy
+        );
+        assert_eq!(
+            probe_error("Serial port error: Access is denied."),
+            Probe::Busy
+        );
+        assert_eq!(probe_error("Connection timeout"), Probe::Silent);
+        assert_eq!(probe_error("Invalid response from ECU"), Probe::Garbled);
+        assert!(matches!(probe_error("No such file"), Probe::Failed(_)));
+    }
+
+    #[tokio::test]
+    async fn a_port_is_asked_at_each_speed_until_one_answers() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = Backend::for_test();
+        let def = parse(TEST_INI);
+        let simulator = EcuSimulator::from_definition(&def);
+        *session.definition.lock().await = Some(def);
+        type Open = Box<dyn FnOnce(&mut Connection) -> Result<(), ProtocolError> + Send>;
+        let asked = std::sync::Mutex::new(Vec::new());
+        let reach = |baud: u32| {
+            asked.lock().unwrap().push(baud);
+            let channel = simulator.channel();
+            let open: Open = if baud == 57_600 {
+                Box::new(move |c| c.connect_with_channel(Box::new(channel)))
+            } else {
+                Box::new(|_| Err(ProtocolError::Timeout))
+            };
+            (ConnectionConfig::default(), open)
+        };
+        let found = session
+            .probe_with(vec![115_200, 57_600, 9_600], reach)
+            .await;
+        let Probe::Answered { baud, fits, .. } = found else {
+            panic!("{found:?}");
+        };
+        assert_eq!(baud, 57_600);
+        assert_eq!(fits, Some(SignatureMatchType::Exact));
+        assert_eq!(*asked.lock().unwrap(), vec![115_200, 57_600]);
+        assert_eq!(session.probe_with(vec![9_600], reach).await, Probe::Silent);
+        // A project for another firmware is told so.
+        if let Some(def) = session.definition.lock().await.as_mut() {
+            def.signature = "rusEFI other.1".into();
+        }
+        let found = session.probe_with(vec![57_600], reach).await;
+        assert!(matches!(
+            found,
+            Probe::Answered {
+                fits: Some(SignatureMatchType::Mismatch),
+                ..
+            }
+        ));
+        // Held by another program: no need to ask again slower.
+        asked.lock().unwrap().clear();
+        let busy = |baud: u32| {
+            asked.lock().unwrap().push(baud);
+            let open: Open = Box::new(|_| Err(ProtocolError::SerialError("busy".into())));
+            (ConnectionConfig::default(), open)
+        };
+        assert_eq!(
+            session.probe_with(vec![115_200, 9_600], busy).await,
+            Probe::Busy
+        );
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        assert!(session.connection.lock().await.is_none());
     }
 
     #[tokio::test]

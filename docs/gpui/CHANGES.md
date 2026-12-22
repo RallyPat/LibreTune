@@ -245,6 +245,10 @@ are much slower).
 
 ### Projects and connecting
 
+- **Find my ECU** — a four-step wizard asks every USB port who's there, finds the speed, says when another program holds a port or the board isn't an ECU, warns when the firmware isn't the project's, then connects and reads the tune. From Start Here or Connect…'s Find My ECU. *(waiting for the hand test)* Test: start it with the ECU unplugged, plug it in. Look for: it's found without picking a port or speed; with another program on the port, the help for that opens.
+
+![Find my ECU: the ports, the one that answered, and the help for when none does.](screenshots/find-ecu.png)
+
 - **Sensor check** — in Start Here: coolant, air, manifold pressure, throttle, battery and engine speed beside what each should be with the engine off, and what's wrong when one isn't, with a way to its settings. *(waiting for the hand test)* Test: ECU connected, ignition on, engine off; press the throttle once. Look for: a sensible verdict on each; none given while the engine runs.
 - **Open the last project at startup** — Settings › General. Test: turn it off, restart.
 - **Open another project while one is open** — no Close Project first.

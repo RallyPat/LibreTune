@@ -134,6 +134,14 @@ ECU unless they say otherwise.
   in the status bar. Look for: the ring on the control; the control works
   through the dimmed window and moves the hints on; the tour's controls
   can be tried without ending it; Connect… opens from the status bar.
+- [ ] **Find my ECU** — in a project, disconnected: Start Here › Connect
+  (or ECU › Connect… › Find My ECU…) with the ECU unplugged, then plug it
+  in. Connect, then Check the Sensors. Again with other tuning software
+  holding the port; with a project for another firmware; and with a board
+  that has none. Look for: the port and its speed found by themselves; the
+  rail moving on through matching and reading; a held port says so and its
+  help opens; Bluetooth ports are only asked when pressed; nothing connects
+  by itself behind the dialog.
 
 ## Hardware
 

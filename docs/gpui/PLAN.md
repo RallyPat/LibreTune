@@ -143,7 +143,13 @@ TCP stands in for an ECU.
      dims round the one a hint names, its hole left open to the pointer. A
      step's hints go on when their control is pressed; the tour's don't.
      The sensor step has none: its button leads straight there.
-  3. The Connect wizard.
+  3. The Connect wizard. *Built 2026-12-22, waiting for the hand test (not
+     yet tried on an ECU).* `connect_wizard.rs`, over the workspace's own
+     connect. Backend `probe_port` asks a port for a signature, the
+     project's speed and 115 200 first, the slower ones only when no port
+     answered; it tells silence, noise and a held port apart. USB ports are
+     asked by themselves once the wizard is open, others when pressed. The
+     Connect dialog stays, with Find My ECU… in it.
   4. The manual's pages rewritten for this app.
   5. The copy pass: the rest of the app translated.
 - **M9 built (2026-12-21), waiting for the hand tests** in

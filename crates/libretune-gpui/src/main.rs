@@ -13,6 +13,7 @@ mod base_map_view;
 mod bridge;
 mod can_view;
 mod connect;
+mod connect_wizard;
 mod console_view;
 mod crash;
 mod curve_view;

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::DropdownMenu as _;
-use gpui_kit::component::{h_flex, v_flex, WindowExt as _};
+use gpui_kit::component::{h_flex, v_flex, Disableable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use libretune_backend::ini_metadata::ProtocolDefaults;
@@ -27,7 +27,7 @@ use crate::look::{AppData, Lt};
 use crate::theme::text;
 use crate::ui::{
     button, field_row, icon_path_button, menu_row, note, number_field, primary_button, segmented,
-    select_button, text_field,
+    select_button, text_field, tool_button,
 };
 use crate::workspace::Workspace;
 
@@ -626,6 +626,7 @@ pub fn open(
     window.open_dialog(cx, move |dialog, _, cx| {
         let (form2, workspace) = (form.clone(), workspace.clone());
         let connecting = form.read(cx).connecting;
+        let find = workspace.clone();
         dialog
             .w(px(540.))
             .title("Connect to the ECU")
@@ -636,6 +637,18 @@ pub fn open(
                     .flex()
                     .justify_end()
                     .gap(px(8.))
+                    .child(
+                        tool_button("connect-find", icon::SEARCH, "Find My ECU…")
+                            .disabled(connecting)
+                            .on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                let find = find.clone();
+                                cx.defer(move |cx| {
+                                    let _ = find.update(cx, |w, cx| w.find_ecu(cx));
+                                });
+                            }),
+                    )
+                    .child(div().flex_1())
                     .child(
                         button("connect-cancel", "Cancel")
                             .on_click(|_, window, cx| window.close_dialog(cx)),

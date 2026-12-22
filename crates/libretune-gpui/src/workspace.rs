@@ -182,6 +182,8 @@ pub struct Workspace {
     panes: Panes,
     /// Whose pane layout this is (saved per project); set once loaded.
     project_key: Option<String>,
+    /// The Connect wizard, while it's open.
+    finding_ecu: Option<WeakEntity<crate::connect_wizard::ConnectWizard>>,
     /// The hints over the window (Show me where, the tour).
     hints: Option<hints::Showing>,
     /// How far the project is on its way to a tuned engine (Start Here).
@@ -408,6 +410,7 @@ impl Workspace {
             log_tabs_pending: false,
             project_key: None,
             hints: None,
+            finding_ecu: None,
             guide: None,
             project: None,
             watch: Default::default(),
@@ -1128,7 +1131,7 @@ impl Workspace {
             Act::Demo => self.open(Opening::Demo, cx),
             Act::NewProject => self.new_project(cx),
             Act::OpenProject => self.open_project_folder(cx),
-            Act::Connect => self.open_connect(cx),
+            Act::Connect => self.find_ecu(cx),
             Act::Record => self.toggle_logging(cx),
             Act::OpenLog => self.open_log(cx),
             Act::AutoTune => self.open_tool(views::AUTOTUNE_TAB, cx),
@@ -1290,6 +1293,58 @@ impl Workspace {
 
     /// ECU › Connect…: the Connect dialog, set up from the project.
     pub fn open_connect(&mut self, cx: &mut Context<Self>) {
+        self.open_connect_over(None, cx);
+    }
+
+    /// The Connect dialog, at the serial or the TCP page (`None`: as the
+    /// project last connected).
+    pub fn open_connect_over(&mut self, via: Option<Via>, cx: &mut Context<Self>) {
+        self.with_connect_start(cx, move |mut start, backend, this, window, cx| {
+            if let Some(via) = via {
+                start.link.via = via;
+            }
+            crate::connect::open(backend, this, start, window, cx);
+        });
+    }
+
+    /// The Connect wizard: finds the port the ECU is on.
+    pub fn find_ecu(&mut self, cx: &mut Context<Self>) {
+        self.with_connect_start(cx, |start, backend, this, window, cx| {
+            let wizard = crate::connect_wizard::open(backend, this.clone(), start, window, cx);
+            let _ = this.update(cx, |w, _| w.finding_ecu = Some(wizard));
+        });
+    }
+
+    /// Start Here, at the sensor check (the Connect wizard's way on).
+    pub fn check_sensors(&mut self, cx: &mut Context<Self>) {
+        self.start_here(cx);
+        if let Some(view) = &self.views.guide {
+            let step = libretune_backend::guide::GuideStep::Sensors;
+            view.update(cx, |v, cx| v.show(Some(step), true, cx));
+        }
+    }
+
+    /// How far the ECU's tune is read, while it is.
+    pub fn sync_percent(&self) -> Option<u8> {
+        match self.link {
+            Link::Syncing(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    /// Open a dialog that connects, with what the project last used; says
+    /// why when there's nothing to connect.
+    fn with_connect_start(
+        &mut self,
+        cx: &mut Context<Self>,
+        open: impl FnOnce(
+                crate::connect::Start,
+                BackendHandle,
+                WeakEntity<Workspace>,
+                &mut Window,
+                &mut App,
+            ) + 'static,
+    ) {
         let w = self.window;
         if self.link != Link::Idle {
             return;
@@ -1333,9 +1388,7 @@ impl Workspace {
                     .unwrap_or_else(|| "Auto".into()),
                 link,
             };
-            let _ = w.update(cx, |_, window, cx| {
-                crate::connect::open(backend, this, start, window, cx)
-            });
+            let _ = w.update(cx, |_, window, cx| open(start, backend, this, window, cx));
         })
         .detach();
     }
@@ -2194,7 +2247,11 @@ impl Workspace {
             enabled: self.auto_connects().is_some(),
             present,
             connected: self.ecu_connected() && self.serial_port.is_some(),
-            busy: self.link != Link::Idle || self.busy.is_some() || self.asking_units,
+            busy: self.link != Link::Idle
+                || self.busy.is_some()
+                || self.asking_units
+                // The wizard has the ports open.
+                || self.finding_ecu.as_ref().is_some_and(|w| w.upgrade().is_some()),
         };
         let was_waiting = self.watch.waiting();
         match self.watch.step(seen, Instant::now()) {

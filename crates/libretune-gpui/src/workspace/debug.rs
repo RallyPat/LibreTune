@@ -297,6 +297,21 @@ impl Workspace {
                 });
                 continue;
             }
+            // "Wizard" opens the Connect wizard; what it shows is up to
+            // LIBRETUNE_DEBUG_PORTS (connect_wizard.rs). On the demo too,
+            // which has nothing to connect to.
+            if label == "Wizard" {
+                let backend = self.backend.clone();
+                let handle = self.window;
+                let this = cx.entity().downgrade();
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        let start = crate::connect::Start::default();
+                        crate::connect_wizard::open(backend, this, start, window, cx);
+                    });
+                });
+                continue;
+            }
             // "Tour:2" shows the tour's second stop; "Show:4:2" the second
             // hint of Start Here's fourth step.
             let mut parts = label.split(':');
