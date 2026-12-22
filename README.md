@@ -1,3 +1,5 @@
+<img src="branding/libretune-logo.svg" alt="" width="96" height="96">
+
 # LibreTune
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPL_v3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)

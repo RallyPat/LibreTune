@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" viewBox="0 0 1024 1024">
+<title>LibreTune app icon for macOS</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d2125"/>
+<stop offset="1" stop-color="#0a0b0d"/>
+</linearGradient>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="#ffffff" stroke-opacity="0.09" stroke-width="3"/>
+<defs><linearGradient id="top" gradientUnits="userSpaceOnUse" x1="420" y1="220" x2="800" y2="680"><stop offset="0" stop-color="#ffb52e"/>
+<stop offset="0.5" stop-color="#ff8a0a"/>
+<stop offset="1" stop-color="#ff5a00"/>
+</linearGradient>
+<linearGradient id="bot" gradientUnits="userSpaceOnUse" x1="250" y1="380" x2="560" y2="800"><stop offset="0" stop-color="#5cb4ff"/>
+<stop offset="0.5" stop-color="#1f86ff"/>
+<stop offset="1" stop-color="#0a55f0"/>
+</linearGradient>
+<clipPath id="a"><rect x="-900" y="-900" width="1800" height="900" transform="translate(495.3 493.0) rotate(39.86)"/>
+</clipPath>
+<clipPath id="b"><rect x="-900" y="-1" width="1800" height="900" transform="translate(495.3 493.0) rotate(39.86)"/>
+</clipPath>
+<mask id="m"><rect width="1024" height="1024" fill="#fff"/>
+<circle cx="495.3" cy="502.3" r="82" fill="#000"/>
+</mask>
+</defs>
+<g mask="url(#m)"><path d="M 808.7 502.3 C 805.7 557.0 772.3 605.7 738.2 642.5 C 704.0 679.3 669.1 709.5 629.8 735.2 C 590.4 760.9 546.8 783.6 495.3 797.6 C 443.7 811.7 382.0 808.7 337.3 775.9 C 292.6 743.0 268.4 689.9 251.6 642.9 C 234.8 595.9 224.4 550.4 219.5 502.3 C 214.6 454.1 209.6 400.8 222.4 344.7 C 235.2 288.6 277.7 238.0 334.1 223.1 C 390.5 208.3 448.4 221.5 495.3 233.8 C 542.1 246.1 583.2 261.1 622.6 281.8 C 662.0 302.4 702.4 325.4 741.4 360.1 C 780.5 394.9 811.7 447.6 808.7 502.3 Z" fill="url(#bot)" clip-path="url(#b)"/>
+<path d="M 808.7 502.3 C 805.7 557.0 772.3 605.7 738.2 642.5 C 704.0 679.3 669.1 709.5 629.8 735.2 C 590.4 760.9 546.8 783.6 495.3 797.6 C 443.7 811.7 382.0 808.7 337.3 775.9 C 292.6 743.0 268.4 689.9 251.6 642.9 C 234.8 595.9 224.4 550.4 219.5 502.3 C 214.6 454.1 209.6 400.8 222.4 344.7 C 235.2 288.6 277.7 238.0 334.1 223.1 C 390.5 208.3 448.4 221.5 495.3 233.8 C 542.1 246.1 583.2 261.1 622.6 281.8 C 662.0 302.4 702.4 325.4 741.4 360.1 C 780.5 394.9 811.7 447.6 808.7 502.3 Z" fill="url(#top)" clip-path="url(#a)"/>
+</g>
+</svg>

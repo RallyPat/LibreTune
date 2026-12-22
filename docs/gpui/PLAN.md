@@ -200,8 +200,11 @@ TCP stands in for an ECU.
   3. Before the PR: use LibreTune's own folders and keychain entry instead of
      `LibreTune-gpui` / `LibreTuneProjects-gpui`, so people upgrading find
      their projects. Left for last, as it points test copies at real ones.
-  4. Before the PR: the new app icon and logo, designed separately, into
-     `app-icon`, the installers, About, `branding/` and the README.
+  4. The new logo and app icon. *Built 2026-12-22, waiting for the hand
+     test.* The shape alone, without a background, for Windows, Linux, About
+     and the README; on a dark tile for macOS, which puts its own behind an
+     icon that has none. `branding/` has the vectors and says which file is
+     made from which.
 - **M9 built (2026-12-21), waiting for the hand tests** in
   `HANDTEST.md`, after the "Palette" and "Windows" boards of the canvas. Panes and the quit prompt were built early (M1).
   1. Find anything, the command palette (#423). *Built 2026-12-21,

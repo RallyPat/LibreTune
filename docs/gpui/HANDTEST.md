@@ -164,6 +164,11 @@ ECU unless they say otherwise.
   Finder; the version in Settings › About; the Demo ECU opening; a plugin
   running (macOS used to end the signed app there); the manual's
   Open in browser (its pages are only on the web once this is merged).
+- [ ] **The new logo and icon** — the Mac app above, and Settings › About.
+  Look for: the icon on its dark tile in the Dock, Finder, ⌘Tab and the
+  `.dmg`, no grey box around it; the logo without a background in About, in a
+  dark and a light theme. On Windows and Linux (other testers): no background
+  in the taskbar, the Start menu and the installer.
 - [ ] **Sign in with ChatGPT** — Settings › AI Assistant, ChatGPT plan,
   Continue. It never opened the browser before 2026-12-22. Look for: the
   sign-in page opening, and the account listed after it.

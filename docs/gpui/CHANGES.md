@@ -195,6 +195,10 @@ installer with `scripts/package.sh`.
 
 ![Tune File Diff](screenshots/tune-diff.png)
 
+### Logo and icon
+
+- **A new logo** — the same shape, a cam lobe and a rotor in one, redrawn as a clean vector in blue and orange. No background, except on macOS, where the system puts one behind any icon without it. Test: install it on each system. Look for: the new icon in the Dock, taskbar, file manager and installer, clear on light and dark.
+
 ### About and updates
 
 - **About** — a Settings section instead of a dialog: version and build, GitHub and Documentation, the licence, and the update check. Help › About LibreTune and Tools › Check for Updates… open it. A newer release shows its notes. The quiet check at start stays, as a toast. Test: Help › About LibreTune, Check now. Look for: "LibreTune 0.1.0 is the newest" or the newer version's notes; offline, a plain "Couldn't check". *(waiting for the hand test)*
