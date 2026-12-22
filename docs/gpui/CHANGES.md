@@ -2,14 +2,16 @@
 
 This file lists what the native GPUI app on the `gpui` branch
 (`crates/libretune-gpui`) does differently from the Tauri + React app that
-`main` ships (`crates/libretune-app`), with what to test and what to look for.
+`main` ships (`crates/libretune-app`, removed on this branch), with what to test
+and what to look for.
 It is for maintainers and users reviewing the work, and is updated with each
 migration step. The full checklist is [parity.md](parity.md); the design
 decisions are in [PLAN.md](PLAN.md).
 
 Entries marked *(waiting for the hand test)* are built but not yet tried by
-hand; [HANDTEST.md](HANDTEST.md) gathers them into one checklist. Run the app with `cargo run --release -p libretune-gpui` (debug builds
-are much slower).
+hand; [HANDTEST.md](HANDTEST.md) gathers them into one checklist. Run the app with
+`cargo run --release -p libretune-gpui` (debug builds are much slower), or make an
+installer with `scripts/package.sh`.
 
 ## Improved
 
@@ -169,8 +171,8 @@ are much slower).
 
 ### User manual
 
-- **Rewritten for this app** — 38 short pages in the order a newcomer needs them, with this app's menus, buttons and screens (main's 57 000 words describe React's, and some features that aren't reachable). The shortcuts page lists your own keys as they are set; Help › Keyboard Shortcuts opens it. Developer pages stay in `docs/src`. Test: follow a page you know well step by step, such as Your First Project or Reviewing the Changes. Look for: anything named that isn't there, or works differently. *(waiting for the hand test)*
-- **Manual tab** — in a tab: the contents grouped like the online manual (Getting Started, Tuning…), a search over every page, "On this page" for long pages, links to a heading landing on it, and Back. It reopens at the page and place it was left. Test: Help › User Manual, search "wideband", open a result, follow a link, Back. Look for: the heading list follows the scroll; web links open the browser. *(waiting for the hand test)*
+- **Rewritten for this app** — 38 short pages in the order a newcomer needs them, with this app's menus, buttons and screens (main's 57 000 words describe React's, and some features that aren't reachable). The shortcuts page lists your own keys as they are set; Help › Keyboard Shortcuts opens it. They replace main's in `docs/src`; developer pages are in `docs/technical`. Test: follow a page you know well step by step, such as Your First Project or Reviewing the Changes. Look for: anything named that isn't there, or works differently. *(waiting for the hand test)*
+- **Manual tab** — in a tab: the contents grouped like the online manual (Getting Started, Tuning…), a search over every page, "On this page" for long pages, links to a heading landing on it, Back, and Open in browser. It reopens at the page and place it was left. Test: Help › User Manual, search "wideband", open a result, follow a link, Back. Look for: the heading list follows the scroll; web links open the browser. *(waiting for the hand test)*
 
 ![The manual tab](screenshots/manual.png)
 
@@ -195,9 +197,17 @@ are much slower).
 
 ### About and updates
 
-- **About** — a Settings section instead of a dialog: version and build, GitHub and Documentation, the licence, and the update check. Help › About LibreTune and Tools › Check for Updates… open it. A newer release shows its notes; until the app is packaged (M11) the button downloads it from GitHub rather than installing in place. The quiet check at start stays, as a toast. Test: Help › About LibreTune, Check now. Look for: "LibreTune 0.1.0 is the newest" or the newer version's notes; offline, a plain "Couldn't check". *(waiting for the hand test)*
+- **About** — a Settings section instead of a dialog: version and build, GitHub and Documentation, the licence, and the update check. Help › About LibreTune and Tools › Check for Updates… open it. A newer release shows its notes. The quiet check at start stays, as a toast. Test: Help › About LibreTune, Check now. Look for: "LibreTune 0.1.0 is the newest" or the newer version's notes; offline, a plain "Couldn't check". *(waiting for the hand test)*
 
 ![Settings › About](screenshots/about.png)
+
+- **Install and restart** — as on main, and it asks first when the tune isn't burned or a log is running (main restarted at once), then shows the download's progress. A `.deb` or portable `.exe` gets a link to the download instead of failing. Test: only with a signed release to update to. Look for: the new version in About, everything open as it was. *(waiting for the hand test)*
+
+### Installers and building
+
+- **Smaller, one program** — no browser engine or web files; the manual, demo definition, fonts and translations are inside the program. Same installers and names as main (AppImage, `.deb`, `.dmg`, setup `.exe`, `.msi`, portable `.exe`), without the `.rpm`. Test: install over the Tauri app. Look for: one LibreTune, not two, and its old files gone. *(built and run on macOS only so far)*
+- **Updating from the Tauri app** — the same signing key and release feed, so 0.1 copies are offered this app as an ordinary update. Test: with the first release. Look for: the update installing and starting.
+- **One script to build with** — `scripts/package.sh` makes the installers here as in CI; no Node.js or npm. `scripts/setup-dev.sh` installs what Linux needs.
 
 ### Start Here
 
@@ -291,7 +301,8 @@ are much slower).
 
 ## Left out or not yet built
 
-- **Not yet seen on Windows/Linux** — title-bar menus with Alt access keys; translated menus and the language setting (i18n) are not built.
+- **Not yet seen on Windows/Linux** — it compiles on Linux (Ubuntu 22.04); no window has been opened there, and nothing has been built on Windows.
+- **`.rpm` packages** — the packaging tool can't make them; Fedora users have the AppImage.
 - **Menus and toolbar** — Edit › Reset to Defaults, View › Dashboard and Theme ▸, Help › Keyboard Shortcuts; title-bar Open Tune, Connect and Settings.
 - **Sidebar and tabs** — greyed items with the reason their condition fails (the palette says it); the dirty dot on tabs; status bar paging.
 - **Tables** — the big step, PageUp/PageDown and step sizes; the λ preview beside AFR tables; live readout for GPPWM and user tables; heatmap scheme choice; curve Scale and axis Min/Max; a gauge beside curves and in dialogs; liveGraph in dialogs; 3D wireframe, pan, picking, trail, axis box and info bar.

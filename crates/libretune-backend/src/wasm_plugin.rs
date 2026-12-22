@@ -1,4 +1,4 @@
-//! WASM plugin Tauri commands.
+//! WASM plugins.
 //!
 //! Frontend interface to the sandboxed WebAssembly plugin runtime
 //! (see `libretune_core::plugin_system`).

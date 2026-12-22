@@ -1,4 +1,4 @@
-//! Tune migration & metadata Tauri commands.
+//! Tune migration & metadata.
 
 use crate::{Backend, BackendResult};
 use libretune_core::tune::{ConstantManifestEntry, IniMetadata, MigrationReport};

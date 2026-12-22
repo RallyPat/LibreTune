@@ -10,9 +10,10 @@ Tauri-free `libretune-backend` crate (step 1, merged as #393–#422).
   maintainer's fork after every working session. No pull requests until the
   whole migration is done; then one PR (or a split) and the licence change.
 - Main is merged in about weekly. Never rebased, never force-pushed.
-- The Tauri app is left untouched on this branch until the switch-over, so
-  merges from main stay clean. The new UI is its own crate,
-  `crates/libretune-gpui`.
+- The Tauri app was left untouched on this branch until 2026-12-22, so merges
+  from main stayed clean, then removed (M11). From here a merge that changes
+  `crates/libretune-app` conflicts: keep the deletion, and port the change.
+  The new UI is its own crate, `crates/libretune-gpui`.
 - gpui-kit is pinned (`=0.13.0`, on gpui `=0.3.0`) and bumped on purpose.
 - Logic stays in `libretune-backend` / `libretune-core`; the UI crate only
   draws and forwards.
@@ -151,15 +152,15 @@ TCP stands in for an ECU.
      asked by themselves once the wizard is open, others when pressed. The
      Connect dialog stays, with Find My ECU… in it.
   4. The manual's pages rewritten for this app. *Built 2026-12-22, waiting
-     for the hand test.* 38 short pages in `libretune-gpui/manual`, read
+     for the hand test.* 38 short pages in `docs/src`, read
      into the binary instead of main's, which stay as they are for the
      Tauri app. They follow a newcomer's order (Getting Started, Tuning,
      AutoTune, Watching and Logging, Your Tune's Files, Tools, AI
-     Assistant, Reference); what only developers need stays in `docs/src`.
+     Assistant, Reference); what only developers need is in `docs/technical`.
      Tests check every link, heading and picture, and that each menu item
      and Settings section named exists. The shortcuts page is filled in
      with the keys as they are set (Help › Keyboard Shortcuts opens it).
-     Open in browser is gone until the pages are on the web (M11). The
+     Open in browser works once the pages are on main. The
      empty Settings › AutoTune page went too: its set-up is on the tab.
   5. The copy pass: the rest of the app translated. *After the hand tests
      of M8–M10, which will still change wording: about 2,350 strings, into
@@ -173,6 +174,24 @@ TCP stands in for an ECU.
      side; Mode alone picks the side. A knob or dot on a very light accent
      is dark (`Colors::knob`), and a held button in a theme with strong
      borders takes the accent's tint (`ui::held_button`).
+  2. Remove Tauri. *Built 2026-12-22, waiting for the hand test.* The demo
+     definition, translations and icons moved out of `libretune-app` first,
+     then the manual became `docs/src`. `scripts/package.sh` makes the
+     installers with `cargo-packager`, by the same makers as Tauri's bundler:
+     the identifier, product name, package name and MSI upgrade code are kept,
+     so an installed 0.1 copy is upgraded, and so are the release feed's keys
+     and the signing key, so it can be updated to this app from inside.
+     "Install and restart" is `cargo-packager-updater`'s installing, on our
+     own reading of the feed (its reader refuses the `.deb` entry). The whole
+     update was run on macOS against a local feed with a stand-in new version
+     (`LIBRETUNE_DEBUG_OPEN=About:install` in a debug build made with
+     `LIBRETUNE_UPDATE_FEED` and `LIBRETUNE_UPDATE_KEY`). The macOS signature
+     needs `packaging/entitlements.plist`, or loading a plugin ends the app.
+     Compiled on Ubuntu 22.04; Windows and the Linux installers
+     need a CI run, and Actions are off on the fork.
+  3. Before the PR: use LibreTune's own folders and keychain entry instead of
+     `LibreTune-gpui` / `LibreTuneProjects-gpui`, so people upgrading find
+     their projects. Left for last, as it points test copies at real ones.
 - **M9 built (2026-12-21), waiting for the hand tests** in
   `HANDTEST.md`, after the "Palette" and "Windows" boards of the canvas. Panes and the quit prompt were built early (M1).
   1. Find anything, the command palette (#423). *Built 2026-12-21,

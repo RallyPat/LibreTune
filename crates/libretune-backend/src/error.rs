@@ -1,7 +1,6 @@
 //! The error a session operation returns.
 
-/// Why a session operation failed. The message is shown to the user as is,
-/// so the wording matches what the Tauri commands have always returned.
+/// Why a session operation failed. The message is shown to the user as is.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BackendError {
     #[error("No project open")]
@@ -33,7 +32,7 @@ impl From<&str> for BackendError {
     }
 }
 
-/// Tauri commands return `Result<_, String>`; this lets them use `?`.
+/// For the callers that keep only the message.
 impl From<BackendError> for String {
     fn from(error: BackendError) -> Self {
         error.to_string()

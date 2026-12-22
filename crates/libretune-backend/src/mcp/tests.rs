@@ -1,8 +1,8 @@
 //! Tests for the local MCP server.
 //!
-//! Everything here runs without a `tauri::App`: the handler is built over a
+//! Everything here runs without an app: the handler is built over a
 //! stub [`ReadToolExecutor`], which is exactly why the production handler
-//! takes a factory instead of an `AppHandle`.
+//! takes a factory instead of the backend.
 
 use std::sync::Arc;
 

@@ -1,10 +1,8 @@
 //! The state of one running LibreTune: the open project, the loaded
 //! definition and tune, the ECU connection and the background tasks.
 //!
-//! There is one [`Backend`] per process. The UI shell owns it (Tauri keeps it
-//! as managed state) and every operation reads or locks its fields. The
-//! fields are `pub` while the Tauri commands still lock them directly; they
-//! move behind methods as the commands move into this crate.
+//! There is one [`Backend`] per process. The app owns it, and every operation
+//! reads or locks its fields.
 
 use libretune_core::autotune::{
     AutoTuneAuthorityLimits, AutoTuneFilters, AutoTuneReferenceTables, AutoTuneSettings,

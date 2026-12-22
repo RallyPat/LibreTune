@@ -4,8 +4,8 @@
 //! `libretune-core` does the ECU work (INI parsing, protocols, tunes,
 //! AutoTune). This crate holds what an app adds on top: the open project and
 //! connection, settings, background tasks, and the events that tell the UI
-//! something changed. The Tauri app is a thin shell over it, and the planned
-//! GPUI app will be another. The shell implements [`Host`].
+//! something changed. The desktop app (`libretune-gpui`) draws it, and
+//! implements [`Host`].
 
 pub mod adaptive_timing;
 pub mod afr_delay_test;

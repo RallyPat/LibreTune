@@ -1,4 +1,4 @@
-//! Table comparison Tauri command.
+//! Table comparison.
 
 use crate::{Backend, BackendResult};
 use libretune_core::ini::EcuDefinition;

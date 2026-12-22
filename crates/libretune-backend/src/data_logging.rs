@@ -1,4 +1,4 @@
-//! Data logging Tauri commands.
+//! Data logging.
 
 use crate::{Backend, BackendResult};
 use libretune_core::datalog::DataLogger;

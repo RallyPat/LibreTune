@@ -1,34 +1,32 @@
 # LibreTune Architecture
 
 This document describes module boundaries and the high-level shape of the
-LibreTune codebase. It was originally written at the Phase 1–8 cleanup pass
-(April 2026) and is updated as the codebase evolves (last reviewed December
-2026).
+LibreTune codebase (last reviewed December 2026).
 
 ## Workspace layout
 
-LibreTune is a Cargo + npm hybrid laid out as a Cargo workspace plus a
-front-end Tauri app:
+LibreTune is a Cargo workspace of three crates, each depending only on those
+above it:
 
 ```
 crates/
-  libretune-core/       # Pure-Rust domain library (no Tauri, no Tokio runtime)
-  libretune-backend/    # App state and operations (no UI toolkit); depends on core
-  libretune-app/        # React/Vite frontend
-    src/                # TypeScript/TSX
-    src-tauri/          # Tauri shell (Rust); forwards every command to the backend
-docs/                   # mdBook documentation
-reference/              # External reference material (TunerStudio INIs, ECU
-                        # software for format study) — not shipped
-scripts/                # Dev / release / packaging helpers
+  libretune-core/       # ECU work: INI, protocols, tunes, AutoTune maths
+  libretune-backend/    # App state and operations (no UI toolkit)
+  libretune-gpui/       # The desktop app, drawn with GPUI
+docs/
+  src/                  # The user manual, also embedded in the app
+  technical/            # Pages for developers
+  gpui/                 # How the app was moved off Tauri, and its CSS reference
+packaging/              # What the installers are made of
+reference/              # Pinned firmware sources to check against (not in git)
+scripts/                # Setup, checks, packaging
 ```
 
 ## Crate boundaries
 
 ### `libretune-core`
 
-Pure domain logic, no UI, no Tauri, no async runtime in the public API.
-Public modules (post-Phase 7):
+Pure domain logic, no UI, no async runtime in the public API. Public modules:
 
 - `action_scripting` — Lua-driven controller-command scripts.
 - `agent`, `llm` — AI-assistant orchestrator (tools, capability tiers,
@@ -56,8 +54,6 @@ Public modules (post-Phase 7):
 - `pin_conflict` — Pin conflict scan and gating rules (a switched-off
   feature does not claim its pin; 'Board Default' is not a pin).
 - `plugin_api`, `plugin_system` — WASM plugin host + plugin-facing API.
-  (The legacy Java plugin host has been removed; see Phase 3 in the
-  changelog.)
 - `project` — Project model, repository, online-INI repository.
 - `protocol` — `Connection`, `ConnectionState`, transport abstractions
   (Serial, TCP, in-process simulator).
@@ -70,6 +66,8 @@ Public modules (post-Phase 7):
   cell-equalize. Pure value-in / value-out helpers.
 - `tune` — `TuneFile`, `TuneCache`, `PageState`, migration.
 - `tune_view` — `.tuneView` format support for TunerStudio project import.
+- `updates` — what the release feed says: is there a newer version, and which
+  file is for this copy.
 - `unit_conversion` — Unit conversions used by both UI and analysis.
 
 The `prelude` module re-exports the most commonly used types so callers
@@ -79,172 +77,87 @@ can `use libretune_core::prelude::*;`.
 
 Everything an app adds on top of `libretune-core`: the open project, the
 loaded INI and tune, the ECU connection and realtime stream, AutoTune,
-logging, dashboards, settings and background tasks. It does not depend on
-Tauri or any other UI toolkit, so the planned native (GPUI) UI can sit on the
-same crate; CI enforces that with `scripts/check-backend-deps.sh`.
+logging, dashboards, settings and background tasks. It does not depend on a UI
+toolkit, so all of it can be tested without one; CI enforces that with
+`scripts/check-backend-deps.sh`.
 
 - **`Backend`** (`state.rs`) holds the state of one running app. Every
-  operation is a `Backend` method returning `BackendResult<T>`; `BackendError`
-  converts to the `String` error the frontend expects.
+  operation is a `Backend` method returning `BackendResult<T>`.
 - **`Host`** (`host.rs`) is the only way the backend reaches the shell it
   runs in: the app data, projects and INI folders, the demo INI, opening a
   URL, and `Host::emit(Event)`.
-- **`Event`** (`events.rs`) is every event the backend sends to the UI. Its
-  wire names and payloads are pinned by a contract test, so the frontend sees
-  exactly what it did when the logic lived in Tauri.
-- One module per topic, named like the Tauri command module that forwards
-  to it: `connection.rs`, `sync_ecu_data.rs`, `realtime_stream.rs`,
-  `table_ops.rs`, `table_file_io.rs`, `start_autotune.rs`,
-  `afr_delay_test.rs`, `data_logging.rs`, `dash_files.rs`, `settings.rs`,
-  `git.rs`, `firmware_update.rs`, … A few topics with their own state and
-  background task are directories instead: `mcp/` (the local read-only MCP
-  server) and `discord/` (opt-in Rich Presence over Discord's local IPC —
-  `ipc.rs` for the wire, `presence.rs` for the status text, `task.rs` for
-  the throttled task, `control.rs` for the `Backend` methods).
+- **`Event`** (`events.rs`) is every event the backend sends to the UI.
+- One module per topic: `connection.rs`, `sync_ecu_data.rs`,
+  `realtime_stream.rs`, `table_ops.rs`, `start_autotune.rs`, `data_logging.rs`,
+  `dash_files.rs`, `settings.rs`, `firmware_update.rs`, `update_install.rs`, … A
+  few topics with their own state and background task are directories instead:
+  `mcp/` (the local read-only MCP server) and `discord/` (opt-in Rich Presence
+  over Discord's local IPC).
 - Tests live next to the code and run without a UI: `Backend::for_test()`,
   or `Backend::new(RecordingHost::new())` to check the events sent, and the
   fixtures in `test_fixtures.rs` (temporary projects, a connection to
   core's ECU simulator). `cargo test -p libretune-backend`.
 
-### `libretune-app/src-tauri`
+### `libretune-gpui`
 
-The Tauri shell, with no logic of its own:
+The desktop app: drawing and input, no logic of its own. It is built with
+[GPUI](https://gpui.rs) through `gpui-kit`, which adds text fields, menus,
+dialogs and the like.
 
-- `lib.rs` builds the `Backend` (with `TauriHost`) at startup and keeps it
-  as Tauri state (`AppState = Arc<Backend>`), and lists every command in
-  `tauri::generate_handler![…]`.
-- `host.rs` is `TauriHost`: the paths Tauri resolves and `emit` to the
-  webview.
-- `src-tauri/src/commands/` (~80 files) holds one-line forwarders:
+- `main.rs` starts a Tokio runtime for the backend, builds the `Backend` and
+  opens the window.
+- `bridge.rs` joins the two: `GpuiHost` is the backend's `Host`, and
+  `BackendHandle::run` runs an operation on the runtime and gives a future to
+  await on the main thread. Events become UI updates, at most once a frame.
+- `workspace.rs` is the window: title bar, sidebar, panes of tabs, status bar,
+  and every app-wide command. `workspace/` holds tabs in their own windows
+  (`popouts.rs`), the tour and "Show me where" (`hints.rs`), which view a tab
+  opens (`views.rs`) and hooks for screenshots (`debug.rs`).
+- One module per view: `table_view.rs`, `dialog_view.rs`, `log_view.rs`,
+  `autotune_view.rs`, `dash/`, …
+- `ui/` holds the components pages are built from, listed in `ui/mod.rs`;
+  `theme/` the palettes and text sizes; `docs/gpui/lt.css` is the reference for
+  both, and tests hold the palettes to it.
+- `layout.rs` and `view_state.rs` keep how everything was left, so the app
+  reopens the same way.
+- `locales/` has the translations (`i18n.rs`), `assets/` the fonts and icons.
+  Both are built into the program, as are the manual and the demo's INI, so the
+  installed app is one file.
 
-  ```rust
-  #[tauri::command]
-  pub async fn command_name(
-      state: tauri::State<'_, AppState>,
-      param: Type,
-  ) -> Result<ReturnType, String> {
-      Ok(state.command_name(param).await?)
-  }
-  ```
+Adding an operation means writing the `Backend` method with its tests in
+`crates/libretune-backend/src/<topic>.rs`, then calling it from a view with
+`BackendHandle::run`.
 
-Adding a command means: write the `Backend` method (and its tests) in
-`crates/libretune-backend/src/<topic>.rs`, add the forwarder to
-`commands/<topic>.rs`, and register it in `lib.rs`. Commands that still
-hold logic (the AI assistant and the MCP server, being moved) should be
-moved into the backend, not extended.
+## Where state lives
 
-### `libretune-app/src` (frontend)
+- **The project, tune, connection and settings** live in
+  `libretune_backend::Backend`.
+- **What a view shows** lives in the view (a GPUI entity), filled from the
+  backend. A tab, a pane's layout and a view's own state are saved a moment after
+  they change, and on quit.
+- **App-wide choices** (theme, units, custom keys, the last update check) are GPUI
+  globals.
+- Dashboards are `.dash` files in both crates and on disk; there is no separate
+  model of our own.
 
-React + Vite + TypeScript. The current shape:
+## Installers and updating
 
-```
-src/
-  App.tsx               # Top-level orchestrator (~1.4k lines, heavily
-                        # decomposed: most logic lives in hooks/ + components/)
-  main.tsx              # Provider tree (Theme, Loading, Toast, UnitPrefs)
+`scripts/package.sh` builds the program and has `cargo-packager` make the
+installers from `packaging/Packager.toml.in`; the release and nightly workflows
+run the same script. A release also carries `latest.json`: which file updates
+which kind of install, each signed. The app reads it at start
+(`update_check.rs`), and *Install and restart* downloads the right file, checks
+the signature and replaces this copy (`update_install.rs`). Copies it can't
+replace, from a `.deb` or a portable `.exe`, get a link to the download.
 
-  contexts/             # Cross-cutting React providers
-    LoadingContext.tsx
-    ToastContext.tsx
-    useUnitPreferences.tsx
-
-  hooks/                # Custom hooks (most "side-effect" code lives here)
-    useBackendEventListeners.ts
-    useEcuEventListeners.ts
-    useGlobalShortcuts.ts
-    useIniDefaultsLoader.ts
-    useRealtimeStream.ts
-    useTabPopout.ts
-    useTableCurveRefresh.ts
-
-  menus/                # Menu + toolbar definitions (data with callbacks)
-    buildMenuItems.ts
-    buildToolbarItems.tsx
-
-  stores/               # Zustand stores
-    realtimeStore.ts    # Per-channel realtime subscriptions
-
-  services/             # Singletons / non-React glue
-    hotkeyService.ts
-    openTarget.ts
-    …
-
-  components/
-    common/             # Shared primitives (Dialog, Button, FormField,
-                        # EmptyState, ErrorBoundary)
-    dialogs/
-      DialogRenderer.tsx        # Generic INI-driven dialog renderer
-      types.ts                  # DialogComponent / DialogDefinition / etc.
-      fields/                   # Per-component-kind renderers
-        Indicator.tsx
-        IndicatorPanelRenderer.tsx
-        CommandButton.tsx
-      <DialogName>.tsx          # Concrete dialogs (BaseMap, Connection, …)
-    dashboards/                 # TsDashboard + gauge editor + import
-    tables/                     # 2D / 3D table editors
-    curves/                     # Curve editor
-    tuner-ui/                   # The active layout chrome
-                                # (TunerLayout, MenuBar, Toolbar, StatusBar,
-                                #  Sidebar, AutoTune, Console, …)
-    hardware/                   # Port editor
-    SettingsView.tsx            # Inline project settings surface
-    DialogOverlays.tsx          # Mounts every modal overlay
-    TabContentRouter.tsx        # Maps active-tab id → component
-    PluginPanel.tsx             # WASM plugin host UI
-
-  themes/                       # Theme provider + CSS variables
-  styles/                       # Global stylesheets
-  types/                        # App-wide TS types (mirroring Rust shapes)
-  utils/                        # Pure helpers (formatError, buildSidebarItems, …)
-  i18n/                         # Translation strings
-```
-
-### Frontend ↔ backend contract
-
-- The frontend never talks to hardware directly. Every effect that touches
-  the ECU, the filesystem, or settings goes through a Tauri command in
-  `src-tauri/src/commands/`, which forwards to a `Backend` method.
-- Realtime data flows via Tauri events: the backend emits `realtime:update`
-  packets, and `useRealtimeStream` hydrates the Zustand store; components
-  subscribe per-channel using `useChannelValue` / `useChannels` to avoid
-  re-rendering parents at the realtime cadence.
-- Default dashboards (Basic / Tuning / Racing) are seeded by Rust at first
-  launch via `create_default_dashboard_files`; the frontend treats these
-  like any other dashboard via `list_available_dashes` / `get_dash_file`.
-- The TunerStudio `.dash` / `.gauge` XML format is the canonical dashboard
-  representation in both Rust core (`libretune_core::dash`) and the
-  frontend; there is no separate "native" intermediate model.
-
-## State management
-
-- **Server / domain state** lives in Rust, in `libretune_backend::Backend`
-  (mutexes around `EcuDefinition`, `TuneCache`, `Connection`, project,
-  settings).
-- **Realtime channel data** lives in the Zustand store
-  (`stores/realtimeStore.ts`) and is subscribed to per-channel.
-- **UI state** lives in React (`useState` / `useReducer`).
-- **Cross-cutting UI services** (loading overlay, toast queue, unit
-  preferences) live in dedicated providers under `src/contexts/`.
-
-## Build / test entrypoints
+## Build and test
 
 ```sh
-# Workspace builds + tests
-cargo build --workspace
-cargo test  --workspace
+cargo run -p libretune-gpui
+cargo test --workspace
+cargo clippy --workspace -- -D warnings
 scripts/check-backend-deps.sh   # the backend must not depend on a UI toolkit
-
-# Frontend
-cd crates/libretune-app
-npm install
-npm run dev          # Vite only
-./scripts/tauri-dev.sh  # Full Tauri dev (preferred)
-npm run typecheck    # Typecheck
-npm run test:run     # Vitest
-npm run build        # Production bundle
 ```
-
-See `scripts/` for the release / packaging helpers.
 
 ## TunerStudioMS spec compliance
 
@@ -265,8 +178,8 @@ subsystems:
   same role without a proprietary backend.
 - **Java plugin SPI** (TS plugin classpath, `*.tsplugin` jars). LibreTune
   uses a WASM plugin host (`wasmtime`) by design — see
-  [DEPRECATION_NOTICE.md](../DEPRECATION_NOTICE.md). Java SPI is not a
-  goal and will not be re-introduced.
+  [the plugin system](technical/plugin-system.md). Java SPI is not a goal and
+  will not be re-introduced.
 - **Proprietary VE Analyze / WUE Analyze algorithms**. LibreTune ships
   its own AutoTune implementation (see `crates/libretune-core/src/autotune/`).
   We accept feature requests but will not lift TS's algorithm verbatim.

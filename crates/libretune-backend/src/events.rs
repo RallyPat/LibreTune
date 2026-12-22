@@ -1,10 +1,8 @@
 //! Events a session sends to the UI.
 //!
-//! Each variant is one event the Tauri frontend listens for. [`Event::name`]
-//! and [`Event::payload`] are exactly what the frontend has always received,
-//! so the Tauri shell forwards them unchanged; the GPUI shell will match on
-//! the variants instead. Variants are added as the code that sends them moves
-//! into this crate.
+//! The app matches on the variants. [`Event::name`] and [`Event::payload`]
+//! are the same events as a name and JSON, for the tests and for anything that
+//! isn't Rust.
 
 use serde::Serialize;
 

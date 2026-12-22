@@ -5,16 +5,15 @@
 //! both failed with "Command not found". A tuning session's reference table
 //! could be built but never kept.
 //!
-//! This is the *only* general file read/write pair exposed to the webview. A
+//! This is the *only* general file read/write pair offered to the app. A
 //! second, identical pair (`read_text_file` / `write_text_file`) used to live in
 //! `data_logging.rs`; it was deleted and its callers pointed here so there is
 //! one place to enforce the fence below.
 //!
 //! Paths are supposed to come from the native file dialog, so they are the
-//! user's own choice rather than anything this code invents - but nothing on the
-//! Tauri invoke boundary enforces that, and `tauri.conf.json` sets `"csp": null`,
-//! so any script that reaches the webview could otherwise read `~/.ssh/id_rsa`
-//! or overwrite a shell profile. [`resolve_user_path`] confines both commands to
+//! user's own choice rather than anything this code invents - but nothing
+//! enforces that here, so a bug could otherwise read `~/.ssh/id_rsa` or
+//! overwrite a shell profile. [`resolve_user_path`] confines both to
 //! the directories a file dialog would realistically land in.
 
 use crate::{Backend, BackendResult};
@@ -173,9 +172,7 @@ mod tests {
         );
     }
 
-    /// The invoke boundary is reachable by anything running in the webview, and
-    /// `tauri.conf.json` sets no CSP. These commands must not be a general
-    /// filesystem.
+    /// These must not be a general filesystem, whoever calls them.
     #[tokio::test]
     async fn a_path_outside_every_allowed_root_is_refused() {
         // Absolute on the platform under test: a POSIX `/etc/...` path is not

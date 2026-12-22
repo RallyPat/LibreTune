@@ -157,6 +157,24 @@ ECU unless they say otherwise.
   in a dark car and Contrast in the sun; the theme still there after a
   restart.
 
+## The packaged app (M11, from 2026-12-22)
+
+- [ ] **The Mac app** — `scripts/package.sh`, open the `.dmg` from `dist/`,
+  drag LibreTune to Applications, start it. Look for: the icon in the Dock and
+  Finder; the version in Settings › About; the Demo ECU opening; a plugin
+  running (macOS used to end the signed app there); the manual's
+  Open in browser (its pages are only on the web once this is merged).
+- [ ] **Sign in with ChatGPT** — Settings › AI Assistant, ChatGPT plan,
+  Continue. It never opened the browser before 2026-12-22. Look for: the
+  sign-in page opening, and the account listed after it.
+- [ ] **Windows and Linux** — install and open it on each; the title-bar menus,
+  a serial connection, file dialogs. Look for: one LibreTune where the Tauri app
+  was installed before.
+- [ ] **Install and restart** — needs a signed release, or a build with a test
+  feed (CONTRIBUTING.md, Release Builds). Change a value first. Look for: the
+  question about unburned changes; the new version running with everything as
+  it was.
+
 ## Hardware
 
 - [ ] **CAN bus on a real SLCAN adapter** (from about 2026-12-31) — the CAN

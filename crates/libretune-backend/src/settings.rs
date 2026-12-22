@@ -371,7 +371,7 @@ fn save_settings_locked(settings_path: &Path, settings: &Settings) {
 
 /// Process-wide lock serializing ALL settings read-modify-write cycles.
 ///
-/// Why: Tauri commands run concurrently on the async runtime, and settings
+/// Why: operations run concurrently on the async runtime, and settings
 /// updates used to be unsynchronized `load_settings` → mutate → `save_settings`
 /// sequences. Two races resulted:
 ///

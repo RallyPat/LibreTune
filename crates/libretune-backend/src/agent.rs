@@ -1,4 +1,4 @@
-//! Tauri commands for the AI assistant agent loop.
+//! The AI assistant agent loop.
 //!
 //! These wrap the [`libretune_core::agent`] orchestrator and
 //! [`libretune_core::llm`] provider client. They never apply changes: a turn

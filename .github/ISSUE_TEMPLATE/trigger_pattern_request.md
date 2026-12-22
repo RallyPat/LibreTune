@@ -63,6 +63,5 @@ If you're reporting this to track that a pattern is missing, please provide:
 ## Documentation Reference
 
 For detailed information on trigger pattern support, see:
-- [NISSAN_QG18_TRIGGER_SETUP.md](../../docs/NISSAN_QG18_TRIGGER_SETUP.md)
-- [FAQ - Trigger Patterns](../../docs/src/faq.md#trigger-patterns)
-- [Supported ECUs](../../docs/src/reference/supported-ecus.md#trigger-patterns)
+- [Trigger loggers](../../docs/src/tools/trigger.md)
+- [Supported ECUs](../../docs/src/reference/supported-ecus.md)

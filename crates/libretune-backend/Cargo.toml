@@ -7,9 +7,8 @@ license.workspace = true
 edition.workspace = true
 repository.workspace = true
 
-# This crate must never depend on a UI toolkit (Tauri, GPUI, ...): both the
-# current Tauri app and the planned GPUI app sit on top of it. CI checks this
-# with scripts/check-backend-deps.sh.
+# This crate must never depend on a UI toolkit (GPUI, ...), so its logic can be
+# tested without one. CI checks this with scripts/check-backend-deps.sh.
 
 [features]
 # `testing::RecordingHost` and `Session::for_test`, for this crate's tests and

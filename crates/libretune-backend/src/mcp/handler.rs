@@ -3,10 +3,10 @@
 //!
 //! This module owns the protocol translation only — no sockets, no HTTP
 //! (that is [`super::server`]), and no tune knowledge (that is
-//! [`libretune_core::agent`] and the Tauri-side [`ReadToolExecutor`]).
+//! [`libretune_core::agent`] and the backend's [`ReadToolExecutor`]).
 //!
 //! The handler is deliberately built over an `Arc<dyn ReadToolExecutor>`
-//! rather than a `tauri::AppHandle`: the executor trait is the same seam the
+//! rather than the backend itself: the executor trait is the same seam the
 //! in-app assistant already runs through, so the MCP surface can never
 //! drift from what the assistant sees, and the tests below can drive the
 //! whole handler with a stub executor instead of a live app.

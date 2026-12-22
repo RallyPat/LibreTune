@@ -389,7 +389,16 @@ impl Workspace {
                                         .into(),
                                 ),
                                 date: None,
-                                packages: Default::default(),
+                                // For a Mac app, to see its button.
+                                packages: ["aarch64", "x86_64"]
+                                    .map(|arch| {
+                                        let package = libretune_core::updates::Package {
+                                            url: "https://example.invalid/a.app.tar.gz".into(),
+                                            signature: String::new(),
+                                        };
+                                        (format!("darwin-{arch}"), package)
+                                    })
+                                    .into(),
                             },
                         ),
                     )));

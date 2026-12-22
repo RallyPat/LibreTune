@@ -7,7 +7,7 @@
 
 [![](https://dcbadge.limes.pink/api/server/5X7tFUfqCr)](https://discord.gg/5X7tFUfqCr)
 
-Modern, open-source ECU tuning software for Speeduino, rusEFI, epicEFI, and other INI-compatible aftermarket engine control units. Built with a Rust core and a native desktop UI via Tauri.
+Modern, open-source ECU tuning software for Speeduino, rusEFI, epicEFI, and other INI-compatible aftermarket engine control units. Written in Rust, with a native desktop UI drawn on the graphics card (GPUI): no browser inside.
 
 > ⚠️ **Pre-release software.** LibreTune is under active development and has not shipped a stable release yet. The [nightly build](https://github.com/RallyPat/LibreTune/releases/tag/nightly) is the recommended way to run it — it is rebuilt whenever there are new commits and published only after the full test suite passes. Expect rough edges, and keep backups of your tunes. Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) and the [CHANGELOG](CHANGELOG.md) for what's landed recently.
 
@@ -19,7 +19,7 @@ Download the latest **[nightly build](https://github.com/RallyPat/LibreTune/rele
 
 | Platform | Download | How to run |
 |----------|----------|------------|
-| **Linux** | `AppImage` (recommended; `.deb` and `.rpm` also available) | `chmod +x LibreTune-nightly-*.AppImage`, then run it — no install needed |
+| **Linux** | `AppImage` (recommended; `.deb` also available) | `chmod +x LibreTune-nightly-*.AppImage`, then run it — no install needed |
 | **Windows** | Portable `EXE` | Download and run — no installer needed |
 | **macOS** | `aarch64` DMG for Apple Silicon (M1+), `x64` DMG for Intel — not universal | Drag **LibreTune** to `Applications`, then see the first-run note below |
 
@@ -35,7 +35,7 @@ Download the latest **[nightly build](https://github.com/RallyPat/LibreTune/rele
 
 </details>
 
-![LibreTune VE Table](docs/screenshots/vetable.png)
+![The dashboard: instrument cards, with the engine traces below](docs/src/screenshots/dashboard.png)
 
 ## Features
 
@@ -43,10 +43,10 @@ Download the latest **[nightly build](https://github.com/RallyPat/LibreTune/rele
 Starting from a blank tune? Describe your engine — cylinders, displacement, injector size, fuel type, aspiration — and LibreTune generates a conservative, driveable starting tune: VE, ignition, and AFR tables plus cranking and warmup enrichment curves. Available from the new-project flow or **Tools → Generate Base Map**; individual tables can also be regenerated in place via the table editor's **Generate…** action.
 
 ### Table Editing
-Full-featured 2D grid editor with 3D surface visualization, keyboard navigation, and live ECU cursor tracking. Includes Set Equal, Scale, Interpolate, Smooth, Re-bin, Copy/Paste, table comparison, per-table generation, and direct Burn to ECU.
+A grid editor with a heatmap, 3D surface, slice view, keyboard navigation and the live operating point with its trail. Set Equal, Scale, Interpolate, Smooth, Re-bin, Copy/Paste, table comparison, per-table generation, `.table` files, undo, and Burn.
 
 ### Dashboards & Gauges
-Import existing .dash files or build layouts from scratch with 13 gauge types (analog dials, bar gauges, sweep gauges, digital readouts, line graphs, histograms, tachometers, and more). Drag-and-drop designer mode with three default dashboards included.
+Live instrument cards on a grid that fits the window. Import existing `.dash` files, or edit the layout: drag to swap, resize, and pick any channel. Three default dashboards included.
 
 ### AutoTune
 Live fuel table recommendations based on AFR targets with heat map visualization, cell locking, authority limits, transient filtering, lambda delay compensation (fixed, flow-scaled, or measured via the built-in AFR Delay Test), and fuel-cut / railed-sensor exclusion.
@@ -55,32 +55,34 @@ Live fuel table recommendations based on AFR targets with heat map visualization
 Data logger with configurable sample rates, playback controls, CSV import/export, math channels, and alert rules. Tooth logger and composite logger for trigger pattern analysis. Text-based ECU console for rusEFI/FOME/epicEFI.
 
 ### Data Management
-Project-based workflow with restore points, Git-based tune versioning, CSV export/import, TunerStudio-compatible per-table `.table` import/export, TunerStudio project import, INI version tracking with automatic tune migration, and change annotations. Online INI search from Speeduino, rusEFI, and FOME GitHub repos, offered automatically on ECU signature mismatch.
+Projects with autosave and a change history: every edit can be undone, compared or restored, and checkpoints named. CSV and per-table `.table` import/export, TunerStudio project import, tune comparison, and tune migration between INI versions. Online INI search in the Speeduino, rusEFI and FOME GitHub repositories, offered when the ECU's signature doesn't match.
 
 ### Additional
 - **AI Assistant**: Bring-your-own-LLM co-pilot (OpenAI / Anthropic / Google / local Ollama or LM Studio, with one-click presets) that reads your tables, realtime data, and datalogs, diagnoses problems, and *proposes* validated, authority-clamped changes for explicit review — applied only after your approval (restore point first) and never burned automatically. OS-keychain API-key storage, capability tiers, pin-conflict warnings, and an "Ask AI" button on every table editor.
 - **MCP Server** (local, read-only): expose the same tune-inspection tools to external agents (Claude Code, Claude Desktop, any MCP client) over a loopback HTTP server with bearer auth. Off by default; no tool can edit a tune or touch the ECU.
 - **Discord Rich Presence** (opt-in): show what you're tuning on your Discord profile — the project and RPM, or with MAP/AFR/coolant at the Rich detail level. Talks only to the Discord desktop app on your own machine; no bot, token, or account link; never shows file paths or serial ports. Off by default.
-- **Multi-monitor**: Pop out any tab to its own window with bidirectional sync
-- **Unit preferences**: Temperature (°C/°F/K), pressure (kPa/PSI/bar/inHg), AFR/Lambda
-- **Performance calculator**: Estimated HP/torque curves and acceleration times
-- **Action scripting**: Record and replay tuning actions across tunes, with INI-backed validation
-- **Lua scripting**: Sandboxed Lua 5.4 engine for custom calculations, automated test sequences, and advanced data processing (**Tools → ECU Lua Editor**)
-- **Extensible**: WASM plugin system with sandboxing and permission model
-- **Localization**: i18n scaffold with English, Brazilian Portuguese (`pt-BR`), and Hungarian (`hu-HU`); add new locales under `crates/libretune-app/src/i18n/locales/`
-- **Demo mode**: Run the app without an ECU using the bundled simulator (Settings → Enable Demo Mode)
+- **Guidance**: Start Here walks a newcomer from connecting to a first tune, with a sensor check, *Find my ECU*, and a tour of the window
+- **Find anything**: ⌘K / Ctrl+K opens any command, table, field, channel or setting
+- **Workspace**: split panes, tabs in their own windows, and everything back as you left it
+- **Ten themes**, each with a night and a day side
+- **Unit preferences**: temperature (°C/°F/K), pressure (kPa/PSI/bar/inHg), AFR/Lambda
+- **Dyno data**: load dyno runs and compare them
+- **ECU Lua editor** for FOME, with completion, hover help and a function reference
+- **Plugins**: sandboxed WASM plugins with permissions
+- **Languages**: English, with menus and more in Brazilian Portuguese (`pt-BR`) and Hungarian (`hu-HU`); the texts are in `crates/libretune-gpui/locales/`
+- **Demo mode**: try everything without an ECU, on a simulated engine (**Demo ECU** on the welcome screen)
 
-For full documentation, open the in-app manual (**Help → User Manual** — bundled with every build, no internet needed) or read the [architecture overview](docs/architecture.md).
+For full documentation, open the manual (**Help → User Manual**, no internet needed; the same pages are in [docs/src](docs/src/introduction.md)), or read the [architecture overview](docs/architecture.md).
 
 ## Screenshots
 
-| Welcome Screen | Settings Dialog | Dashboard |
-|:--------------:|:---------------:|:---------:|
-| ![Welcome](docs/screenshots/welcome.png) | ![Settings](docs/screenshots/settingsdialog.png) | ![Dashboard](docs/screenshots/LibreTune_dash.png) |
+| Start Here | Reviewing AutoTune | Log |
+|:----------:|:------------------:|:---:|
+| ![Start Here](docs/src/screenshots/start-here.png) | ![Reviewing AutoTune's changes](docs/src/screenshots/autotune-review.png) | ![A log](docs/src/screenshots/log.png) |
 
-| AutoTune | ECU Settings | VE Table |
-|:--------:|:------------:|:--------:|
-| ![AutoTune](docs/screenshots/autotune.png) | ![ECU Settings](docs/screenshots/ECUSettings.png) | ![VE Table](docs/screenshots/vetable.png) |
+| Find my ECU | AI assistant | Lua editor |
+|:-----------:|:------------:|:----------:|
+| ![Find my ECU](docs/src/screenshots/find-ecu.png) | ![Reviewing the assistant's proposals](docs/src/screenshots/assistant-review.png) | ![The Lua editor](docs/src/screenshots/lua.png) |
 
 ## Supported ECUs
 
@@ -101,16 +103,15 @@ Prefer to compile it yourself? The same procedure works on Windows, macOS, and L
 <details>
 <summary><strong>Show build instructions</strong></summary>
 
-You will need **Rust (stable)** via [rustup](https://rustup.rs), **Node.js 20+**, and your platform's build dependencies — WebKitGTK packages on Linux, Visual Studio Build Tools on Windows, or the Xcode command-line tools on macOS. The exact lists are in [CONTRIBUTING.md](CONTRIBUTING.md):
+You will need **Rust (stable)** via [rustup](https://rustup.rs) and your platform's build tools: a few libraries on Linux (`scripts/setup-dev.sh` installs them), Visual Studio Build Tools on Windows, or the Xcode command-line tools on macOS. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ```bash
 git clone https://github.com/RallyPat/LibreTune.git
-cd LibreTune/crates/libretune-app
-npm install
-npm run tauri dev
+cd LibreTune
+cargo run --release -p libretune-gpui
 ```
 
-For an optimized release build, run `npm run tauri build` instead.
+The first build takes several minutes. `scripts/package.sh` makes the installers.
 
 </details>
 
@@ -135,51 +136,31 @@ libretune/
 │   │   └── src/                # One module per topic: connection, tables,
 │   │                           # AutoTune, logging, dashboards, … (Backend,
 │   │                           # Host trait, Event), tested against the ECU simulator
-│   └── libretune-app/          # Tauri desktop application
-│       ├── src/                # React frontend (TypeScript)
-│       │   ├── components/     # UI (dialogs, dashboards, gauges, tuner-ui, …)
-│       │   ├── contexts/       # Cross-cutting React providers
-│       │   ├── hooks/          # Reusable hooks (realtime, ECU events, …)
-│       │   ├── i18n/           # Localization (en, hu-HU, pt-BR)
-│       │   └── stores/         # State stores
-│       └── src-tauri/          # Tauri shell (Rust), no logic
-│           └── src/
-│               ├── commands/   # One-line Tauri commands forwarding to the backend
-│               ├── host.rs     # TauriHost: paths and events for the backend
-│               └── state.rs    # Shared AppState (Arc<Backend>)
-├── docs/                       # User manual (mdBook) + architecture.md
+│   └── libretune-gpui/         # The desktop app (GPUI): drawing and input only
+│       ├── src/                # One module per view, workspace.rs, ui/ (components)
+│       ├── locales/            # Translations
+│       └── assets/             # Fonts and icons
+├── docs/                       # src/ (the user manual), technical/, architecture.md
+├── packaging/                  # What the installers are made of
 ├── scripts/                    # Build and development scripts
 ├── CHANGELOG.md                # Keep-a-Changelog history
 └── Cargo.toml                  # Workspace root
 ```
 
-For a deeper dive into module boundaries and Phase 1–8 cleanup history, see [docs/architecture.md](docs/architecture.md) and [CHANGELOG.md](CHANGELOG.md).
+For a deeper dive into module boundaries and history, see [docs/architecture.md](docs/architecture.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ## Development
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and guidelines, and [docs/architecture.md](docs/architecture.md) for a tour of the codebase.
 
-### Tests
-
 ```bash
-# Rust workspace
-cargo test --workspace
-
-# Frontend (vitest)
-cd crates/libretune-app && npm run test:run
+cargo run -p libretune-gpui                    # the app
+cargo test --workspace                         # tests
+cargo clippy --workspace -- -D warnings        # lints
+cargo fmt --all -- --check                     # formatting
 ```
 
-### Lints & type checks
-
-```bash
-cargo clippy --workspace --all-targets -- -D warnings
-cargo fmt --all -- --check
-
-cd crates/libretune-app
-npm run typecheck
-```
-
-The full pre-push pipeline (build + tests + clippy + fmt + frontend build/tests) is wrapped in [scripts/pre-push.sh](scripts/pre-push.sh). Both Git hooks are opt-in: `scripts/setup-git-hooks.ps1` (or `.sh`) enables the pre-commit format check, and `./scripts/pre-push.sh --install-hook` runs the full pipeline before every push.
+[scripts/pre-push.sh](scripts/pre-push.sh) runs all of CI's checks. Both Git hooks are opt-in: `scripts/setup-git-hooks.ps1` (or `.sh`) turns on the pre-commit format check, and `./scripts/pre-push.sh --install-hook` runs the checks before every push.
 
 ## License
 

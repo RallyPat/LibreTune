@@ -6,7 +6,7 @@ use libretune_core::project::{IniRepository, Project};
 
 use crate::events::Event;
 
-/// The UI shell around a session: today the Tauri app, later the GPUI one.
+/// The app around a session: `libretune-gpui`, or a stand-in for the tests.
 ///
 /// Everything else a session needs is plain Rust. Keep this trait small: a
 /// method belongs here only if the backend cannot do it without the UI.

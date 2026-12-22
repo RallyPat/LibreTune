@@ -1,4 +1,4 @@
-//! Local INI repository Tauri commands.
+//! Local INI repository.
 
 use crate::{Backend, BackendResult};
 use libretune_core::project::IniRepository;

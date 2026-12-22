@@ -7,8 +7,7 @@ Thank you for your interest in contributing to LibreTune! This document provides
 ### Prerequisites
 
 - **Rust (latest stable)** - Install via [rustup](https://rustup.rs)
-- **Node.js 20+** - For the Tauri frontend
-- **npm** - Comes with Node.js
+- Your platform's build tools: see [below](#platform-build-dependencies)
 
 ### Development Setup
 
@@ -30,22 +29,12 @@ Thank you for your interest in contributing to LibreTune! This document provides
    (What it does: `git config core.hooksPath .githooks`. The hook lives in
    `.githooks/pre-commit`. Skip it once with `git commit --no-verify`.)
 
-3. Install frontend dependencies:
+3. Run the app:
    ```bash
-   cd crates/libretune-app
-   npm install
+   cargo run -p libretune-gpui            # debug: quick to rebuild, slow to run
+   cargo run --release -p libretune-gpui  # as users get it
    ```
-
-4. Build the core library:
-   ```bash
-   cargo build -p libretune-core
-   ```
-
-5. Run in development mode:
-   ```bash
-   cd crates/libretune-app
-   npm run tauri dev
-   ```
+   No ECU? **Demo ECU** on the welcome screen runs a simulated engine.
 
 > **Formatting:** Rust code must pass `cargo fmt --all -- --check` (the CI
 > "Format Check" job). Run `cargo fmt --all` to auto-format before committing.
@@ -53,26 +42,15 @@ Thank you for your interest in contributing to LibreTune! This document provides
 
 ### Platform Build Dependencies
 
-Tauri 2 needs a few system libraries depending on your OS:
+The app needs a few system libraries depending on your OS:
 
 <details>
 <summary><strong>Linux</strong></summary>
 
-On Debian/Ubuntu:
-
-```bash
-sudo apt install -y libwebkit2gtk-4.1-dev librsvg2-dev libssl-dev \
-  build-essential curl wget file libxdo-dev libayatana-appindicator3-dev
-```
-
-On Fedora:
-
-```bash
-sudo dnf install -y webkit2gtk4.1-devel openssl-devel curl wget file \
-  libxdo-devel libappindicator-gtk3-devel librsvg2-devel "@C Development Tools and Libraries"
-```
-
-See the [Tauri prerequisites guide](https://v2.tauri.app/start/prerequisites/) for other distros.
+`scripts/setup-dev.sh` installs them with apt, dnf or pacman (the lists are at
+its top), and Rust if it is missing. `scripts/setup-dev.sh --libs` installs only
+the libraries. The app draws with Vulkan, or OpenGL without it, so it
+needs a working graphics driver.
 
 </details>
 
@@ -86,6 +64,8 @@ If `link.exe` is not found, install the Visual Studio Build Tools:
 3. Set the Rust toolchain: `rustup default stable-x86_64-pc-windows-msvc`
 4. Restart your terminal, then build as above
 
+The installers also need [NSIS](https://nsis.sourceforge.io) and WiX, which `cargo-packager` fetches.
+
 </details>
 
 <details>
@@ -97,7 +77,7 @@ Install the Xcode command-line tools:
 xcode-select --install
 ```
 
-WebKit ships with macOS, so no extra system packages are required.
+No extra system packages are required.
 
 </details>
 
@@ -108,10 +88,9 @@ libretune/
 ├── crates/
 │   ├── libretune-core/      # Rust library (ECU communication, INI parsing)
 │   ├── libretune-backend/   # App state and operations, no UI toolkit
-│   └── libretune-app/       # Tauri desktop app
-│       ├── src/             # React frontend (TypeScript)
-│       └── src-tauri/       # Tauri shell (Rust): commands forward to the backend
-├── docs/                    # Documentation and screenshots
+│   └── libretune-gpui/      # The desktop app: drawing and input
+├── docs/                    # User manual (src/), technical pages, architecture
+├── packaging/               # What the installers are made of
 └── scripts/                 # Development helper scripts
 ```
 
@@ -135,7 +114,7 @@ brew install lua@5.4
 sudo dnf install lua-devel
 ```
 
-For details on Lua scripting implementation, see [Technical Reference: Lua Scripting](./docs/src/technical/lua-scripting.md).
+For details on Lua scripting implementation, see [Technical Reference: Lua Scripting](./docs/technical/lua-scripting.md).
 
 ## Development Commands
 
@@ -151,10 +130,8 @@ For details on Lua scripting implementation, see [Technical Reference: Lua Scrip
 ./scripts/pre-push.sh --install-hook
 ```
 
-The pre-push script runs:
-- ✅ Rust build, tests, and clippy
-- ✅ Frontend TypeScript check, build, and tests
-- ✅ Code formatting verification
+The pre-push script checks the formatting, runs clippy and every test, and
+checks that the backend doesn't depend on a UI toolkit.
 
 **This prevents CI failures** by catching issues before they reach GitHub Actions.
 
@@ -174,67 +151,9 @@ cargo clippy -p libretune-core
 cargo fmt
 ```
 
-### Logging during development
-
-LibreTune initializes a [`tracing`](https://docs.rs/tracing) subscriber in the
-Tauri backend. By default the log level is `info`, so verbose ECU protocol debug
-output is hidden. Use the `RUST_LOG` environment variable to control verbosity:
-
-```bash
-# Show detailed ECU communication logs
-cd crates/libretune-app
-RUST_LOG=libretune_core::protocol=debug npm run tauri dev
-
-# Show plugin debug logs
-RUST_LOG=libretune_core::plugin_system=debug npm run tauri dev
-
-# Quiet everything except errors
-RUST_LOG=error npm run tauri dev
-```
-
-### Frontend (React/TypeScript)
-
-```bash
-cd crates/libretune-app
-
-# Development mode
-npm run dev
-
-# Full Tauri app development
-npm run tauri dev
-
-# Build for production
-npm run build
-
-# Type checking
-npm run typecheck
-```
-
-### Testing (Frontend)
-
-We use Vitest + @testing-library/react for unit and integration tests in the frontend.
-
-- Run the full test suite (one-shot, as CI does):
-```bash
-cd crates/libretune-app
-npm run test:run
-```
-
-- Run a single test file (watch-mode):
-```bash
-npm test -- <path/to/test-file>
-```
-
-- Test helpers:
-  - The project provides `src/test-utils/tauriMocks.ts` to stub Tauri `core.invoke` and `event.listen` during tests. See `src/test-utils/README.md` for details and examples.
-  - Use `setupTauriMocks()` in tests to provide deterministic `invoke` responses and deterministic event emission via `emit()` / `listen()` helpers.
-
-- Test-writing tips:
-  - Use `await waitFor(...)` or `findBy*` queries when asserting asynchronous DOM updates.
-  - Wrap direct state updates in `act()` when manipulating stores in tests to avoid React warnings.
-  - Add stubs for canvas drawing (already configured in `src/setupTests.ts`) if your component uses Canvas APIs.
-
-Please update or extend the test utilities if you find repeated patterns that can be abstracted.
+Tests that need an ECU use the simulator, and none may touch the network, the
+keychain or your own app data. `cargo test -p libretune-gpui` covers the app's
+own logic; it needs no window.
 
 ## Code Style
 
@@ -251,17 +170,15 @@ Please update or extend the test utilities if you find repeated patterns that ca
   `crates/libretune-core/tests/{bit_extraction,f64_and_precision,plugin_api}.rs`
   for the target style.
 
-### TypeScript/React
+### The app (`libretune-gpui`)
 
-- Use functional components with hooks
-- Follow existing component patterns in the codebase
-- Use TypeScript strict mode (already configured)
-- Prefer `useMemo` for expensive computations
-- Document non-obvious algorithms, state machines, and magic numbers with the
-  **why** (rationale, bug/issue references, edge cases). Keep JSDoc on
-  component props. Reference files:
-  `src/components/gauges/useGaugeRenderer.ts` and
-  `src/hooks/useRealtimeStream.ts` exemplify the target style.
+- Drawing and input only: a new calculation or operation is a `Backend` method,
+  with its tests
+- Build pages from the components in `src/ui/` (the table in `ui/mod.rs` lists
+  them); a new one goes there and into `docs/gpui/lt.css`
+- Say what's wrong in plain words, where it is wrong
+- See [AGENTS.md](AGENTS.md) for the other house rules (icons on buttons, side
+  panels, the app reopening as it was left)
 
 ## Submitting Changes
 
@@ -279,62 +196,77 @@ Use clear, descriptive commit messages:
 - `feat: Add AutoTune heatmap visualization`
 - `fix: Resolve table editor cell selection bug`
 - `docs: Update README with new screenshots`
-- `refactor: Extract dialog components from App.tsx`
+- `refactor: Move log filtering into the backend`
 
 ### PR Checklist
 
 - [ ] **Pre-push checks pass** (`./scripts/pre-push.sh`)
-- [ ] Code compiles without errors (`cargo build`, `npm run build`)
-- [ ] Tests pass (`cargo test`, `npm run test:run`)
-- [ ] No new clippy warnings (`cargo clippy --workspace`)
+- [ ] Tests pass (`cargo test --workspace`)
+- [ ] No new clippy warnings (`cargo clippy --workspace -- -D warnings`)
 - [ ] Code is properly formatted (`cargo fmt --all -- --check`)
 - [ ] UI changes tested in the app
 - [ ] Documentation updated if needed
 
 ## Version Management & Build Info
 
-### Nightly Builds
+About LibreTune shows the version and the build id, for bug reports.
 
-LibreTune uses semantic versioning with nightly build metadata:
+- **Version**: the workspace's (`Cargo.toml`), unless `LIBRETUNE_VERSION` is set
+  when building. The workflows set it: a release's tag, or
+  `0.1.0-nightly.<date>`.
+- **Build id**: the commit's date and hash, `2026.12.11+g0042ec2`
+  (`crates/libretune-gpui/build.rs`)
 
-- **Version**: `0.1.0-nightly` (fixed in [crates/libretune-app/src-tauri/tauri.conf.json](crates/libretune-app/src-tauri/tauri.conf.json))
-- **Build ID**: Generated at compile-time from git metadata in [crates/libretune-app/src-tauri/build.rs](crates/libretune-app/src-tauri/build.rs)
-- **Format**: `YYYY.MM.DD+g<short-sha>` (e.g., `2026.01.31+g3ab2a3f`)
+### Installers
 
-The build ID is displayed in the **About** dialog for bug reporting and is verified by the CI workflow test `Verify build info format`.
+`scripts/package.sh` builds the app and its installers for the system it runs
+on, into `dist/`. The workflows run the same script. It needs
+[cargo-packager](https://github.com/crabnebula-dev/cargo-packager):
+
+```bash
+cargo install cargo-packager --version 0.11.8 --locked
+scripts/package.sh
+```
+
+What the installers contain is in `packaging/Packager.toml.in`.
 
 ### Release Builds
 
-Push a tag `vX.Y.Z`. The release workflow stamps `X.Y.Z` into `tauri.conf.json`
-via `tauri build --config`, so the version in the repo can stay at the nightly
-placeholder; you only need to bump it when you want local builds to report it.
+Push a tag `vX.Y.Z`. The workflow stamps `X.Y.Z` into the app, so the version in
+the repository can stay as it is.
 
-Tagged releases also produce **signed updater artifacts** that the in-app
-updater (`Help → About LibreTune`) installs. The workflow refuses to run
-without the signing key, so a maintainer sets it up once:
+Tagged releases are **signed**, and *Install and restart* (Settings → About)
+installs nothing that isn't. The workflow refuses to run without the signing
+key, so a maintainer sets it up once:
 
-```bash
-# 1. Generate a key pair. Keep the private key OUT of the repo and backed up:
-#    losing it means existing installs can never be updated again.
-cd crates/libretune-app && npx tauri signer generate -w ~/.tauri/libretune.key
-```
+1. Generate a key pair. Keep the private key OUT of the repository and backed
+   up: losing it means existing installs can never be updated again.
+   ```bash
+   cargo packager signer generate --path ~/.libretune/updater.key
+   ```
+2. Put the **public** key in `packaging/updater.pub` and commit it.
+3. Add two repository secrets: `TAURI_SIGNING_PRIVATE_KEY` (the private key
+   file's contents) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (its password,
+   empty if none).
 
-2. Paste the printed **public** key into `plugins.updater.pubkey` in
-   `crates/libretune-app/src-tauri/tauri.conf.json` and commit it.
-3. Add two repository secrets: `TAURI_SIGNING_PRIVATE_KEY` (contents of
-   `~/.tauri/libretune.key`) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (the
-   password you chose, empty if none).
+The key in use was made for the 0.1 releases, which were Tauri apps, hence the
+secrets' names. Keep it: those copies trust only that key, and it is how they
+update to this app.
 
-The upload job rebuilds `latest.json` from the emitted `.sig` files and
-verifies every signature against the committed public key before publishing,
-so a key mismatch fails the release instead of surfacing on users' machines.
+The upload job writes `latest.json` from the `.sig` files and checks every
+signature against the public key before publishing, so a key mismatch fails the
+release instead of surfacing on users' machines.
+
+To try updating without a release, build with `LIBRETUNE_UPDATE_FEED` (the
+address of a `latest.json`) and `LIBRETUNE_UPDATE_KEY` (a throwaway public key)
+set.
 
 ## Reporting Issues
 
 When reporting bugs, please include:
 - Operating system and version
 - ECU type (Speeduino, rusEFI, etc.)
-- **Build ID** (from About dialog, e.g., `2026.01.31+g3ab2a3f`)
+- **Build ID** (from Settings → About, e.g., `2026.01.31+g3ab2a3f`)
 - Steps to reproduce the issue
 - Expected vs actual behavior
 - Any error messages or logs

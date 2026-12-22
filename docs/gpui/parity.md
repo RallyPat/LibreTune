@@ -1,7 +1,8 @@
 # GPUI parity checklist
 
 Every user-visible feature of the Tauri + React app, read from its source
-(`crates/libretune-app/src`, Tauri shell `crates/libretune-app/src-tauri/src`).
+(`crates/libretune-app/src`, Tauri shell `crates/libretune-app/src-tauri/src`;
+removed on this branch 2026-12-22, still on `main`).
 The GPUI migration is done when every box in this file is ticked
 (see [PLAN.md](PLAN.md)).
 
@@ -636,7 +637,7 @@ dropped.
 - [ ] User manual viewer: TOC sidebar (`toc.json`, fallback), Home, sidebar toggle, Markdown sections, in-manual links, external links in browser, images, Prev/Next, Open Online — `components/dialogs/UserManualViewer.tsx` *(GPUI: a tab from Help › User Manual; contents from `SUMMARY.md`, grouped, resizes, hides, searches every page; "On this page" with the heading at the top marked; `#anchor` links land on their heading; Back as well as Home and Previous / Next; comes back where it was left; built 2026-12-21, waiting for the hand test)*
 - [ ] Onboarding at first start: 7 steps, progress dots, Previous / Next / Get Started, "don't show again", Open User Manual (`is_onboarding_completed`, `mark_onboarding_completed`) — `components/dialogs/OnboardingDialog.tsx` *(React: text names menu paths that don't exist)* *(GPUI: Start Here (M10), a tab that goes along from the first project to a burned tune, its steps ticked from what the project has; a one-page welcome when nothing is open; "Show this for new projects" is the "don't show again"; built 2026-12-22 in place of the seven-step dialog of 2026-12-21, waiting for the hand test)*
 - [ ] About: logo, version, build id, description, GitHub / Documentation links, licence — `components/tuner-ui/dialogs/AboutDialog.tsx` *(GPUI: Settings › About, as the boards place it; Help › About LibreTune opens it; built 2026-12-21, waiting for the hand test)*
-- [ ] Update check in About: Check / Checking…, up to date, error, "Version X available" + notes, Install and restart / Later — `components/tuner-ui/dialogs/UpdateSection.tsx` *(GPUI: the same release feed as main's updater; a newer version shows its notes and a Download from GitHub button: installing in place waits for packaging (M11); built 2026-12-21, waiting for the hand test)*
+- [ ] Update check in About: Check / Checking…, up to date, error, "Version X available" + notes, Install and restart / Later — `components/tuner-ui/dialogs/UpdateSection.tsx` *(GPUI: the same release feed as main's updater; a newer version shows its notes and Install and restart, or Download from GitHub for a .deb or portable copy; no Later, as nothing is in the way; built 2026-12-22, waiting for the hand test)*
 - [ ] Quiet update check at startup with a 10 s toast *(GPUI: at every start, a toast when a newer version is out; built 2026-12-21, waiting for the hand test)*
 
 ### Internationalization — `i18n/`

@@ -1,4 +1,4 @@
-//! Reset to defaults & CSV import/export Tauri commands.
+//! Reset to defaults & CSV import/export.
 
 use crate::{Backend, BackendResult};
 use libretune_core::ini::DataType;

@@ -1,4 +1,4 @@
-//! Cross-file tune comparison and merge Tauri commands.
+//! Cross-file tune comparison and merge.
 
 use crate::{Backend, BackendResult};
 use libretune_core::tune::{TuneDiff, TuneFile};

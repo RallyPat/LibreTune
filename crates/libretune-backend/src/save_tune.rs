@@ -195,8 +195,8 @@ pub(crate) fn copy_cache_into_tune(
     constants_saved
 }
 
-/// The body of [`save_tune`], reachable without a `tauri::State` so the lock
-/// order above is unit-testable.
+/// The body of [`save_tune`], apart so the lock order above is
+/// unit-testable.
 pub async fn save_tune_inner(
     state: &crate::Backend,
     path: Option<String>,
