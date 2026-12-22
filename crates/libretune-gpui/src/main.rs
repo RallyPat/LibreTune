@@ -1,4 +1,7 @@
-//! LibreTune's native desktop UI (work in progress; see docs/gpui/PLAN.md).
+//! LibreTune, the desktop app.
+
+// No console window beside a release build on Windows.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod about;
 mod afr_cal_view;
@@ -135,6 +138,7 @@ fn main() {
         .with_assets(assets::AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            cx.set_app_identity(APP_ID, "LibreTune");
             i18n::init(language.as_deref(), cx);
             assets::load_fonts(cx);
             let layout = layout::Layout::load(&app_data);
@@ -174,6 +178,7 @@ fn main() {
             let options = WindowOptions {
                 window_bounds: Some(window_bounds(&layout, cx)),
                 window_min_size: Some(size(px(MIN_WIDTH), px(MIN_HEIGHT))),
+                app_id: Some(WINDOW_CLASS.into()),
                 // The design's title bar is 52 px; centre the traffic lights in it.
                 titlebar: Some(TitlebarOptions {
                     traffic_light_position: Some(workspace::traffic_lights()),
@@ -319,6 +324,12 @@ fn window_bounds(layout: &Layout, cx: &App) -> WindowBounds {
         None => WindowBounds::centered(None, size(px(1280.), px(800.)), cx),
     }
 }
+
+/// The app to macOS and Windows (the Tauri app's, so shortcuts and
+/// permissions carry over).
+const APP_ID: &str = "com.libretune.app";
+/// Its windows on Linux: the name of the .desktop file.
+pub(crate) const WINDOW_CLASS: &str = "libretune";
 
 const MIN_WIDTH: f32 = 720.0;
 const MIN_HEIGHT: f32 = 480.0;

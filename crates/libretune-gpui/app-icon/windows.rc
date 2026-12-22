@@ -1,0 +1,2 @@
+// The .exe's icon (GPUI's windows take icon 1 too). build.rs compiles this.
+1 ICON "icon.ico"

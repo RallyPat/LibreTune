@@ -577,6 +577,7 @@ impl AutoTuneView {
     }
 
     /// Opens "Before starting" once the tables are known.
+    #[cfg(debug_assertions)]
     pub fn setup_when_ready(&mut self, row: Option<SetupRow>, cx: &mut Context<Self>) {
         self.setup_row = row.or(self.setup_row);
         if self.tables.is_empty() {
@@ -587,6 +588,7 @@ impl AutoTuneView {
     }
 
     /// Starts once the tables are known.
+    #[cfg(debug_assertions)]
     pub fn start_when_ready(&mut self, cx: &mut Context<Self>) {
         if self.tables.is_empty() {
             self.start_soon = true;

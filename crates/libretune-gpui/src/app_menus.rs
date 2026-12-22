@@ -105,6 +105,7 @@ actions!(
         // App
         Quit,
         About,
+        InstallUpdate,
         StartHere,
         TourWindow,
         OpenSettings,

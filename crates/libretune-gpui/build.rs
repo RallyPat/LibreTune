@@ -1,7 +1,11 @@
-//! Stamps the build id the status bar and About show: the commit's date and
-//! short hash (`2026.12.11+g0042ec2`), as the Tauri app does, but from the
-//! commit rather than the clock, so a commit always gets the same id.
-//! Outside a git checkout it is "unknown".
+//! Stamps the version and the build id the status bar and About show, and
+//! puts the icon in the Windows .exe.
+//!
+//! The version is `LIBRETUNE_VERSION` when set (`scripts/package.sh`: the
+//! release's tag, a nightly's date), else the workspace's. The build id is
+//! the commit's date and short hash (`2026.12.11+g0042ec2`), from the commit
+//! rather than the clock, so a commit always gets the same id. Outside a git
+//! checkout it is "unknown".
 
 use std::process::Command;
 
@@ -26,4 +30,18 @@ fn main() {
         _ => "unknown".to_string(),
     };
     println!("cargo:rustc-env=LIBRETUNE_BUILD_ID={build_id}");
+
+    println!("cargo:rerun-if-env-changed=LIBRETUNE_VERSION");
+    let version = std::env::var("LIBRETUNE_VERSION")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+    println!("cargo:rustc-env=LIBRETUNE_VERSION={version}");
+
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rerun-if-changed=app-icon");
+        embed_resource::compile("app-icon/windows.rc", embed_resource::NONE)
+            .manifest_optional()
+            .expect("compile the .exe's icon");
+    }
 }

@@ -356,8 +356,27 @@ impl Workspace {
                 continue;
             }
             // "About" opens Settings › About; "About:new" with a made-up newer
-            // release found (nothing is fetched).
+            // release found (nothing is fetched); "About:install" installs
+            // what the feed has, for a copy built with a test feed and key.
             if let Some(rest) = label.strip_prefix("About") {
+                if rest == ":install" && option_env!("LIBRETUNE_UPDATE_FEED").is_some() {
+                    let run = self.backend.run(|b| async move {
+                        b.check_for_update(env!("LIBRETUNE_VERSION").into()).await
+                    });
+                    cx.spawn(async move |this, cx| {
+                        let found = run.await.and_then(|r| r.map_err(String::from));
+                        eprintln!("[update] check: {found:?}");
+                        let _ = this.update(cx, |this, cx| {
+                            if let Ok(found) = found {
+                                cx.set_global(crate::about::Updates(crate::about::Check::Done(
+                                    found,
+                                )));
+                                this.install_update(cx);
+                            }
+                        });
+                    })
+                    .detach();
+                }
                 if rest == ":new" {
                     cx.set_global(crate::about::Updates(crate::about::Check::Done(
                         libretune_core::updates::UpdateCheck::Available(
@@ -370,6 +389,7 @@ impl Workspace {
                                         .into(),
                                 ),
                                 date: None,
+                                packages: Default::default(),
                             },
                         ),
                     )));

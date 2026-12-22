@@ -1,18 +1,15 @@
 [package]
 name = "libretune-gpui"
-description = "LibreTune's native desktop UI, built with GPUI (work in progress, see docs/gpui/PLAN.md)"
+description = "LibreTune, the desktop app: open-source ECU tuning"
 version.workspace = true
 authors.workspace = true
-# NOTE: gpui-kit is Apache-2.0, which is not compatible with GPL-2.0-only.
-# This crate is not distributed; the project relicenses before it ships
-# (docs/gpui/PLAN.md, M10).
 license.workspace = true
 edition.workspace = true
 repository.workspace = true
 publish = false
 
 [[bin]]
-name = "libretune-gpui"
+name = "libretune"
 path = "src/main.rs"
 
 [dependencies]
@@ -34,6 +31,9 @@ serde_json = { workspace = true }
 rust-embed = "8.14"
 dirs = "5"
 chrono = { workspace = true }
+
+[build-dependencies]
+embed-resource = "3.0.6"
 
 # Debug builds only use these: a screenshot run's window lets clicks through
 # (see `screenshot_run` in main.rs).

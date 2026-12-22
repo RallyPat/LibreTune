@@ -1,0 +1,66 @@
+# What the installers are made of (cargo-packager). scripts/package.sh fills
+# in the @…@ places and picks the formats.
+name = "libretune"
+product-name = "LibreTune"
+# The same identifier, publisher and package name as the Tauri app had, so an
+# installed copy of it is upgraded rather than joined by a second one.
+identifier = "com.libretune.app"
+publisher = "libretune"
+version = "@VERSION@"
+target-triple = "@TARGET@"
+out-dir = "@OUT@"
+binaries-dir = "@BIN@"
+binaries = [{ path = "libretune", main = true }]
+description = "Open-source ECU tuning"
+long-description = "Tune Speeduino, rusEFI, FOME, epicEFI and other ECUs that come with an INI definition."
+homepage = "https://github.com/RallyPat/LibreTune"
+authors = ["LibreTune Contributors"]
+copyright = "LibreTune Contributors, GPL-3.0-or-later"
+category = "Utility"
+icons = [
+  "@ROOT@/crates/libretune-gpui/app-icon/32x32.png",
+  "@ROOT@/crates/libretune-gpui/app-icon/128x128.png",
+  "@ROOT@/crates/libretune-gpui/app-icon/128x128@2x.png",
+  "@ROOT@/crates/libretune-gpui/app-icon/icon.icns",
+  "@ROOT@/crates/libretune-gpui/app-icon/icon.ico",
+]
+
+[macos]
+minimum-system-version = "10.15"
+# Ad-hoc: Apple Silicon refuses to run unsigned code.
+signing-identity = "-"
+entitlements = "@ROOT@/packaging/entitlements.plist"
+
+[deb]
+package-name = "libre-tune"
+section = "electronics"
+desktop-template = "@ROOT@/packaging/libretune.desktop"
+depends = ["libudev1", "libfontconfig1", "libfreetype6", "libxcb1", "libxkbcommon0", "libxkbcommon-x11-0", "libvulkan1"]
+
+[nsis]
+installer-mode = "currentUser"
+installer-icon = "@ROOT@/crates/libretune-gpui/app-icon/icon.ico"
+# The Tauri app's files, which this version doesn't overwrite. Its older name,
+# before v0.1.1, had a folder and shortcuts of its own.
+preinstall-section = '''
+Section RemoveTheTauriApp
+  nsis_tauri_utils::KillProcess "libretune-app.exe"
+  Pop $R0
+  Delete "$INSTDIR\libretune-app.exe"
+  Delete "$INSTDIR\resources\demo.ini"
+  RMDir "$INSTDIR\resources"
+  ${If} "$LOCALAPPDATA\libretune-app" != "$INSTDIR"
+  ${AndIf} ${FileExists} "$LOCALAPPDATA\libretune-app\uninstall.exe"
+    ExecWait '"$LOCALAPPDATA\libretune-app\uninstall.exe" /S _?=$LOCALAPPDATA\libretune-app' $0
+    Delete "$LOCALAPPDATA\libretune-app\uninstall.exe"
+    RMDir "$LOCALAPPDATA\libretune-app"
+    Delete "$SMPROGRAMS\libretune-app.lnk"
+    Delete "$DESKTOP\libretune-app.lnk"
+    DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\libretune-app"
+    DeleteRegKey HKCU "Software\libretune\libretune-app"
+  ${EndIf}
+SectionEnd
+'''
+
+[wix]
+template = "@ROOT@/packaging/main.wxs"

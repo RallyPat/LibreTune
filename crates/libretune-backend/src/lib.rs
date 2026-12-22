@@ -121,6 +121,7 @@ pub mod tune_misc;
 pub mod tune_mismatch_view;
 pub mod types;
 pub mod update_check;
+pub mod update_install;
 pub mod update_project_ini;
 pub mod wasm_plugin;
 

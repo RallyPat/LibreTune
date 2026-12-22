@@ -1,24 +1,26 @@
 //! Settings › About (Help › About LibreTune), at parity with main's About
 //! dialog and its update section, placed in Settings as the boards draw it.
 //!
-//! The update check reads the release feed main's updater uses (backend
-//! `check_for_update`, core `updates`). Main's "Install and restart" came
-//! from the Tauri updater; this app isn't packaged yet (M11), so a newer
-//! version is downloaded from GitHub. A quiet check runs at startup and
-//! says so in a toast when there is one.
+//! The update check reads the newest release's feed (backend
+//! `check_for_update`, core `updates`). A copy that can be replaced in place
+//! gets "Install and restart" (`Workspace::install_update`); a .deb, a
+//! portable .exe or a build from source gets a link to the download. A quiet
+//! check runs at startup and says so in a toast when there is a newer one.
 
 use std::sync::Arc;
 
 use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon};
 use gpui_kit::*;
-use libretune_core::updates::{UpdateCheck, RELEASES};
+use libretune_backend::update_install::can_install;
+use libretune_core::updates::{Release, UpdateCheck, RELEASES};
 
+use crate::app_menus::InstallUpdate;
 use crate::assets::icon;
 use crate::bridge::BackendHandle;
 use crate::look::Lt;
 use crate::notify::{self, Kind as Toast};
 use crate::theme::text;
-use crate::ui::{button, primary_button, section_box, section_header, warn_note};
+use crate::ui::{button, primary_button, progress, section_box, section_header, warn_note};
 
 const REPO: &str = "https://github.com/RallyPat/LibreTune";
 const DOCS: &str = "https://github.com/RallyPat/LibreTune/tree/main/docs";
@@ -34,11 +36,29 @@ pub enum Check {
     Failed(String),
 }
 
+/// How far "Install and restart" is.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Install {
+    #[default]
+    No,
+    /// How much is here, 0 to 1.
+    Downloading(f32),
+    /// Downloaded; asking about unburned changes, then replacing this copy.
+    Restarting,
+    Failed(String),
+}
+
 /// The last update check, for the whole app.
 #[derive(Default)]
 pub struct Updates(pub Check);
 
 impl Global for Updates {}
+
+/// The update being installed, for the whole app.
+#[derive(Default)]
+struct Installing(Install);
+
+impl Global for Installing {}
 
 fn state(cx: &App) -> Check {
     cx.try_global::<Updates>()
@@ -46,15 +66,38 @@ fn state(cx: &App) -> Check {
         .unwrap_or_default()
 }
 
+pub fn install_state(cx: &App) -> Install {
+    cx.try_global::<Installing>()
+        .map(|i| i.0.clone())
+        .unwrap_or_default()
+}
+
+pub fn set_install(state: Install, cx: &mut App) {
+    cx.set_global(Installing(state));
+    cx.refresh_windows();
+}
+
+/// The newer release the last check found.
+pub fn available(cx: &App) -> Option<Release> {
+    match state(cx) {
+        Check::Done(UpdateCheck::Available(r)) => Some(r),
+        _ => None,
+    }
+}
+
 /// Check now. `quiet` (the startup check): no news unless there is a newer
 /// version, then a toast on `window`.
 pub fn check(backend: BackendHandle, quiet: Option<AnyWindowHandle>, cx: &mut App) {
-    if state(cx) == Check::Checking {
+    let installing = matches!(
+        install_state(cx),
+        Install::Downloading(_) | Install::Restarting
+    );
+    if state(cx) == Check::Checking || installing {
         return;
     }
     cx.set_global(Updates(Check::Checking));
     cx.refresh_windows();
-    let current = env!("CARGO_PKG_VERSION").to_string();
+    let current = env!("LIBRETUNE_VERSION").to_string();
     let run = backend.run(move |b| async move { b.check_for_update(current).await });
     cx.spawn(async move |cx| {
         let found = match run.await {
@@ -111,7 +154,7 @@ pub fn page(backend: Option<BackendHandle>, lt: &Lt, cx: &App) -> impl IntoEleme
                     .text_color(colors.muted)
                     .child(concat!(
                         "Version ",
-                        env!("CARGO_PKG_VERSION"),
+                        env!("LIBRETUNE_VERSION"),
                         " · build ",
                         env!("LIBRETUNE_BUILD_ID")
                     )),
@@ -139,13 +182,15 @@ pub fn page(backend: Option<BackendHandle>, lt: &Lt, cx: &App) -> impl IntoEleme
 
     let check_state = state(cx);
     let checking = check_state == Check::Checking;
+    let install = install_state(cx);
+    let busy = matches!(install, Install::Downloading(_) | Install::Restarting);
     let check_button = backend.map(|b| {
         button(
             "about-check",
             if checking { "Checking…" } else { "Check now" },
         )
         .icon(Icon::empty().path(icon::REFRESH))
-        .disabled(checking)
+        .disabled(checking || busy)
         .on_click(move |_, _, cx| check(b.clone(), None, cx))
     });
     let said = |s: String, color: Hsla| {
@@ -179,7 +224,7 @@ pub fn page(backend: Option<BackendHandle>, lt: &Lt, cx: &App) -> impl IntoEleme
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(format!("Version {} is available", r.version)),
             )
-            .children(r.notes.map(|n| {
+            .children(r.notes.clone().map(|n| {
                 div()
                     .max_h(px(220.))
                     .p(px(12.))
@@ -191,7 +236,9 @@ pub fn page(backend: Option<BackendHandle>, lt: &Lt, cx: &App) -> impl IntoEleme
                     .text_color(colors.muted)
                     .child(n)
             }))
-            .child(
+            .child(if can_install(&r) {
+                in_place(&install, lt)
+            } else {
                 h_flex()
                     .gap(px(10.))
                     .child(
@@ -199,13 +246,8 @@ pub fn page(backend: Option<BackendHandle>, lt: &Lt, cx: &App) -> impl IntoEleme
                             .icon(Icon::empty().path(icon::DOWNLOAD))
                             .on_click(|_, _, cx| cx.open_url(RELEASES)),
                     )
-                    .child(
-                        div()
-                            .text_size(lt.text(text::SMALL))
-                            .text_color(colors.muted)
-                            .child("This preview can't install it in place yet."),
-                    ),
-            )
+                    .into_any_element()
+            })
             .into_any_element(),
     };
     v_flex()
@@ -219,4 +261,45 @@ pub fn page(backend: Option<BackendHandle>, lt: &Lt, cx: &App) -> impl IntoEleme
                 )
                 .child(div().p(px(20.)).child(body)),
         )
+}
+
+/// The newer version's buttons where it can be installed in place.
+fn in_place(install: &Install, lt: &Lt) -> AnyElement {
+    let colors = lt.colors;
+    let said = |s: String| {
+        div()
+            .text_size(lt.text(text::SMALL))
+            .text_color(colors.muted)
+            .child(s)
+    };
+    let buttons = |label: &'static str| {
+        h_flex()
+            .gap(px(10.))
+            .child(
+                primary_button("about-install", label)
+                    .icon(Icon::empty().path(icon::DOWNLOAD))
+                    .on_click(|_, _, cx| cx.dispatch_action(&InstallUpdate)),
+            )
+            .child(
+                button("about-release", "See it on GitHub")
+                    .icon(Icon::empty().path(icon::EXTERNAL))
+                    .on_click(|_, _, cx| cx.open_url(RELEASES)),
+            )
+    };
+    match install {
+        Install::No => buttons("Install and restart").into_any_element(),
+        Install::Downloading(f) => v_flex()
+            .gap(px(8.))
+            .child(said(format!("Downloading… {:.0}%", f * 100.)))
+            .child(progress(*f, true, lt))
+            .into_any_element(),
+        Install::Restarting => {
+            said("Downloaded. LibreTune restarts to finish.".into()).into_any_element()
+        }
+        Install::Failed(e) => v_flex()
+            .gap(px(10.))
+            .child(warn_note(e.clone(), lt))
+            .child(buttons("Try again"))
+            .into_any_element(),
+    }
 }

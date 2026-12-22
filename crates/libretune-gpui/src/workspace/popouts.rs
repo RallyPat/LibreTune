@@ -119,6 +119,7 @@ impl Workspace {
                     traffic_light_position: Some(point(px(14.), px((HEADER - 16.) / 2.))),
                     ..TitleBar::title_bar_options()
                 }),
+                app_id: Some(crate::WINDOW_CLASS.into()),
                 ..TitleBar::window_options()
             };
             #[cfg(debug_assertions)]
@@ -336,6 +337,7 @@ impl Workspace {
                     traffic_light_position: Some(point(px(14.), px((ASSISTANT_HEADER - 16.) / 2.))),
                     ..TitleBar::title_bar_options()
                 }),
+                app_id: Some(crate::WINDOW_CLASS.into()),
                 ..TitleBar::window_options()
             };
             #[cfg(debug_assertions)]

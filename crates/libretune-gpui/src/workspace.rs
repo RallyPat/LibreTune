@@ -13,6 +13,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -29,18 +30,19 @@ use gpui_kit::*;
 use libretune_backend::channels::ChannelInfo;
 use libretune_backend::ini_meta::GaugeInfo;
 use libretune_backend::types::{ConnectionStatus, CurrentProjectInfo, SignatureMatchType};
+use libretune_backend::update_install::ReadyUpdate;
 use libretune_core::protocol::ConnectionState;
 
 use self::hints::Spot;
 use crate::afr_cal_view::AfrCalView;
 use crate::app_menus::{
     About, AddCheckpoint, AddMarker, CloseProject, CloseTab, CloseWindow, CommandPalette, Connect,
-    Disconnect, ExportTune, FocusNextPane, FocusPreviousPane, ImportTsProject, KeyboardShortcuts,
-    LoadTune, MergePanes, Minimize, MoveTabLeft, MoveTabRight, MoveTabToNextPane,
-    MoveTabToPreviousPane, NewProject, NewTab, NextTab, OpenProject, OpenSettings, OpenTool,
-    PreviousTab, Quit, ReopenClosedTab, SearchIniOnline, SearchSidebar, ShowHistory, SidebarOnLeft,
-    SidebarOnRight, SplitDown, SplitRight, StartHere, StopLogging, ToggleAssistant,
-    ToggleFullScreen, ToggleLogging, ToggleSidebar, TourWindow, UserManual, Zoom,
+    Disconnect, ExportTune, FocusNextPane, FocusPreviousPane, ImportTsProject, InstallUpdate,
+    KeyboardShortcuts, LoadTune, MergePanes, Minimize, MoveTabLeft, MoveTabRight,
+    MoveTabToNextPane, MoveTabToPreviousPane, NewProject, NewTab, NextTab, OpenProject,
+    OpenSettings, OpenTool, PreviousTab, Quit, ReopenClosedTab, SearchIniOnline, SearchSidebar,
+    ShowHistory, SidebarOnLeft, SidebarOnRight, SplitDown, SplitRight, StartHere, StopLogging,
+    ToggleAssistant, ToggleFullScreen, ToggleLogging, ToggleSidebar, TourWindow, UserManual, Zoom,
 };
 use crate::assets::icon;
 use crate::bridge::{BackendHandle, UiEvent, UiEvents};
@@ -3803,6 +3805,65 @@ impl Workspace {
     /// Quit, Close Window or the close button (#425): ask first when the
     /// tune isn't burned, then quit (closing the main window quits).
     pub fn request_leave(&mut self, cx: &mut Context<Self>) {
+        self.leave(None, cx);
+    }
+
+    /// "Install and restart" (Settings › About): fetch the newer version and
+    /// check its signature, then leave as Quit does, questions included, and
+    /// come back as that version.
+    fn install_update(&mut self, cx: &mut Context<Self>) {
+        use crate::about::{install_state, set_install, Install};
+        let Some(release) = crate::about::available(cx) else {
+            return;
+        };
+        if matches!(
+            install_state(cx),
+            Install::Downloading(_) | Install::Restarting
+        ) {
+            return;
+        }
+        set_install(Install::Downloading(0.), cx);
+        let (heard, mut news) = futures::channel::mpsc::unbounded::<f32>();
+        let run = self.backend.run(move |b| async move {
+            let current = env!("LIBRETUNE_VERSION").to_string();
+            b.download_update(release, current, move |f| {
+                let _ = heard.unbounded_send(f);
+            })
+            .await
+        });
+        cx.spawn(async move |this, cx| {
+            // Ends when the download does: it owns the sender.
+            while let Some(f) = futures::StreamExt::next(&mut news).await {
+                cx.update(|cx| set_install(Install::Downloading(f), cx));
+            }
+            let ready = run.await.and_then(|r| r.map_err(String::from));
+            let _ = this.update(cx, |this, cx| match ready {
+                Ok(ready) => {
+                    set_install(Install::Restarting, cx);
+                    this.leave(Some(Arc::new(ready)), cx);
+                }
+                Err(e) => set_install(Install::Failed(e), cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Everything is saved: replace this copy and start the new one. On
+    /// Windows the installer takes over from here and this doesn't return.
+    fn restart_into(&mut self, update: Arc<ReadyUpdate>, cx: &mut Context<Self>) {
+        match update.install() {
+            Ok(path) => {
+                cx.set_restart_path(path);
+                cx.restart();
+            }
+            Err(e) => {
+                self.leave_confirmed = false;
+                crate::about::set_install(crate::about::Install::Failed(e.to_string()), cx);
+            }
+        }
+    }
+
+    fn leave(&mut self, update: Option<Arc<ReadyUpdate>>, cx: &mut Context<Self>) {
         if self.leaving {
             return;
         }
@@ -3875,7 +3936,13 @@ impl Workspace {
                     // waiting.
                     this.save_log_tabs(cx);
                     this.save_view_states(cx);
-                    cx.quit();
+                    match update {
+                        Some(update) => this.restart_into(update, cx),
+                        None => cx.quit(),
+                    }
+                } else if update.is_some() {
+                    // Kept open: the update can be installed later.
+                    crate::about::set_install(crate::about::Install::No, cx);
                 }
             });
         })
@@ -5516,11 +5583,11 @@ impl Workspace {
             .child(
                 div()
                     .id("app-version")
-                    .child(concat!("v", env!("CARGO_PKG_VERSION")))
+                    .child(concat!("v", env!("LIBRETUNE_VERSION")))
                     .tooltip(|window, cx| {
                         Tooltip::new(concat!(
                             "LibreTune v",
-                            env!("CARGO_PKG_VERSION"),
+                            env!("LIBRETUNE_VERSION"),
                             " (build ",
                             env!("LIBRETUNE_BUILD_ID"),
                             ")"
@@ -6808,6 +6875,7 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
         });
     }
     // One main window, so Close Window quits, with the same check (#425).
+    on::<InstallUpdate>(&workspace, cx, |w, cx| w.install_update(cx));
     on::<Quit>(&workspace, cx, |w, cx| w.request_leave(cx));
     on::<CloseWindow>(&workspace, cx, |w, cx| w.request_leave(cx));
     // Deferred: the window may be mid-update while an action dispatches.

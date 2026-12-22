@@ -239,7 +239,7 @@ pub fn bug_report(title: &str, message: &str, details: Option<&str>, at: SystemT
         "LibreTune Error Report\n{rule}\nTitle: {title}\nMessage: {message}\n{details}{rule}\n\
          Date: {date}\nVersion: {version} (build {build})\nPlatform: {os} {arch}\n",
         date = iso_utc(secs),
-        version = env!("CARGO_PKG_VERSION"),
+        version = env!("LIBRETUNE_VERSION"),
         build = env!("LIBRETUNE_BUILD_ID"),
         os = std::env::consts::OS,
         arch = std::env::consts::ARCH,
