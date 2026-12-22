@@ -1,4 +1,4 @@
-//! Motion: the design system's animations. Four kinds, and only these:
+//! Motion: the design system's animations. Five kinds, and only these:
 //!
 //! - **Slide** ([`sliding`]): a selection indicator moves from the old pick
 //!   to the new one, resizing on the way (segmented switches, the Settings
@@ -15,6 +15,8 @@
 //!   with a moving indicator; a picked card or swatch's ring comes on
 //!   ([`PANEL`]); a field found by a search is lit, then fades out
 //!   ([`FOUND`]).
+//! - **Spin** ([`spinner`]): a ring turns for as long as something is under
+//!   way with no end known. [`TURN`] a turn, even.
 //!
 //! Never animated: live values (gauges, readouts, the status bar: data must
 //! not lag), hover (instant), table cells. Toasts animate in gpui-kit.
@@ -23,8 +25,11 @@
 
 use std::time::Duration;
 
+use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
+use crate::assets::icon;
 
 /// Appearing, and hover-scale feedback (`--t-fast`).
 pub const FAST: Duration = Duration::from_millis(120);
@@ -32,6 +37,8 @@ pub const FAST: Duration = Duration::from_millis(120);
 pub const PANEL: Duration = Duration::from_millis(180);
 /// How long a found field stays lit.
 pub const FOUND: Duration = Duration::from_millis(1600);
+/// One turn of a [`spinner`].
+pub const TURN: Duration = Duration::from_millis(900);
 /// How far appearing content rises, in px.
 const RISE: f32 = 4.;
 
@@ -376,6 +383,20 @@ pub fn found(key: impl Into<SharedString>, tint: Hsla, ring: Hsla) -> AnimationE
                 el.bg(tint.opacity(left)).border_color(ring.opacity(left))
             },
         )
+}
+
+/// Something under way (`.spinner`): a ring, `size` px across, that turns
+/// for as long as it's shown. Only for work the app is doing: a step that
+/// waits for the user gets a still mark. `id` keeps the turn going when
+/// what's beside it changes.
+pub fn spinner(id: impl Into<ElementId>, size: f32, color: Hsla) -> impl IntoElement {
+    Icon::empty()
+        .path(icon::SPINNER)
+        .size(px(size))
+        .text_color(color)
+        .with_animation(id, Animation::new(paced(TURN)).repeat(), |ring, t| {
+            ring.transform(Transformation::rotate(percentage(t)))
+        })
 }
 
 #[cfg(test)]

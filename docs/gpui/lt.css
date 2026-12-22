@@ -76,7 +76,9 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .btn.danger.solid{background:var(--danger);color:#fff}
 .btn.icon{width:var(--h-control);padding:0}
 .btn.sm{height:24px;padding:0 8px;font-size:12px}
-.spinner{width:12px;height:12px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;display:inline-block;box-sizing:border-box}
+.spinner{width:12px;height:12px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;display:inline-block;box-sizing:border-box;animation:lt-spin .9s linear infinite}
+@keyframes lt-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spinner{animation:none}}
 
 /* inputs */
 .field{display:flex;align-items:center;gap:var(--sp-4);height:var(--h-control);padding:0 10px;border:1px solid var(--border-strong);border-radius:var(--r-md);background:var(--bg);font:500 12.5px var(--font-num);color:var(--text);box-sizing:border-box;min-width:0}
@@ -311,7 +313,7 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .tag.lg{height:22px;padding:0 8px;font-size:12px}
 .kbd-key.lg{min-width:26px;height:26px;padding:0 7px;border-color:var(--border-strong);border-radius:5px;background:var(--raised);font-family:var(--font-ui);font-size:12.5px;color:var(--text)}
 
-/* Motion (GPUI app, 2026-12). Four kinds, and only these; the app's
+/* Motion (GPUI app, 2026-12). Five kinds, and only these; the app's
    ui/motion.rs implements each. --t-panel 180ms ease-out (quint), --t-fast
    120ms. The system's reduce-motion setting shows end states.
    .slide   a selection indicator moves from the old pick to the new one,
@@ -327,6 +329,8 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
             side (the sidebar). --t-panel.
    .fade    a label trades colour with a sliding indicator; a picked card or
             swatch's ring comes on. --t-panel.
+   .spinner a ring turns evenly, 900ms a turn, while the app works on
+            something with no known end. A step waiting for the user is still.
    Never animated: live values (gauges, readouts, the status bar: data must
    not lag), hover (instant), table cells. Toasts animate in gpui-kit. */
 

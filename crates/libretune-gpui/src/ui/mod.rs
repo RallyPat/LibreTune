@@ -20,7 +20,7 @@
 //! | `pen.rs` | [`pen::Pen`]: canvas drawing (boxes, arcs, bands, lines, text) for the graphics above | — |
 //! | `plot.rs` | [`curve_plot`] ([`PlotData`]), [`line_plot`] ([`LinePlot`], [`PlotLine`], [`LineLook`]), [`step_plot`] ([`StepPlot`]), [`series_plot`] ([`SeriesPlot`], [`Series`], [`SeriesMark`]), [`line_key`], [`band_key`], [`window_grip`] | `.plot`, `.lplot`, `.stepplot`, `.splot`, `.lkey`, `.grip` |
 //! | `surface.rs` | [`table_surface`] ([`SurfaceLook`]), [`surface_marks`] ([`Picked`]), [`surface_info`] | `.surface`, `.surface-info` |
-//! | `motion.rs` | [`motion::sliding`], [`motion::reveal`], [`motion::appear`], [`motion::fade_in`], [`motion::fade_text`], [`motion::ring_in`], [`motion::found`] | motion: `.slide`, `.reveal`, `.appear`, `.fade` |
+//! | `motion.rs` | [`motion::sliding`], [`motion::reveal`], [`motion::appear`], [`motion::fade_in`], [`motion::fade_text`], [`motion::ring_in`], [`motion::found`], [`motion::spinner`] | motion: `.slide`, `.reveal`, `.appear`, `.fade`, `.spinner` |
 //! | `data.rs` | [`chip`], [`data_head`], [`data_number`], [`link_chip`], [`spread_bars`], [`stat_tile`], [`stretch_strip`] ([`Stretch`]), [`progress`] | `.chip.page`, `.dt th`, `.dt td.num`, `.linkchip`, `.spread`, `.stat`, `.strip`, `.progress` |
 //! | `steps.rs` | [`step_mark`], [`step_row`] ([`StepMark`]), [`progress_ring`] | `.mk`, `.gs`, `.ring` |
 //! | `side.rs` | [`side_edge`], [`side_toggle`], [`slice_toggle`] ([`SideColumn`], [`SideDrag`]) | `.side`, `.side .edge` |

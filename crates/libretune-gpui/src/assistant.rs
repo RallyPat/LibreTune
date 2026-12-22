@@ -13,7 +13,7 @@ use std::path::Path;
 
 use gpui_kit::base::text::TextView;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, Position, Textarea, TextareaState};
 use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon, Sizable as _, TitleBar};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -30,6 +30,7 @@ use crate::bridge::BackendHandle;
 use crate::look::{AppData, Lt};
 use crate::settings_model::Section;
 use crate::theme::text;
+use crate::ui::motion::spinner;
 use crate::ui::{icon_path_button, primary_button, side_edge, tag, warn_note, Tone};
 use crate::workspace::Workspace;
 
@@ -381,12 +382,17 @@ impl Assistant {
         .detach();
     }
 
-    /// Ask about a table: the panel shows its tag and starts the question.
+    /// Ask about a table: the panel shows its tag and starts the question,
+    /// the cursor after it. What the user typed stays.
     pub fn ask_about(&mut self, title: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.context = Some(title.clone());
+        let before = self.context.replace(title.clone());
         self.input.update(cx, |input, cx| {
-            if input.value().trim().is_empty() {
-                input.set_value(format!("About {title}: "), window, cx);
+            if unasked(&input.value(), before.as_deref()) {
+                let start = question_start(&title);
+                // Filling a box of several lines puts the cursor first.
+                let end = Position::new(0, start.chars().count() as u32);
+                input.set_value(start, window, cx);
+                input.set_cursor_position(end, window, cx);
             }
             input.focus(window, cx);
         });
@@ -1514,6 +1520,18 @@ impl Assistant {
     }
 }
 
+/// How a question about a table starts.
+fn question_start(table: &str) -> String {
+    format!("About {table}: ")
+}
+
+/// Whether nothing has been asked yet in `typed`: it's empty, or only the
+/// start that Ask put there for the table `before`.
+fn unasked(typed: &str, before: Option<&str>) -> bool {
+    let typed = typed.trim();
+    typed.is_empty() || before.is_some_and(|t| typed == question_start(t).trim())
+}
+
 /// A step of a turn: a check when done, a spinner while under way.
 fn step(line: &str, now: bool, lt: &Lt) -> AnyElement {
     let colors = lt.colors;
@@ -1522,14 +1540,15 @@ fn step(line: &str, now: bool, lt: &Lt) -> AnyElement {
         .gap(px(8.))
         .text_size(lt.text(text::CONTROL))
         .text_color(if now { colors.text } else { colors.muted })
-        .child(
-            div().pt(px(3.)).flex_shrink_0().child(
-                Icon::empty()
-                    .path(if now { icon::STEP_NOW } else { icon::CHECK })
-                    .size(px(13.))
-                    .text_color(if now { colors.accent } else { colors.ok }),
-            ),
-        )
+        .child(div().pt(px(3.)).flex_shrink_0().child(if now {
+            spinner("assistant-step", 13., colors.accent).into_any_element()
+        } else {
+            Icon::empty()
+                .path(icon::CHECK)
+                .size(px(13.))
+                .text_color(colors.ok)
+                .into_any_element()
+        }))
         .child(div().flex_1().min_w_0().child(line.to_string()))
         .into_any_element()
 }
@@ -1971,7 +1990,19 @@ end
 mod tests {
     use libretune_backend::agent::ChatMessage;
 
-    use super::{applied_headline, clamp_width, grouped, history_of, tally, WIDTH_DEFAULT};
+    use super::{
+        applied_headline, clamp_width, grouped, history_of, question_start, tally, unasked,
+        WIDTH_DEFAULT,
+    };
+
+    #[test]
+    fn asking_about_another_table_replaces_only_an_unasked_question() {
+        assert!(unasked("  ", None));
+        assert!(unasked(&question_start("VE Table"), Some("VE Table")));
+        assert!(!unasked("About VE Table: why 95?", Some("VE Table")));
+        assert!(!unasked("About VE Table: ", Some("AFR Table")));
+        assert!(!unasked("Why does it stumble?", None));
+    }
 
     #[test]
     fn the_model_sees_only_questions_and_replies() {

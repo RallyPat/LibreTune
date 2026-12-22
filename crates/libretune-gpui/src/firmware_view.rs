@@ -30,6 +30,7 @@ use crate::assets::icon;
 use crate::bridge::BackendHandle;
 use crate::look::Lt;
 use crate::theme::text;
+use crate::ui::motion::spinner;
 use crate::ui::{
     button, icon_path_button, note, primary_button, section_box, section_header, segmented,
     text_field, warn_note,
@@ -738,17 +739,10 @@ impl FirmwareView {
         Some(
             section_box(lt)
                 .child(
-                    section_header(if self.writing { "Writing…" } else { "Log" }, lt).when(
-                        self.writing,
-                        |h| {
-                            h.child(
-                                Icon::empty()
-                                    .path(icon::STEP_NOW)
-                                    .size(px(14.))
-                                    .text_color(colors.accent),
-                            )
-                        },
-                    ),
+                    section_header(if self.writing { "Writing…" } else { "Log" }, lt)
+                        .when(self.writing, |h| {
+                            h.child(spinner("firmware-writing", 14., colors.accent))
+                        }),
                 )
                 .children(result)
                 .child(

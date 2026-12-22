@@ -226,7 +226,7 @@ pub mod icon {
     pub const SEND: &str = "icons/send.svg";
     pub const SIDEBAR_LEFT: &str = "icons/panel-left.svg";
     pub const CHECK: &str = "icons/check.svg";
-    pub const STEP_NOW: &str = "icons/loader-circle.svg";
+    pub const SPINNER: &str = "icons/loader-circle.svg";
     pub const STEP_WAITING: &str = "icons/circle.svg";
     /// The Trigger tab's loggers, and the tab itself.
     pub const TOOTH_LOG: &str = "icons/chart-column.svg";

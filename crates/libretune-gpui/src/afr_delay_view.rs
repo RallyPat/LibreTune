@@ -27,6 +27,7 @@ use crate::assets::icon;
 use crate::bridge::BackendHandle;
 use crate::look::Lt;
 use crate::theme::text;
+use crate::ui::motion::spinner;
 use crate::ui::{
     band_key, button, field_row, line_key, note, number_field, page_heading, primary_button,
     section_box, side_edge, side_toggle, step_plot, switch, tag, warn_note, LineLook, PlotLine,
@@ -1126,21 +1127,27 @@ impl AfrDelayView {
             ),
         ];
         let rows = steps.into_iter().map(|(title, detail, mark)| {
-            let (path, color) = match mark {
-                Mark::Done => (icon::CHECK, colors.ok),
-                Mark::Now => (icon::STEP_NOW, colors.accent),
-                Mark::Waiting => (icon::STEP_WAITING, colors.faint),
+            let still = |path: &'static str, color: Hsla| {
+                Icon::empty()
+                    .path(path)
+                    .size(px(16.))
+                    .text_color(color)
+                    .into_any_element()
+            };
+            let sign = match mark {
+                Mark::Done => still(icon::CHECK, colors.ok),
+                // It turns while a test runs, not while it waits for the
+                // next drive.
+                Mark::Now if going => spinner(title, 16., colors.accent).into_any_element(),
+                Mark::Now => still(icon::STEP_WAITING, colors.accent),
+                Mark::Waiting => still(icon::STEP_WAITING, colors.faint),
             };
             h_flex()
                 .items_start()
                 .gap(px(10.))
                 .px(px(16.))
                 .py(px(9.))
-                .child(
-                    div()
-                        .pt(px(2.))
-                        .child(Icon::empty().path(path).size(px(16.)).text_color(color)),
-                )
+                .child(div().pt(px(2.)).child(sign))
                 .child(
                     v_flex()
                         .flex_1()
