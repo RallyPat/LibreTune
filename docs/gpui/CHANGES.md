@@ -47,6 +47,12 @@ installer with `scripts/package.sh`.
 - **One table editor** — React's two editors become one, also used inside dialogs. Test: open the VE table as a tab and in its dialog. Look for: the same tools in both.
 - **Grid reading** — axis bins stay put while scrolling; cells size to the view. Test: scroll a large table in a small pane. Look for: headers following the values.
 - **Table colours** — Calm (the theme's own soft colours) or Vivid (blue to red, toned down so the numbers stay readable); two choices in place of main's six schemes, used by tables, the 3D view, curves and logs. Test: Settings › Appearance › Table colours, with the VE table open. Look for: readable numbers and a visible live trail, night and day.
+
+  | Calm | Vivid |
+  |:-:|:-:|
+  | ![Calm, dark](screenshots/table-calm-dark.png) | ![Vivid, dark](screenshots/table-vivid-dark.png) |
+  | ![Calm, light](screenshots/table-calm-light.png) | ![Vivid, light](screenshots/table-vivid-light.png) |
+
 - **Typing values** — just type to edit; every selected cell takes the value; a refused value shows why. Test: select a block, type a value out of range, press Enter. Look for: the reason, nothing written.
 - **Axis bins are saved** — double-click a bin to edit; React never saved it. Test: edit an X bin, reopen the table. Look for: the bin kept; an out-of-order bin refused.
 - **Locked cells really lock** — every change skips them, and they are saved per project. Test: lock cells, smooth the table, restart. Look for: locked cells unchanged and still locked.
