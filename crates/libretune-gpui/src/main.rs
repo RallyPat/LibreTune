@@ -21,6 +21,7 @@ mod console_view;
 mod crash;
 mod curve_view;
 mod dash;
+mod dialog_layout;
 mod dialog_view;
 mod dyno_view;
 mod file_diff_view;

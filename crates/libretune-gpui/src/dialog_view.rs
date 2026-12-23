@@ -4,11 +4,12 @@
 //! resolved, conditions evaluated, values read. A field is written when it
 //! is left or Enter is pressed (numbers kept within their range), a choice
 //! or a switch at once; the page is read again after each write, so fields
-//! whose conditions changed follow. West / East panels sit side by side, as
-//! do all of a panel's panels when the INI asks for `xAxis`.
+//! whose conditions changed follow. How its parts fill the pane is worked
+//! out in [`crate::dialog_layout`].
 
 use std::collections::{HashMap, VecDeque};
 
+use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::slider::{SliderEvent, SliderState};
@@ -28,13 +29,14 @@ use libretune_core::table_grid;
 use crate::assets::icon;
 use crate::bridge::BackendHandle;
 use crate::curve_view::{CurveEvent, CurveView};
+use crate::dialog_layout::{self, Block, Column, Reading, Row, GAP};
 use crate::look::Lt;
 use crate::menu_tree::Kind;
 use crate::table_view::{Shown, TableEvent, TableView};
 use crate::theme::text;
 use crate::ui::{
     button, field_row, menu_row, number_field, page_heading, section_box, section_header,
-    select_button, switch, tag, Tone,
+    select_button, switch, tool_button,
 };
 use crate::units::Units;
 
@@ -85,6 +87,10 @@ pub struct DialogView {
     exprs: HashMap<String, Option<Expr>>,
     /// What the live parts show, to redraw only when that changes.
     shown_live: Vec<String>,
+    /// The pane's size when last drawn, to lay the page out in.
+    room: Size<Pixels>,
+    /// The height its tables leave for the rest of the page.
+    around_tables: f32,
     /// The last values of the channels on its live graphs, oldest first.
     history: HashMap<String, VecDeque<f64>>,
     #[cfg(debug_assertions)]
@@ -225,6 +231,8 @@ impl DialogView {
             live: HashMap::new(),
             exprs: HashMap::new(),
             shown_live: Vec::new(),
+            room: Size::default(),
+            around_tables: 0.,
             history: HashMap::new(),
             #[cfg(debug_assertions)]
             debug_op: std::env::var("LIBRETUNE_DEBUG_DIALOG_OP").ok(),
@@ -970,109 +978,162 @@ impl DialogView {
         .detach();
     }
 
+    /// A panel's parts at this width ([`dialog_layout`]). The page's own
+    /// (`depth` 0) are cards; further in they are drawn flat.
     fn panel(
         &self,
         panel: &Panel,
+        depth: usize,
+        width: f32,
+        lt: &Lt,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        // A card's border takes a pixel on each side.
+        let inner = if depth == 0 { width - 2. } else { width };
+        let mut parts: Vec<AnyElement> = Vec::new();
+        let mut loose: Vec<AnyElement> = Vec::new();
+        for block in dialog_layout::blocks(panel, width) {
+            let drawn = match block {
+                Block::Panel(child) => self.child_panel(child, depth + 1, width, lt, window, cx),
+                Block::Columns(columns) => self.columns(&columns, depth + 1, lt, window, cx),
+                part => {
+                    loose.push(self.part(&part, inner, lt, window, cx));
+                    continue;
+                }
+            };
+            if depth == 0 && !loose.is_empty() {
+                parts.push(self.card(None, std::mem::take(&mut loose), lt));
+            }
+            parts.append(&mut loose);
+            parts.push(drawn);
+        }
+        if depth == 0 && !loose.is_empty() {
+            parts.push(self.card(None, std::mem::take(&mut loose), lt));
+        }
+        parts.append(&mut loose);
+        v_flex()
+            .w_full()
+            .gap(px(if depth == 0 { GAP } else { 8. }))
+            .children(parts)
+            .into_any_element()
+    }
+
+    /// Panels beside each other, each column's one under another.
+    fn columns(
+        &self,
+        columns: &[Column],
         depth: usize,
         lt: &Lt,
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        // A panel of nothing but command buttons (a bench test's) is a
-        // grid of buttons named for what they do.
-        let spacer = |i: &Item| matches!(i, Item::Text { text, .. } if text.trim().is_empty());
-        let commands = panel
-            .items
-            .iter()
-            .filter(|i| matches!(i, Item::Command { .. }))
-            .count();
-        if commands >= 3
-            && panel
-                .items
-                .iter()
-                .all(|i| spacer(i) || matches!(i, Item::Command { .. }))
-        {
-            return self.command_grid(panel, lt, cx);
-        }
-        // Rows, and runs of panels laid side by side or stacked.
-        let mut rows: Vec<AnyElement> = Vec::new();
-        let mut columns: Vec<AnyElement> = Vec::new();
-        let flush = |columns: &mut Vec<AnyElement>, rows: &mut Vec<AnyElement>| {
-            if !columns.is_empty() {
-                rows.push(
-                    // Columns share the width, and wrap to the next line
-                    // when there are more than fit (a bench test has six).
-                    h_flex()
-                        .w_full()
-                        .flex_wrap()
-                        .items_start()
-                        .gap(px(16.))
-                        .children(columns.drain(..).map(|c| {
-                            div()
-                                .flex_grow(1.)
-                                .flex_basis(px(300.))
-                                .min_w(px(280.))
-                                .child(c)
-                        }))
-                        .into_any_element(),
-                );
-            }
-        };
-        let mut fields: Vec<AnyElement> = Vec::new();
-        let close_fields = |fields: &mut Vec<AnyElement>, rows: &mut Vec<AnyElement>| {
-            if !fields.is_empty() {
-                rows.push(self.card(None, std::mem::take(fields), lt));
-            }
-        };
-        let mut items = panel.items.iter().peekable();
-        while let Some(item) = items.next() {
-            match item {
-                Item::Gauge(first) => {
-                    // Gauges one after another share a row where they fit.
-                    let mut run = vec![first];
-                    while let Some(Item::Gauge(next)) = items.peek() {
-                        run.push(next);
-                        items.next();
-                    }
-                    flush(&mut columns, &mut rows);
-                    fields.push(self.gauges(&run, lt, cx));
-                }
-                Item::Panel(child) => {
-                    let side = panel.side_by_side
-                        || child.position.as_deref().is_some_and(|p| {
-                            p.eq_ignore_ascii_case("West") || p.eq_ignore_ascii_case("East")
-                        });
-                    let drawn = self.child_panel(child, depth + 1, lt, window, cx);
-                    if depth == 0 {
-                        close_fields(&mut fields, &mut rows);
-                    } else if !fields.is_empty() {
-                        flush(&mut columns, &mut rows);
-                        rows.append(&mut fields);
-                    }
-                    if side {
-                        columns.push(drawn);
-                    } else {
-                        flush(&mut columns, &mut rows);
-                        rows.push(drawn);
-                    }
-                }
-                other => {
-                    flush(&mut columns, &mut rows);
-                    fields.push(self.item(other, lt, window, cx));
-                }
-            }
-        }
-        flush(&mut columns, &mut rows);
-        if depth == 0 {
-            close_fields(&mut fields, &mut rows);
-        } else {
-            rows.extend(fields);
-        }
-        v_flex()
+        h_flex()
             .w_full()
-            .gap(px(16.))
-            .children(rows)
+            .items_start()
+            .gap(px(GAP))
+            .children(columns.iter().map(|column| {
+                v_flex()
+                    .flex_basis(px(column.width))
+                    .flex_grow(1.)
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .gap(px(GAP))
+                    .children(
+                        column
+                            .panels
+                            .iter()
+                            .map(|p| self.child_panel(p, depth, column.width, lt, window, cx)),
+                    )
+            }))
             .into_any_element()
+    }
+
+    /// One part of a panel that isn't a panel itself.
+    fn part(
+        &self,
+        block: &Block,
+        width: f32,
+        lt: &Lt,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        match block {
+            Block::Rows(columns) => h_flex()
+                .w_full()
+                .items_stretch()
+                .children(columns.iter().enumerate().map(|(i, rows)| {
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        // A lone column's controls stay near their labels.
+                        .when(columns.len() == 1, |c| {
+                            c.max_w(px(dialog_layout::FIELD_MAX))
+                        })
+                        .when(i > 0, |c| c.border_l_1().border_color(lt.colors.border))
+                        .children(rows.iter().map(|row| match row {
+                            Row::Item(item) => self.item(item, lt, window, cx),
+                            Row::Pin(field, test) => self.pin_row(field, *test, lt, cx),
+                        }))
+                }))
+                .into_any_element(),
+            Block::Commands(commands) => self.commands(commands, cx),
+            Block::Gauges(gauges) => self.gauges(gauges, lt, cx),
+            Block::Readouts(columns, run) => {
+                let prefs = Units::get(cx);
+                let values = run
+                    .iter()
+                    .map(|reading| {
+                        let (label, channel, units, digits) = match reading {
+                            Reading::Live(Item::Live {
+                                label,
+                                channel,
+                                units,
+                            }) => (label, channel, units, None),
+                            Reading::Readout(r) if r.title.is_empty() => {
+                                (&r.channel, &r.channel, &r.units, Some(r.digits))
+                            }
+                            Reading::Readout(r) => (&r.title, &r.channel, &r.units, Some(r.digits)),
+                            Reading::Live(_) => return div().into_any_element(),
+                        };
+                        let (value, units) = crate::readouts::shown(
+                            self.live.get(channel).copied(),
+                            units,
+                            digits,
+                            &prefs,
+                        );
+                        crate::ui::live_value(label.clone(), value, units, lt).into_any_element()
+                    })
+                    .collect();
+                div()
+                    .px(px(16.))
+                    .py(px(8.))
+                    .child(in_columns(
+                        values,
+                        run.len().min(*columns),
+                        READOUT_MIN_W,
+                        16.,
+                    ))
+                    .into_any_element()
+            }
+            Block::Lights(columns, lights) => div()
+                .px(px(16.))
+                .py(px(6.))
+                .child(in_columns(
+                    lights
+                        .iter()
+                        .map(|l| self.light(l, lt).into_any_element())
+                        .collect(),
+                    lights.len().min(*columns),
+                    LIGHT_MIN_W,
+                    6.,
+                ))
+                .into_any_element(),
+            Block::Wide(item) => self.item(item, lt, window, cx),
+            // Drawn by `panel`.
+            Block::Panel(p) => self.child_panel(p, 2, width, lt, window, cx),
+            Block::Columns(c) => self.columns(c, 2, lt, window, cx),
+        }
     }
 
     /// A panel inside the page: a titled section at the first level, a
@@ -1081,14 +1142,16 @@ impl DialogView {
         &self,
         panel: &Panel,
         depth: usize,
+        width: f32,
         lt: &Lt,
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let body = self.panel(panel, depth, lt, window, cx);
         if depth == 1 {
+            let body = self.panel(panel, depth, width - 2., lt, window, cx);
             self.card(panel.title.clone(), vec![body], lt)
         } else {
+            let body = self.panel(panel, depth, width, lt, window, cx);
             v_flex()
                 .w_full()
                 .when_some(panel.title.clone(), |c, title| {
@@ -1108,8 +1171,41 @@ impl DialogView {
         }
     }
 
-    fn command_grid(&self, panel: &Panel, _lt: &Lt, cx: &Context<Self>) -> AnyElement {
-        let buttons = panel.items.iter().filter_map(|item| {
+    /// The button that sends an INI command, named for what it does. `of`
+    /// is what it acts on, for the warning, where its name doesn't say.
+    fn command_button(
+        &self,
+        label: &str,
+        command: &str,
+        enabled: bool,
+        of: Option<&str>,
+        cx: &Context<Self>,
+    ) -> Button {
+        let running = self.running.as_ref().is_some_and(|(c, _)| c == command);
+        let asked = match of {
+            Some(of) => format!("{label}: {of}"),
+            None => label.to_string(),
+        };
+        let command = command.to_string();
+        button(
+            SharedString::from(format!("cmd-{command}")),
+            if running {
+                "Sending…".to_string()
+            } else {
+                label.to_string()
+            },
+        )
+        .disabled(!enabled || self.running.is_some())
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.ask_to_send(command.clone(), asked.clone(), window, cx)
+        }))
+    }
+
+    /// Command buttons: one or two as wide as their names, more (a bench
+    /// test's) as a grid.
+    fn commands(&self, commands: &[&Item], cx: &Context<Self>) -> AnyElement {
+        let few = commands.len() < 3;
+        let buttons = commands.iter().filter_map(|item| {
             let Item::Command {
                 label,
                 command,
@@ -1118,40 +1214,78 @@ impl DialogView {
             else {
                 return None;
             };
-            let running = self.running.as_ref().is_some_and(|(c, _)| c == command);
-            let (label, command) = (label.clone(), command.clone());
-            Some(
+            let button = self.command_button(label, command, *enabled, None, cx);
+            Some(if few {
+                button
+                    .icon(Icon::empty().path(icon::SEND))
+                    .into_any_element()
+            } else {
                 div()
                     .flex_grow(1.)
-                    .flex_basis(px(140.))
+                    .flex_basis(px(160.))
                     .min_w(px(120.))
-                    .child(
-                        button(
-                            SharedString::from(format!("cmd-{command}")),
-                            if running {
-                                "Sending…".to_string()
-                            } else {
-                                label.clone()
-                            },
-                        )
-                        .w_full()
-                        .disabled(!enabled || self.running.is_some())
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.ask_to_send(command.clone(), label.clone(), window, cx)
-                            },
-                        )),
-                    ),
-            )
+                    .max_w(px(320.))
+                    .child(button.w_full())
+                    .into_any_element()
+            })
         });
         h_flex()
             .w_full()
             .flex_wrap()
             .gap(px(8.))
             .px(px(16.))
-            .py(px(12.))
+            .py(px(8.))
             .children(buttons)
             .into_any_element()
+    }
+
+    /// An output or input: its name, the pin it is on, and its test.
+    fn pin_row(
+        &self,
+        field: &Field,
+        test: Option<&Item>,
+        lt: &Lt,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let pin = match &field.control {
+            Control::Shown { text } => text.clone(),
+            _ => String::new(),
+        };
+        let test = match test {
+            Some(Item::Command {
+                label,
+                command,
+                enabled,
+            }) => Some(
+                self.command_button(label, command, *enabled, Some(&field.label), cx)
+                    .icon(Icon::empty().path(icon::PLAY)),
+            ),
+            _ => None,
+        };
+        let unused = pin.trim().is_empty() || pin.trim().eq_ignore_ascii_case("NONE");
+        let label = self.field_label(field, lt);
+        self.found_row(
+            &field.name,
+            h_flex()
+                .w_full()
+                .min_h(px(lt.metrics.field_row + 4.))
+                .px(px(16.))
+                .gap(px(12.))
+                .text_size(lt.text(text::ROW))
+                .when(!field.enabled, |r| r.text_color(lt.colors.faint))
+                .child(div().flex_1().min_w_0().child(label))
+                .child(
+                    div()
+                        .flex_basis(px(164.))
+                        .flex_shrink(1.)
+                        .min_w(px(90.))
+                        .font_family(text::NUM_FONT)
+                        .when(unused, |p| p.text_color(lt.colors.faint))
+                        .child(pin),
+                )
+                .children(test.map(|t| div().flex_shrink_0().child(t))),
+            lt,
+        )
     }
 
     fn card(&self, title: Option<String>, rows: Vec<AnyElement>, lt: &Lt) -> AnyElement {
@@ -1237,10 +1371,27 @@ impl DialogView {
                     .get(&name)
                     .filter(|_| kind == Kind::Table)
                     .map(|(v, _)| crate::table_view::mode_switch(v, lt, cx));
-                let open = button(SharedString::from(format!("open-{name}")), "Open in a Tab")
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(DialogEvent::Open(kind, name.clone(), title.clone()))
-                    }));
+                // A table is as tall as its rows want, within the pane.
+                let height = match self.tables.get(&name) {
+                    Some((v, _)) if kind == Kind::Table => {
+                        let room = f32::from(self.room.height) - AROUND_TABLE - self.around_tables;
+                        v.read(cx).wanted_height(lt).min(room).max(460.)
+                    }
+                    _ => 440.,
+                };
+                let table = self
+                    .tables
+                    .get(&name)
+                    .filter(|_| kind == Kind::Table)
+                    .map(|(v, _)| v.downgrade());
+                let open = tool_button(
+                    SharedString::from(format!("open-{name}")),
+                    icon::EXTERNAL,
+                    "Open in a Tab",
+                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(DialogEvent::Open(kind, name.clone(), title.clone()))
+                }));
                 v_flex()
                     .px(px(16.))
                     .py(px(10.))
@@ -1265,45 +1416,16 @@ impl DialogView {
                             ),
                     )
                     .children(editor.map(|e| {
-                        div()
-                            .h(px(if kind == Kind::Table { 460. } else { 440. }))
-                            .child(e)
+                        div().h(px(height)).child(e).when_some(table, |d, table| {
+                            d.on_children_prepainted(move |bounds, _, cx| {
+                                if let Some(b) = bounds.first() {
+                                    let h = f32::from(b.size.height);
+                                    let _ = table.update(cx, |t, cx| t.set_dialog_height(h, cx));
+                                }
+                            })
+                        })
                     }))
                     .into_any_element()
-            }
-            Item::Live {
-                label,
-                channel,
-                units,
-            } => {
-                let (value, units) = crate::readouts::shown(
-                    self.live.get(channel).copied(),
-                    units,
-                    None,
-                    &Units::get(cx),
-                );
-                self.live_row(label.clone(), value, units, lt)
-            }
-            Item::Readouts { columns, readouts } => {
-                let prefs = Units::get(cx);
-                let rows: Vec<AnyElement> = readouts
-                    .iter()
-                    .map(|r| {
-                        let (value, units) = crate::readouts::shown(
-                            self.live.get(&r.channel).copied(),
-                            &r.units,
-                            Some(r.digits),
-                            &prefs,
-                        );
-                        let title = if r.title.is_empty() {
-                            r.channel.clone()
-                        } else {
-                            r.title.clone()
-                        };
-                        self.live_row(title, value, units, lt)
-                    })
-                    .collect();
-                in_columns(rows, (*columns).max(1) as usize, READOUT_MIN_W, 0.)
             }
             Item::Presets {
                 label,
@@ -1338,50 +1460,7 @@ impl DialogView {
                 )
                 .into_any_element()
             }
-            Item::Indicator(light) => div()
-                .px(px(16.))
-                .py(px(4.))
-                .child(self.light(light, lt))
-                .into_any_element(),
-            Item::Lights { columns, lights } => div()
-                .px(px(16.))
-                .py(px(6.))
-                .child(in_columns(
-                    lights
-                        .iter()
-                        .map(|l| self.light(l, lt).into_any_element())
-                        .collect(),
-                    (*columns).max(1) as usize,
-                    LIGHT_MIN_W,
-                    6.,
-                ))
-                .into_any_element(),
-            Item::Command {
-                label,
-                command,
-                enabled,
-            } => {
-                let running = self.running.as_ref().is_some_and(|(c, _)| c == command);
-                let (label, command) = (label.clone(), command.clone());
-                field_row(
-                    label.clone(),
-                    button(
-                        SharedString::from(format!("cmd-{command}")),
-                        if running { "Sending…" } else { "Send" },
-                    )
-                    .w_full()
-                    .disabled(!enabled || self.running.is_some())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.ask_to_send(command.clone(), label.clone(), window, cx)
-                    })),
-                    false,
-                    !enabled,
-                    lt,
-                )
-                .into_any_element()
-            }
             Item::Wideband => self.wideband(lt, cx),
-            Item::Gauge(gauge) => self.gauges(&[gauge], lt, cx),
             Item::Graph { title, lines, .. } => self.graph(title.as_deref(), lines, lt, cx),
             Item::Other { what, name } => div()
                 .px(px(16.))
@@ -1394,7 +1473,14 @@ impl DialogView {
                     _ => format!("{name} ({what}) can't be shown here"),
                 })
                 .into_any_element(),
-            Item::Panel(_) => div().into_any_element(),
+            // Parts of their own (`part`), never a row.
+            Item::Live { .. }
+            | Item::Readouts { .. }
+            | Item::Indicator(_)
+            | Item::Lights { .. }
+            | Item::Command { .. }
+            | Item::Gauge(_)
+            | Item::Panel(_) => div().into_any_element(),
         }
     }
 
@@ -1496,42 +1582,59 @@ impl DialogView {
                 .child(format!("{count} values"))
                 .into_any_element(),
         };
-        // A field with help has a "?": hover shows the help, a click on
-        // the row puts it under the page.
+        self.found_row(
+            &name,
+            field_row(self.field_label(field, lt), control, compact, dim, lt),
+            lt,
+        )
+    }
+
+    /// A field's name, its help's "?" (hover shows the help) and a mark when
+    /// changing it needs a power cycle.
+    fn field_label(&self, field: &Field, lt: &Lt) -> AnyElement {
+        let name = &field.name;
         let help = field
             .help
             .as_ref()
             .map(|h| h.trim().to_string())
             .filter(|h| !h.is_empty());
-        let label = v_flex()
-            .gap(px(2.))
-            .child(
-                h_flex()
-                    .gap(px(6.))
-                    .child(field.label.clone())
-                    .children(help.map(|help| {
-                        div()
-                            .id(SharedString::from(format!("help-{name}")))
-                            .flex_shrink_0()
-                            .child(
-                                Icon::empty()
-                                    .path(icon::HELP)
-                                    .size(px(14.))
-                                    .text_color(lt.colors.faint),
-                            )
-                            .tooltip(move |window, cx| Tooltip::new(help.clone()).build(window, cx))
-                    })),
-            )
+        let mark = |id: String, path: &'static str, color: Hsla, tip: SharedString| {
+            div()
+                .id(SharedString::from(id))
+                .flex_shrink_0()
+                .child(Icon::empty().path(path).size(px(14.)).text_color(color))
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        };
+        h_flex()
+            .gap(px(6.))
+            .child(div().min_w_0().child(field.label.clone()))
+            .children(help.map(|h| {
+                mark(
+                    format!("help-{name}"),
+                    icon::HELP,
+                    lt.colors.faint,
+                    h.into(),
+                )
+            }))
             .when(field.power_cycle, |l| {
-                // In a row, so the tag is as wide as its words.
-                l.child(h_flex().child(tag("Needs a power cycle", Tone::Warn, lt)))
-            });
+                l.child(mark(
+                    format!("power-{name}"),
+                    icon::POWER,
+                    lt.colors.warn,
+                    "Needs a power cycle".into(),
+                ))
+            })
+            .into_any_element()
+    }
+
+    /// A field's row, lit when a search went to it.
+    fn found_row(&self, name: &str, content: Div, lt: &Lt) -> AnyElement {
         let row = div()
             .id(SharedString::from(format!("row-{name}")))
             .relative()
             .rounded(px(6.))
-            .child(field_row(label, control, compact, dim, lt));
-        match self.found.as_ref().filter(|f| f.name == *name) {
+            .child(content);
+        match self.found.as_ref().filter(|f| f.name == name) {
             Some(found) => {
                 let bounds = found.bounds.clone();
                 let lit = found.scrolled
@@ -1554,34 +1657,6 @@ impl DialogView {
             }
             None => row.into_any_element(),
         }
-    }
-
-    /// A live value's row: its label, the number (never animated) and units.
-    fn live_row(&self, label: String, value: String, units: String, lt: &Lt) -> AnyElement {
-        field_row(
-            label,
-            h_flex()
-                .gap(px(6.))
-                .items_baseline()
-                .child(
-                    div()
-                        .font_family(text::NUM_FONT)
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(value),
-                )
-                .when(!units.is_empty(), |r| {
-                    r.child(
-                        div()
-                            .text_size(lt.text(text::SMALL))
-                            .text_color(lt.colors.muted)
-                            .child(units),
-                    )
-                }),
-            true,
-            false,
-            lt,
-        )
-        .into_any_element()
     }
 
     #[cfg(debug_assertions)]
@@ -1667,8 +1742,10 @@ fn on_own_range(past: &VecDeque<f64>) -> Vec<f32> {
 }
 
 /// The narrowest a light, a live value or a gauge still reads well in.
+/// The heading, the card's edges and the title row over a table.
+const AROUND_TABLE: f32 = 176.;
 const LIGHT_MIN_W: f32 = 132.;
-const READOUT_MIN_W: f32 = 220.;
+const READOUT_MIN_W: f32 = 132.;
 const GAUGE_MIN_W: f32 = 200.;
 
 /// Elements in `columns` equal columns, filled row by row; in fewer where
@@ -1803,15 +1880,26 @@ impl Render for DialogView {
             .clone()
             .map(|p| (p, lt.colors.danger))
             .or_else(|| self.notice.clone().map(|n| (n, lt.colors.muted)));
+        let mut power_cycle = false;
+        each_item(&page.body, &mut |item| {
+            power_cycle |= matches!(item, Item::Field(f) if f.power_cycle)
+        });
+        let room = if self.room.width > px(0.) {
+            f32::from(self.room.width)
+        } else {
+            960.
+        };
+        let width = dialog_layout::page_width(&page.body, room);
+        self.around_tables = dialog_layout::around_tables(&page.body, width);
         let column = v_flex()
             .w_full()
-            // A wide pane centres the column; tables, curves and the
-            // dashboard keep the full width.
+            // As wide as its settings fill, or the whole pane with a table;
+            // centred.
             .items_center()
             .child(
                 v_flex()
                     .w_full()
-                    .max_w(px(960.))
+                    .max_w(px(width))
                     .gap(px(16.))
                     .pb(px(24.))
                     .child(
@@ -1819,7 +1907,8 @@ impl Render for DialogView {
                             .w_full()
                             .justify_between()
                             .items_start()
-                            .child(page_heading(
+                            .gap(px(12.))
+                            .child(div().flex_1().min_w_0().child(page_heading(
                                 if page.title == page.name {
                                     self.label.clone()
                                 } else {
@@ -1827,7 +1916,24 @@ impl Render for DialogView {
                                 },
                                 "Changes go to the ECU as you make them; Burn keeps them.",
                                 &lt,
-                            ))
+                            )))
+                            .when(power_cycle, |row| {
+                                row.child(
+                                    h_flex()
+                                        .h(px(32.))
+                                        .flex_shrink_0()
+                                        .gap(px(6.))
+                                        .text_size(lt.text(text::SMALL))
+                                        .text_color(lt.colors.muted)
+                                        .child(
+                                            Icon::empty()
+                                                .path(icon::POWER)
+                                                .size(px(14.))
+                                                .text_color(lt.colors.warn),
+                                        )
+                                        .child("Needs a power cycle"),
+                                )
+                            })
                             .when_some(help, |row, url| {
                                 row.child(button("dialog-help", "Help").on_click(cx.listener(
                                     move |_, _, _, cx| {
@@ -1845,7 +1951,7 @@ impl Render for DialogView {
                                 )))
                             }),
                     )
-                    .child(self.panel(&page.body, 0, &lt, window, cx))
+                    .child(self.panel(&page.body, 0, width, &lt, window, cx))
                     .children(message.map(|(m, color)| {
                         div()
                             .text_size(lt.text(text::SMALL))
@@ -1855,6 +1961,23 @@ impl Render for DialogView {
             );
         crate::view_state::scroll_y("dialog-page", &self.scroll, column)
             .size_full()
+            // How much there is to lay it out in.
+            .on_children_prepainted({
+                let this = cx.entity().downgrade();
+                move |bounds, _, cx| {
+                    let Some(size) = bounds.first().map(|b| b.size) else {
+                        return;
+                    };
+                    let _ = this.update(cx, |this, cx| {
+                        let moved = (this.room.width - size.width).abs() > px(0.5)
+                            || (this.room.height - size.height).abs() > px(0.5);
+                        if moved {
+                            this.room = size;
+                            cx.notify();
+                        }
+                    });
+                }
+            })
             .into_any_element()
     }
 }

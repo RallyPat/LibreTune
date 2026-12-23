@@ -163,6 +163,15 @@ ECU unless they say otherwise.
 - [ ] **3D in a dialog** — Fuel › VE Table, press 3D. Look for: drag turning
   it; the wheel scrolling the page, and zooming with ⌘ (Ctrl) held; the 3D
   view still there after a restart.
+- [ ] **Pages that use the width** — Setup › Trigger, Fuel › Long term fuel
+  trims and Vehicle Information on the demo; a General Purpose PWM page and a
+  user table on a real project. Make the window wide, then narrow. Look for:
+  the settings beside their table on one screen; columns of about one height;
+  a small page staying together in the middle; one column when it's narrow;
+  a search (⌘K) for a setting still scrolling to it and lighting it.
+- [ ] **One row per pin** — with a rusEFI ECU, its input/output page. Look
+  for: name, pin and Test on one row; the warning naming the pin before a
+  test is sent; the power icon explained by the page's top right corner.
 
 ## The packaged app (M11, from 2026-12-22)
 

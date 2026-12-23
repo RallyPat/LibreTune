@@ -64,6 +64,10 @@ const WRITE_GAP: Duration = Duration::from_millis(100);
 /// How many heat colours the design has (`.h0`–`.h7`).
 const HEAT_STEPS: usize = 8;
 
+/// The widest and tallest a value cell gets in a dialog, where the grid
+/// grows to fill its place beside the settings.
+const CELL_MAX_IN_DIALOG: (f32, f32) = (132., 52.);
+
 mod log_follow;
 
 pub struct TableView {
@@ -155,6 +159,10 @@ pub struct TableView {
     scrolled_by_hand: Option<Instant>,
     /// How wide the page was last drawn, to share out over the columns.
     page_w: f32,
+    /// The height the grid can have in a dialog, when last drawn, and the
+    /// whole editor's there.
+    grid_h: f32,
+    dialog_h: f32,
     focus: FocusHandle,
     /// The value being typed, in the selection's focus cell.
     edit: Option<Edit>,
@@ -315,6 +323,8 @@ impl TableView {
             kept_scroll: crate::view_state::KeptScroll::on(scroll),
             scrolled_by_hand: None,
             page_w: 0.0,
+            grid_h: 0.0,
+            dialog_h: 0.0,
             focus: cx.focus_handle(),
             edit: None,
             adjust: None,
@@ -528,7 +538,7 @@ impl TableView {
             (col, shown),
             (cols, rows),
             self.cell_w(cols),
-            Lt::get(cx).metrics.row,
+            self.row_h(rows, Lt::get(cx)),
         );
     }
 
@@ -709,7 +719,43 @@ impl TableView {
         if cols == 0 {
             CELL_MIN_W
         } else {
-            ((self.page_w - HEAD_W - 2.) / cols as f32).clamp(CELL_MIN_W, CELL_MAX_W)
+            let most = if self.in_dialog {
+                CELL_MAX_IN_DIALOG.0
+            } else {
+                CELL_MAX_W
+            };
+            ((self.page_w - HEAD_W - 2.) / cols as f32).clamp(CELL_MIN_W, most)
+        }
+    }
+
+    /// A row's height: the usual one, or in a dialog taller, to fill the
+    /// place it has beside the settings.
+    fn row_h(&self, rows: usize, lt: &Lt) -> f32 {
+        let usual = lt.metrics.row;
+        if !self.in_dialog || rows == 0 || self.grid_h <= 0. {
+            return usual;
+        }
+        ((self.grid_h - usual - 2.) / rows as f32)
+            .floor()
+            .clamp(usual, CELL_MAX_IN_DIALOG.1)
+    }
+
+    /// The height a dialog gave it.
+    pub fn set_dialog_height(&mut self, height: f32, cx: &mut Context<Self>) {
+        if (self.dialog_h - height).abs() > 0.5 {
+            self.dialog_h = height;
+            cx.notify();
+        }
+    }
+
+    /// The height a dialog should give it, when there is room: its rows at
+    /// their tallest, the toolbar and the status line. The 3D view takes
+    /// all there is.
+    pub fn wanted_height(&self, lt: &Lt) -> f32 {
+        let (_, rows) = self.cols_rows();
+        match self.mode {
+            Mode::Surface => f32::INFINITY,
+            Mode::Grid => rows as f32 * CELL_MAX_IN_DIALOG.1 + lt.metrics.row + 90.,
         }
     }
 
@@ -1206,7 +1252,7 @@ impl TableView {
         // Centre it in the values' view, as far as they scroll.
         let view = self.scroll.bounds().size;
         let cell_w = self.cell_w(cols);
-        let row_h = gpui_kit::px(crate::look::Lt::get(cx).metrics.row);
+        let row_h = gpui_kit::px(self.row_h(rows, crate::look::Lt::get(cx)));
         let shown = if self.zero_at_bottom {
             rows - 1 - cell.1
         } else {
@@ -2270,7 +2316,9 @@ impl TableView {
         let z = Shown::new(&data.z_format, prefs);
         let (lo, hi) = table_grid::value_range(&data.z_values);
         let colors = lt.colors;
-        let row_h = lt.metrics.row;
+        // The X bins' row keeps the usual height.
+        let head_h = lt.metrics.row;
+        let row_h = self.row_h(rows, lt);
         let cell_w = self.cell_w(cols);
         let offset = self.scroll.offset();
 
@@ -2285,7 +2333,7 @@ impl TableView {
             .id("table-axes")
             .tooltip(move |window, cx| Tooltip::new(axes.clone()).build(window, cx))
             .w(px(HEAD_W))
-            .h(px(row_h))
+            .h(px(head_h))
             .flex_shrink_0();
         let bin_editor = |y: bool, index: usize| {
             self.bin_edit
@@ -2324,7 +2372,7 @@ impl TableView {
             div()
                 .flex_1()
                 .min_w_0()
-                .h(px(row_h))
+                .h(px(head_h))
                 .overflow_hidden()
                 .child(grid_row(lt).relative().left(offset.x).children(x_heads)),
         );
@@ -2411,6 +2459,7 @@ impl TableView {
                     return grid_editor(&edit.input, lt)
                         .id(("cell", row * cols + col))
                         .w(px(cell_w))
+                        .h(px(row_h))
                         .flex_shrink_0()
                         .into_any_element();
                 }
@@ -2464,7 +2513,7 @@ impl TableView {
                     )
                     .into_any_element()
             });
-            grid_row(lt).children(cells)
+            grid_row(lt).h(px(row_h)).children(cells)
         });
         let menu_lt = lt.clone();
         let this = cx.entity().downgrade();
@@ -2982,9 +3031,24 @@ impl Render for TableView {
                         return;
                     };
                     let w = f32::from(heading.size.width);
+                    // In a dialog the grid is the last but one, the status
+                    // line last: what the others leave of the page is its.
+                    let others: f32 = bounds
+                        .iter()
+                        .rev()
+                        .enumerate()
+                        .filter(|(i, _)| *i != 1)
+                        .map(|(_, b)| f32::from(b.size.height) + 12.)
+                        .sum();
                     let _ = this.update(cx, |this, cx| {
-                        if (this.page_w - w).abs() > 0.5 {
+                        let h = if this.in_dialog {
+                            this.dialog_h - others
+                        } else {
+                            0.
+                        };
+                        if (this.page_w - w).abs() > 0.5 || (this.grid_h - h).abs() > 0.5 {
                             this.page_w = w;
+                            this.grid_h = h;
                             cx.notify();
                         }
                     });

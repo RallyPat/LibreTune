@@ -64,12 +64,13 @@ installer with `scripts/package.sh`.
 
 ### Dialogs
 
-- **Layout** — panels become columns that wrap, from the INI with no name-based special cases. Test: open launch control, WMI, the bench test and a user table. Look for: columns wrapping in narrow panes.
+- **Layout** — a page uses the window's width, by the same rules for every ECU's INI: a table fills the room beside its settings, short panels stack beside a long one, and long lists of settings run on in a second column. Test: a General Purpose PWM page, Trigger, the fuel trims and a user table; narrow the window. Look for: a PWM page on one screen; labels near their controls; one column when it's narrow.
+- **Pins and their tests** — pages that list outputs show one row per pin: its name, the pin and its Test button; a small icon marks what needs a power cycle. Test: a rusEFI input/output page. Look for: each Test beside its own pin.
 - **Fields** — bit pairs as switches, arrays as "N values", expression units evaluated, values clamped with a note. Test: edit a scalar past its max. Look for: the note, the clamped value written.
 - **Help** — a "?" tooltip on fields; Help opens a link or the INI help as a tab. Test: a dialog with `topicHelp`. Look for: clean text.
 - **Command buttons** — first use warns, with Always Allow remembered. Test: press a command button twice. Look for: the warning only until Always Allow.
 - **Preset drop-downs** — show which preset the tune matches, or "Custom". Test: pick a preset, change one of its fields. Look for: "Custom".
-- **Embedded tables and curves** — full editors in the page, with Grid / 3D and "Open in a Tab". Test: edit an embedded table with its tab open; switch it to 3D. Look for: both updated; the wheel scrolling the page, and zooming the 3D view with ⌘ (Ctrl) held.
+- **Embedded tables and curves** — full editors in the page, their cells growing to fill it, with Grid / 3D and "Open in a Tab". Test: edit an embedded table with its tab open; switch it to 3D. Look for: both updated; the wheel scrolling the page, and zooming the 3D view with ⌘ (Ctrl) held.
 - **Gauges and live graphs** — gauges as a number over a bar with its limits marked; live graphs drawn (React: placeholder text). Test: Fuel › Long term fuel trims, connected. Look for: ranges from the INI, in your units.
 - **Status lights and live values** — in the INI's columns, or fewer where they don't fit. Test: the same page in a narrow window. Look for: whole words, nothing overlapping.
 - **Wideband live status** — λ, temperature, heater and state on the CAN wideband panel. Test: with a CAN wideband controller. Look for: sane values (not yet seen with a real one).

@@ -36,8 +36,9 @@ pub struct Panel {
     pub title: Option<String>,
     /// `West` / `East` / … as the INI places it.
     pub position: Option<String>,
-    /// Its panels go side by side (`xAxis`) rather than one under another.
-    pub side_by_side: bool,
+    /// The INI puts it beside its neighbours (`West` / `East`, a `Center`
+    /// between them, anything in an `xAxis` dialog) rather than under them.
+    pub beside: bool,
     pub items: Vec<Item>,
 }
 
@@ -445,11 +446,42 @@ impl<J: Judge> Walk<'_, J> {
         position: Option<String>,
         depth: usize,
     ) -> Panel {
+        let in_row = dialog
+            .layout_hint
+            .as_deref()
+            .is_some_and(|h| h.eq_ignore_ascii_case("xAxis"));
+        let side = |p: &str| p.eq_ignore_ascii_case("West") || p.eq_ignore_ascii_case("East");
+        let has_sides = dialog
+            .components
+            .iter()
+            .any(|c| matches!(c, DialogComponent::Panel { position: Some(p), .. } if side(p)));
         let mut items = Vec::new();
         for component in &dialog.components {
-            if let Some(item) = self.item(component, depth) {
-                items.push(item);
-            }
+            let Some(item) = self.item(component, depth) else {
+                continue;
+            };
+            let beside = match component {
+                DialogComponent::Panel { position, .. } => {
+                    in_row
+                        || position.as_deref().is_some_and(|p| {
+                            side(p) || (has_sides && p.eq_ignore_ascii_case("Center"))
+                        })
+                }
+                _ => false,
+            };
+            items.push(match item {
+                Item::Panel(panel) => Item::Panel(Panel { beside, ..panel }),
+                // A table (a curve, lights…) named straight in the row gets
+                // a panel of its own, to stand in it.
+                item if beside && !matches!(item, Item::Other { .. }) => Item::Panel(Panel {
+                    name: String::new(),
+                    title: None,
+                    position: None,
+                    beside,
+                    items: vec![item],
+                }),
+                item => item,
+            });
         }
         if dialog.name.eq_ignore_ascii_case(wideband::PANEL) {
             items.push(Item::Wideband);
@@ -459,10 +491,7 @@ impl<J: Judge> Walk<'_, J> {
             name: dialog.name.clone(),
             title: (!title.trim().is_empty() && title != dialog.name).then_some(title),
             position,
-            side_by_side: dialog
-                .layout_hint
-                .as_deref()
-                .is_some_and(|h| h.eq_ignore_ascii_case("xAxis")),
+            beside: false,
             items,
         }
     }
@@ -994,6 +1023,8 @@ mode = bits, U08, 0, [0:1], "Off", "INVALID", "On", ""
 level = scalar, U08, 1, "ms", 0.1, 0, 0, 25.5, 1
 hidden = scalar, U08, 2, "ms", 1, 0, 0, 255, 0
 greyed = scalar, U08, 3, "ms", 1, 0, 0, 255, 0
+bins = array, U08, 4, [2], "rpm", 1, 0, 0, 255, 0
+cells = array, U08, 8, [2x2], "%", 1, 0, 0, 255, 0
 
 [UserDefined]
 dialog = inner, "Inner settings"
@@ -1012,6 +1043,16 @@ dialog = meters, "Meters"
         graphLine = unknown, "x", 0, 100
     liveGraph = meters_2, "Speeds", South
 
+dialog = row, "Row", xAxis
+    field = "Level", level
+    panel = inner
+    panel = levelTbl
+
+dialog = border, "Border"
+    panel = presets, North
+    panel = inner, West
+    panel = levelTbl, Center
+
 dialog = onlyWhenOn, ""
     field = "Shown when on", greyed, { mode == 2 }, {}
 
@@ -1024,6 +1065,12 @@ dialog = outer, "Outer"
     panel = gone, East, {}, { mode == 2 }
     panel = onlyWhenOn, South
 
+[TableEditor]
+table = levelTbl, levelMap, "Levels", 1
+    xBins = bins, speed
+    yBins = bins, speed
+    zBins = cells
+
 [GaugeConfigurations]
 levelGauge = speed, "Speed", "rpm", 0, { level * 100 }, 10, 20, { level * 80 }, 900, 1, 1
 
@@ -1031,6 +1078,45 @@ levelGauge = speed, "Speed", "rpm", 0, { level * 100 }, 10, 20, { level * 80 }, 
 ochBlockSize = 4
 speed = scalar, U16, 0, "rpm", 1, 0
 "##;
+
+    #[tokio::test]
+    async fn panels_the_ini_puts_in_a_row_stand_beside_each_other() {
+        let _symbols = crate::test_fixtures::INI_SYMBOLS.lock().await;
+        let session = Backend::new(crate::testing::RecordingHost::new());
+        let def = crate::test_fixtures::parse(DIALOG_INI);
+        let mut cache = libretune_core::tune::TuneCache::from_definition(&def);
+        cache.load_page(def.constants["mode"].page, vec![0; 16]);
+        *session.tune_cache.lock().await = Some(cache);
+        *session.definition.lock().await = Some(def);
+        let shape = |page: DialogPage| -> Vec<String> {
+            page.body
+                .items
+                .iter()
+                .map(|i| match i {
+                    Item::Panel(p) => format!(
+                        "{}{}{}",
+                        if p.beside { "beside " } else { "" },
+                        p.name,
+                        if matches!(p.items[..], [Item::Table { .. }]) {
+                            "table"
+                        } else {
+                            ""
+                        }
+                    ),
+                    Item::Field(f) => f.name.clone(),
+                    other => format!("{other:?}"),
+                })
+                .collect()
+        };
+        let row = session.dialog_page("row".into()).await.unwrap();
+        assert_eq!(shape(row), ["level", "beside inner", "beside table"]);
+        let border = session.dialog_page("border".into()).await.unwrap();
+        assert_eq!(
+            shape(border),
+            ["presets", "beside inner", "beside table"],
+            "the centre joins the row its sides make"
+        );
+    }
 
     #[tokio::test]
     async fn gauges_and_graphs_come_ready_to_draw() {

@@ -222,6 +222,48 @@ pub fn stat_tile(
         })
 }
 
+/// A live value on a page (`.live`): its name over the number (never
+/// animated) and its units.
+pub fn live_value(
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    units: impl Into<SharedString>,
+    lt: &Lt,
+) -> Div {
+    let units: SharedString = units.into();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(
+            div()
+                .text_size(lt.text(text::SMALL))
+                .text_color(lt.colors.muted)
+                .child(label.into()),
+        )
+        .child(
+            div()
+                .flex()
+                .items_baseline()
+                .gap(px(5.))
+                .child(
+                    div()
+                        .font_family(text::NUM_FONT)
+                        .text_size(lt.text(18.))
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .child(value.into()),
+                )
+                .when(!units.is_empty(), |r| {
+                    r.child(
+                        div()
+                            .text_size(lt.text(text::SMALL))
+                            .text_color(lt.colors.muted)
+                            .child(units),
+                    )
+                }),
+        )
+}
+
 /// A stretch of a [`stretch_strip`]: from and to as fractions of its
 /// width, and its colour.
 pub type Stretch = (f32, f32, Hsla);

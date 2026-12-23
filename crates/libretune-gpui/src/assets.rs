@@ -25,6 +25,10 @@ const EXTRA: &[(&str, &[u8])] = &[
         "icons/mouse-pointer-2.svg",
         include_bytes!("../assets/icons/mouse-pointer-2.svg"),
     ),
+    (
+        "icons/power.svg",
+        include_bytes!("../assets/icons/power.svg"),
+    ),
     ("icons/info.svg", include_bytes!("../assets/icons/info.svg")),
     (
         "icons/grid-3x3.svg",
@@ -194,6 +198,8 @@ pub mod icon {
     /// The palette: a dialog field, a command.
     pub const FIELD: &str = "icons/settings-2.svg";
     pub const COMMAND: &str = "icons/zap.svg";
+    /// Changing it needs a power cycle.
+    pub const POWER: &str = "icons/power.svg";
     /// A command that asks first.
     pub const WARNING: &str = "icons/triangle-alert.svg";
     pub const DELAY_TEST: &str = "icons/timer.svg";

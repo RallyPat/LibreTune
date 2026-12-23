@@ -850,7 +850,8 @@ Comments on the draft PR, in the order they are taken:
    2026-12-23.
 2. Page layout: the window's width used and columns balanced, PWM and user
    tables beside their settings, the input/output report as one row per pin.
-   Mockups first.
+   Mockups agreed and built 2026-12-23 (`dialog_layout.rs`, one set of rules
+   for every INI; the backend marks which panels stand beside each other).
 3. Livelier heatmap colours: undecided; the current ones stay until then.
 
 ## Early risks
