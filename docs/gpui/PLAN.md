@@ -853,8 +853,8 @@ Comments on the draft PR, in the order they are taken:
    Mockups agreed and built 2026-12-23 (`dialog_layout.rs`, one set of rules
    for every INI; the backend marks which panels stand beside each other).
 3. Livelier heatmap colours: a Table colours setting, Calm (the default, as
-   before) and Vivid. Built 2026-12-23. Whether Calm blends between its eight
-   colours is still to be decided, side by side on the canvas.
+   before) and Vivid. Built 2026-12-23. Calm keeps its eight
+   separate colours (decided 2026-12-23, compared side by side with blending).
 
 ## Early risks
 
