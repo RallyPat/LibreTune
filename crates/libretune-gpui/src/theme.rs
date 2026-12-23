@@ -46,6 +46,17 @@ pub struct Palette {
     pub dark: bool,
 }
 
+/// The Vivid table colours (`.lt.vivid`): blue to red, as tuners know them,
+/// toned down so every theme's numbers stay readable on them.
+pub const VIVID_NIGHT: [&str; 8] = [
+    "#204688", "#14597b", "#126868", "#1c6e45", "#3e6d1d", "#786411", "#9a5319", "#af392c",
+];
+
+/// Vivid by day (`.lt.vivid.day`).
+pub const VIVID_DAY: [&str; 8] = [
+    "#a9c6f5", "#97d5f2", "#8fe0dc", "#97e6b4", "#b9e78c", "#f7dc6a", "#f8bd82", "#f3a197",
+];
+
 /// Graphite, night: the default (`.lt`).
 pub const GRAPHITE_NIGHT: Palette = Palette {
     bg: "#0e1012",
@@ -567,6 +578,9 @@ pub struct Colors {
     pub danger: Hsla,
     pub danger_tint: Hsla,
     pub heat: [Hsla; 8],
+    /// Values between two heat colours blend them, instead of taking the
+    /// nearer one.
+    pub heat_blends: bool,
     pub div: [Hsla; 8],
     pub series: [Hsla; 6],
     pub cell_text: Hsla,
@@ -612,6 +626,7 @@ impl Colors {
             danger: c(p.danger),
             danger_tint: tint(p.danger),
             heat: p.heat.map(c),
+            heat_blends: false,
             div: p.div.map(c),
             series,
             cell_text: c(p.cell_text),
@@ -620,6 +635,48 @@ impl Colors {
             strong_borders: p.strong_borders(),
             dark: p.dark,
         }
+    }
+
+    /// With the Vivid table colours in place of the theme's.
+    pub fn vivid(mut self) -> Self {
+        let ramp = if self.dark { VIVID_NIGHT } else { VIVID_DAY };
+        self.heat = ramp.map(Palette::color);
+        self.heat_blends = true;
+        self
+    }
+
+    /// The live trail over a table's values: the accent, unless the
+    /// values' colours would hide it.
+    pub fn trail(&self) -> Hsla {
+        if self.heat_blends {
+            self.live_ring
+        } else {
+            self.accent
+        }
+    }
+
+    /// The heat colour `t` of the way from the lowest value (0) to the
+    /// highest (1).
+    pub fn heat_at(&self, t: f32) -> Hsla {
+        let last = self.heat.len() - 1;
+        let t = if t.is_finite() { t.clamp(0., 1.) } else { 0.5 };
+        let at = t * self.heat.len() as f32;
+        if !self.heat_blends {
+            return self.heat[(at as usize).min(last)];
+        }
+        // Each colour is plain in the middle of its eighth.
+        let at = (at - 0.5).clamp(0., last as f32);
+        let i = at as usize;
+        let f = at - i as f32;
+        let (a, b) = (self.heat[i].to_rgb(), self.heat[(i + 1).min(last)].to_rgb());
+        let mix = |a: f32, b: f32| a + (b - a) * f;
+        gpui_kit::Rgba {
+            r: mix(a.r, b.r),
+            g: mix(a.g, b.g),
+            b: mix(a.b, b.b),
+            a: 1.0,
+        }
+        .into()
     }
 }
 
@@ -811,6 +868,49 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn vivid_is_lt_css_and_readable_in_every_theme() {
+        let css = include_str!("../../../docs/gpui/lt.css");
+        for (ramp, selector) in [(VIVID_NIGHT, ".lt.vivid"), (VIVID_DAY, ".lt.vivid.day")] {
+            let tokens: HashMap<String, String> = css_block(css, selector).into_iter().collect();
+            for (i, colour) in ramp.iter().enumerate() {
+                assert_eq!(tokens[&format!("heat-{i}")], *colour, "{selector}");
+            }
+        }
+        let main = [
+            ("graphite", GRAPHITE_NIGHT, GRAPHITE_DAY),
+            ("ink", INK_NIGHT, INK_DAY),
+        ];
+        for (name, night, day) in main.into_iter().chain(OTHERS) {
+            for (p, ramp) in [(night, VIVID_NIGHT), (day, VIVID_DAY)] {
+                for fill in ramp {
+                    let ratio = contrast(p.cell_text, fill);
+                    assert!(ratio >= 4.5, "{name}: {fill} is {ratio:.2}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn heat_is_banded_or_blended() {
+        let calm = Colors::new(&GRAPHITE_NIGHT, None);
+        for (i, colour) in calm.heat.iter().enumerate() {
+            assert_eq!(calm.heat_at((i as f32 + 0.1) / 8.), *colour);
+            assert_eq!(calm.heat_at((i as f32 + 0.9) / 8.), *colour);
+        }
+        assert_eq!(calm.heat_at(1.0), calm.heat[7]);
+        assert_eq!(calm.heat_at(f32::NAN), calm.heat[4], "the middle");
+        let vivid = calm.vivid();
+        let near = |a: Hsla, b: Hsla| {
+            let (a, b) = (a.to_rgb(), b.to_rgb());
+            (a.r - b.r).abs() + (a.g - b.g).abs() + (a.b - b.b).abs() < 0.01
+        };
+        assert!(near(vivid.heat_at(0.), vivid.heat[0]));
+        assert!(near(vivid.heat_at(1.), vivid.heat[7]));
+        assert!(near(vivid.heat_at(2.5 / 8.), vivid.heat[2]));
+        assert!(!near(vivid.heat_at(3. / 8.), vivid.heat_at(2.7 / 8.)));
     }
 
     #[test]

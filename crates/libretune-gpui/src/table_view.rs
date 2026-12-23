@@ -61,9 +61,6 @@ const STEP_GROUP: Duration = Duration::from_millis(600);
 /// held key sends ten writes a second rather than one per repeat.
 const WRITE_GAP: Duration = Duration::from_millis(100);
 
-/// How many heat colours the design has (`.h0`–`.h7`).
-const HEAT_STEPS: usize = 8;
-
 /// The widest and tallest a value cell gets in a dialog, where the grid
 /// grows to fill its place beside the settings.
 const CELL_MAX_IN_DIALOG: (f32, f32) = (132., 52.);
@@ -2443,7 +2440,7 @@ impl TableView {
         } else {
             Vec::new()
         };
-        let trail_color = self.trail_color.unwrap_or(colors.accent);
+        let trail_color = self.trail_color.unwrap_or(colors.trail());
         let typed: Option<SharedString> = self
             .edit
             .as_ref()
@@ -2476,7 +2473,7 @@ impl TableView {
                     .and_then(|o| o.get(row).and_then(|r| r.get(col)))
                     .is_some_and(|&was| (was - value).abs() > f64::EPSILON * was.abs().max(1.0));
                 let look = CellLook {
-                    heat: Some(table_grid::heat_step(value, lo, hi, HEAT_STEPS)),
+                    heat: Some(table_grid::heat_place(value, lo, hi) as f32),
                     live: live_cell == Some((col, row)),
                     locked: self.locked.contains(&(col, row)),
                     modified,

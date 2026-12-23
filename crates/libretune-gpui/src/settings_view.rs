@@ -22,7 +22,7 @@ use crate::dash::prefs::{self as dash_prefs, DashPrefs};
 use crate::keys;
 use crate::layout::Side;
 use crate::log_prefs::{self, LogPrefs};
-use crate::look::{self, Density, Look, Lt, Mode, TextSize, Variant};
+use crate::look::{self, Density, Look, Lt, Mode, TableColours, TextSize, Variant};
 use crate::notify::{self, Kind as Toast};
 use crate::settings_definitions::Definitions;
 use crate::settings_model::{self, Section, Setting, Topic};
@@ -506,6 +506,7 @@ impl SettingsView {
             | Setting::Theme
             | Setting::Accent
             | Setting::Palette
+            | Setting::TableColours
             | Setting::Density
             | Setting::TextSize => self.look_control(setting, lt),
             Setting::UnitPreset
@@ -651,6 +652,17 @@ impl SettingsView {
             Setting::Palette => (
                 div().into_any_element(),
                 Some(palette(lt).into_any_element()),
+            ),
+            Setting::TableColours => (
+                segmented(
+                    "table-colours",
+                    vec![("Calm", TableColours::Calm), ("Vivid", TableColours::Vivid)],
+                    look.table_colours,
+                    lt,
+                    |t, cx| look::change(cx, |l| l.table_colours = t),
+                )
+                .into_any_element(),
+                Some(heat_scale(lt).into_any_element()),
             ),
             Setting::Density => (
                 segmented(
@@ -2466,6 +2478,32 @@ fn accent_picker(lt: &Lt) -> impl IntoElement {
                 .child(div().size(px(12.)).rounded(px(3.)).bg(colors.accent))
                 .child(hex(colors.accent)),
         )
+}
+
+/// The table colours now, low to high, with numbers on them.
+fn heat_scale(lt: &Lt) -> impl IntoElement {
+    const CELLS: usize = 16;
+    let colors = lt.colors;
+    h_flex()
+        .w_full()
+        .rounded(px(6.))
+        .overflow_hidden()
+        .border_1()
+        .border_color(colors.border)
+        .children((0..CELLS).map(|i| {
+            let t = i as f32 / (CELLS - 1) as f32;
+            div()
+                .flex_1()
+                .h(px(30.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(colors.heat_at(t))
+                .font_family(text::NUM_FONT)
+                .text_size(lt.text(text::SMALL))
+                .text_color(colors.cell_text)
+                .child(format!("{:.0}", 30. + t * 75.))
+        }))
 }
 
 /// The theme's night and day palettes with the current accent.

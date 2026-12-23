@@ -49,9 +49,6 @@ const WRITE_GAP: Duration = Duration::from_millis(100);
 /// Increase/Decrease repeats closer together than this are one change.
 const STEP_GROUP: Duration = Duration::from_millis(600);
 
-/// How many heat colours the design has.
-const HEAT_STEPS: usize = 8;
-
 /// The plot's height.
 const PLOT_H: f32 = 320.0;
 
@@ -916,7 +913,7 @@ impl CurveView {
                 _ => table_grid::format_value(ys.value(value), ys.digits),
             };
             let look = CellLook {
-                heat: Some(table_grid::heat_step(value, lo, hi, HEAT_STEPS)),
+                heat: Some(table_grid::heat_place(value, lo, hi) as f32),
                 selected: self.selected && self.selection.contains((i, 0)),
                 live: live_i == Some(i),
                 ..CellLook::default()

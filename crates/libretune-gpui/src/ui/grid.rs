@@ -21,10 +21,11 @@ pub const CELL_MAX_W: f32 = 88.0;
 pub const HEAD_W: f32 = 64.0;
 
 /// How a value cell is drawn, beyond its text.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct CellLook {
-    /// Heat step 0–7 (`.h0`–`.h7`); `None` for no colour.
-    pub heat: Option<usize>,
+    /// How far up the heat ramp, 0 to 1 (`.h0`–`.h7`, see
+    /// `Colors::heat_at`); `None` for no colour.
+    pub heat: Option<f32>,
     /// A change or an error on the diverging ramp, 0–7 (`.d0`–`.d7`):
     /// down (blue, richer) to up (orange, leaner). Wins over `heat`.
     pub change: Option<usize>,
@@ -144,7 +145,7 @@ pub fn grid_cell(label: impl Into<SharedString>, look: CellLook, lt: &Lt) -> Div
     let colors = lt.colors;
     let bg = match (look.change.filter(|_| !look.rejected), look.heat) {
         (Some(step), _) => colors.div[step.min(colors.div.len() - 1)],
-        (None, Some(step)) => colors.heat[step.min(colors.heat.len() - 1)],
+        (None, Some(t)) => colors.heat_at(t),
         (None, None) => colors.panel,
     };
     div()

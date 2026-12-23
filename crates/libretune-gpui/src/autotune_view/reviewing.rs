@@ -111,14 +111,11 @@ pub fn shown_step(digits: usize) -> f64 {
     0.5 / 10f64.powi(digits.min(9) as i32)
 }
 
-/// A cell's step on the coverage ramp (0 thin … 7 well covered), by its
+/// A cell's place on the coverage ramp (0 thin … 1 well covered), by its
 /// samples: full at four times "too few".
-pub fn coverage_step(hits: u32, steps: usize) -> Option<usize> {
-    if hits == 0 || steps == 0 {
-        return None;
-    }
-    let t = (hits as f64 / (FEW as f64 * 4.0)).min(1.0);
-    Some(((t * (steps - 1) as f64).round() as usize).min(steps - 1))
+pub fn coverage(hits: u32) -> Option<f32> {
+    // On the middle of the first colour (one sample) to that of the last.
+    (hits > 0).then(|| ((hits as f32 / (FEW as f32 * 4.0)).min(1.0) * 7. + 0.5) / 8.)
 }
 
 /// "+4.8 %", "−2.0 %"; the space doesn't break, so a wrapping line
@@ -753,7 +750,7 @@ fn caption(s: &'static str, lt: &Lt) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::{accept_label, coverage_step, pct_text, shown_step};
+    use super::{accept_label, coverage, pct_text, shown_step};
 
     #[test]
     fn a_change_is_one_the_table_shows() {
@@ -763,11 +760,13 @@ mod tests {
 
     #[test]
     fn coverage_fills_up_at_four_times_too_few() {
-        assert_eq!(coverage_step(0, 8), None);
-        assert_eq!(coverage_step(1, 8), Some(0));
-        assert_eq!(coverage_step(80, 8), Some(7));
-        assert_eq!(coverage_step(500, 8), Some(7));
-        assert_eq!(coverage_step(40, 8), Some(4));
+        let band = |hits| coverage(hits).map(|t| (t * 8.) as usize);
+        assert_eq!(band(0), None);
+        assert_eq!(band(1), Some(0));
+        assert_eq!(band(8), Some(1));
+        assert_eq!(band(40), Some(4));
+        assert_eq!(band(80), Some(7));
+        assert_eq!(band(500), Some(7));
     }
 
     #[test]

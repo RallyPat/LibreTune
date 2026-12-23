@@ -5,7 +5,7 @@
 | Section | What is there |
 |---------|---------------|
 | General | What opens at startup, the demo ECU, and showing your project on Discord |
-| Appearance | Night and day, theme, accent, text size, density, the sidebar's side, and the channels in the status bar |
+| Appearance | Night and day, theme, accent, the colours of table values (Calm or Vivid), text size, density, the sidebar's side, and the channels in the status bar |
 | Connection | Connecting by itself, and how live values are read |
 | Units | Metric or imperial, or each unit on its own |
 | Tables | Which way the Y axis runs, the trail, and the warning for large changes |

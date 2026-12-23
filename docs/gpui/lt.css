@@ -337,6 +337,9 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
    Never animated: live values (gauges, readouts, the status bar: data must
    not lag), hover (instant), table cells. Toasts animate in gpui-kit. */
 
+/* Table colours "Vivid" (Settings › Appearance): blue to red in every theme, blended between the steps; Calm is the theme's own --heat-* in 8 bands. */
+.lt.vivid{ --heat-0:#204688; --heat-1:#14597b; --heat-2:#126868; --heat-3:#1c6e45; --heat-4:#3e6d1d; --heat-5:#786411; --heat-6:#9a5319; --heat-7:#af392c; }
+.lt.vivid.day{ --heat-0:#a9c6f5; --heat-1:#97d5f2; --heat-2:#8fe0dc; --heat-3:#97e6b4; --heat-4:#b9e78c; --heat-5:#f7dc6a; --heat-6:#f8bd82; --heat-7:#f3a197; }
 /* Ink theme: teal seed, blue-tinted greys. Usually paired with .compact. */
 .lt.ink{
   --bg:#0a0d12; --chrome:#0e1218; --panel:#11161d; --raised:#171d27; --overlay:#1b2230; --border:#212a37; --border-strong:#313c4c;

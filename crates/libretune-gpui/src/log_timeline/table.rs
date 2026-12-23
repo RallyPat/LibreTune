@@ -17,7 +17,7 @@ use libretune_backend::log_lens::{log_channel_for, mixture_pairs, LensTable, Mix
 use libretune_backend::table_internals::TableData;
 use libretune_core::datalog::lens::{bin_counts, corrected_ve, Binning, CellGrid, CellStat};
 use libretune_core::datalog::view::{LogChannel, LogColumns};
-use libretune_core::table_grid::{bin_label, data_row, heat_step};
+use libretune_core::table_grid::{bin_label, data_row, heat_place, heat_step};
 
 use super::filter::thousands;
 use super::pick::{channel_picker, moving_channels, varies, OnPick, Picked};
@@ -819,17 +819,13 @@ impl TableLens {
                 let i = r * cols + c;
                 let cell = grid.cells.get(i).and_then(|c| c.as_ref());
                 let v = values.get(i).copied().flatten();
-                let heat = v.map(|v| {
-                    let steps = if diverging {
-                        colors.div.len()
-                    } else {
-                        colors.heat.len()
-                    };
-                    heat_step(v, range.0, range.1, steps)
-                });
                 let look = CellLook {
-                    heat: if diverging { None } else { heat },
-                    change: if diverging { heat } else { None },
+                    heat: v
+                        .filter(|_| !diverging)
+                        .map(|v| heat_place(v, range.0, range.1) as f32),
+                    change: v
+                        .filter(|_| diverging)
+                        .map(|v| heat_step(v, range.0, range.1, colors.div.len())),
                     selected: picked == Some((c, r)),
                     few: cell.is_some_and(|c| c.count < self.few),
                     ..CellLook::default()

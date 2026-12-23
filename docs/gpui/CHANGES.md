@@ -46,6 +46,7 @@ installer with `scripts/package.sh`.
 
 - **One table editor** — React's two editors become one, also used inside dialogs. Test: open the VE table as a tab and in its dialog. Look for: the same tools in both.
 - **Grid reading** — axis bins stay put while scrolling; cells size to the view. Test: scroll a large table in a small pane. Look for: headers following the values.
+- **Table colours** — Calm (the theme's own soft colours) or Vivid (blue to red, toned down so the numbers stay readable); two choices in place of main's six schemes, used by tables, the 3D view, curves and logs. Test: Settings › Appearance › Table colours, with the VE table open. Look for: readable numbers and a visible live trail, night and day.
 - **Typing values** — just type to edit; every selected cell takes the value; a refused value shows why. Test: select a block, type a value out of range, press Enter. Look for: the reason, nothing written.
 - **Axis bins are saved** — double-click a bin to edit; React never saved it. Test: edit an X bin, reopen the table. Look for: the bin kept; an out-of-order bin refused.
 - **Locked cells really lock** — every change skips them, and they are saved per project. Test: lock cells, smooth the table, restart. Look for: locked cells unchanged and still locked.
@@ -314,7 +315,7 @@ installer with `scripts/package.sh`.
 - **`.rpm` packages** — the packaging tool can't make them; Fedora users have the AppImage.
 - **Menus and toolbar** — Edit › Reset to Defaults, View › Dashboard and Theme ▸, Help › Keyboard Shortcuts; title-bar Open Tune, Connect and Settings.
 - **Sidebar and tabs** — greyed items with the reason their condition fails (the palette says it); the dirty dot on tabs; status bar paging.
-- **Tables** — the big step, PageUp/PageDown and step sizes; the λ preview beside AFR tables; live readout for GPPWM and user tables; heatmap scheme choice; curve Scale and axis Min/Max; a gauge beside curves; 3D wireframe, pan, picking, trail, axis box and info bar.
+- **Tables** — the big step, PageUp/PageDown and step sizes; the λ preview beside AFR tables; live readout for GPPWM and user tables; curve Scale and axis Min/Max; a gauge beside curves; 3D wireframe, pan, picking, trail, axis box and info bar.
 - **Themes** — React's Synthwave, Solarized, Nord and Dracula have no counterpart; an own accent colour goes on any theme.
 - **Dashboard (dropped with the redesign)** — free placement, backgrounds, images and the asset manager, snap / lock / align options, the legacy layout toggle and compatibility banner; hysteresis and per-light conditions in the designer.
 - **Port editor dropped** — `std_port_edit` notes that pins are set in the ECU's own dialogs.

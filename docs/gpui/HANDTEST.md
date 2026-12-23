@@ -169,6 +169,10 @@ ECU unless they say otherwise.
   the settings beside their table on one screen; columns of about one height;
   a small page staying together in the middle; one column when it's narrow;
   a search (⌘K) for a setting still scrolling to it and lighting it.
+- [ ] **Table colours** — Settings › Appearance › Table colours: switch between
+  Calm and Vivid with the VE table open, in Grid and 3D, night and day. Look
+  for: Calm exactly as before; Vivid's numbers, selection and live trail easy
+  to see; the choice kept after a restart.
 - [ ] **One row per pin** — with a rusEFI ECU, its input/output page. Look
   for: name, pin and Test on one row; the warning naming the pin before a
   test is sent; the power icon explained by the page's top right corner.

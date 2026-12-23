@@ -86,6 +86,7 @@ pub enum Setting {
     Theme,
     Accent,
     Palette,
+    TableColours,
     Density,
     TextSize,
     Sidebar,
@@ -249,6 +250,13 @@ pub const TOPICS: &[Topic] = &[
         "Every colour below comes from the theme and the accent.",
         "colours colors swatches",
         T::Palette,
+    ),
+    topic(
+        S::Appearance,
+        "Table colours",
+        "Calm is the theme's own soft colours. Vivid runs from blue for low to red for high.",
+        "heatmap heat map ve cells colors rainbow calm vivid 3d",
+        T::TableColours,
     ),
     topic(
         S::Appearance,

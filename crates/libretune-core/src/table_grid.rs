@@ -18,19 +18,24 @@ pub fn value_range(z: &[Vec<f64>]) -> (f64, f64) {
     values.fold((first, first), |(lo, hi), v| (lo.min(v), hi.max(v)))
 }
 
+/// How far `value` is from `lo` (0) to `hi` (1), for its heat colour. A
+/// flat table is all in the middle.
+pub fn heat_place(value: f64, lo: f64, hi: f64) -> f64 {
+    // NaN bounds compare false too: also the middle.
+    let flat = hi.partial_cmp(&lo) != Some(std::cmp::Ordering::Greater);
+    if flat || !value.is_finite() {
+        return 0.5;
+    }
+    ((value - lo) / (hi - lo)).clamp(0.0, 1.0)
+}
+
 /// Which of `steps` heat colours `value` takes between `lo` and `hi`.
 /// A flat table is all in the middle.
 pub fn heat_step(value: f64, lo: f64, hi: f64, steps: usize) -> usize {
     if steps == 0 {
         return 0;
     }
-    // NaN bounds compare false too: also the middle.
-    let flat = hi.partial_cmp(&lo) != Some(std::cmp::Ordering::Greater);
-    if flat || !value.is_finite() {
-        return steps / 2;
-    }
-    let t = ((value - lo) / (hi - lo)).clamp(0.0, 1.0);
-    ((t * steps as f64) as usize).min(steps - 1)
+    ((heat_place(value, lo, hi) * steps as f64) as usize).min(steps - 1)
 }
 
 /// A value as the INI shows it: `digits` decimals.
@@ -729,6 +734,7 @@ mod tests {
 
     #[test]
     fn heat_spreads_the_table_over_the_steps() {
+        assert_eq!(heat_place(40.0, 20.0, 100.0), 0.25);
         assert_eq!(heat_step(20.0, 20.0, 100.0, 8), 0);
         assert_eq!(heat_step(100.0, 20.0, 100.0, 8), 7);
         assert_eq!(heat_step(60.0, 20.0, 100.0, 8), 4);

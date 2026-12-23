@@ -47,7 +47,7 @@ mod reviewing;
 /// A cell with fewer samples than this is hatched: too few to go by.
 pub use libretune_core::autotune::review::FEW;
 pub use reviewing::Lens;
-use reviewing::{coverage_step, Choice, Review};
+use reviewing::{coverage, Choice, Review};
 /// The change, in %, at either end of the colour scale.
 const SCALE_PCT: f64 = 6.0;
 /// Changes smaller than this, in %, are left uncoloured.
@@ -1198,7 +1198,7 @@ impl AutoTuneView {
                     (Some(_), Lens::Coverage) => (
                         entry.map(|e| count(e.hit_count as u64)).unwrap_or_default(),
                         CellLook {
-                            heat: entry.and_then(|e| coverage_step(e.hit_count, colors.heat.len())),
+                            heat: entry.and_then(|e| coverage(e.hit_count)),
                             few,
                             ..base
                         },

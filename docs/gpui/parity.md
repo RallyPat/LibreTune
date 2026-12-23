@@ -244,6 +244,7 @@ React has two table editors: the tab editor (`components/tuner-ui/TableEditor.ts
 
 ### Table settings (Settings dialog)
 - [x] Heatmap scheme for value tables (`heatmap_value_scheme`): TunerStudio Classic / Pastel / Thermal / Viridis / Plasma / Grayscale (colourblind-safe marked) — `SettingsDialog.tsx` *(changed: one perceptual heat palette per theme (PLAN "calm pro tool"); the scheme choice is left out unless the hand test misses it)*
+- [ ] *(new, 2026-12-23)* Table colours: Calm or Vivid, in Settings › Appearance (`look::TableColours`) — *built, waiting for the hand test*
 - [ ] Heatmap scheme for change displays (`heatmap_change_scheme`) *(changed: one perceptual heat palette per theme (PLAN "calm pro tool"); the scheme choice is left out unless the hand test misses it)*
 - [ ] Heatmap scheme for coverage displays (`heatmap_coverage_scheme`) *(changed: one perceptual heat palette per theme (PLAN "calm pro tool"); the scheme choice is left out unless the hand test misses it)*
 - [x] Table Y axis zero at bottom (`table_y_axis_bottom`) *(GPUI: Settings › Tables › Y axis; open tables flip at once; built, hand-tested 2026-12-14)*

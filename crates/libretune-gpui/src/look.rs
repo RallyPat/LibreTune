@@ -155,6 +155,17 @@ impl TextSize {
     }
 }
 
+/// The colours a table's values take, low to high.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TableColours {
+    /// The theme's own: soft, so the numbers and marks stand out.
+    #[default]
+    Calm,
+    /// Blue to red, the same in every theme.
+    Vivid,
+}
+
 /// Everything the user can choose about the look.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -165,6 +176,7 @@ pub struct Look {
     pub text_size: TextSize,
     /// The accent seed (`#rrggbb`); `None` keeps the theme's own.
     pub accent: Option<String>,
+    pub table_colours: TableColours,
 }
 
 impl Look {
@@ -211,7 +223,14 @@ impl Look {
             .accent
             .as_deref()
             .and_then(|seed| Accent::derive(seed, night));
-        Colors::new(if night { &n } else { &d }, accent.as_ref())
+        self.with_tables(Colors::new(if night { &n } else { &d }, accent.as_ref()))
+    }
+
+    fn with_tables(&self, colors: Colors) -> Colors {
+        match self.table_colours {
+            TableColours::Calm => colors,
+            TableColours::Vivid => colors.vivid(),
+        }
     }
 
     pub fn metrics(&self) -> Metrics {
@@ -306,6 +325,7 @@ pub fn apply(look: Look, system: WindowAppearance, cx: &mut App) {
     } else {
         Colors::new(&day, day_accent.as_ref())
     };
+    let colors = look.with_tables(colors);
     let metrics = look.metrics();
     cx.set_global(Lt {
         look,
@@ -327,7 +347,7 @@ pub fn apply(look: Look, system: WindowAppearance, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Density, Look, Mode, TextSize, Variant};
+    use super::{Density, Look, Mode, TableColours, TextSize, Variant};
     use crate::theme::{text, COMPACT, INK_NIGHT};
     use gpui_kit::WindowAppearance;
 
@@ -368,6 +388,25 @@ mod tests {
                 assert_ne!(a.palettes().0, b.palettes().0);
                 assert_ne!(a.palettes().1, b.palettes().1);
             }
+        }
+    }
+
+    #[test]
+    fn vivid_table_colours_change_only_the_heatmap() {
+        // A look saved before the choice existed keeps the theme's.
+        let old: Look = serde_json::from_str(r#"{"variant":"pine"}"#).unwrap();
+        assert_eq!(old.table_colours, TableColours::Calm);
+        let vivid = Look {
+            table_colours: TableColours::Vivid,
+            ..old.clone()
+        };
+        let saved = serde_json::to_string(&vivid).unwrap();
+        assert_eq!(serde_json::from_str::<Look>(&saved).unwrap(), vivid);
+        for night in [true, false] {
+            let a = old.colors_for(Variant::Pine, night);
+            let b = vivid.colors_for(Variant::Pine, night);
+            assert_ne!(a.heat, b.heat);
+            assert_eq!((a.div, a.panel, a.accent), (b.div, b.panel, b.accent));
         }
     }
 
@@ -414,6 +453,7 @@ mod tests {
             density: Density::Compact,
             text_size: TextSize::Large,
             accent: Some("#e5604f".into()),
+            table_colours: TableColours::Vivid,
         };
         look.save(&dir).unwrap();
         assert_eq!(Look::load(&dir), look);
