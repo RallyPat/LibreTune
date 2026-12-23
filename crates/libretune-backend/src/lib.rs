@@ -4,19 +4,25 @@
 //! `libretune-core` does the ECU work (INI parsing, protocols, tunes,
 //! AutoTune). This crate holds what an app adds on top: the open project and
 //! connection, settings, background tasks, and the events that tell the UI
-//! something changed. The Tauri app is a thin shell over it, and the planned
-//! GPUI app will be another. The shell implements [`Host`].
+//! something changed. The desktop app (`libretune-gpui`) draws it, and
+//! implements [`Host`].
 
 pub mod adaptive_timing;
 pub mod afr_delay_test;
 pub mod agent;
+pub mod agent_review;
+pub mod ai_setup;
 pub mod analyse_log;
 pub mod analyze_filters;
 pub mod annotations;
 pub mod apply_base_map;
+pub mod autosave;
 pub mod autotune_export;
+pub mod autotune_log;
 pub mod autotune_misc;
 pub mod autotune_preflight;
+pub mod autotune_review;
+pub mod autotune_setup;
 pub mod available_inis;
 pub mod base_map;
 pub mod cache_read;
@@ -37,8 +43,10 @@ pub mod data_logging;
 pub mod debug_realtime;
 pub mod definition_change;
 pub mod demo;
+pub mod dialog_page;
 pub mod discord;
 pub mod dyno;
+pub mod ecu_backup;
 pub mod error;
 pub mod events;
 pub mod file_io;
@@ -47,8 +55,11 @@ pub mod firmware_update;
 pub mod generate_table;
 pub mod get_table_data;
 pub mod git;
+pub mod guide;
+pub mod history;
 pub mod host;
 pub mod hotkeys;
+pub mod identify;
 pub mod ini_dialogs;
 pub mod ini_meta;
 pub mod ini_metadata;
@@ -59,6 +70,8 @@ pub mod load_ini;
 pub mod load_pages;
 pub mod load_tune;
 pub mod log_analysis;
+pub mod log_lens;
+pub mod lua;
 pub mod math_channels;
 pub mod mcp;
 pub mod menu;
@@ -75,6 +88,7 @@ pub mod realtime_get;
 pub mod realtime_stream;
 pub mod restore_points;
 pub mod save_tune;
+pub mod search_index;
 pub mod sensor_calibration;
 pub mod settings;
 pub mod signature;
@@ -106,6 +120,8 @@ pub mod tune_migration;
 pub mod tune_misc;
 pub mod tune_mismatch_view;
 pub mod types;
+pub mod update_check;
+pub mod update_install;
 pub mod update_project_ini;
 pub mod wasm_plugin;
 

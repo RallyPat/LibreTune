@@ -6,7 +6,7 @@
 use crate::constant_values::collect_scalar_constant_values;
 use crate::curve_ops::CurveData;
 use crate::menu::evaluate_visibility;
-use crate::table_internals::{read_const_values, TableData};
+use crate::table_internals::{read_const_values, TableData, ValueFormat};
 use crate::{Backend, BackendResult};
 use libretune_core::ini::expression::StringContext;
 use libretune_core::ini::{
@@ -16,7 +16,7 @@ use libretune_core::tune::{TuneCache, TuneFile};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone, Debug)]
 pub struct TuneMismatchDialogIndexEntry {
     pub name: String,
     pub title: String,
@@ -37,6 +37,10 @@ pub struct TuneMismatchDialogView {
     pub ecu_tables: HashMap<String, TableData>,
     pub project_curves: HashMap<String, CurveData>,
     pub ecu_curves: HashMap<String, CurveData>,
+    /// For each changed array constant (a table's values or bins), how many
+    /// of its elements differ.
+    #[serde(default)]
+    pub array_differences: HashMap<String, usize>,
 }
 
 fn cache_from_pages(def: &EcuDefinition, pages: &HashMap<u8, Vec<u8>>) -> TuneCache {
@@ -120,6 +124,33 @@ fn walk_components(
             _ => {}
         }
     }
+}
+
+/// How many elements of an array constant differ between the two pages
+/// (`None` for a constant that isn't an array).
+fn array_elements_changed(
+    constant: &Constant,
+    project: Option<&Vec<u8>>,
+    ecu: Option<&Vec<u8>>,
+) -> Option<usize> {
+    let count = constant.shape.element_count();
+    if count <= 1 || matches!(constant.data_type, DataType::Bits | DataType::String) {
+        return None;
+    }
+    let width = constant.size_bytes() / count;
+    if width == 0 {
+        return None;
+    }
+    let offset = usize::from(constant.offset);
+    let byte = |page: Option<&Vec<u8>>, i: usize| page.and_then(|v| v.get(i)).copied().unwrap_or(0);
+    Some(
+        (0..count)
+            .filter(|e| {
+                let start = offset + e * width;
+                (start..start + width).any(|i| byte(project, i) != byte(ecu, i))
+            })
+            .count(),
+    )
 }
 
 fn constant_changed(constant: &Constant, project: Option<&Vec<u8>>, ecu: Option<&Vec<u8>>) -> bool {
@@ -374,6 +405,8 @@ fn decode_curves(
                     y_axis: curve.y_axis,
                     x_output_channel: curve.x_output_channel.clone(),
                     gauge: curve.gauge.clone(),
+                    x_format: crate::table_internals::ValueFormat::of(x_const),
+                    y_format: crate::table_internals::ValueFormat::of(y_const),
                 },
             );
         }
@@ -441,6 +474,9 @@ fn table_data_from_tune(
         x_output_channel: table.x_output_channel.clone(),
         y_output_channel: table.y_output_channel.clone(),
         size_info: None,
+        x_format: ValueFormat::of(x_const),
+        y_format: y_const.map(ValueFormat::of).unwrap_or_default(),
+        z_format: ValueFormat::of(z_const),
     })
 }
 
@@ -550,6 +586,18 @@ impl Backend {
 
         let project_cache = cache_from_pages(def, &snapshot.project_pages);
         let ecu_cache = cache_from_pages(def, &snapshot.ecu_pages);
+        let array_differences = changed_names
+            .iter()
+            .filter_map(|n| {
+                let c = def.constants.get(n)?;
+                let differ = array_elements_changed(
+                    c,
+                    snapshot.project_pages.get(&c.page),
+                    snapshot.ecu_pages.get(&c.page),
+                )?;
+                Some((n.clone(), differ))
+            })
+            .collect();
 
         Ok(TuneMismatchDialogView {
             name: name.clone(),
@@ -564,6 +612,7 @@ impl Backend {
             ecu_tables: decode_tables(def, &settings, &snapshot.ecu_pages),
             project_curves: decode_curves(def, &settings, &snapshot.project_pages),
             ecu_curves: decode_curves(def, &settings, &snapshot.ecu_pages),
+            array_differences,
         })
     }
 }
@@ -627,6 +676,28 @@ mod tests {
         assert_eq!(index.len(), 1);
         assert_eq!(index[0].name, "hardwareTest");
         assert_eq!(index[0].changed_count, 1);
+    }
+
+    #[test]
+    fn an_arrays_differing_elements_are_counted() {
+        let mut values = Constant::new("veMap", 0, 0, DataType::U16);
+        values.shape = Shape::Array1D(3);
+        let project = vec![1, 0, 2, 0, 3, 0];
+        let ecu = vec![1, 0, 9, 0, 3, 7];
+        assert_eq!(
+            array_elements_changed(&values, Some(&project), Some(&ecu)),
+            Some(2)
+        );
+        assert_eq!(
+            array_elements_changed(&values, Some(&project), Some(&project)),
+            Some(0)
+        );
+        // A scalar isn't an array.
+        let scalar = Constant::new("onTime", 0, 0, DataType::U16);
+        assert_eq!(
+            array_elements_changed(&scalar, Some(&project), Some(&ecu)),
+            None
+        );
     }
 
     #[test]

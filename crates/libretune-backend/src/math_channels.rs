@@ -38,7 +38,146 @@ pub struct MathExpressionPreview {
     pub note: Option<String>,
 }
 
+/// Why `name` can't name a math channel, if it can't: formulas read it as
+/// a variable, so it must be one word of letters, digits and `_`, not
+/// starting with a digit.
+pub fn math_channel_name_problem(name: &str) -> Option<&'static str> {
+    let mut chars = name.chars();
+    match chars.next() {
+        None => Some("Give it a name."),
+        Some(c) if !(c.is_ascii_alphabetic() || c == '_') => {
+            Some("A name starts with a letter or _.")
+        }
+        _ if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') => {
+            Some("A name is one word: letters, digits and _ only, so formulas can use it.")
+        }
+        _ => None,
+    }
+}
+
 impl Backend {
+    /// Write the channels to the project's `math_channels.json` (none
+    /// without a project: they live in the backend only).
+    async fn persist_math_channels(&self, channels: &[UserMathChannel]) -> BackendResult<()> {
+        let project = self.current_project.lock().await;
+        if let Some(ref proj) = *project {
+            save_math_channels(&proj.path.join("math_channels.json"), channels)?;
+        }
+        Ok(())
+    }
+
+    /// Save a channel from the editor: new, or in place of `previous`
+    /// (renamed or not), keeping its place in the list.
+    pub async fn save_math_channel(
+        &self,
+        previous: Option<String>,
+        mut channel: UserMathChannel,
+    ) -> BackendResult<()> {
+        channel.name = channel.name.trim().to_string();
+        if let Some(why) = math_channel_name_problem(&channel.name) {
+            return Err(why.to_string().into());
+        }
+        channel
+            .compile()
+            .map_err(|e| format!("The formula doesn't read: {e}"))?;
+        let clash = {
+            let def = self.definition.lock().await;
+            def.as_ref()
+                .is_some_and(|d| d.output_channels.contains_key(&channel.name))
+        };
+        if clash {
+            return Err(format!(
+                "The ECU already has a channel called {}: pick another name.",
+                channel.name
+            )
+            .into());
+        }
+        let mut channels = self.math_channels.lock().await;
+        if channels
+            .iter()
+            .any(|c| c.name == channel.name && Some(&c.name) != previous.as_ref())
+        {
+            return Err(format!("There's already a math channel called {}.", channel.name).into());
+        }
+        match previous
+            .as_ref()
+            .and_then(|p| channels.iter().position(|c| &c.name == p))
+        {
+            Some(i) => channels[i] = channel,
+            None => channels.push(channel),
+        }
+        self.persist_math_channels(&channels).await
+    }
+
+    /// Where a channel is used: other math channels' formulas and the
+    /// dashboards' gauges and lights ("Math channel · Boost", "Dashboard ·
+    /// Tuning").
+    pub async fn math_channel_uses(&self, name: String) -> BackendResult<Vec<String>> {
+        let mut uses = Vec::new();
+        for c in self.math_channels.lock().await.iter() {
+            if c.name != name
+                && libretune_core::project::formula_names(&c.expression)
+                    .iter()
+                    .any(|(_, n)| *n == name)
+            {
+                uses.push(format!("Math channel · {}", c.name));
+            }
+        }
+        if let Ok(dashes) = self.list_available_dashes().await {
+            for dash in dashes {
+                let Ok(file) = self.get_dash_file(dash.path.clone()).await else {
+                    continue;
+                };
+                let shows = file
+                    .clusters()
+                    .flat_map(|c| c.components.iter())
+                    .any(|c| match c {
+                        libretune_core::dash::DashComponent::Gauge(g) => g.output_channel == name,
+                        libretune_core::dash::DashComponent::Indicator(i) => {
+                            i.output_channel == name
+                        }
+                    });
+                if shows {
+                    uses.push(format!("Dashboard · {}", dash.name));
+                }
+            }
+        }
+        Ok(uses)
+    }
+
+    /// Write every channel to `path` as JSON, to share or keep.
+    pub async fn export_math_channels(&self, path: std::path::PathBuf) -> BackendResult<usize> {
+        let channels = self.math_channels.lock().await;
+        save_math_channels(&path, &channels)?;
+        Ok(channels.len())
+    }
+
+    /// Read channels from a JSON file another project exported: each one
+    /// whose formula reads is added, or replaces the one of its name.
+    /// Returns how many came in and the names that didn't.
+    pub async fn import_math_channels(
+        &self,
+        path: std::path::PathBuf,
+    ) -> BackendResult<(usize, Vec<String>)> {
+        let incoming = libretune_core::project::load_math_channels(&path)
+            .map_err(|e| format!("That file isn't a math channels file: {e}"))?;
+        let mut channels = self.math_channels.lock().await;
+        let (mut taken, mut refused) = (0, Vec::new());
+        for mut c in incoming {
+            if math_channel_name_problem(&c.name).is_some() || c.compile().is_err() {
+                refused.push(c.name);
+                continue;
+            }
+            match channels.iter().position(|x| x.name == c.name) {
+                Some(i) => channels[i] = c,
+                None => channels.push(c),
+            }
+            taken += 1;
+        }
+        self.persist_math_channels(&channels).await?;
+        Ok((taken, refused))
+    }
+
     pub async fn get_math_channels(&self) -> BackendResult<Vec<UserMathChannel>> {
         Ok(self.math_channels.lock().await.clone())
     }
@@ -329,5 +468,90 @@ mod tests {
         assert_eq!(preview.value, Some(map), "a missing name counts as 0");
         assert_eq!(preview.note, None);
         session.disconnect_ecu().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_editor_saves_renames_in_place_and_refuses_bad_names() {
+        let session = Backend::for_test();
+        session
+            .save_math_channel(None, channel("boost", "map - 100"))
+            .await
+            .unwrap();
+        session
+            .save_math_channel(None, channel("lambdaErr", "afr / 14.7 - 1"))
+            .await
+            .unwrap();
+        // Renamed: same place in the list.
+        session
+            .save_math_channel(Some("boost".into()), channel("boostKpa", "map - 101"))
+            .await
+            .unwrap();
+        let names: Vec<_> = session
+            .get_math_channels()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        assert_eq!(names, ["boostKpa", "lambdaErr"]);
+        for (name, why) in [
+            ("", "Give it a name."),
+            ("2x", "A name starts with a letter or _."),
+            ("lambda err", "A name is one word"),
+        ] {
+            let err = session
+                .save_math_channel(None, channel(name, "1"))
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(err.starts_with(why), "{name}: {err}");
+        }
+        let err = session
+            .save_math_channel(Some("boostKpa".into()), channel("lambdaErr", "1"))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("already a math channel"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn uses_name_the_formulas_that_read_a_channel() {
+        let session = Backend::for_test();
+        for (n, e) in [
+            ("a", "rpm / 2"),
+            ("b", "a * 3 + max(a, 1)"),
+            ("c", "ab + 1"),
+        ] {
+            session
+                .save_math_channel(None, channel(n, e))
+                .await
+                .unwrap();
+        }
+        let uses = session.math_channel_uses("a".into()).await.unwrap();
+        assert!(uses.contains(&"Math channel · b".to_string()), "{uses:?}");
+        assert!(!uses.iter().any(|u| u.ends_with("· c")), "{uses:?}");
+    }
+
+    #[tokio::test]
+    async fn channels_go_out_to_a_file_and_come_back_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("shared.json");
+        let from = Backend::for_test();
+        from.save_math_channel(None, channel("a", "rpm / 2"))
+            .await
+            .unwrap();
+        assert_eq!(from.export_math_channels(file.clone()).await.unwrap(), 1);
+        let to = Backend::for_test();
+        to.save_math_channel(None, channel("a", "1")).await.unwrap();
+        assert_eq!(
+            to.import_math_channels(file.clone()).await.unwrap(),
+            (1, vec![])
+        );
+        assert_eq!(
+            to.get_math_channels().await.unwrap()[0].expression,
+            "rpm / 2"
+        );
+        std::fs::write(&file, "not json").unwrap();
+        assert!(to.import_math_channels(file).await.is_err());
     }
 }

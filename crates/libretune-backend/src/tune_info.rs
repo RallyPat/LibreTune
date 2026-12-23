@@ -37,6 +37,36 @@ impl Backend {
         }
     }
 
+    /// Whether the open tune holds any of the ECU's values: pages read from
+    /// the ECU or loaded from a tune file, or a saved tune's named values.
+    ///
+    /// A project made without a tune file has none until it is read from
+    /// the ECU or a tune is loaded. The definition has nothing to stand in
+    /// for them (no defaults for tables), so the editors say there is no
+    /// tune instead of showing made-up zeros that could reach the ECU.
+    /// PC variables (the app's own settings) don't count.
+    pub async fn tune_has_values(&self) -> bool {
+        let pages_read = self
+            .tune_cache
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|c| (0..c.page_count()).any(|p| c.get_page(p).is_some()));
+        if pages_read {
+            return true;
+        }
+        let def = self.definition.lock().await;
+        let tune = self.current_tune.lock().await;
+        tune.as_ref().is_some_and(|t| {
+            !t.pages.is_empty()
+                || t.constants.keys().any(|name| {
+                    def.as_ref()
+                        .and_then(|d| d.constants.get(name))
+                        .is_none_or(|c| !c.is_pc_variable)
+                })
+        })
+    }
+
     pub async fn new_tune(&self) -> BackendResult<()> {
         let def_guard = self.definition.lock().await;
         let signature = def_guard
@@ -57,8 +87,9 @@ impl Backend {
 #[cfg(test)]
 mod tests {
     use crate::ini_meta::tests::{session_with, META_INI};
-    use crate::test_fixtures::INI_SYMBOLS;
+    use crate::test_fixtures::{parse, INI_SYMBOLS, TEST_INI};
     use crate::Backend;
+    use libretune_core::tune::{TuneCache, TuneFile, TuneValue};
 
     #[tokio::test]
     async fn with_no_tune_the_info_says_so() {
@@ -96,6 +127,65 @@ mod tests {
         assert_eq!((info.signature.as_str(), info.path), ("meta test 1", None));
         let tune = session.current_tune.lock().await;
         assert!(tune.as_ref().unwrap().constants.is_empty());
+    }
+
+    /// [`TEST_INI`] with an empty tune: a project made without a tune file.
+    async fn blank_session() -> Backend {
+        let session = Backend::for_test();
+        let def = parse(TEST_INI);
+        *session.tune_cache.lock().await = Some(TuneCache::from_definition(&def));
+        *session.current_tune.lock().await = Some(TuneFile::new(def.signature.clone()));
+        *session.definition.lock().await = Some(def);
+        session
+    }
+
+    async fn set_value(session: &Backend, name: &str, value: f64) {
+        let mut tune = session.current_tune.lock().await;
+        tune.as_mut()
+            .unwrap()
+            .constants
+            .insert(name.into(), TuneValue::Scalar(value));
+    }
+
+    #[tokio::test]
+    async fn a_project_made_without_a_tune_has_no_values() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        assert!(!blank_session().await.tune_has_values().await);
+        assert!(!Backend::for_test().tune_has_values().await);
+    }
+
+    #[tokio::test]
+    async fn the_app_s_own_settings_are_not_tune_values() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = blank_session().await;
+        set_value(&session, "rpmwarn", 7000.0).await;
+        assert!(!session.tune_has_values().await);
+    }
+
+    #[tokio::test]
+    async fn pages_read_from_the_ecu_are_values() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = blank_session().await;
+        {
+            let mut cache = session.tune_cache.lock().await;
+            cache.as_mut().unwrap().load_page(0, vec![0; 16]);
+        }
+        assert!(session.tune_has_values().await);
+    }
+
+    #[tokio::test]
+    async fn a_loaded_tune_s_pages_or_named_values_are_values() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let paged = blank_session().await;
+        {
+            let mut tune = paged.current_tune.lock().await;
+            tune.as_mut().unwrap().pages.insert(0, vec![0; 16]);
+        }
+        assert!(paged.tune_has_values().await);
+
+        let named = blank_session().await;
+        set_value(&named, "reqFuel", 10.0).await;
+        assert!(named.tune_has_values().await);
     }
 
     #[tokio::test]

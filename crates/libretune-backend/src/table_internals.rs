@@ -124,6 +124,32 @@ pub struct TableData {
     /// Present when the INI declares TunerStudio dynamically sized arrays.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size_info: Option<TableSizeInfoDto>,
+    /// Units, decimals and range of the X bins, Y bins (default for a 2D
+    /// table) and values, from their INI constants.
+    pub x_format: ValueFormat,
+    pub y_format: ValueFormat,
+    pub z_format: ValueFormat,
+}
+
+/// How a table's numbers are shown and the range they may take: from the
+/// INI constant that holds them.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct ValueFormat {
+    pub units: String,
+    pub digits: u8,
+    pub min: f64,
+    pub max: f64,
+}
+
+impl ValueFormat {
+    pub fn of(constant: &Constant) -> Self {
+        Self {
+            units: constant.units.clone(),
+            digits: constant.digits,
+            min: constant.min,
+            max: constant.max,
+        }
+    }
 }
 
 #[derive(Serialize, Clone)]
@@ -365,9 +391,19 @@ pub async fn get_table_data_internal(
     // while holding the definition/tune/project locks) made merely opening a
     // table feel wedged with a live stream running (issue #132). Build only
     // the entries the labels can reference instead.
+    // Units may be expressions too (`{ bitStringValue(fuelUnits,
+    // fuelAlgorithm) }` for a load axis), so theirs are added.
+    let mut formats = [
+        ValueFormat::of(&x_const),
+        y_const.as_ref().map(ValueFormat::of).unwrap_or_default(),
+        ValueFormat::of(&z_const),
+    ];
     let label_filter = {
         let mut names = crate::string_context::referenced_identifiers(&x_label);
         names.extend(crate::string_context::referenced_identifiers(&y_label));
+        for format in &formats {
+            names.extend(crate::string_context::referenced_identifiers(&format.units));
+        }
         names
     };
     let string_ctx = build_string_context_filtered(state, Some(&label_filter)).await;
@@ -375,6 +411,11 @@ pub async fn get_table_data_internal(
         let tune = state.current_tune.lock().await;
         numeric_context_from_tune(tune.as_ref())
     };
+
+    for format in &mut formats {
+        format.units = evaluate_display_string(&format.units, &numeric, Some(&string_ctx));
+    }
+    let [x_format, y_format, z_format] = formats;
 
     Ok(TableData {
         name: table_name_out,
@@ -387,6 +428,9 @@ pub async fn get_table_data_internal(
         x_output_channel,
         y_output_channel,
         size_info,
+        x_format,
+        y_format,
+        z_format,
     })
 }
 
@@ -1059,8 +1103,13 @@ table = veTbl, veMap, "VE Table", 1
     /// A session with [`TABLE_INI`] loaded and `image` as both the cache's and
     /// the tune's page. The caller must hold [`INI_SYMBOLS`].
     pub(crate) async fn table_session(image: Vec<u8>) -> Backend {
+        table_session_with(TABLE_INI, image).await
+    }
+
+    /// [`table_session`] with another INI.
+    async fn table_session_with(ini: &str, image: Vec<u8>) -> Backend {
         let session = Backend::for_test();
-        let def = parse(TABLE_INI);
+        let def = parse(ini);
         let mut cache = TuneCache::from_definition(&def);
         let mut tune = TuneFile::new(def.signature.clone());
         tune.pages.insert(0, image.clone());
@@ -1069,6 +1118,29 @@ table = veTbl, veMap, "VE Table", 1
         *session.tune_cache.lock().await = Some(cache);
         *session.current_tune.lock().await = Some(tune);
         session
+    }
+
+    /// A load axis whose units depend on the fuel algorithm is shown with
+    /// the units it works out to, not the expression.
+    #[tokio::test]
+    async fn units_written_as_an_expression_are_worked_out() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let ini = TABLE_INI
+            .replace(
+                r#"mapBins = array, U08, 4, [3], "kPa","#,
+                r#"mapBins = array, U08, 4, [3], { bitStringValue(loadUnits, loadAlgo) },"#,
+            )
+            .replace(
+                "reqFuel = ",
+                "loadUnits = bits, U08, 21, [0:0], \"kPa\", \"%\"\nloadAlgo = bits, U08, 22, [0:0], \"MAP\", \"TPS\"\nreqFuel = ",
+            );
+        assert!(ini.contains("bitStringValue"), "the fixture changed");
+        let session = table_session_with(&ini, table_image()).await;
+
+        let table = get_table_data_internal(&session, "veTbl").await.unwrap();
+
+        assert_eq!(table.y_format.units, "kPa");
+        assert_eq!(table.x_format.units, "rpm");
     }
 
     #[tokio::test]

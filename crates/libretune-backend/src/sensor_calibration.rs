@@ -138,6 +138,29 @@ async fn inc_table_cache(state: &Backend) -> IncTableCache {
     IncTableCache::new(paths)
 }
 
+/// A thermistor fit and the 32-point curve it gives on this connection.
+#[derive(serde::Serialize)]
+pub struct ThermistorPreview {
+    /// Steinhart–Hart A, B and C.
+    pub a: f64,
+    pub b: f64,
+    pub c: f64,
+    /// The three points the fit went through.
+    pub chosen: [(f64, f64); 3],
+    /// Fitted minus given temperature at each point, °C, in the order given.
+    pub errors: Vec<f64>,
+    /// Mean of the errors' sizes, °C.
+    pub mean_error: f64,
+    /// One row per ADC bin the firmware uses: (ADC count, volts, sensor
+    /// resistance Ω, temperature °C). The temperatures are what a write
+    /// sends.
+    pub curve: Vec<(u16, f64, f64, f64)>,
+    /// Bins for the CRC protocol (else the legacy ones); a guess of legacy
+    /// when not connected.
+    pub modern_protocol: bool,
+    pub connected: bool,
+}
+
 /// A calibration curve for preview and for writing.
 #[derive(serde::Serialize)]
 pub struct AfrCurve {
@@ -395,6 +418,45 @@ impl Backend {
         })
     }
 
+    /// Fit a thermistor through three or more (temperature °C, resistance Ω)
+    /// points and a bias resistor, and sample it at the bins this connection
+    /// uses: what the temperature calibration page shows and writes.
+    pub async fn thermistor_preview(
+        &self,
+        bias_resistor: f64,
+        points: Vec<(f64, f64)>,
+    ) -> BackendResult<ThermistorPreview> {
+        let (fit, chosen) =
+            ThermistorFit::from_many(bias_resistor, &points).map_err(|e| e.to_string())?;
+        let errors = fit.errors(&points);
+        let mean_error = errors.iter().map(|e| e.abs()).sum::<f64>() / errors.len() as f64;
+        let (modern, connected) = {
+            let conn = self.connection.lock().await;
+            (
+                conn.as_ref().is_some_and(|c| c.is_modern_protocol()),
+                conn.is_some(),
+            )
+        };
+        let bins = temperature_calibration_bins(modern);
+        let temps = fit.sample_at_bins(&bins);
+        let curve = bins
+            .iter()
+            .zip(temps)
+            .map(|(&adc, t)| (adc, adc_to_volts(adc), fit.resistance_at_adc(adc), t))
+            .collect();
+        Ok(ThermistorPreview {
+            a: fit.a,
+            b: fit.b,
+            c: fit.c,
+            chosen,
+            errors,
+            mean_error,
+            curve,
+            modern_protocol: modern,
+            connected,
+        })
+    }
+
     /// Build a 32-point temperature curve from three (temperature °C,
     /// resistance Ω) points and a bias resistor, sampled at the bins this
     /// connection's protocol will use.
@@ -632,6 +694,28 @@ mod tests {
             curve,
             "the modern protocol samples different ADC bins"
         );
+
+        // The preview fits the same curve, with the rows the page lists.
+        let preview = offline
+            .thermistor_preview(2490.0, gm.clone())
+            .await
+            .unwrap();
+        assert_eq!(preview.curve.iter().map(|r| r.3).collect::<Vec<_>>(), curve);
+        assert_eq!(preview.curve.len(), 32);
+        assert!(preview.mean_error < 1e-6, "three points: an exact fit");
+        assert!(!preview.connected);
+        let first = preview.curve[0];
+        assert_eq!(first.0, temperature_calibration_bins(false)[0]);
+        assert!(first.2 > 0.0 && first.1 >= 0.0);
+        let live = session
+            .thermistor_preview(2490.0, gm.clone())
+            .await
+            .unwrap();
+        assert!(live.connected && live.modern_protocol);
+        assert!(offline
+            .thermistor_preview(2490.0, gm[..2].to_vec())
+            .await
+            .is_err());
 
         assert_eq!(
             err(offline

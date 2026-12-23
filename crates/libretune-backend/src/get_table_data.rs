@@ -22,6 +22,14 @@ mod tests {
         let table = session.get_table_data("veMap".into()).await.unwrap();
         assert_eq!(table.name, "veTbl");
         assert_eq!(table.z_values.len(), 3);
+        // Units, decimals and range come from the INI constants.
+        assert_eq!(
+            (table.z_format.units.as_str(), table.z_format.digits),
+            ("%", 1)
+        );
+        assert_eq!((table.z_format.min, table.z_format.max), (0.0, 127.5));
+        assert_eq!(table.x_format.units, "rpm");
+        assert_eq!(table.y_format.units, "kPa");
         let err = session
             .get_table_data("nope".into())
             .await

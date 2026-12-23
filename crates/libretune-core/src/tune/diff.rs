@@ -152,6 +152,149 @@ fn values_equal(a: &TuneValue, b: &TuneValue) -> bool {
     }
 }
 
+/// How a difference reads at a glance (main's colours: ≥ 20 % high,
+/// ≥ 5 % medium, else low; a setting only one tune has is added or
+/// removed; a change with no percentage, a list or a word, is "changed").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    High,
+    Medium,
+    Low,
+    Changed,
+    Added,
+    Removed,
+}
+
+/// Which differences to show (main's All / Scalar / Added / Removed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffFilter {
+    #[default]
+    All,
+    /// Single numbers that changed.
+    Scalar,
+    /// Only in the second tune.
+    Added,
+    /// Only in the first tune.
+    Removed,
+}
+
+/// The order to list them in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffSort {
+    #[default]
+    Name,
+    /// By the size of the change.
+    Change,
+    /// By the size of the change in percent.
+    Percent,
+}
+
+impl TuneDifference {
+    pub fn severity(&self) -> Severity {
+        match (&self.value_a, &self.value_b, self.percent_diff) {
+            (None, Some(_), _) => Severity::Added,
+            (Some(_), None, _) => Severity::Removed,
+            (_, _, Some(p)) if p.abs() >= 20.0 => Severity::High,
+            (_, _, Some(p)) if p.abs() >= 5.0 => Severity::Medium,
+            (_, _, Some(_)) => Severity::Low,
+            _ => Severity::Changed,
+        }
+    }
+
+    /// For two lists of the same length: how many entries changed, of how
+    /// many, and the biggest change (signed, B − A).
+    pub fn list_change(&self) -> Option<(usize, usize, f64)> {
+        let (Some(TuneValue::Array(a)), Some(TuneValue::Array(b))) = (&self.value_a, &self.value_b)
+        else {
+            return None;
+        };
+        if a.len() != b.len() {
+            return None;
+        }
+        let mut changed = 0;
+        let mut biggest = 0.0f64;
+        for (x, y) in a.iter().zip(b) {
+            let d = y - x;
+            if d.abs() > 1e-9 {
+                changed += 1;
+                if d.abs() > biggest.abs() {
+                    biggest = d;
+                }
+            }
+        }
+        Some((changed, a.len(), biggest))
+    }
+}
+
+/// A value as the diff shows it: a number to two places, a word in
+/// quotes, a short list in full, a long one as its length.
+pub fn show_value(value: Option<&TuneValue>) -> String {
+    match value {
+        None => "—".into(),
+        Some(TuneValue::Scalar(v)) => format!("{v:.2}"),
+        Some(TuneValue::Bool(b)) => if *b { "On" } else { "Off" }.into(),
+        Some(TuneValue::String(s)) => format!("\"{s}\""),
+        Some(TuneValue::Array(a)) if a.len() <= 8 => format!(
+            "[{}]",
+            a.iter()
+                .map(|v| format!("{v:.1}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Some(TuneValue::Array(a)) => format!("{} values", a.len()),
+    }
+}
+
+impl TuneDiff {
+    /// The differences to list: those `filter` keeps whose name has
+    /// `search` in it (any case), in `sort` order (`ascending` or not).
+    pub fn listed(
+        &self,
+        filter: DiffFilter,
+        search: &str,
+        sort: DiffSort,
+        ascending: bool,
+    ) -> Vec<&TuneDifference> {
+        let search = search.trim().to_lowercase();
+        let mut out: Vec<&TuneDifference> = self
+            .differences
+            .iter()
+            .filter(|d| match filter {
+                DiffFilter::All => true,
+                DiffFilter::Scalar => d.numeric_diff.is_some(),
+                DiffFilter::Added => d.value_a.is_none(),
+                DiffFilter::Removed => d.value_b.is_none(),
+            })
+            .filter(|d| search.is_empty() || d.name.to_lowercase().contains(&search))
+            .collect();
+        let size = |d: &TuneDifference, by: DiffSort| match by {
+            DiffSort::Change => d
+                .numeric_diff
+                .or_else(|| d.list_change().map(|c| c.2))
+                .unwrap_or(0.0)
+                .abs(),
+            _ => d.percent_diff.unwrap_or(0.0).abs(),
+        };
+        out.sort_by(|a, b| {
+            let order = match sort {
+                DiffSort::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+                by => size(a, by)
+                    .partial_cmp(&size(b, by))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| a.name.cmp(&b.name)),
+            };
+            if ascending {
+                order
+            } else {
+                order.reverse()
+            }
+        });
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,5 +359,72 @@ mod tests {
 
         // newConst should be added
         assert!(target.get_constant("newConst").is_some());
+    }
+
+    #[test]
+    fn differences_are_filtered_searched_sorted_and_graded() {
+        use super::{show_value, DiffFilter, DiffSort, Severity};
+        let mut a = TuneFile::new("sig");
+        let mut b = TuneFile::new("sig");
+        a.constants
+            .insert("reqFuel".into(), TuneValue::Scalar(10.0));
+        b.constants
+            .insert("reqFuel".into(), TuneValue::Scalar(13.0));
+        a.constants.insert("dwell".into(), TuneValue::Scalar(3.0));
+        b.constants.insert("dwell".into(), TuneValue::Scalar(3.06));
+        a.constants.insert("crank".into(), TuneValue::Scalar(100.0));
+        b.constants.insert("crank".into(), TuneValue::Scalar(107.0));
+        a.constants.insert("old".into(), TuneValue::Bool(true));
+        b.constants
+            .insert("new".into(), TuneValue::String("x".into()));
+        a.constants
+            .insert("ve".into(), TuneValue::Array(vec![1.0, 2.0, 3.0]));
+        b.constants
+            .insert("ve".into(), TuneValue::Array(vec![1.0, -2.0, 3.5]));
+        let diff = TuneDiff::compare(&a, &b);
+        let names = |l: Vec<&TuneDifference>| l.iter().map(|d| d.name.clone()).collect::<Vec<_>>();
+
+        assert_eq!(
+            names(diff.listed(DiffFilter::All, "", DiffSort::Name, true)),
+            ["crank", "dwell", "new", "old", "reqFuel", "ve"]
+        );
+        assert_eq!(
+            names(diff.listed(DiffFilter::Added, "", DiffSort::Name, true)),
+            ["new"]
+        );
+        assert_eq!(
+            names(diff.listed(DiffFilter::Removed, "", DiffSort::Name, true)),
+            ["old"]
+        );
+        assert_eq!(
+            names(diff.listed(DiffFilter::Scalar, "", DiffSort::Percent, false)),
+            ["reqFuel", "crank", "dwell"]
+        );
+        assert_eq!(
+            names(diff.listed(DiffFilter::All, "REQ", DiffSort::Name, true)),
+            ["reqFuel"]
+        );
+        // A list sorts by its biggest change: ve's −4 is between crank's +7
+        // and reqFuel's +3.
+        assert_eq!(
+            names(diff.listed(DiffFilter::All, "", DiffSort::Change, false))[..3],
+            ["crank", "ve", "reqFuel"]
+        );
+
+        let by = |n: &str| diff.differences.iter().find(|d| d.name == n).unwrap();
+        assert_eq!(by("reqFuel").severity(), Severity::High);
+        assert_eq!(by("crank").severity(), Severity::Medium);
+        assert_eq!(by("dwell").severity(), Severity::Low);
+        assert_eq!(by("new").severity(), Severity::Added);
+        assert_eq!(by("old").severity(), Severity::Removed);
+        assert_eq!(by("ve").severity(), Severity::Changed);
+        assert_eq!(by("ve").list_change(), Some((2, 3, -4.0)));
+        assert_eq!(show_value(by("ve").value_a.as_ref()), "[1.0, 2.0, 3.0]");
+        assert_eq!(show_value(by("new").value_a.as_ref()), "—");
+        assert_eq!(show_value(by("old").value_a.as_ref()), "On");
+        assert_eq!(
+            show_value(Some(&TuneValue::Array(vec![0.0; 16]))),
+            "16 values"
+        );
     }
 }

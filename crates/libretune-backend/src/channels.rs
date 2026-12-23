@@ -8,15 +8,15 @@ use serde::Serialize;
 #[derive(Serialize, Clone)]
 pub struct ChannelInfo {
     /// Channel name/identifier
-    name: String,
+    pub name: String,
     /// Human-readable label (if available)
-    label: Option<String>,
+    pub label: Option<String>,
     /// Unit of measurement
-    units: String,
+    pub units: String,
     /// Scale factor for display
-    scale: f64,
+    pub scale: f64,
     /// Translate offset for display  
-    translate: f64,
+    pub translate: f64,
 }
 
 /// Full output channel communication status for the diagnostics view.
@@ -24,27 +24,27 @@ pub struct ChannelInfo {
 #[serde(rename_all = "camelCase")]
 pub struct OutputChannelStatusInfo {
     /// Total output channels defined in the INI
-    total_channels: usize,
+    pub total_channels: usize,
     /// Channels that read bytes from the OCH block (non-expression, valid offset)
-    channels_consumed: usize,
+    pub channels_consumed: usize,
     /// Channels that are computed via expressions
-    channels_computed: usize,
+    pub channels_computed: usize,
     /// User-defined math channels
-    channels_math: usize,
+    pub channels_math: usize,
     /// ochBlockSize from INI protocol settings (bytes)
-    och_block_size: u32,
+    pub och_block_size: u32,
     /// Max unused runtime range from INI (0 = disabled)
-    max_unused_runtime_range: u32,
+    pub max_unused_runtime_range: u32,
     /// Number of OCH blocks needed per read (always 1 for burst, may differ for OCH)
-    och_blocks_needed: u32,
+    pub och_blocks_needed: u32,
     /// Current transfer mode (Burst / OCH / Demo)
-    transfer_mode: String,
+    pub transfer_mode: String,
     /// Human-readable reason the transfer mode was chosen
-    transfer_reason: String,
+    pub transfer_reason: String,
     /// Stream stats
-    stream: StreamStats,
+    pub stream: StreamStats,
     /// Estimated records per second (ticks_success / elapsed_seconds)
-    records_per_second: f64,
+    pub records_per_second: f64,
 }
 
 impl Backend {

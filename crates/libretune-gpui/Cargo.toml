@@ -1,0 +1,48 @@
+[package]
+name = "libretune-gpui"
+description = "LibreTune, the desktop app: open-source ECU tuning"
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "libretune"
+path = "src/main.rs"
+
+[dependencies]
+libretune-backend = { path = "../libretune-backend" }
+# For the INI menu types the backend hands back.
+libretune-core = { path = "../libretune-core" }
+gpui-kit = "=0.13.0"
+# The same gpui-component gpui-kit builds on, for the Lua tab's highlighting.
+gpui-component = { version = "=0.13.0", default-features = false, features = ["tree-sitter-lua"] }
+# The completion and hover types the code editor takes (its version).
+lsp-types = "=0.97.0"
+tokio = { workspace = true }
+futures = "0.3"
+sys-locale = "0.3"
+serde = { workspace = true }
+anyhow = { workspace = true }
+serde_json = { workspace = true }
+# The user manual, read into the binary (MIT).
+rust-embed = "8.14"
+dirs = "5"
+# GPUI logs through it (log_output.rs).
+log = "0.4"
+chrono = { workspace = true }
+
+[build-dependencies]
+embed-resource = "3.0.6"
+
+# Debug builds only use these: a screenshot run's window lets clicks through
+# (see `screenshot_run` in main.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+raw-window-handle = "0.6"
+
+[dev-dependencies]
+libretune-backend = { path = "../libretune-backend", features = ["test-support"] }
+tempfile = "3"

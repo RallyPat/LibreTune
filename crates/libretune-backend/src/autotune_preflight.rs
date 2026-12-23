@@ -19,6 +19,15 @@ pub struct PreflightReport {
     pub candidate_target_tables: Vec<String>,
     /// The table that resolved, if any.
     pub resolved_target_table: Option<String>,
+    /// Its smallest and largest values, for saying what it aims for.
+    #[serde(default)]
+    pub target_range: Option<(f64, f64)>,
+    /// What the definition calls each candidate table, by name.
+    #[serde(default)]
+    pub target_titles: std::collections::HashMap<String, String>,
+    /// The definition reads temperatures in °C (the coolant filter's unit).
+    #[serde(default)]
+    pub celsius: bool,
 }
 
 impl Backend {
@@ -74,7 +83,28 @@ impl Backend {
         candidates.sort();
         candidates.dedup();
 
-        let celsius = def.symbol_is_active("CELSIUS");
+        let celsius = crate::autotune_setup::reads_celsius(def);
+        let target_titles = candidates
+            .iter()
+            .filter_map(|n| {
+                let t = def.tables.get(n)?;
+                let title = if t.title.trim().is_empty() {
+                    n
+                } else {
+                    &t.title
+                };
+                Some((n.clone(), title.trim().to_string()))
+            })
+            .collect();
+        let target_range = tables
+            .target_afr_table
+            .iter()
+            .flatten()
+            .copied()
+            .filter(|v| *v > 0.0 && v.is_finite())
+            .fold(None, |r: Option<(f64, f64)>, v| {
+                Some(r.map_or((v, v), |(lo, hi)| (lo.min(v), hi.max(v))))
+            });
 
         let input = PreflightInput {
             target_table: source.table_name(),
@@ -98,28 +128,13 @@ impl Backend {
         // should not have to be measured again, and requiring a fresh run every
         // session is why the setting sat at its useless default for so long.
         let live = libretune_core::autotune::delay_measure::fit_flow_delay(
-            &crate::afr_delay_test::delay_samples_snapshot(),
+            &self.delay_measurements().await,
         );
         let from_live = live.is_some();
-        let fit = live.or_else(|| {
-            let path = {
-                let proj = self.current_project.try_lock().ok()?;
-                proj.as_ref()?.path.join("afr_delay_model.json")
-            };
-            let text = std::fs::read_to_string(&path).ok()?;
-            match serde_json::from_str::<libretune_core::autotune::delay_measure::FlowDelayFit>(
-                &text,
-            ) {
-                Ok(f) => {
-                    tracing::info!(?path, "delay model loaded from the project");
-                    Some(f)
-                }
-                Err(e) => {
-                    tracing::warn!(?path, error = %e, "saved delay model could not be read");
-                    None
-                }
-            }
-        });
+        let fit = match live {
+            Some(f) => Some(f),
+            None => self.saved_delay_model().await,
+        };
         if let Some(f) = &fit {
             if let Some(entry) = findings
                 .iter_mut()
@@ -148,6 +163,10 @@ impl Backend {
                     "flow-scaled, floor {:.0} ms, anchor {:.0} ms",
                     f.floor_ms, f.anchor_ms
                 ));
+                entry.fix = Some(libretune_core::autotune::preflight::Fix::FlowDelay {
+                    anchor_ms: f.anchor_ms,
+                    floor_ms: f.floor_ms,
+                });
             }
         }
         tracing::info!(
@@ -166,7 +185,29 @@ impl Backend {
             findings,
             candidate_target_tables: candidates,
             resolved_target_table: source.table_name().map(str::to_string),
+            target_range: source.table_name().and(target_range),
+            target_titles,
+            celsius,
         })
+    }
+
+    /// [`Self::preflight_autotune`] for a set-up as a UI keeps it. Nothing
+    /// is written while the session is only collecting.
+    pub async fn preflight_setup(
+        &self,
+        table_name: String,
+        setup: crate::autotune_setup::AutoTuneSetup,
+    ) -> BackendResult<PreflightReport> {
+        self.preflight_autotune(
+            table_name,
+            setup.settings,
+            setup.filters,
+            setup.authority,
+            setup.target_table,
+            None,
+            Some(false),
+        )
+        .await
     }
 
     /// Save the delay model fitted from this session's measurements into the
@@ -183,7 +224,7 @@ impl Backend {
         let fit = match model {
             Some(m) => m,
             None => libretune_core::autotune::delay_measure::fit_flow_delay(
-                &crate::afr_delay_test::delay_samples_snapshot(),
+                &self.delay_measurements().await,
             )
             .ok_or("No delay measurements this session, and no model supplied")?,
         };
@@ -193,7 +234,7 @@ impl Backend {
             proj.as_ref()
                 .ok_or("No project open")?
                 .path
-                .join("afr_delay_model.json")
+                .join(crate::afr_delay_test::MODEL_FILE)
         };
         let text = serde_json::to_string_pretty(&fit).map_err(|e| e.to_string())?;
         std::fs::write(&path, text).map_err(|e| format!("write {path:?}: {e}"))?;
@@ -210,7 +251,6 @@ impl Backend {
 #[cfg(test)]
 mod tests {
     use super::PreflightReport;
-    use crate::afr_delay_test::delay_samples;
     use crate::test_fixtures::{
         autotune_session, parse, session_with_project, AUTOTUNE_INI, INI_SYMBOLS, TEST_INI,
     };
@@ -231,8 +271,8 @@ mod tests {
         .collect()
     }
 
-    fn set_delays(samples: Vec<(f64, f64, f64)>) {
-        *delay_samples().lock().unwrap() = samples;
+    async fn set_delays(session: &Backend, samples: Vec<(f64, f64, f64)>) {
+        session.set_delay_measurements(samples).await;
     }
 
     async fn preflight(session: &Backend, will_write: bool) -> PreflightReport {
@@ -261,7 +301,6 @@ mod tests {
     #[tokio::test]
     async fn the_report_names_the_target_table_and_what_will_happen() {
         let _symbols = INI_SYMBOLS.lock().await;
-        set_delays(Vec::new());
         let (session, _host, _simulator, _dir) = autotune_session().await;
 
         let report = preflight(&session, false).await;
@@ -292,7 +331,6 @@ mod tests {
     #[tokio::test]
     async fn a_definition_without_the_tables_is_reported_not_refused() {
         let _symbols = INI_SYMBOLS.lock().await;
-        set_delays(Vec::new());
         let session = Backend::for_test();
         let err = session
             .preflight_autotune(
@@ -320,11 +358,10 @@ mod tests {
     #[tokio::test]
     async fn this_sessions_measurements_become_the_suggested_delay() {
         let _symbols = INI_SYMBOLS.lock().await;
-        set_delays(measured_delays());
         let (session, _host, _simulator, _dir) = autotune_session().await;
+        set_delays(&session, measured_delays()).await;
 
         let report = preflight(&session, false).await;
-        set_delays(Vec::new());
         let fit = report.delay_fit.as_ref().expect("four samples fit");
         assert_eq!(fit.samples, 4);
         assert_eq!(fit.floor_ms, 100.0);
@@ -349,12 +386,12 @@ mod tests {
     #[tokio::test]
     async fn a_saved_model_is_used_when_nothing_was_measured_today() {
         let _symbols = INI_SYMBOLS.lock().await;
-        set_delays(measured_delays());
         let (session, _host, dir) = session_with_project(AUTOTUNE_INI).await;
+        set_delays(&session, measured_delays()).await;
 
         // Saving with no model given fits this session's measurements.
         let message = session.save_delay_model(None).await.unwrap();
-        set_delays(Vec::new());
+        set_delays(&session, Vec::new()).await;
         assert!(message.contains("afr_delay_model.json"), "{message}");
         let project = session
             .current_project
@@ -390,7 +427,6 @@ mod tests {
     #[tokio::test]
     async fn saving_a_model_needs_one_and_a_project() {
         let _symbols = INI_SYMBOLS.lock().await;
-        set_delays(Vec::new());
         let (session, _host, _dir) = session_with_project(AUTOTUNE_INI).await;
         let err = session.save_delay_model(None).await.unwrap_err();
         assert_eq!(

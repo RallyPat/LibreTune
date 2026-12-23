@@ -13,6 +13,38 @@ relevant.
 
 ## [Unreleased]
 
+### 2026-12-22 — A native app
+
+#### Changed
+
+- **The desktop app is new.** It is drawn natively with GPUI instead of in a
+  browser view (Tauri + React). What is improved, new and left out is in
+  [docs/gpui/CHANGES.md](docs/gpui/CHANGES.md).
+- The program is called `libretune` (was `libretune-app`). Installers keep
+  their names and upgrade an installed 0.1 copy, which can also update itself
+  to this version. They are made by `scripts/package.sh` with `cargo-packager`.
+- The version is 0.2.0. Projects, settings, dashboards and definitions stay
+  where 0.1 kept them. The theme, single units, vehicle specs, AutoTune's
+  options and the AFR calibration start fresh, and History doesn't list 0.1's
+  restore points and versions (they stay in the project's folder).
+- `docs/src` is the new manual, and the developer pages are in
+  `docs/technical`.
+
+#### Removed
+
+- `crates/libretune-app` (the Tauri + React app) and with it Node.js from the
+  build, and the scripts only it needed.
+- `.rpm` packages.
+
+#### Fixed
+
+- Plugins in the packaged macOS app. It is signed with the hardened runtime,
+  under which loading a plugin ended the program; the signature now allows it.
+
+#### Security
+
+- `wasmtime` 50.0.5 (RUSTSEC-2026-0691, -0692, -0693).
+
 ### 2026-12-17 — Discord Rich Presence
 
 #### Added

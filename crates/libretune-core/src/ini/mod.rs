@@ -388,6 +388,41 @@ impl EcuDefinition {
         self.tables.get(name)
     }
 
+    /// The one table a dialog is built around, such as `veTableDialog`'s
+    /// `panel = veTableTbl` beside a mode selector: the table its panels
+    /// name, if exactly one of them names a table. `None` for a dialog
+    /// with no table panel or with several.
+    pub fn dialog_table(&self, dialog: &str) -> Option<&TableDefinition> {
+        let dialog = self.dialogs.get(dialog)?;
+        let mut tables = dialog.components.iter().filter_map(|c| match c {
+            DialogComponent::Panel { name, .. } => self.get_table_by_name_or_map(name),
+            _ => None,
+        });
+        let table = tables.next()?;
+        tables.next().is_none().then_some(table)
+    }
+
+    /// The table a dialog is nothing but: [`dialog_table`](Self::dialog_table),
+    /// when everything else in the dialog is blank spacing. A dialog with
+    /// settings beside its table (a name, a mode) is `None`: it's a page with
+    /// the table in it.
+    pub fn table_only_dialog(&self, dialog: &str) -> Option<&TableDefinition> {
+        let table = self.dialog_table(dialog)?;
+        let blank = |c: &DialogComponent| match c {
+            DialogComponent::Panel { name, .. } => self.get_table_by_name_or_map(name).is_some(),
+            DialogComponent::Label { text } => text.trim().is_empty(),
+            DialogComponent::Field { label, name, .. } => {
+                name.is_empty() && label.trim().is_empty()
+            }
+            _ => false,
+        };
+        self.dialogs[dialog]
+            .components
+            .iter()
+            .all(blank)
+            .then_some(table)
+    }
+
     /// Get a table definition by name or map_name
     /// Menus often reference tables by map_name (e.g., "veTable1Map"),
     /// but tables are indexed by name (e.g., "veTable1Tbl")
@@ -1031,6 +1066,94 @@ pub fn cylinder_afr_channel(def: &EcuDefinition, cylinder: u8) -> Option<(String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dialog_built_around_one_table_names_it() {
+        let mut def = EcuDefinition::default();
+        def.tables.insert(
+            "veTableTbl".to_string(),
+            TableDefinition {
+                name: "veTableTbl".to_string(),
+                map: "veTable".to_string(),
+                ..Default::default()
+            },
+        );
+        def.table_map_to_name
+            .insert("veTableMap".to_string(), "veTableTbl".to_string());
+        def.tables.insert(
+            "ignTbl".to_string(),
+            TableDefinition {
+                name: "ignTbl".to_string(),
+                ..Default::default()
+            },
+        );
+        let panel = |name: &str| DialogComponent::Panel {
+            name: name.to_string(),
+            position: None,
+            enabled_condition: None,
+            visibility_condition: None,
+        };
+        for (name, panels) in [
+            ("veDialog", vec![panel("modeSelector"), panel("veTableTbl")]),
+            ("byMap", vec![panel("veTableMap")]),
+            ("two", vec![panel("veTableTbl"), panel("ignTbl")]),
+            ("none", vec![panel("modeSelector")]),
+        ] {
+            def.dialogs.insert(
+                name.to_string(),
+                DialogDefinition {
+                    name: name.to_string(),
+                    title: String::new(),
+                    components: panels,
+                    layout_hint: None,
+                    topic_help: None,
+                },
+            );
+        }
+        let table = |d: &str| def.dialog_table(d).map(|t| t.name.as_str());
+        assert_eq!(table("veDialog"), Some("veTableTbl"));
+        assert_eq!(
+            table("byMap"),
+            Some("veTableTbl"),
+            "a panel may name the map"
+        );
+        assert_eq!(table("two"), None, "which one would it be?");
+        assert_eq!(table("none"), None);
+        assert_eq!(table("missing"), None);
+
+        // Only the table (and spacing) makes a table-only dialog.
+        fn only(def: &EcuDefinition, d: &str) -> Option<String> {
+            def.table_only_dialog(d).map(|t| t.name.clone())
+        }
+        assert_eq!(only(&def, "byMap"), Some("veTableTbl".into()));
+        assert_eq!(only(&def, "veDialog"), None, "it has a mode selector too");
+        def.dialogs.get_mut("byMap").unwrap().components.extend([
+            DialogComponent::Label { text: " ".into() },
+            DialogComponent::Field {
+                label: String::new(),
+                name: String::new(),
+                visibility_condition: None,
+                enabled_condition: None,
+            },
+        ]);
+        assert_eq!(
+            only(&def, "byMap"),
+            Some("veTableTbl".into()),
+            "spacing is fine"
+        );
+        def.dialogs
+            .get_mut("byMap")
+            .unwrap()
+            .components
+            .push(DialogComponent::Field {
+                label: "Name".into(),
+                name: "scriptTableName1".into(),
+                visibility_condition: None,
+                enabled_condition: None,
+            });
+        assert_eq!(only(&def, "byMap"), None, "a setting makes it a page");
+        assert_eq!(only(&def, "missing"), None);
+    }
 
     /// The names Speeduino really declares in `[TableEditor]`: the table and
     /// its map, with the cylinder number in the middle.

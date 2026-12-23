@@ -1,6 +1,8 @@
-//! Dashboard files: load, save, create, rename, duplicate, delete and validate.
+//! Dashboard files: load, save, create, rename, duplicate, delete, validate,
+//! and their gauges' ranges brought in line with the INI.
 
 use crate::dash_layout::generate_unique_filename;
+use crate::ini_meta::GaugeInfo;
 use crate::{Backend, BackendResult};
 use libretune_core::dash::{
     self, create_basic_dashboard, create_telemetry_live_dashboard, create_tuning_dashboard,
@@ -8,6 +10,86 @@ use libretune_core::dash::{
 };
 use libretune_core::ini::EcuDefinition;
 use std::path::{Path, PathBuf};
+
+/// Each gauge's title, units, range, limits and digits from the INI's
+/// `[GaugeConfigurations]` entry for its channel (else its title, matched
+/// ignoring case). A range the INI can't give (an unresolved expression,
+/// or high not above low) and limits it leaves unset keep the file's.
+/// Returns how many gauges changed.
+pub fn apply_gauge_infos(file: &mut DashFile, gauges: &[GaugeInfo]) -> usize {
+    let find = |key: &str, by: fn(&GaugeInfo) -> &str| {
+        (!key.trim().is_empty())
+            .then(|| {
+                gauges
+                    .iter()
+                    .find(|g| by(g).eq_ignore_ascii_case(key.trim()))
+            })
+            .flatten()
+    };
+    let mut changed = 0;
+    for cluster in file.clusters_mut() {
+        for comp in &mut cluster.components {
+            let DashComponent::Gauge(g) = comp else {
+                continue;
+            };
+            let Some(info) =
+                find(&g.output_channel, |i| &i.channel).or_else(|| find(&g.title, |i| &i.name))
+            else {
+                continue;
+            };
+            let before = (
+                g.title.clone(),
+                g.units.clone(),
+                g.min,
+                g.max,
+                g.low_warning,
+                g.high_warning,
+                g.low_critical,
+                g.high_critical,
+                g.value_digits,
+            );
+            if !info.title.trim().is_empty() {
+                g.title = info.title.clone();
+            }
+            g.units = info.units.clone();
+            if info.lo.is_finite() && info.hi.is_finite() && info.hi > info.lo {
+                g.min = info.lo;
+                g.max = info.hi;
+            }
+            let limit = |v: f64, was: Option<f64>| if v.is_finite() { Some(v) } else { was };
+            g.low_warning = limit(info.low_warning, g.low_warning);
+            g.high_warning = limit(info.high_warning, g.high_warning);
+            g.low_critical = limit(info.low_danger, g.low_critical);
+            g.high_critical = limit(info.high_danger, g.high_critical);
+            g.value_digits = info.digits as i32;
+            let after = (
+                g.title.clone(),
+                g.units.clone(),
+                g.min,
+                g.max,
+                g.low_warning,
+                g.high_warning,
+                g.low_critical,
+                g.high_critical,
+                g.value_digits,
+            );
+            if before != after {
+                changed += 1;
+            }
+        }
+    }
+    changed
+}
+
+impl Backend {
+    /// A dashboard with its gauges' ranges from the loaded INI (see
+    /// [`apply_gauge_infos`]), and how many changed.
+    pub async fn sync_dash_ranges(&self, mut file: DashFile) -> BackendResult<(DashFile, usize)> {
+        let gauges = self.get_gauge_configs().await?;
+        let changed = apply_gauge_infos(&mut file, &gauges);
+        Ok((file, changed))
+    }
+}
 
 impl Backend {
     /// Load a TS .dash file and return the full DashFile structure
@@ -534,5 +616,91 @@ mod tests {
             .errors
             .iter()
             .any(|e| matches!(e, ValidationError::EmptyDashboard)));
+    }
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::apply_gauge_infos;
+    use crate::ini_meta::GaugeInfo;
+    use libretune_core::dash::{DashComponent, DashFile, GaugeConfig};
+
+    fn info(channel: &str) -> GaugeInfo {
+        GaugeInfo {
+            name: format!("{channel}Gauge"),
+            channel: channel.into(),
+            title: "Coolant Temp".into(),
+            units: "°C".into(),
+            lo: -40.,
+            hi: 120.,
+            low_warning: f64::NAN,
+            high_warning: 100.,
+            low_danger: f64::NAN,
+            high_danger: 110.,
+            digits: 1,
+        }
+    }
+
+    fn file(g: GaugeConfig) -> DashFile {
+        let mut f = DashFile::default();
+        f.gauge_cluster
+            .components
+            .push(DashComponent::Gauge(Box::new(g)));
+        f
+    }
+
+    fn gauge(f: &DashFile) -> &GaugeConfig {
+        match &f.gauge_cluster.components[0] {
+            DashComponent::Gauge(g) => g,
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn a_gauge_takes_the_ini_range_by_channel() {
+        let mut f = file(GaugeConfig {
+            output_channel: "CLT".into(),
+            min: 0.,
+            max: 200.,
+            low_warning: Some(5.),
+            ..GaugeConfig::default()
+        });
+        assert_eq!(apply_gauge_infos(&mut f, &[info("clt")]), 1);
+        let g = gauge(&f);
+        assert_eq!(
+            (g.title.as_str(), g.units.as_str(), g.min, g.max),
+            ("Coolant Temp", "°C", -40., 120.)
+        );
+        assert_eq!(
+            (
+                g.low_warning,
+                g.high_warning,
+                g.high_critical,
+                g.value_digits
+            ),
+            (Some(5.), Some(100.), Some(110.), 1)
+        );
+        // Again: nothing to change.
+        assert_eq!(apply_gauge_infos(&mut f, &[info("clt")]), 0);
+    }
+
+    #[test]
+    fn an_unusable_ini_range_keeps_the_files() {
+        let mut bad = info("rpm");
+        bad.lo = 0.;
+        bad.hi = f64::NAN;
+        let mut f = file(GaugeConfig {
+            output_channel: "rpm".into(),
+            min: 0.,
+            max: 8000.,
+            ..GaugeConfig::default()
+        });
+        apply_gauge_infos(&mut f, &[bad]);
+        assert_eq!(gauge(&f).max, 8000.);
+        let mut f = file(GaugeConfig {
+            output_channel: "unknown".into(),
+            ..GaugeConfig::default()
+        });
+        assert_eq!(apply_gauge_infos(&mut f, &[info("rpm")]), 0);
     }
 }

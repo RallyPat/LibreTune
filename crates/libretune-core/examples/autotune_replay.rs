@@ -115,6 +115,7 @@ fn main() {
                 authority: AutoTuneAuthorityLimits::default(),
                 strict_lambda_match: true,
                 validate: true,
+                ..ReplayConfig::default()
             },
             delay,
         ));

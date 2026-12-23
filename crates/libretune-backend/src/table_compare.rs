@@ -1,4 +1,4 @@
-//! Table comparison Tauri command.
+//! Table comparison.
 
 use crate::{Backend, BackendResult};
 use libretune_core::ini::EcuDefinition;
@@ -8,7 +8,7 @@ use serde::Serialize;
 use crate::cache_read::read_raw_value;
 
 /// Single cell difference between two tables.
-#[derive(Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct TableCellDiff {
     pub row: usize,
     pub col: usize,
@@ -19,7 +19,7 @@ pub struct TableCellDiff {
 }
 
 /// Table comparison result showing differences between two tables.
-#[derive(Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct TableComparisonResult {
     pub table_a: String,
     pub table_b: String,
@@ -29,6 +29,45 @@ pub struct TableComparisonResult {
     pub diff_count: usize,
     pub max_diff: f64,
     pub avg_diff: f64,
+}
+
+/// A table that can be compared: its name, title and size.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ComparableTable {
+    pub name: String,
+    pub title: String,
+    pub rows: usize,
+    pub cols: usize,
+}
+
+/// How far a cell moved, as main groups them: ≥ 10 % high, ≥ 5 % medium,
+/// else low.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Variance {
+    High,
+    Medium,
+    Low,
+}
+
+impl Variance {
+    pub fn of(percent: f64) -> Self {
+        match percent.abs() {
+            p if p >= 10.0 => Variance::High,
+            p if p >= 5.0 => Variance::Medium,
+            _ => Variance::Low,
+        }
+    }
+}
+
+/// The tables `all` holds of the same size as `like` (itself left out): the
+/// only ones it can be compared with.
+pub fn same_size<'a>(all: &'a [ComparableTable], like: &str) -> Vec<&'a ComparableTable> {
+    let Some(a) = all.iter().find(|t| t.name == like) else {
+        return Vec::new();
+    };
+    all.iter()
+        .filter(|t| t.name != like && (t.rows, t.cols) == (a.rows, a.cols))
+        .collect()
 }
 
 /// Helper to read all values from a table into a flat vector.
@@ -73,6 +112,24 @@ fn read_table_values(
 
 impl Backend {
     /// Compares two tables cell-by-cell to show differences.
+    /// Every table, with its size (for picking two to compare), by title.
+    pub async fn comparable_tables(&self) -> BackendResult<Vec<ComparableTable>> {
+        let def_guard = self.definition.lock().await;
+        let def = def_guard.as_ref().ok_or("Definition not loaded")?;
+        let mut out: Vec<ComparableTable> = def
+            .tables
+            .values()
+            .map(|t| ComparableTable {
+                name: t.name.clone(),
+                title: t.title.clone(),
+                rows: t.y_size,
+                cols: t.x_size,
+            })
+            .collect();
+        out.sort_by(|a, b| a.title.cmp(&b.title).then_with(|| a.name.cmp(&b.name)));
+        Ok(out)
+    }
+
     pub async fn compare_tables(
         &self,
         table_a: String,
@@ -307,5 +364,32 @@ table = cTbl, cMap, "C", 1
             .err()
             .unwrap();
         assert!(err.to_string().contains("Definition not loaded"), "{err}");
+    }
+
+    #[test]
+    fn only_tables_of_the_same_size_can_be_compared() {
+        use super::{same_size, ComparableTable, Variance};
+        let t = |name: &str, rows, cols| ComparableTable {
+            name: name.into(),
+            title: name.into(),
+            rows,
+            cols,
+        };
+        let all = [
+            t("ve1", 16, 16),
+            t("ve2", 16, 16),
+            t("ign", 16, 16),
+            t("boost", 8, 8),
+        ];
+        let names: Vec<_> = same_size(&all, "ve1")
+            .iter()
+            .map(|t| t.name.clone())
+            .collect();
+        assert_eq!(names, ["ve2", "ign"]);
+        assert!(same_size(&all, "boost").is_empty());
+        assert!(same_size(&all, "missing").is_empty());
+        assert_eq!(Variance::of(-12.0), Variance::High);
+        assert_eq!(Variance::of(5.0), Variance::Medium);
+        assert_eq!(Variance::of(4.9), Variance::Low);
     }
 }

@@ -3,6 +3,42 @@
 use crate::{Backend, BackendResult};
 
 impl Backend {
+    /// Write a table's X bins (`y` false) or Y bins: the axis constant the
+    /// INI names for the table. Same count as now; the values are the
+    /// axis's display units.
+    pub async fn update_table_axis(
+        &self,
+        table_name: String,
+        y: bool,
+        bins: Vec<f64>,
+    ) -> BackendResult<()> {
+        let name = {
+            let def_guard = self.definition.lock().await;
+            let def = def_guard.as_ref().ok_or("Definition not loaded")?;
+            let table = def
+                .get_table_by_name_or_map(&table_name)
+                .ok_or_else(|| format!("Table {} not found", table_name))?;
+            if y {
+                table
+                    .y_bins
+                    .clone()
+                    .ok_or_else(|| format!("Table {} has no Y axis", table_name))?
+            } else {
+                table.x_bins.clone()
+            }
+        };
+        let now = crate::table_internals::get_table_data_internal(self, &table_name).await?;
+        let count = if y {
+            now.y_bins.len()
+        } else {
+            now.x_bins.len()
+        };
+        if bins.len() != count {
+            return Err(format!("Invalid axis size: expected {count}, got {}", bins.len()).into());
+        }
+        Ok(crate::table_internals::update_constant_array_internal(self, &name, bins).await?)
+    }
+
     pub async fn update_table_data(
         &self,
         table_name: String,
@@ -253,6 +289,30 @@ mod tests {
         let table = get_table_data_internal(&session, "veTbl").await.unwrap();
         assert_eq!(table.z_values[0], vec![50.0, 50.5, 51.0, 51.5]);
         assert!(!*session.tune_modified.lock().await);
+    }
+
+    #[tokio::test]
+    async fn an_axis_edit_writes_the_bins_the_table_reads() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = table_session(table_image()).await;
+        let before = get_table_data_internal(&session, "veTbl").await.unwrap();
+        let mut x = before.x_bins.clone();
+        x[1] += 100.0;
+
+        session
+            .update_table_axis("veTbl".into(), false, x.clone())
+            .await
+            .unwrap();
+
+        let after = get_table_data_internal(&session, "veTbl").await.unwrap();
+        assert_eq!(after.x_bins, x);
+        assert_eq!(after.y_bins, before.y_bins);
+        assert_eq!(after.z_values, before.z_values);
+        let err = session
+            .update_table_axis("veTbl".into(), true, vec![1.0])
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("expected"), "{err}");
     }
 
     fn edited_z() -> Vec<Vec<f64>> {

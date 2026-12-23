@@ -5,7 +5,21 @@ use crate::{Backend, BackendResult};
 use libretune_core::tune::{TuneCache, TuneFile};
 
 impl Backend {
+    /// Write a generated base map over the tune; one entry in the change
+    /// history.
     pub async fn apply_base_map(
+        &self,
+        base_map: serde_json::Value,
+    ) -> BackendResult<serde_json::Value> {
+        use libretune_core::tune::history::Source;
+        self.record_history(Source::You).await;
+        let applied = self.apply_base_map_inner(base_map).await;
+        self.record_history_as(Source::Reset, "Base map".into())
+            .await;
+        applied
+    }
+
+    async fn apply_base_map_inner(
         &self,
         base_map: serde_json::Value,
     ) -> BackendResult<serde_json::Value> {

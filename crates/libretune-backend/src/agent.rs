@@ -1,4 +1,4 @@
-//! Tauri commands for the AI assistant agent loop.
+//! The AI assistant agent loop.
 //!
 //! These wrap the [`libretune_core::agent`] orchestrator and
 //! [`libretune_core::llm`] provider client. They never apply changes: a turn
@@ -10,8 +10,8 @@ use crate::events::Event;
 use crate::{Backend, BackendResult};
 use libretune_core::action_scripting::Action;
 use libretune_core::agent::orchestrator::{
-    run_turn_observed, OrchestratorInputs, Proposal, ReadToolExecutor, TurnObserver,
-    ValidationResult,
+    run_turn_observed, OrchestratorInputs, Proposal, ProposedAction, ReadToolExecutor,
+    TurnObserver, ValidationResult,
 };
 use libretune_core::agent::tiers::ConstantSafetyTier;
 use libretune_core::agent::tools;
@@ -49,6 +49,16 @@ pub struct ChatHistory {
     pub messages: Vec<ChatMessage>,
     pub created_at: String,
     pub updated_at: String,
+    /// Proposed changes still waiting for a decision, so the chat reopens
+    /// with its review as it was left.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending: Vec<ProposedAction>,
+    /// Each pending change's decision so far: accepted, rejected, or not yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decisions: Vec<Option<bool>>,
+    /// Tokens the chat has used, as the provider reported them.
+    #[serde(default)]
+    pub tokens: u64,
 }
 
 /// Summary entry for the chat list (without full messages).
@@ -128,6 +138,10 @@ pub struct AgentTurnRequest {
     /// are returned when absent).
     #[serde(default)]
     pub unit_prefs: Option<UnitPrefs>,
+    /// The user is working on the ECU's Lua script: the Lua tools are
+    /// offered (writing one still needs the config tier).
+    #[serde(default)]
+    pub lua: bool,
 }
 
 /// Build a default authority-limit envelope for clamping proposals.
@@ -183,11 +197,29 @@ impl ReadToolExecutor for LiveReadExecutor {
                 | tools::tool_names::TUNE_HEALTH
                 | tools::tool_names::REALTIME_SNAPSHOT
                 | tools::tool_names::QUERY_DATALOG
+                | tools::tool_names::READ_LUA_REFERENCE
+                | tools::tool_names::CHECK_LUA_SCRIPT
         )
     }
 
     async fn execute(&self, tool_name: &str, arguments: &str) -> String {
         match tool_name {
+            tools::tool_names::READ_LUA_REFERENCE => {
+                let ecu = self.session.lua_info().await.kind;
+                let names: Option<Vec<String>> =
+                    serde_json::from_str::<serde_json::Value>(arguments)
+                        .ok()
+                        .and_then(|v| v.get("names").cloned())
+                        .and_then(|v| serde_json::from_value(v).ok());
+                crate::agent_review::lua_reference_json(ecu, names.as_deref())
+            }
+            tools::tool_names::CHECK_LUA_SCRIPT => {
+                let ecu = self.session.lua_info().await.kind;
+                match json_str_field(arguments, "script") {
+                    Some(script) => crate::agent_review::lua_check_json(&script, ecu),
+                    None => r#"{"error":"check_lua_script needs 'script'"}"#.to_string(),
+                }
+            }
             tools::tool_names::LIST_TABLES => self.exec_list_tables().await,
             tools::tool_names::LIST_FEATURES => self.exec_list_features().await,
             tools::tool_names::READ_TABLE => {
@@ -832,9 +864,22 @@ struct AgentProgressEmitter {
 #[derive(Debug, serde::Serialize, Clone, PartialEq)]
 #[serde(rename_all = "snake_case", tag = "phase")]
 pub enum AgentProgress {
-    Thinking { round: usize },
-    ReadingTool { round: usize, tool: String },
-    Done { proposal_count: usize },
+    Thinking {
+        round: usize,
+    },
+    ReadingTool {
+        round: usize,
+        tool: String,
+        /// What it's reading, in words ("Reading VE Table 1").
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        doing: String,
+        /// The same, once done ("Read VE Table 1").
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        done: String,
+    },
+    Done {
+        proposal_count: usize,
+    },
 }
 
 impl TurnObserver for AgentProgressEmitter {
@@ -844,12 +889,17 @@ impl TurnObserver for AgentProgressEmitter {
             .emit(Event::AgentProgress(AgentProgress::Thinking { round }));
     }
 
-    fn on_read_tool(&self, round: usize, tool_name: &str, _arguments: &str) {
+    fn on_read_tool(&self, round: usize, tool_name: &str, arguments: &str) {
+        let (doing, done) = crate::agent_review::reading_words(tool_name, arguments, |name| {
+            self.session.table_title_now(name)
+        });
         self.session
             .host
             .emit(Event::AgentProgress(AgentProgress::ReadingTool {
                 round,
                 tool: tool_name.to_string(),
+                doing,
+                done,
             }));
     }
 
@@ -995,6 +1045,19 @@ fn push_drift_warning(
 }
 
 impl Backend {
+    /// [`Self::agent_apply_proposals_inner`], recorded in the change
+    /// history as the assistant's.
+    pub async fn agent_apply_proposals(
+        &self,
+        request: ApplyProposalsRequest,
+    ) -> BackendResult<ApplyProposalsResponse> {
+        use libretune_core::tune::history::Source;
+        self.record_history(Source::You).await;
+        let applied = self.agent_apply_proposals_inner(request).await;
+        self.record_history(Source::Assistant).await;
+        applied
+    }
+
     /// List all saved chats for the current project.
     pub async fn agent_list_chats(&self) -> BackendResult<Vec<ChatSummary>> {
         let proj = self.current_project.lock().await;
@@ -1141,6 +1204,7 @@ impl Backend {
             // Gate the tool catalogue (and propose mapping) to the configured
             // tier. `parse` collapses unknown values to the read-only tier.
             capability_tier: tools::CapabilityTier::parse(&s.ai_capability_tier),
+            lua: request.lua,
         };
 
         let authority = default_authority();
@@ -1220,7 +1284,7 @@ impl Backend {
     /// **Nothing is burned to the ECU** — writes go to the working tune (and
     /// ECU RAM when connected, exactly like a manual table edit), and the tune
     /// is flagged modified so the user is prompted to burn afterward.
-    pub async fn agent_apply_proposals(
+    async fn agent_apply_proposals_inner(
         &self,
         request: ApplyProposalsRequest,
     ) -> BackendResult<ApplyProposalsResponse> {
@@ -1592,6 +1656,9 @@ zBins = veTable
                 .collect(),
             created_at: created_at.into(),
             updated_at: String::new(),
+            pending: Vec::new(),
+            decisions: Vec::new(),
+            tokens: 0,
         }
     }
 
@@ -2071,6 +2138,7 @@ zBins = veTable
             ],
             system_prompt: "You tune engines.".into(),
             unit_prefs: None,
+            lua: false,
         }
     }
 
@@ -2134,6 +2202,21 @@ zBins = veTable
                 Event::AgentProgress(p) => Some(p),
                 _ => None,
             })
+            // What it reads is said in words; the words are checked below.
+            .map(|p| match p {
+                AgentProgress::ReadingTool {
+                    round, tool, done, ..
+                } => {
+                    assert!(done.starts_with("Read "), "{done}");
+                    AgentProgress::ReadingTool {
+                        round,
+                        tool,
+                        doing: String::new(),
+                        done: String::new(),
+                    }
+                }
+                other => other,
+            })
             .collect();
         assert_eq!(
             progress,
@@ -2141,7 +2224,9 @@ zBins = veTable
                 AgentProgress::Thinking { round: 0 },
                 AgentProgress::ReadingTool {
                     round: 0,
-                    tool: "read_table".into()
+                    tool: "read_table".into(),
+                    doing: String::new(),
+                    done: String::new(),
                 },
                 AgentProgress::Thinking { round: 1 },
                 AgentProgress::Done { proposal_count: 1 },

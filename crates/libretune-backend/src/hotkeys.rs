@@ -21,6 +21,12 @@ impl Backend {
         self.with_settings(|settings| settings.onboarding_completed = true);
     }
 
+    /// Getting Started's "Don't show this at start": on marks it done, off
+    /// shows it again at the next start.
+    pub fn set_onboarding_completed(&self, done: bool) {
+        self.with_settings(|settings| settings.onboarding_completed = done);
+    }
+
     pub fn is_onboarding_completed(&self) -> bool {
         self.load_settings().onboarding_completed
     }

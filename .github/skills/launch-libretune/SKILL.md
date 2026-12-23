@@ -1,131 +1,53 @@
 ---
 name: launch-libretune
-description: 'Launch the LibreTune desktop app for manual testing. Use for: running the app, starting tauri dev, testing UI changes, testing with demo mode / simulated ECU without hardware, enabling backend debug logs (RUST_LOG), or resetting app state between test runs.'
-argument-hint: '[demo|vite-only|logs|reset]'
+description: 'Launch the LibreTune desktop app for manual testing. Use for: running the app, testing UI changes, testing with the demo ECU without hardware, or keeping a test run away from the user\'s own projects and settings.'
+argument-hint: '[demo|scratch|release]'
 user-invocable: true
 ---
 
-# Launch LibreTune for Testing
+# Launch LibreTune for testing
 
-## When to Use
+Run everything from the repository root. The command blocks until the window
+closes, so start it in the background.
 
-- Verify frontend/backend changes in the running app (tables, AutoTune, dashboards, dialogs)
-- Test live-data features without an ECU attached (trail lines, current-cell highlight, gauges, AutoTune)
-- Reproduce a bug the user reported in the running app
-- Capture backend logs for a failing feature
+| For | Command |
+|---|---|
+| A quick look at a change | `cargo run -p libretune-gpui` |
+| Speed, smoothness, a user's hand test | `cargo run --release -p libretune-gpui` |
 
-## Choose the Launch Mode
+The first build takes several minutes, later ones seconds. Compile errors show in
+the terminal, not in a window.
 
-| Mode | Command | Use when |
-|------|---------|----------|
-| **Full app + demo ECU** (default) | `npm run tauri dev`, then enable Demo Mode | Testing anything involving live data, the ECU protocol, or backend commands |
-| **Full app, real ECU** | `npm run tauri dev`, connect via the Connect dialog | Testing against physical hardware (only when the user has an ECU connected) |
-| **Frontend only** | `npm run dev` | Pure UI/CSS/layout work — no Tauri backend, so every `invoke()` fails; dashboards and tables render empty |
+## Keep out of the user's data
 
-All commands run from `crates/libretune-app/`, NOT the repo root.
+The app uses the user's real projects, settings and keychain. For your own runs,
+point a **debug** build at a scratch folder; it then keeps the assistant's API key
+in memory too:
 
-## Procedure
-
-### 0. Fast pre-checks (only if code changed since the last green run)
-
-```
-cd crates/libretune-app
-npx tsc --noEmit                     # ~5 s
-npx vitest run src/<changed-area>    # targeted, not the whole suite
+```bash
+LIBRETUNE_DEBUG_DATA=/some/scratch/folder cargo run -p libretune-gpui
 ```
 
-Rust changes also need `cargo check -p libretune-app` (~10 s warm). Skip the
-full suites here — the point is to avoid launching a 30 s build that dies on
-an obvious error, not to re-run CI.
+Release builds ignore every `LIBRETUNE_DEBUG_*` variable. Never delete the user's
+app data or project folder, and stop only a copy you started, by its process id.
 
-### 1. Launch the app
+## Without an ECU
 
-Run in a terminal (background/async mode — it blocks until the window closes):
+**Demo ECU** on the welcome screen opens a simulated engine (an epicEFI
+definition, about 850 rpm with throttle blips), so tables, the dashboard, logging
+and AutoTune all have live data.
 
-```
-cd crates/libretune-app
-npm run tauri dev
-```
+In debug builds, for screenshots or to land on a page:
 
-- First build after a clone or `cargo clean` takes minutes; warm starts are
-  seconds. Watch the terminal: Rust compile errors appear there, not in the
-  app window.
-- The window opens automatically when the build finishes. Vite hot-reloads
-  frontend edits instantly; Rust edits trigger a rebuild + app restart.
-- Windows note: `scripts/tauri-dev.sh` exists for Linux (Snap environment
-  sanitization) — on Windows just use `npm run tauri dev` directly.
+- `LIBRETUNE_DEBUG_START=demo` (or `welcome`, `last`, or a project folder)
+- `LIBRETUNE_DEBUG_OPEN=<page>`: a menu item, table or `Settings:Appearance`,
+  `Manual:<page>`, `About`, `Palette:<query>`, … (the list is in
+  `crates/libretune-gpui/src/workspace/debug.rs`)
+- `LIBRETUNE_APPEARANCE=night|day`, `LIBRETUNE_LANG=pt-BR`
 
-### 2. Enable demo mode (hardware-free live data)
+## When it doesn't start
 
-In the app: open the **Settings** tab → **Demo Mode (Simulated ECU)** →
-**Enable**. This loads the bundled demo INI (epicEFI) and starts a simulated
-engine: ~850 RPM idle with occasional throttle blips, plus a realtime stream
-at 50 ms.
-
-What this gives you to test, without any hardware:
-
-- **Dashboards/gauges** — live values (RPM sweeps with the throttle blips)
-- **Table editors + AutoTune** — open a fuel table: the current-cell
-  highlight and trace line follow the simulated operating point; in AutoTune,
-  Start a session and samples accumulate against the simulated stream
-- **Realtime charts/status bar** — any channel-driven UI
-
-Demo mode replaces any open project/connection with the demo state — it does
-NOT touch a physically connected ECU, but it does clear the current project,
-so don't enable it while the user has unsaved work open in the app.
-
-### 3. Backend logs
-
-`npm run tauri dev` already prints backend `tracing` output to the terminal.
-Filter with `RUST_LOG` (PowerShell):
-
-```powershell
-$env:RUST_LOG = "libretune_core::protocol=debug"; npm run tauri dev     # serial/ECU traffic
-$env:RUST_LOG = "error"; npm run tauri dev                              # quiet
-```
-
-Frontend `console.log` from the webview also surfaces in that terminal.
-Remove the env var afterwards (`Remove-Item Env:RUST_LOG`) or it persists in
-that shell.
-
-### 4. Resetting state between runs
-
-When a test depends on clean settings/tunes (e.g. verifying a settings
-default), the app reads/writes:
-
-| What | Windows path |
-|------|--------------|
-| App data (settings.json, definitions/, dashboards/) | `%APPDATA%\LibreTune\` |
-| Projects / tunes | `%USERPROFILE%\Documents\LibreTuneProjects\` |
-
-Close the app before deleting anything there. Rename rather than delete when
-the user's own projects might be present — never delete
-`Documents\LibreTuneProjects` wholesale.
-
-## Testing the Current Branch (AutoTune follow-ups, issue #132)
-
-The branch `feat/issue132-autotune-yflip-trail-live-switching` changes
-AutoTune. After launching with demo mode on, verify:
-
-1. **AutoTune tab** (Tuning menu or tab bar) — grid shows the trace line +
-   current-cell halo moving with the simulated engine; **MapPin** toolbar
-   button toggles it off/on (persists across app restarts)
-2. **Y-axis flip** — **ArrowUpDown** toolbar button reverses rows; the X-axis
-   header moves below the grid; the setting matches the table editors'
-   (toggle one, the other follows — both read `table_y_axis_bottom`)
-3. **Mid-session switching** — Start a session, then change the **Primary**
-   or **Secondary** table while running: no stop needed, the session
-   re-configures; switching a table OUT with unsent recommendations raises
-   the Send & Switch / Discard & Switch dialog
-4. **Regression sanity** — the rejection indicator still ticks up samples;
-   Send to ECU works against the demo ECU (writes go to the simulator)
-
-## Troubleshooting
-
-- **Window never opens** — check the terminal; Rust errors abort the launch
-- **`invoke` failures everywhere** — the app is running Vite-only
-  (`npm run dev`); relaunch with `npm run tauri dev`
-- **Demo toggle stuck on "Loading..."** — the demo INI is missing from
-  `src-tauri/resources/demo.ini`; the error names both searched paths
-- **Stale backend behavior after a Rust edit** — the dev runner rebuilds on
-  edit, but a hung rebuild can serve the old binary; stop the task, rerun
+- Nothing appears: read the terminal, a compile error stops the launch.
+- On Linux, a missing library or graphics driver: run `scripts/setup-dev.sh`; the
+  app needs Vulkan or OpenGL.
+- It closed by itself: the next start shows the crash report.

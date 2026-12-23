@@ -164,25 +164,16 @@ impl Backend {
             (logger, start, read, stop)
         };
 
-        // Refuse on a spinning engine. Logging is done inside the trigger ISR, so
-        // it delays spark and injection scheduling - measured as misfiring on a
-        // running car. Cranking and idle are fine and are where this is useful.
-        {
-            let rt = self.get_realtime_data().await.unwrap_or_default();
-            let rpm = rt.get("rpm").copied().unwrap_or(0.0);
-            let modern = {
-                let conn_guard = self.connection.lock().await;
-                conn_guard.as_ref().is_some_and(|c| c.is_modern_protocol())
-            };
-            if !modern && rpm > MAX_SAFE_RPM_LEGACY {
-                return Err(format!(
-                    "Refusing to start the tooth logger at {rpm:.0} rpm on the legacy \
-                     protocol: its blocking transmit stalls the ECU main loop ~45 ms \
-                     per read, and ignition is scheduled from that loop - a measured \
-                     misfire mechanism. Reconnect with the CRC protocol to log at any \
-                     RPM, or stay below {MAX_SAFE_RPM_LEGACY:.0} rpm on legacy."
-                ));
-            }
+        // Refuse on a spinning engine over the legacy protocol: see
+        // [`Self::capture_refused_at`].
+        if let Some(rpm) = self.capture_refused_at().await {
+            return Err(format!(
+                "Refusing to start the tooth logger at {rpm:.0} rpm on the legacy \
+                 protocol: its blocking transmit stalls the ECU main loop ~45 ms \
+                 per read, and ignition is scheduled from that loop - a measured \
+                 misfire mechanism. Reconnect with the CRC protocol to log at any \
+                 RPM, or stay below {MAX_SAFE_RPM_LEGACY:.0} rpm on legacy."
+            ));
         }
 
         let mut conn_guard = self.connection.lock().await;
@@ -329,6 +320,111 @@ impl Backend {
             running: false,
             note,
         })
+    }
+
+    /// The engine speed a capture would be refused at, now: above
+    /// [`MAX_SAFE_RPM_LEGACY`] on a connection without the CRC protocol,
+    /// whose blocking transmit stalls the loop that times the spark.
+    /// `None` when a capture may start.
+    pub async fn capture_refused_at(&self) -> Option<f64> {
+        let rt = self.get_realtime_data().await.unwrap_or_default();
+        let rpm = rt.get("rpm").copied().unwrap_or(0.0);
+        let modern = {
+            let conn_guard = self.connection.lock().await;
+            conn_guard.as_ref().is_some_and(|c| c.is_modern_protocol())
+        };
+        (!modern && rpm > MAX_SAFE_RPM_LEGACY).then_some(rpm)
+    }
+
+    /// The highest speed a capture may start at on this connection, if it
+    /// is limited (no CRC protocol).
+    pub async fn capture_rpm_limit(&self) -> Option<f64> {
+        let conn_guard = self.connection.lock().await;
+        conn_guard
+            .as_ref()
+            .is_some_and(|c| !c.is_modern_protocol())
+            .then_some(MAX_SAFE_RPM_LEGACY)
+    }
+
+    /// The crank wheel as the tune sets it: its tooth positions and how
+    /// many are missing (Speeduino's `triggerTeeth` / `triggerMissingTeeth`,
+    /// rusEFI-family custom wheels' `trigger_customTotalToothCount` /
+    /// `trigger_customSkippedToothCount`). `None` when the tune has neither.
+    pub async fn crank_wheel(&self) -> Option<(u32, u32)> {
+        for (teeth, missing) in [
+            ("triggerTeeth", "triggerMissingTeeth"),
+            (
+                "trigger_customTotalToothCount",
+                "trigger_customSkippedToothCount",
+            ),
+        ] {
+            let Ok(t) = self.get_constant_value(teeth.into()).await else {
+                continue;
+            };
+            let m = self.get_constant_value(missing.into()).await.unwrap_or(0.0);
+            if t >= 1.0 && m >= 0.0 && m < t {
+                return Some((t as u32, m as u32));
+            }
+        }
+        None
+    }
+
+    /// Write a finished capture as CSV under the logs folder's
+    /// `diagnostics/`, named for its logger and the time. Its path.
+    pub async fn save_diagnostic_capture(
+        &self,
+        logger_name: String,
+        records: Vec<LoggerRecord>,
+    ) -> BackendResult<std::path::PathBuf> {
+        let logger = self.logger_named(&logger_name).await?;
+        let records: Vec<_> = records.into_iter().map(|r| r.fields).collect();
+        let text = libretune_core::diagnostics::capture::to_csv(&logger, &records);
+        let dir = self.log_folder().await.join("diagnostics");
+        let stamp = chrono::Local::now().format("%Y-%m-%d %H.%M.%S");
+        let path = dir.join(format!("{} {stamp}.csv", logger.label));
+        tokio::task::spawn_blocking({
+            let path = path.clone();
+            move || {
+                std::fs::create_dir_all(&dir)?;
+                std::fs::write(&path, text)
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("Couldn't save the capture: {e}"))?;
+        Ok(path)
+    }
+
+    /// A capture saved by [`Self::save_diagnostic_capture`], read back.
+    pub async fn read_diagnostic_capture(
+        &self,
+        logger_name: String,
+        path: std::path::PathBuf,
+    ) -> BackendResult<Vec<LoggerRecord>> {
+        let logger = self.logger_named(&logger_name).await?;
+        let text = tokio::fs::read_to_string(&path)
+            .await
+            .map_err(|e| format!("Couldn't read {}: {e}", path.display()))?;
+        let records = libretune_core::diagnostics::capture::from_csv(&logger, &text)?;
+        Ok(records
+            .into_iter()
+            .enumerate()
+            .map(|(i, fields)| LoggerRecord {
+                index: i as u64,
+                fields,
+            })
+            .collect())
+    }
+
+    async fn logger_named(&self, name: &str) -> BackendResult<DiagnosticLogger> {
+        let def_guard = self.definition.lock().await;
+        let def = def_guard.as_ref().ok_or("Definition not loaded")?;
+        Ok(def
+            .diagnostic_loggers
+            .iter()
+            .find(|l| l.name == name)
+            .ok_or_else(|| format!("This INI declares no logger '{name}'"))?
+            .clone())
     }
 
     /// What this INI offers, so a UI can present the choice rather than guess.
@@ -561,6 +657,57 @@ mod tests {
             "{err}"
         );
         assert!(err.ends_with("or stay below 1500 rpm on legacy."), "{err}");
+        assert_eq!(session.capture_refused_at().await, Some(rpm));
+        assert_eq!(session.capture_rpm_limit().await, Some(1500.0));
+    }
+
+    #[tokio::test]
+    async fn a_capture_is_saved_beside_the_logs_and_read_back() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, _simulator, _dir) = connected_session(TOOTH_INI).await;
+        let records: Vec<LoggerRecord> = [1172.0, 1180.0, 2350.0]
+            .into_iter()
+            .enumerate()
+            .map(|(i, t)| LoggerRecord {
+                index: i as u64,
+                fields: [("toothTime".to_string(), t)].into(),
+            })
+            .collect();
+        let path = session
+            .save_diagnostic_capture("tooth".into(), records.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            path.parent(),
+            Some(session.log_folder().await.join("diagnostics").as_path())
+        );
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        assert!(
+            name.starts_with("Tooth Logger ") && name.ends_with(".csv"),
+            "{name}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "ToothTime (uS)\n1172\n1180\n2350\n"
+        );
+        assert_eq!(
+            session
+                .read_diagnostic_capture("tooth".into(), path)
+                .await
+                .unwrap(),
+            records
+        );
+        assert_eq!(
+            session
+                .save_diagnostic_capture("nope".into(), vec![])
+                .await
+                .unwrap_err()
+                .to_string(),
+            "This INI declares no logger 'nope'"
+        );
+        // Not legacy, not running: nothing refuses a capture.
+        assert_eq!(session.capture_refused_at().await, None);
+        assert_eq!(session.capture_rpm_limit().await, None);
     }
 
     #[tokio::test]

@@ -83,7 +83,21 @@ async fn restore_baseline_pages(state: &Backend, baseline: &HashMap<u8, Vec<u8>>
 }
 
 impl Backend {
+    /// Read the ECU's pages into the tune; in the change history, what
+    /// that changed is the ECU's, and a connect marker follows it.
     pub async fn sync_ecu_data(&self) -> BackendResult<SyncResult> {
+        use libretune_core::tune::history::{Mark, Source};
+        self.record_history(Source::You).await;
+        let synced = self.sync_ecu_data_inner().await;
+        if synced.is_ok() {
+            self.record_history_as(Source::Ecu, "Read from the ECU".into())
+                .await;
+            self.mark_history(Mark::Connected).await;
+        }
+        synced
+    }
+
+    async fn sync_ecu_data_inner(&self) -> BackendResult<SyncResult> {
         // Get definition to know page sizes
         let def_guard = self.definition.lock().await;
         let def = def_guard.as_ref().ok_or("Definition not loaded")?;

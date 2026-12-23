@@ -4,7 +4,7 @@ use crate::{Backend, BackendResult};
 use libretune_core::project::Project;
 use serde::Serialize;
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone, Debug)]
 pub struct ProjectInfoResponse {
     pub name: String,
     pub path: String,

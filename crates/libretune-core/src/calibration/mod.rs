@@ -387,6 +387,48 @@ impl ThermistorFit {
         self.temperature_at_resistance(self.resistance_at_adc(adc))
     }
 
+    /// Fit through any number (three or more) of (temperature °C,
+    /// resistance Ω) points: solved through the coldest, the middle and the
+    /// hottest, which spans the range best. Also returns those three.
+    pub fn from_many(
+        bias_resistor: f64,
+        points: &[(f64, f64)],
+    ) -> Result<(Self, [(f64, f64); 3]), CalibrationError> {
+        if points.len() < 3 {
+            return Err(CalibrationError::DegenerateInputs(format!(
+                "a thermistor fit needs at least 3 points, got {}",
+                points.len()
+            )));
+        }
+        if !(bias_resistor.is_finite() && bias_resistor > 0.0) {
+            return Err(CalibrationError::DegenerateInputs(
+                "the bias resistor must be more than 0 Ω".to_string(),
+            ));
+        }
+        let mut sorted = points.to_vec();
+        sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let chosen = [
+            sorted[0],
+            sorted[sorted.len() / 2],
+            sorted[sorted.len() - 1],
+        ];
+        if chosen[0].0 == chosen[1].0 || chosen[1].0 == chosen[2].0 {
+            return Err(CalibrationError::DegenerateInputs(
+                "the points need three different temperatures".to_string(),
+            ));
+        }
+        Ok((Self::from_points(bias_resistor, chosen)?, chosen))
+    }
+
+    /// How far the fit's temperature is from each point's (°C, fitted minus
+    /// given).
+    pub fn errors(&self, points: &[(f64, f64)]) -> Vec<f64> {
+        points
+            .iter()
+            .map(|&(t, r)| self.temperature_at_resistance(r) - t)
+            .collect()
+    }
+
     /// Sample this fit at the ADC bins the firmware assigns, producing the 32
     /// temperatures a temperature calibration write expects.
     pub fn sample_at_bins(&self, bins: &[u16; 32]) -> [f64; 32] {
@@ -401,6 +443,41 @@ impl ThermistorFit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fit_through_many_points_uses_the_ends_and_the_middle() {
+        // A 10 kΩ NTC (B ≈ 3950): six points, given out of order.
+        let points = [
+            (25.0, 10_000.0),
+            (-20.0, 97_000.0),
+            (100.0, 680.0),
+            (0.0, 32_650.0),
+            (50.0, 3_600.0),
+            (80.0, 1_250.0),
+        ];
+        let (fit, chosen) = ThermistorFit::from_many(2490.0, &points).unwrap();
+        // Sorted: -20, 0, 25, 50, 80, 100; the middle of six is the fourth.
+        assert_eq!(chosen, [(-20.0, 97_000.0), (50.0, 3_600.0), (100.0, 680.0)]);
+        let errors = fit.errors(&points);
+        assert_eq!(errors.len(), 6);
+        // Through the chosen three exactly, close at the others.
+        for (i, e) in errors.iter().enumerate() {
+            let limit = if [1, 4, 2].contains(&i) { 1e-6 } else { 2.0 };
+            assert!(e.abs() < limit, "point {i} off by {e}");
+        }
+        assert_eq!(fit.bias_resistor, 2490.0);
+    }
+
+    #[test]
+    fn a_fit_needs_three_temperatures_and_a_resistor() {
+        let two = [(0.0, 30_000.0), (100.0, 700.0)];
+        assert!(ThermistorFit::from_many(2490.0, &two).is_err());
+        let same = [(20.0, 3000.0), (20.0, 2900.0), (20.0, 2800.0)];
+        assert!(ThermistorFit::from_many(2490.0, &same).is_err());
+        let fine = [(0.0, 30_000.0), (25.0, 10_000.0), (100.0, 700.0)];
+        assert!(ThermistorFit::from_many(0.0, &fine).is_err());
+        assert!(ThermistorFit::from_many(2490.0, &fine).is_ok());
+    }
 
     #[test]
     fn fourteen_point_seven_preset_matches_the_datasheet() {

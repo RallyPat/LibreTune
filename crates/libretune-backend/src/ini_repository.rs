@@ -1,16 +1,16 @@
-//! Local INI repository Tauri commands.
+//! Local INI repository.
 
 use crate::{Backend, BackendResult};
 use libretune_core::project::IniRepository;
 use serde::Serialize;
 use std::path::Path;
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone, Debug)]
 pub struct IniEntryResponse {
-    id: String,
-    name: String,
-    signature: String,
-    path: String,
+    pub id: String,
+    pub name: String,
+    pub signature: String,
+    pub path: String,
 }
 
 impl Backend {

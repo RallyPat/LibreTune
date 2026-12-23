@@ -51,6 +51,10 @@ pub struct Settings {
     pub show_all_help_icons: bool, // Show help icons on all fields (true) or only fields with descriptions (false)
 
     // Session persistence
+    /// Open the last project (or the demo) at startup, rather than the
+    /// welcome screen.
+    #[serde(default = "default_true")]
+    pub open_last_project: bool,
     #[serde(default)]
     pub last_project_path: Option<String>,
     #[serde(default)]
@@ -93,6 +97,11 @@ pub struct Settings {
     /// Seconds before trail points expire (0 = never)
     #[serde(default = "default_trail_fade_sec")]
     pub table_trail_fade_sec: f64,
+
+    /// The user chose "Always Allow" on the controller-command warning:
+    /// command buttons in dialogs run without asking.
+    #[serde(default)]
+    pub controller_commands_allowed: bool,
 
     // Heatmap color scheme settings
     #[serde(default = "default_heatmap_scheme")]
@@ -142,6 +151,31 @@ pub struct Settings {
     pub key_on_threshold_rpm: f64, // RPM threshold to detect key-on (default 100)
     #[serde(default = "default_key_off_timeout")]
     pub key_off_timeout_sec: u32, // Seconds of zero RPM to detect key-off (default 2)
+    /// How a recording starts (the Log page): with Start, when the engine
+    /// runs, or the whole time an ECU is connected.
+    #[serde(default)]
+    pub record_mode: RecordMode,
+    /// Samples a second a recording keeps (1-100).
+    #[serde(default = "default_log_sample_rate")]
+    pub log_sample_rate_hz: f64,
+    /// When a recording ends, also write it as a CSV in the logs folder's
+    /// `csv/`, for tools that don't read `.ltlog`.
+    #[serde(default = "default_false")]
+    pub log_csv_copy: bool,
+    /// Ask for a name when a recording is stopped (Settings › Data
+    /// logging); off: logs keep their date-and-time names.
+    #[serde(default = "default_true")]
+    pub log_name_on_stop: bool,
+    /// Channels left out of recordings, by the ECU's signature: a
+    /// definition's channels are its own, and the demo has no project to
+    /// keep them in.
+    #[serde(default)]
+    pub log_channels_off: HashMap<String, Vec<String>>,
+
+    /// The AutoTune set-up kept for each table, by definition signature:
+    /// where no project is open to keep it (see `autotune_setup`).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub autotune_setups: HashMap<String, HashMap<String, crate::autotune_setup::AutoTuneSetup>>,
 
     // Alert rules settings
     #[serde(default = "default_true")]
@@ -265,6 +299,36 @@ fn default_key_off_timeout() -> u32 {
     2
 }
 
+fn default_log_sample_rate() -> f64 {
+    20.0
+}
+
+/// How a recording starts. `auto_record_enabled` (key on/off) was saved by
+/// the Tauri app but never acted on; this replaces it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RecordMode {
+    /// Start and Stop are the user's; each recording is one log.
+    #[default]
+    Button,
+    /// Starts when the engine turns over (above `key_on_threshold_rpm`) and
+    /// stops `key_off_timeout_sec` after it stops.
+    Engine,
+    /// Starts when the realtime stream starts and stops on disconnect.
+    Connected,
+}
+
+impl RecordMode {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "button" => Some(Self::Button),
+            "engine" => Some(Self::Engine),
+            "connected" => Some(Self::Connected),
+            _ => None,
+        }
+    }
+}
+
 fn default_alert_large_change_abs() -> f64 {
     5.0
 }
@@ -307,7 +371,7 @@ fn save_settings_locked(settings_path: &Path, settings: &Settings) {
 
 /// Process-wide lock serializing ALL settings read-modify-write cycles.
 ///
-/// Why: Tauri commands run concurrently on the async runtime, and settings
+/// Why: operations run concurrently on the async runtime, and settings
 /// updates used to be unsynchronized `load_settings` → mutate → `save_settings`
 /// sequences. Two races resulted:
 ///
@@ -343,6 +407,20 @@ pub fn with_settings_at<R>(settings_path: &Path, f: impl FnOnce(&mut Settings) -
 }
 
 impl crate::Backend {
+    /// Give the key-on/off tracker the saved limits, so a change applies
+    /// at once rather than at the next connect.
+    pub async fn refresh_key_limits(&self) {
+        let s = self.load_settings();
+        let mut tracker = self.rpm_state_tracker.lock().await;
+        tracker.on_rpm = s.key_on_threshold_rpm;
+        tracker.off_after_s = s.key_off_timeout_sec;
+    }
+
+    /// Whether the engine counts as running now (above the key-on rpm).
+    pub async fn engine_running(&self) -> bool {
+        self.rpm_state_tracker.lock().await.current_state == crate::state::RpmState::On
+    }
+
     /// The settings as saved now.
     pub fn load_settings(&self) -> Settings {
         load_settings_from(&self.settings_path())
@@ -402,6 +480,7 @@ fn default_settings() -> Settings {
         indicator_text_fit: String::new(),
         status_bar_channels: Vec::new(),
         show_all_help_icons: default_true(),
+        open_last_project: default_true(),
         last_project_path: None,
         last_active_tab: None,
         sidebar_visible: default_true(),
@@ -414,6 +493,7 @@ fn default_settings() -> Settings {
         table_cursor_color: String::new(),
         table_trail_color: String::new(),
         table_trail_fade_sec: default_trail_fade_sec(),
+        controller_commands_allowed: false,
         heatmap_value_scheme: default_heatmap_scheme(),
         heatmap_change_scheme: default_heatmap_scheme(),
         heatmap_coverage_scheme: default_heatmap_scheme(),
@@ -430,6 +510,12 @@ fn default_settings() -> Settings {
         auto_record_enabled: default_false(),
         key_on_threshold_rpm: default_key_on_rpm(),
         key_off_timeout_sec: default_key_off_timeout(),
+        record_mode: RecordMode::default(),
+        log_sample_rate_hz: default_log_sample_rate(),
+        log_csv_copy: default_false(),
+        log_name_on_stop: default_true(),
+        log_channels_off: HashMap::new(),
+        autotune_setups: HashMap::new(),
         alert_large_change_enabled: default_true(),
         alert_large_change_abs: default_alert_large_change_abs(),
         alert_large_change_percent: default_alert_large_change_percent(),
@@ -713,7 +799,14 @@ fn apply_setting(settings: &mut Settings, key: &str, value: &str) -> Result<(), 
         "table_trail_fade_sec" => {
             settings.table_trail_fade_sec = value.parse().map_err(|_| "Invalid number")?
         }
+        "controller_commands_allowed" => {
+            settings.controller_commands_allowed =
+                value.parse().map_err(|_| "Invalid boolean value")?
+        }
         // Session persistence
+        "open_last_project" => {
+            settings.open_last_project = value.parse().map_err(|_| "Invalid boolean value")?
+        }
         "last_project_path" => {
             settings.last_project_path = if value.is_empty() {
                 None
@@ -827,6 +920,19 @@ fn apply_setting(settings: &mut Settings, key: &str, value: &str) -> Result<(), 
         "key_off_timeout_sec" => {
             settings.key_off_timeout_sec = value.parse().map_err(|_| "Invalid number value")?
         }
+        "record_mode" => {
+            settings.record_mode = RecordMode::parse(value).ok_or("Invalid recording mode")?
+        }
+        "log_sample_rate_hz" => {
+            let rate: f64 = value.parse().map_err(|_| "Invalid number value")?;
+            settings.log_sample_rate_hz = rate.clamp(1.0, 100.0)
+        }
+        "log_name_on_stop" => {
+            settings.log_name_on_stop = value.parse().map_err(|_| "Invalid boolean value")?
+        }
+        "log_csv_copy" => {
+            settings.log_csv_copy = value.parse().map_err(|_| "Invalid boolean value")?
+        }
         _ => return Err(format!("Unknown setting: {}", key)),
     }
     Ok(())
@@ -842,6 +948,9 @@ impl crate::Backend {
     /// Update a single setting.
     pub async fn update_setting(&self, key: String, value: String) -> crate::BackendResult<()> {
         self.with_settings(|settings| apply_setting(settings, &key, &value))?;
+        if key.starts_with("key_o") {
+            self.refresh_key_limits().await;
+        }
         self.host
             .emit(crate::events::Event::SettingsChanged(key.clone()));
         Ok(())
@@ -866,6 +975,9 @@ impl crate::Backend {
             }
             errors
         });
+        if updates.iter().any(|(k, _)| k.starts_with("key_o")) {
+            self.refresh_key_limits().await;
+        }
         // Notify listeners that settings changed (one event rather than N).
         self.host
             .emit(crate::events::Event::SettingsChanged("__batch__".into()));
@@ -1106,6 +1218,8 @@ mod command_tests {
             ("table_cursor_color", "#fff", json!("#fff")),
             ("table_trail_color", "#000", json!("#000")),
             ("table_trail_fade_sec", "3.5", json!(3.5)),
+            ("controller_commands_allowed", "true", json!(true)),
+            ("open_last_project", "false", json!(false)),
             ("last_project_path", "/p", json!("/p")),
             ("last_active_tab", "ve", json!("ve")),
             ("sidebar_visible", "false", json!(false)),
@@ -1130,6 +1244,10 @@ mod command_tests {
             ("auto_record_enabled", "true", json!(true)),
             ("key_on_threshold_rpm", "250", json!(250.0)),
             ("key_off_timeout_sec", "5", json!(5)),
+            ("record_mode", "engine", json!("engine")),
+            ("log_sample_rate_hz", "50", json!(50.0)),
+            ("log_csv_copy", "true", json!(true)),
+            ("log_name_on_stop", "false", json!(false)),
         ]
     }
 

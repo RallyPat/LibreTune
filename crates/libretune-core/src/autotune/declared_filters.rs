@@ -27,6 +27,7 @@
 //! instead — which is how a Celsius project ran with a coolant limit of 160,
 //! above boiling, rejecting every sample of a session without a word.
 
+use crate::ini::{AnalysisFilter, FilterOperator};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -47,15 +48,67 @@ pub enum DeclaredOp {
 }
 
 /// One filter, as declared by the INI and possibly adjusted by the user.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeclaredFilterSpec {
     pub name: String,
+    /// What the definition calls it ("Accel Flag"), for the user and for
+    /// the count of samples it left out.
+    #[serde(default)]
+    pub label: String,
     pub channel: String,
     pub operator: DeclaredOp,
     pub value: f64,
-    /// Filters the INI ships disabled stay off until the user turns them on.
+    /// Every declared filter starts on; the user may turn one off.
     pub enabled: bool,
+    /// The definition lets the user change its value. The flag after a
+    /// filter's value says this, not whether it is on: Speeduino declares
+    /// its overrun filter (`pulseWidth = 0`) with `false`, and leaving
+    /// overrun in is never what it means.
+    #[serde(default)]
+    pub adjustable: bool,
+}
+
+impl DeclaredFilterSpec {
+    /// A filter as the definition declares it, on. `None` for the built-in
+    /// `std_*` ones (the session's own filters cover them) and for those
+    /// this can't evaluate (`|`).
+    pub fn from_definition(f: &AnalysisFilter) -> Option<Self> {
+        if f.name.starts_with("std_") || f.channel.trim().is_empty() {
+            return None;
+        }
+        let operator = match f.operator {
+            FilterOperator::LessThan => DeclaredOp::LessThan,
+            FilterOperator::GreaterThan => DeclaredOp::GreaterThan,
+            FilterOperator::Equal => DeclaredOp::Equal,
+            FilterOperator::NotEqual => DeclaredOp::NotEqual,
+            FilterOperator::BitwiseAnd => DeclaredOp::BitwiseAnd,
+            FilterOperator::BitwiseOr => return None,
+        };
+        let label = if f.display_name.trim().is_empty() {
+            f.name.clone()
+        } else {
+            f.display_name.trim().to_string()
+        };
+        Some(Self {
+            name: f.name.clone(),
+            label,
+            channel: f.channel.trim().to_string(),
+            operator,
+            value: f.default_value,
+            enabled: true,
+            adjustable: f.user_adjustable,
+        })
+    }
+
+    /// What the count of samples it left out is kept under.
+    pub fn reason(&self) -> &str {
+        if self.label.is_empty() {
+            &self.name
+        } else {
+            &self.label
+        }
+    }
 }
 
 impl DeclaredFilterSpec {
@@ -129,10 +182,63 @@ mod tests {
     fn spec(name: &str, channel: &str, op: DeclaredOp, value: f64) -> DeclaredFilterSpec {
         DeclaredFilterSpec {
             name: name.into(),
+            label: String::new(),
             channel: channel.into(),
             operator: op,
             value,
             enabled: true,
+            adjustable: false,
+        }
+    }
+
+    /// Speeduino's own lines: each becomes a filter that is on, with its
+    /// label; the built-in `std_*` ones and `|` are left to the session.
+    #[test]
+    fn the_definitions_filters_are_taken_as_declared_and_on() {
+        let declared =
+            |name: &str, label: &str, channel: &str, op, value, adjustable| AnalysisFilter {
+                name: name.into(),
+                display_name: label.into(),
+                channel: channel.into(),
+                operator: op,
+                default_value: value,
+                user_adjustable: adjustable,
+            };
+        let overrun = DeclaredFilterSpec::from_definition(&declared(
+            "overrunFilter",
+            "Overrun",
+            "pulseWidth",
+            FilterOperator::Equal,
+            0.0,
+            false,
+        ))
+        .expect("taken");
+        assert!(overrun.enabled, "declared with false, but on");
+        assert!(!overrun.adjustable);
+        assert_eq!(overrun.reason(), "Overrun");
+        assert!(overrun.rejects(&sample(&[("pulseWidth", 0.0)])));
+        let clt = DeclaredFilterSpec::from_definition(&declared(
+            "minCltFilter",
+            "Minimum CLT",
+            "coolant",
+            FilterOperator::LessThan,
+            71.0,
+            true,
+        ))
+        .expect("taken");
+        assert!(clt.adjustable);
+        for left in [
+            declared(
+                "std_Custom",
+                "std_Custom",
+                "",
+                FilterOperator::Equal,
+                0.0,
+                false,
+            ),
+            declared("f", "F", "engine", FilterOperator::BitwiseOr, 1.0, false),
+        ] {
+            assert_eq!(DeclaredFilterSpec::from_definition(&left), None);
         }
     }
 

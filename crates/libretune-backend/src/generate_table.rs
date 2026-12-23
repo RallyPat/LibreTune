@@ -73,6 +73,20 @@ fn role_to_kind(role: TableRole) -> Option<GeneratableKind> {
 }
 
 impl Backend {
+    /// Which generator `table_name` can be seeded with ("ve", "ignition" or
+    /// "afr"), the same choice `generate_table_values` makes; `None` when it
+    /// has none.
+    pub async fn table_generator(&self, table_name: String) -> BackendResult<Option<&'static str>> {
+        let def_guard = self.definition.lock().await;
+        let def = def_guard.as_ref().ok_or("No ECU definition loaded")?;
+        Ok(def.get_table_by_name_or_map(&table_name).and_then(|table| {
+            role_to_kind(table.role)
+                .or_else(|| classify_by_name(&table.name))
+                .or_else(|| classify_by_name(&table.map))
+                .map(GeneratableKind::as_str)
+        }))
+    }
+
     /// Generate a fresh Z grid for a single table from engine specs.
     ///
     /// Returns `{ "table_type": "ve"|"ignition"|"afr", "z_values": [[f64; cols]; rows] }`.
@@ -327,6 +341,16 @@ mod tests {
 
     fn grid(value: &serde_json::Value) -> Vec<Vec<f64>> {
         serde_json::from_value(value["z_values"].clone()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_generator_a_table_gets_is_named() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = session_with(META_INI).await;
+        let ve = session.table_generator("veTable1Tbl".into()).await.unwrap();
+        assert_eq!(ve, Some("ve"));
+        let none = session.table_generator("noSuchTable".into()).await.unwrap();
+        assert_eq!(none, None);
     }
 
     #[tokio::test]

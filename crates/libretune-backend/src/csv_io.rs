@@ -1,4 +1,4 @@
-//! Reset to defaults & CSV import/export Tauri commands.
+//! Reset to defaults & CSV import/export.
 
 use crate::{Backend, BackendResult};
 use libretune_core::ini::DataType;
@@ -86,8 +86,18 @@ fn write_scalar(
 }
 
 impl Backend {
-    /// Reset all tune values to their INI-defined defaults
+    /// Reset every constant to its default; one entry in the change history.
     pub async fn reset_tune_to_defaults(&self) -> BackendResult<u32> {
+        use libretune_core::tune::history::Source;
+        self.record_history(Source::You).await;
+        let reset = self.reset_tune_to_defaults_inner().await;
+        self.record_history_as(Source::Reset, "Defaults".into())
+            .await;
+        reset
+    }
+
+    /// Reset all tune values to their INI-defined defaults
+    async fn reset_tune_to_defaults_inner(&self) -> BackendResult<u32> {
         let def_guard = self.definition.lock().await;
         let mut cache_guard = self.tune_cache.lock().await;
         let mut tune_guard = self.current_tune.lock().await;

@@ -29,6 +29,48 @@ pub enum Severity {
     Info,
 }
 
+/// Which part of a session's set-up a finding is about, so a UI can mark
+/// that part and open it for editing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Topic {
+    /// The AFR target.
+    Target,
+    /// The table being tuned.
+    Table,
+    /// Which samples are kept.
+    Samples,
+    /// How far a cell may move.
+    Limits,
+    /// The lambda delay.
+    Delay,
+    /// The session as a whole.
+    #[default]
+    Session,
+}
+
+/// A change to the set-up that settles a finding, worked out where the
+/// finding is, so it can be applied with one click.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Fix {
+    /// Keep samples only above this coolant temperature.
+    MinClt { value: f64 },
+    /// Keep samples between these rpm.
+    RpmWindow { min: f64, max: f64 },
+    /// Leave out samples with the throttle moving faster than this, %/s.
+    TpsRate { value: f64 },
+    /// Let a cell move by at most this much a pass, in table units and %.
+    Authority { abs: f64, pct: f64 },
+    /// Put the cell value limits the right way round.
+    SwapRails,
+    /// Aim for this table.
+    TargetTable { name: String },
+    /// A delay that falls with exhaust flow: `anchor_ms` at idle, toward
+    /// `floor_ms` at full flow.
+    FlowDelay { anchor_ms: f64, floor_ms: f64 },
+}
+
 /// One thing worth telling the user before they start.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -44,6 +86,12 @@ pub struct Finding {
     pub current: Option<String>,
     /// What it should be, where that can be worked out.
     pub suggested: Option<String>,
+    /// The part of the set-up it is about.
+    #[serde(default)]
+    pub topic: Topic,
+    /// The change that settles it, where there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<Fix>,
 }
 
 impl Finding {
@@ -55,7 +103,19 @@ impl Finding {
             detail,
             current: None,
             suggested: None,
+            topic: Topic::Session,
+            fix: None,
         }
+    }
+
+    fn about(mut self, topic: Topic) -> Self {
+        self.topic = topic;
+        self
+    }
+
+    fn fixed_by(mut self, fix: Fix) -> Self {
+        self.fix = Some(fix);
+        self
     }
 
     fn with_values(mut self, current: impl Into<String>, suggested: impl Into<String>) -> Self {
@@ -126,7 +186,8 @@ fn check_target_table(input: &PreflightInput, settings: &AutoTuneSettings, out: 
             .with_values(
                 format!("flat {:.1}", settings.target_afr),
                 "pick a target table",
-            ),
+            )
+            .about(Topic::Target),
         );
         return;
     };
@@ -150,7 +211,8 @@ fn check_target_table(input: &PreflightInput, settings: &AutoTuneSettings, out: 
             .with_values(
                 format!("{rows}x{cols}"),
                 format!("{}x{}", input.ve_shape.0, input.ve_shape.1),
-            ),
+            )
+            .about(Topic::Target),
         );
         return;
     }
@@ -165,15 +227,18 @@ fn check_target_table(input: &PreflightInput, settings: &AutoTuneSettings, out: 
         .filter(|v| *v > 0.0)
         .collect();
     if vals.is_empty() {
-        out.push(Finding::new(
-            Severity::Blocker,
-            "target_table_empty",
-            "AFR target table reads as all zeros",
-            format!(
-                "'{name}' resolved but holds no usable values — the page probably did \
-                 not sync."
-            ),
-        ));
+        out.push(
+            Finding::new(
+                Severity::Blocker,
+                "target_table_empty",
+                "AFR target table reads as all zeros",
+                format!(
+                    "'{name}' resolved but holds no usable values — the page probably did \
+                     not sync."
+                ),
+            )
+            .about(Topic::Target),
+        );
         return;
     }
     let lo = vals.iter().cloned().fold(f64::MAX, f64::min);
@@ -191,7 +256,8 @@ fn check_target_table(input: &PreflightInput, settings: &AutoTuneSettings, out: 
                      (8-22) nor a lambda one (0.5-1.6). Check the table's scaling."
                 ),
             )
-            .with_values(format!("{lo:.2}..{hi:.2}"), "8-22 AFR or 0.5-1.6 lambda"),
+            .with_values(format!("{lo:.2}..{hi:.2}"), "8-22 AFR or 0.5-1.6 lambda")
+            .about(Topic::Target),
         );
     }
 }
@@ -199,23 +265,29 @@ fn check_target_table(input: &PreflightInput, settings: &AutoTuneSettings, out: 
 fn check_ve_table(input: &PreflightInput, out: &mut Vec<Finding>) {
     let vals: Vec<f64> = input.ve_values.iter().flatten().copied().collect();
     if vals.is_empty() {
-        out.push(Finding::new(
-            Severity::Blocker,
-            "ve_table_unreadable",
-            "VE table could not be read",
-            "Without the current VE values there is nothing to correct from.".to_string(),
-        ));
+        out.push(
+            Finding::new(
+                Severity::Blocker,
+                "ve_table_unreadable",
+                "VE table could not be read",
+                "Without the current VE values there is nothing to correct from.".to_string(),
+            )
+            .about(Topic::Table),
+        );
         return;
     }
     if vals.iter().all(|v| *v <= 0.0) {
-        out.push(Finding::new(
-            Severity::Blocker,
-            "ve_table_zero",
-            "VE table is all zeros",
-            "The tune has not synced from the ECU, or the wrong table was selected. \
-             Tuning from zero would propose zero."
-                .to_string(),
-        ));
+        out.push(
+            Finding::new(
+                Severity::Blocker,
+                "ve_table_zero",
+                "VE table is all zeros",
+                "The tune has not synced from the ECU, or the wrong table was selected. \
+                 Tuning from zero would propose zero."
+                    .to_string(),
+            )
+            .about(Topic::Table),
+        );
         return;
     }
     let hi = vals.iter().cloned().fold(f64::MIN, f64::max);
@@ -230,17 +302,21 @@ fn check_ve_table(input: &PreflightInput, out: &mut Vec<Finding>) {
                      so the scaling is probably wrong."
                 ),
             )
-            .with_values(format!("max {hi:.0}"), "<= 255"),
+            .with_values(format!("max {hi:.0}"), "<= 255")
+            .about(Topic::Table),
         );
     }
 }
 
 fn check_filters(input: &PreflightInput, filters: &AutoTuneFilters, out: &mut Vec<Finding>) {
     // The one that silently rejects an entire session.
-    let (sane_lo, sane_hi, unit, suggest) = if input.celsius {
-        (40.0, 100.0, "C", 60.0)
+    // The suggestion is the default a new session gets, so fixing a
+    // finding lands where a fresh set-up starts.
+    let suggest = AutoTuneFilters::for_units(input.celsius).min_clt;
+    let (sane_lo, sane_hi, unit) = if input.celsius {
+        (40.0, 100.0, "C")
     } else {
-        (100.0, 210.0, "F", 140.0)
+        (100.0, 210.0, "F")
     };
     if filters.min_clt < sane_lo || filters.min_clt > sane_hi {
         let boils = input.celsius && filters.min_clt > 100.0;
@@ -267,7 +343,9 @@ fn check_filters(input: &PreflightInput, filters: &AutoTuneFilters, out: &mut Ve
             .with_values(
                 format!("{:.0} {unit}", filters.min_clt),
                 format!("{suggest:.0} {unit}"),
-            ),
+            )
+            .about(Topic::Samples)
+            .fixed_by(Fix::MinClt { value: suggest }),
         );
     }
     if filters.min_rpm >= filters.max_rpm {
@@ -284,7 +362,15 @@ fn check_filters(input: &PreflightInput, filters: &AutoTuneFilters, out: &mut Ve
             .with_values(
                 format!("{:.0}..{:.0}", filters.min_rpm, filters.max_rpm),
                 "min below max",
-            ),
+            )
+            .about(Topic::Samples)
+            .fixed_by({
+                let d = AutoTuneFilters::default();
+                Fix::RpmWindow {
+                    min: d.min_rpm,
+                    max: d.max_rpm,
+                }
+            }),
         );
     }
     if filters.max_tps_rate <= 0.0 {
@@ -298,7 +384,14 @@ fn check_filters(input: &PreflightInput, filters: &AutoTuneFilters, out: &mut Ve
                  wall wetting, not the VE the cell actually needs."
                     .to_string(),
             )
-            .with_values(format!("{:.1}", filters.max_tps_rate), "10 %/s"),
+            .with_values(
+                format!("{:.1}", filters.max_tps_rate),
+                format!("{:.0} %/s", AutoTuneFilters::default().max_tps_rate),
+            )
+            .about(Topic::Samples)
+            .fixed_by(Fix::TpsRate {
+                value: AutoTuneFilters::default().max_tps_rate,
+            }),
         );
     }
 }
@@ -320,7 +413,23 @@ fn check_authority(a: &AutoTuneAuthorityLimits, out: &mut Vec<Finding>) {
                     a.max_cell_value_change, a.max_cell_percentage_change
                 ),
                 "10 / 20%",
-            ),
+            )
+            .about(Topic::Limits)
+            .fixed_by({
+                let d = AutoTuneAuthorityLimits::default();
+                Fix::Authority {
+                    abs: if a.max_cell_value_change > 0.0 {
+                        a.max_cell_value_change
+                    } else {
+                        d.max_cell_value_change
+                    },
+                    pct: if a.max_cell_percentage_change > 0.0 {
+                        a.max_cell_percentage_change
+                    } else {
+                        d.max_cell_percentage_change
+                    },
+                }
+            }),
         );
     }
     if a.min_cell_value > a.max_cell_value {
@@ -338,7 +447,9 @@ fn check_authority(a: &AutoTuneAuthorityLimits, out: &mut Vec<Finding>) {
             .with_values(
                 format!("{:.0}..{:.0}", a.min_cell_value, a.max_cell_value),
                 "min below max",
-            ),
+            )
+            .about(Topic::Limits)
+            .fixed_by(Fix::SwapRails),
         );
     }
 }
@@ -356,7 +467,8 @@ fn check_delay(settings: &AutoTuneSettings, out: &mut Vec<Finding>) {
                  delay credits each reading to a cell the engine has already left."
                     .to_string(),
             )
-            .with_values("200-50 ms (assumed)", "measure, or enable flow scaling"),
+            .with_values("200-50 ms (assumed)", "measure, or enable flow scaling")
+            .about(Topic::Delay),
         );
     }
 }

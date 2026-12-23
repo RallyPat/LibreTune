@@ -4,13 +4,19 @@ use crate::types::{ConnectionSettingsResponse, CurrentProjectInfo};
 use crate::{Backend, BackendResult};
 
 impl Backend {
+    /// Close the project, keeping its change history.
+    pub async fn close_project(&self) -> BackendResult<()> {
+        self.stop_history().await?;
+        self.close_project_inner().await
+    }
+
     /// Close the current project and clear state.
     ///
     /// Closes the project, clears the INI definition and tune from memory.
     /// Should be called before opening a different project.
     ///
     /// Returns: Nothing on success
-    pub async fn close_project(&self) -> BackendResult<()> {
+    async fn close_project_inner(&self) -> BackendResult<()> {
         // Lock order: definition before current_project, matching apply_base_map —
         // avoids an AB-BA deadlock against it.
         let mut def_guard = self.definition.lock().await;

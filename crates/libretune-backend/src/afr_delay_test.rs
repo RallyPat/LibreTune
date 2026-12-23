@@ -38,21 +38,20 @@ use crate::{Backend, BackendResult};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::sync::Mutex as StdMutex;
 use std::time::{Duration, Instant};
 
 use libretune_core::autotune::delay_measure::{
-    detect_delay, AfrSample, DelayRejection, DelayTable,
+    detect_delay, fit_flow_delay, AfrSample, DelayRejection, DelayTable, FlowDelayFit,
 };
 
 /// Largest enrichment the test will apply. Chosen so the mixture stays in the
 /// range where an engine runs rich but healthy; the useful signal is around
 /// 8-10% and anything beyond this is measuring nothing new.
-const MAX_STEP_PERCENT: f64 = 20.0;
+pub const MAX_STEP_PERCENT: f64 = 20.0;
 
 /// Smallest enrichment worth applying. Below this the AFR change disappears
 /// into normal cycle-to-cycle scatter and no delay can be extracted.
-const MIN_STEP_PERCENT: f64 = 3.0;
+pub const MIN_STEP_PERCENT: f64 = 3.0;
 
 /// Most steps a single run will perform.
 ///
@@ -62,7 +61,7 @@ const MIN_STEP_PERCENT: f64 = 3.0;
 /// repeats rather than a few. The cap only stops a mistyped value running for
 /// hours. The previous ceiling of 20 was both low and silent: asking for 100
 /// ran 20 while the dialog still quoted the time for 100.
-const MAX_REPEATS: u32 = 200;
+pub const MAX_REPEATS: u32 = 200;
 
 /// Throttle movement above which a step is not measuring transport.
 ///
@@ -73,8 +72,31 @@ const MAX_REPEATS: u32 = 200;
 const TPS_DOT_LIMIT: f64 = 10.0;
 
 /// Bounds on how long a step is held, in milliseconds.
-const MIN_HOLD_MS: u64 = 500;
-const MAX_HOLD_MS: u64 = 5_000;
+pub const MIN_HOLD_MS: u64 = 500;
+pub const MAX_HOLD_MS: u64 = 5_000;
+/// The longest settle after a step.
+pub const MAX_SETTLE_MS: u64 = MAX_HOLD_MS * 2;
+
+/// Baseline window sampled immediately before each enrichment write.
+/// Sized for real-world sampling: live single-shot reads contend with the
+/// realtime stream for the serial link and land at ~5-9 Hz on hardware
+/// (not the ~20 Hz seen on the bench), so 600 ms could gather fewer than
+/// MIN_BASELINE_SAMPLES and reject every step. 1.5 s gives 7+ samples at
+/// the worst observed rate.
+pub const PRE_ROLL_MS: u64 = 1_500;
+
+/// How long one test takes with this hold and settle, as the run clamps
+/// them: the baseline before it, the step, the settle after.
+pub fn test_length_ms(hold_ms: u64, settle_ms: u64) -> u64 {
+    PRE_ROLL_MS
+        + hold_ms.clamp(MIN_HOLD_MS, MAX_HOLD_MS)
+        + settle_ms.clamp(MIN_HOLD_MS, MAX_SETTLE_MS)
+}
+
+/// Whether a delay test is running now.
+pub fn delay_test_running() -> bool {
+    RUNNING.load(Ordering::SeqCst)
+}
 
 /// The fuel lever: the LAST slot of the warmup-enrichment curve.
 ///
@@ -228,23 +250,27 @@ async fn sleep_abortable(total_ms: u64) -> bool {
     abort_flag().load(Ordering::SeqCst)
 }
 
-/// Delay measurements accumulated across runs: (rpm, load, delay_ms).
-/// Backend-scoped by design — a delay map belongs to one engine/exhaust
-/// combination; clearing is explicit via [`clear_afr_delay_samples`].
-static DELAY_SAMPLES: std::sync::OnceLock<StdMutex<Vec<(f64, f64, f64)>>> =
-    std::sync::OnceLock::new();
-
-/// A copy of every measurement taken this session, for callers that want to
-/// model the delay rather than read a binned table.
-pub(crate) fn delay_samples_snapshot() -> Vec<(f64, f64, f64)> {
-    delay_samples()
-        .lock()
-        .map(|g| g.clone())
-        .unwrap_or_default()
+/// The delay test's measurements, `(rpm, load, delay_ms)`, as kept on the
+/// session ([`Backend::delay_measurements`]): those of the project `of`,
+/// saved beside its tune in [`MEASUREMENTS_FILE`] after each test, so a
+/// delay map measured once is there the next time the project opens. With
+/// no project they are kept until one opens.
+#[derive(Debug, Default)]
+pub struct Measurements {
+    of: Option<std::path::PathBuf>,
+    list: Vec<(f64, f64, f64)>,
 }
 
-pub(crate) fn delay_samples() -> &'static StdMutex<Vec<(f64, f64, f64)>> {
-    DELAY_SAMPLES.get_or_init(|| StdMutex::new(Vec::new()))
+/// The measurements' file in a project folder.
+pub const MEASUREMENTS_FILE: &str = "afr_delay_tests.json";
+
+/// The saved flow model's file in a project folder.
+pub const MODEL_FILE: &str = "afr_delay_model.json";
+
+#[derive(serde::Deserialize, Serialize)]
+struct MeasurementsFile {
+    /// `[rpm, load, delay_ms]` per test.
+    tests: Vec<(f64, f64, f64)>,
 }
 
 /// Realtime channels the sampler needs, resolved once per run from a live
@@ -318,32 +344,36 @@ fn resolve_sample_channels(
     })
 }
 
+/// Where `wueRates[WUE_LAST_SLOT]` is: its page and offset.
+fn wue_location(def: &libretune_core::ini::EcuDefinition) -> Result<(u8, u16), String> {
+    let c = def
+        .constants
+        .get(WUE_CONSTANT)
+        .ok_or_else(|| format!("{WUE_CONSTANT} not found in this INI"))?;
+    // Never compute an offset past the curve the INI actually declares.
+    // Speeduino ships `wueRates = array, U08, 4, [10]`, so slot 9 is the
+    // last valid one — but a fork or an older firmware with a shorter
+    // curve would otherwise have this write a live byte into whichever
+    // constant follows it in the page, on a running engine.
+    let count = c.shape.element_count();
+    if count <= WUE_LAST_SLOT {
+        return Err(format!(
+            "{WUE_CONSTANT} declares {count} element(s); the delay test needs at least {}. \
+             This firmware's warm-up curve is too short for the test to drive it safely.",
+            WUE_LAST_SLOT + 1
+        ));
+    }
+    let elem = c.data_type.size_bytes().max(1);
+    Ok((c.page, c.offset + (WUE_LAST_SLOT * elem) as u16))
+}
+
 /// Read or write the single byte of `wueRates[WUE_LAST_SLOT]`, with the same
 /// cache/tune bookkeeping as the table-cell writer. One count=1 frame on the
 /// wire — the write form proven to reach a running engine.
 async fn wue_slot(state: &Backend, write: Option<u8>) -> Result<u8, String> {
     let (page, offset) = {
         let def_guard = state.definition.lock().await;
-        let def = def_guard.as_ref().ok_or("Definition not loaded")?;
-        let c = def
-            .constants
-            .get(WUE_CONSTANT)
-            .ok_or_else(|| format!("{WUE_CONSTANT} not found in this INI"))?;
-        // Never compute an offset past the curve the INI actually declares.
-        // Speeduino ships `wueRates = array, U08, 4, [10]`, so slot 9 is the
-        // last valid one — but a fork or an older firmware with a shorter
-        // curve would otherwise have this write a live byte into whichever
-        // constant follows it in the page, on a running engine.
-        let count = c.shape.element_count();
-        if count <= WUE_LAST_SLOT {
-            return Err(format!(
-                "{WUE_CONSTANT} declares {count} element(s); the delay test needs at least {}. \
-                 This firmware's warm-up curve is too short for the test to drive it safely.",
-                WUE_LAST_SLOT + 1
-            ));
-        }
-        let elem = c.data_type.size_bytes().max(1);
-        (c.page, c.offset + (WUE_LAST_SLOT * elem) as u16)
+        wue_location(def_guard.as_ref().ok_or("Definition not loaded")?)?
     };
 
     let mut conn_guard = state.connection.lock().await;
@@ -501,7 +531,7 @@ impl Backend {
         // survive this, so no combination of arguments leans the engine out.
         let step_percent = step_percent.abs().clamp(MIN_STEP_PERCENT, MAX_STEP_PERCENT);
         let hold_ms = hold_ms.clamp(MIN_HOLD_MS, MAX_HOLD_MS);
-        let settle_ms = settle_ms.clamp(MIN_HOLD_MS, MAX_HOLD_MS * 2);
+        let settle_ms = settle_ms.clamp(MIN_HOLD_MS, MAX_SETTLE_MS);
         // `repeats == 0` means run until the operator stops it. Delay resolution
         // comes from the number of events in each rpm/load bin, not from the sample
         // rate - bootstrapping a real drive put a 34-event bin at +/-20 ms and a
@@ -614,14 +644,6 @@ impl Backend {
         async fn restore(state: &Backend, baseline: f64) -> Result<(), String> {
             wue_slot(state, Some(baseline as u8)).await.map(|_| ())
         }
-
-        /// Baseline window sampled immediately before each enrichment write.
-        /// Sized for real-world sampling: live single-shot reads contend with the
-        /// realtime stream for the serial link and land at ~5-9 Hz on hardware
-        /// (not the ~20 Hz seen on the bench), so 600 ms could gather fewer than
-        /// MIN_BASELINE_SAMPLES and reject every step. 1.5 s gives 7+ samples at
-        /// the worst observed rate.
-        const PRE_ROLL_MS: u64 = 1_500;
 
         let mut completed = 0u32;
         for step in 1..=repeats {
@@ -760,10 +782,7 @@ impl Backend {
                 Some(Ok(m)) => {
                     let (rpm, load) = point;
                     if let (Some(rpm), Some(load)) = (rpm, load) {
-                        delay_samples()
-                            .lock()
-                            .map(|mut v| v.push((rpm, load, m.delay_ms)))
-                            .ok();
+                        self.add_delay_measurement(rpm, load, m.delay_ms).await;
                     }
                     settling.measured_delay_ms = Some(m.delay_ms);
                     settling.measured_rpm = rpm;
@@ -885,25 +904,204 @@ impl Backend {
     /// The session's accumulated rpm×load delay table, aggregated from every
     /// successful step measurement since the last clear.
     pub async fn get_afr_delay_table(&self) -> BackendResult<DelayTable> {
-        let samples = delay_samples()
-            .lock()
-            .map_err(|_| "delay sample store poisoned".to_string())?;
-        let mut table = DelayTable::new();
-        for (rpm, load, delay_ms) in samples.iter() {
-            table.add(*rpm, *load, *delay_ms);
-        }
-        Ok(table)
+        Ok(table_of(&self.delay_measurements().await))
     }
 
     /// Discard all accumulated delay measurements (e.g. after exhaust or sensor
     /// changes that invalidate the map).
     pub async fn clear_afr_delay_samples(&self) -> BackendResult<()> {
-        delay_samples()
-            .lock()
-            .map_err(|_| "delay sample store poisoned".to_string())?
-            .clear();
-        Ok(())
+        let mut kept = self.synced_measurements().await;
+        kept.list.clear();
+        Ok(save_measurements(&kept)?)
     }
+
+    /// The delay test's measurements, `(rpm, load, delay_ms)`: the open
+    /// project's.
+    pub(crate) async fn delay_measurements(&self) -> Vec<(f64, f64, f64)> {
+        self.synced_measurements().await.list.clone()
+    }
+
+    /// The measurements, read from the open project's folder when it isn't
+    /// the one they were read for. Opening no project keeps them.
+    async fn synced_measurements(&self) -> tokio::sync::MutexGuard<'_, Measurements> {
+        let project = self
+            .current_project
+            .lock()
+            .await
+            .as_ref()
+            .map(|p| p.path.clone());
+        let mut kept = self.delay_measurements.lock().await;
+        if project.is_some() && kept.of != project {
+            kept.list = project
+                .as_ref()
+                .and_then(|p| std::fs::read_to_string(p.join(MEASUREMENTS_FILE)).ok())
+                .and_then(
+                    |text| match serde_json::from_str::<MeasurementsFile>(&text) {
+                        Ok(f) => Some(f.tests),
+                        Err(e) => {
+                            tracing::warn!(error = %e, "the AFR delay tests could not be read");
+                            None
+                        }
+                    },
+                )
+                .unwrap_or_default();
+            kept.of = project;
+        }
+        kept
+    }
+
+    /// Keep one test's measurement, in the project's folder too.
+    async fn add_delay_measurement(&self, rpm: f64, load: f64, delay_ms: f64) {
+        let mut kept = self.synced_measurements().await;
+        kept.list.push((rpm, load, delay_ms));
+        if let Err(e) = save_measurements(&kept) {
+            tracing::warn!("{e}");
+        }
+    }
+
+    /// Replace the measurements (tests).
+    #[cfg(test)]
+    pub(crate) async fn set_delay_measurements(&self, list: Vec<(f64, f64, f64)>) {
+        self.synced_measurements().await.list = list;
+    }
+
+    /// Debug builds: measurements to show the test's page without an
+    /// engine (`LIBRETUNE_DEBUG_DELAY`). Kept in memory only.
+    #[doc(hidden)]
+    pub async fn debug_delay_measurements(&self, list: Vec<(f64, f64, f64)>) {
+        if cfg!(debug_assertions) {
+            self.synced_measurements().await.list = list;
+        }
+    }
+
+    /// The flow model saved with the open project, if one was.
+    pub(crate) async fn saved_delay_model(&self) -> Option<FlowDelayFit> {
+        let path = self
+            .current_project
+            .lock()
+            .await
+            .as_ref()?
+            .path
+            .join(MODEL_FILE);
+        let text = std::fs::read_to_string(&path).ok()?;
+        match serde_json::from_str::<FlowDelayFit>(&text) {
+            Ok(f) => Some(f),
+            Err(e) => {
+                tracing::warn!(?path, error = %e, "saved delay model could not be read");
+                None
+            }
+        }
+    }
+
+    /// What the delay test's page shows: the measurements binned by where
+    /// the engine was, the model fitted to them, the one saved with the
+    /// project, and whether a test runs.
+    pub async fn afr_delay_summary(&self) -> BackendResult<DelaySummary> {
+        let list = self.delay_measurements().await;
+        Ok(DelaySummary {
+            table: table_of(&list),
+            tests: list.len(),
+            fit: fit_flow_delay(&list),
+            saved: self.saved_delay_model().await,
+            running: delay_test_running(),
+        })
+    }
+
+    /// Why the delay test can't run here, if it can't: it steps a real
+    /// engine's fuel through the ECU's warm-up curve.
+    pub async fn afr_delay_blocker(&self) -> BackendResult<Option<String>> {
+        if *self.demo_mode.lock().await {
+            return Ok(Some(
+                "The demo ECU has no engine to time: the test needs a real one, running.".into(),
+            ));
+        }
+        let location = {
+            let def = self.definition.lock().await;
+            let Some(def) = def.as_ref() else {
+                return Ok(Some("Open a project to run the test.".into()));
+            };
+            match wue_location(def) {
+                Ok(at) => at,
+                Err(_) if !def.constants.contains_key(WUE_CONSTANT) => {
+                    return Ok(Some(format!(
+                        "This ECU's definition has no warm-up curve ({WUE_CONSTANT}) for the \
+                         test to step: it drives Speeduino's."
+                    )))
+                }
+                Err(e) => return Ok(Some(e)),
+            }
+        };
+        if self.connection.lock().await.is_none() {
+            return Ok(Some(
+                "Not connected. The test needs the ECU, with the engine running.".into(),
+            ));
+        }
+        let cached = self
+            .tune_cache
+            .lock()
+            .await
+            .as_ref()
+            .and_then(|c| c.read_bytes(location.0, location.1, 1).map(|_| ()));
+        if cached.is_none() {
+            return Ok(Some("Wait for the ECU to be read, then start.".into()));
+        }
+        Ok(None)
+    }
+
+    /// Fit the delay to every test, keep the model with the project and set
+    /// AutoTune to use it: each table's set-up, and those made from now on,
+    /// take a delay that falls with flow.
+    pub async fn use_delay_in_autotune(&self) -> BackendResult<FlowDelayFit> {
+        let list = self.delay_measurements().await;
+        let fit = fit_flow_delay(&list).ok_or_else(|| {
+            format!(
+                "{} test{} so far: the delay is fitted to four or more.",
+                list.len(),
+                if list.len() == 1 { "" } else { "s" }
+            )
+        })?;
+        self.save_delay_model(Some(fit.clone())).await?;
+        self.put_delay_in_setups(&fit).await?;
+        Ok(fit)
+    }
+}
+
+/// The delay test's page, as [`Backend::afr_delay_summary`] gives it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DelaySummary {
+    pub table: DelayTable,
+    /// How many tests measured a delay.
+    pub tests: usize,
+    /// The flow model fitted to them (four or more).
+    pub fit: Option<FlowDelayFit>,
+    /// The model kept with the project, if one was.
+    pub saved: Option<FlowDelayFit>,
+    pub running: bool,
+}
+
+fn table_of(list: &[(f64, f64, f64)]) -> DelayTable {
+    let mut table = DelayTable::new();
+    for (rpm, load, delay_ms) in list {
+        table.add(*rpm, *load, *delay_ms);
+    }
+    table
+}
+
+/// Write the measurements to their project's folder (none: nothing).
+fn save_measurements(kept: &Measurements) -> Result<(), String> {
+    let Some(dir) = &kept.of else {
+        return Ok(());
+    };
+    let path = dir.join(MEASUREMENTS_FILE);
+    let text = serde_json::to_string_pretty(&MeasurementsFile {
+        tests: kept.list.clone(),
+    })
+    .map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text)
+        .and_then(|_| std::fs::rename(&tmp, &path))
+        .map_err(|e| format!("The AFR delay tests weren't saved: {e}"))
 }
 
 #[cfg(test)]
@@ -1041,7 +1239,7 @@ mod tests {
     /// back. These tests share the process-wide run flags, so each holds
     /// `INI_SYMBOLS` for its whole run.
     mod session {
-        use super::super::{delay_samples, DelayTestProgress};
+        use super::super::DelayTestProgress;
         use crate::events::Event;
         use crate::test_fixtures::{
             autotune_session, ecu_page, parse, AUTOTUNE_INI, INI_SYMBOLS, TEST_INI,
@@ -1318,15 +1516,143 @@ mod tests {
             assert!(again.starts_with("Step 1 failed to apply"), "{again}");
         }
 
+        /// A 100 ms floor plus 2 000 000 / (rpm x load): a flow model
+        /// fits these exactly.
+        const FOUR: [(f64, f64, f64); 4] = [
+            (1000.0, 40.0, 150.0),
+            (2000.0, 50.0, 120.0),
+            (3000.0, 80.0, 100.0 + 2_000_000.0 / 240_000.0),
+            (4000.0, 100.0, 105.0),
+        ];
+
+        #[tokio::test]
+        async fn the_tests_are_kept_with_the_project() {
+            let _symbols = INI_SYMBOLS.lock().await;
+            let (session, _host, _dir) =
+                crate::test_fixtures::session_with_project(AUTOTUNE_INI).await;
+            let project = session
+                .current_project
+                .lock()
+                .await
+                .as_ref()
+                .unwrap()
+                .path
+                .clone();
+            session.add_delay_measurement(1500.0, 50.0, 200.0).await;
+            session.add_delay_measurement(5000.0, 90.0, 80.0).await;
+            assert!(project.join(super::super::MEASUREMENTS_FILE).exists());
+
+            // Read again as the project opens next time.
+            *session.delay_measurements.lock().await = Default::default();
+            assert_eq!(
+                session.delay_measurements().await,
+                [(1500.0, 50.0, 200.0), (5000.0, 90.0, 80.0)]
+            );
+            let summary = session.afr_delay_summary().await.unwrap();
+            assert_eq!(summary.tests, 2);
+            assert!(summary.fit.is_none(), "two tests fit nothing");
+            assert!(summary.saved.is_none());
+            assert!(!summary.running);
+
+            session.clear_afr_delay_samples().await.unwrap();
+            *session.delay_measurements.lock().await = Default::default();
+            assert!(session.delay_measurements().await.is_empty());
+        }
+
+        #[tokio::test]
+        async fn the_test_says_why_it_cant_run() {
+            let _symbols = INI_SYMBOLS.lock().await;
+            async fn blocker(s: &Backend) -> Option<String> {
+                s.afr_delay_blocker().await.unwrap()
+            }
+            let bare = Backend::for_test();
+            assert_eq!(
+                blocker(&bare).await.as_deref(),
+                Some("Open a project to run the test.")
+            );
+            *bare.definition.lock().await = Some(parse(TEST_INI));
+            assert!(blocker(&bare)
+                .await
+                .unwrap()
+                .contains("no warm-up curve (wueRates)"));
+            *bare.demo_mode.lock().await = true;
+            assert!(blocker(&bare).await.unwrap().starts_with("The demo ECU"));
+
+            let (offline, _host, _dir) =
+                crate::test_fixtures::session_with_project(AUTOTUNE_INI).await;
+            assert!(blocker(&offline)
+                .await
+                .unwrap()
+                .starts_with("Not connected"));
+
+            let (session, _host, _simulator, _dir) = autotune_session().await;
+            assert_eq!(blocker(&session).await, None);
+        }
+
+        #[tokio::test]
+        async fn the_fitted_delay_goes_to_autotune() {
+            let _symbols = INI_SYMBOLS.lock().await;
+            // Connected and read, with a project to keep things in.
+            let (session, _host, _simulator, _dir) = autotune_session().await;
+            let (_project_dir, project) = crate::test_fixtures::make_project(AUTOTUNE_INI);
+            *session.current_project.lock().await = Some(project);
+            for (rpm, load, ms) in &FOUR[..2] {
+                session.add_delay_measurement(*rpm, *load, *ms).await;
+            }
+            assert_eq!(
+                session
+                    .use_delay_in_autotune()
+                    .await
+                    .unwrap_err()
+                    .to_string(),
+                "2 tests so far: the delay is fitted to four or more."
+            );
+
+            // A table set up before, and one never set up.
+            let mut kept = session
+                .autotune_defaults("veTable1Tbl".into())
+                .await
+                .unwrap();
+            kept.settings.lambda_delay_flow_scaled = false;
+            kept.settings.lambda_delay_ms = 0.0;
+            session
+                .save_autotune_setup("veTable1Tbl".into(), kept)
+                .await
+                .unwrap();
+
+            for (rpm, load, ms) in &FOUR[2..] {
+                session.add_delay_measurement(*rpm, *load, *ms).await;
+            }
+            let fit = session.use_delay_in_autotune().await.unwrap();
+            assert_eq!(fit.samples, 4);
+            assert_eq!(
+                session.afr_delay_summary().await.unwrap().saved,
+                Some(fit.clone())
+            );
+
+            let set = session.autotune_setup("veTable1Tbl".into()).await.unwrap();
+            assert!(set.settings.lambda_delay_flow_scaled);
+            assert_eq!(set.settings.lambda_delay_ms, fit.anchor_ms.round());
+            assert_eq!(set.settings.lambda_delay_floor_ms, fit.floor_ms.round());
+            let new = session
+                .autotune_defaults("veTable2Tbl".into())
+                .await
+                .unwrap();
+            assert!(new.settings.lambda_delay_flow_scaled);
+            assert_eq!(new.settings.lambda_delay_ms, fit.anchor_ms.round());
+        }
+
         #[tokio::test]
         async fn the_delay_table_bins_every_measurement_until_cleared() {
             let _symbols = INI_SYMBOLS.lock().await;
             let session = Backend::for_test();
-            *delay_samples().lock().unwrap() = vec![
-                (1500.0, 50.0, 200.0),
-                (1600.0, 55.0, 300.0),
-                (5000.0, 90.0, 80.0),
-            ];
+            session
+                .set_delay_measurements(vec![
+                    (1500.0, 50.0, 200.0),
+                    (1600.0, 55.0, 300.0),
+                    (5000.0, 90.0, 80.0),
+                ])
+                .await;
 
             let table = session.get_afr_delay_table().await.unwrap();
             let (l, r) = table.cell_index(1500.0, 50.0);

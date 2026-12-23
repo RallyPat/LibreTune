@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # By hand, for a branch with no pull request yet.
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -50,11 +52,8 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace -- -D warnings
 
-      - name: Session crate has no UI toolkit dependencies
+      - name: Backend crate has no UI toolkit dependencies
         run: scripts/check-backend-deps.sh
-
-      - name: Verify build info format
-        run: cargo test --package libretune-app --test build_info -- --nocapture
 
   rust-windows:
     name: Rust (Windows)
@@ -83,44 +82,6 @@ jobs:
 
       - name: Test
         run: cargo test --workspace
-
-  frontend:
-    name: Frontend
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: crates/libretune-app
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: crates/libretune-app/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-
-      # `tauri build` (nightly/release only) rejects mismatched major.minor
-      # versions between the tauri Rust crates and the @tauri-apps npm
-      # packages. Catch the drift here, at PR time, instead (issue #345).
-      - name: Check Tauri crate/npm version sync
-        run: npm run check:tauri-sync
-
-      - name: Type check
-        run: npx tsc --noEmit
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Unit tests
-        run: npm run test:run
-
-      - name: Build
-        run: npm run build
 
   security-audit:
     name: Security Audit
@@ -172,7 +133,7 @@ jobs:
   ci:
     name: CI
     if: always()
-    needs: [format, rust-linux, rust-windows, rust-macos, frontend, security-audit]
+    needs: [format, rust-linux, rust-windows, rust-macos, security-audit]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -184,7 +145,6 @@ jobs:
             "${{ needs.rust-linux.result }}"
             "${{ needs.rust-windows.result }}"
             "${{ needs.rust-macos.result }}"
-            "${{ needs.frontend.result }}"
             "${{ needs.security-audit.result }}"
           )
           for r in "${results[@]}"; do

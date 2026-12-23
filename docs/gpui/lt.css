@@ -1,0 +1,406 @@
+/* LibreTune design system v0.1: tokens + components. Night is the default; add .day for the day palette, .compact for compact density. */
+.lt{
+  /* surfaces */
+  --bg:#0e1012; --chrome:#131518; --panel:#16191c; --raised:#1d2125; --overlay:#20252a;
+  --border:#272c32; --border-strong:#3a414a;
+  /* text */
+  --text:#e7e9ec; --muted:#9ba2ac; --faint:#717a85; --on-accent:#0a1424;
+  /* accent (from the seed) */
+  --accent:#5b9cff; --accent-hover:#7aafff; --accent-tint:rgba(91,156,255,.16);
+  /* meaning */
+  --ok:#46b882; --ok-tint:rgba(70,184,130,.14); --warn:#e3a64a; --warn-tint:rgba(227,166,74,.14);
+  --danger:#e5604f; --danger-tint:rgba(229,96,79,.14);
+  /* data */
+  --heat-0:#1c2a3a; --heat-1:#1d3644; --heat-2:#1f4249; --heat-3:#2a4f48; --heat-4:#3f5a43; --heat-5:#5a6040; --heat-6:#77613d; --heat-7:#8f5a3a;
+  --div-0:#1f3f6e; --div-1:#24456f; --div-2:#273f5c; --div-3:#1d2633; --div-4:#2a2620; --div-5:#5b4126; --div-6:#7a4c22; --div-7:#94541f;
+  --series-1:#5b9cff; --series-2:#e3a64a; --series-3:#46b882; --series-4:#c38bf0; --series-5:#ef7a8e; --series-6:#5cc6d0;
+  --cell-text:#f2f4f6; --cell-line:rgba(0,0,0,.18); --live-ring:#ffffff;
+  /* type */
+  --font-ui:Inter,system-ui,sans-serif; --font-num:'IBM Plex Mono',ui-monospace,monospace;
+  --fs-body:13px; --fs-cell:13px;
+  /* space, radius, elevation */
+  --sp-1:2px; --sp-2:4px; --sp-3:6px; --sp-4:8px; --sp-5:12px; --sp-6:16px; --sp-7:20px; --sp-8:24px; --sp-9:32px;
+  --r-sm:4px; --r-md:6px; --r-lg:8px; --r-xl:10px; --r-full:999px;
+  --shadow-pop:0 10px 28px rgba(0,0,0,.45),0 0 0 1px var(--border-strong);
+  --shadow-win:0 24px 60px rgba(0,0,0,.45);
+  --focus:0 0 0 2px var(--bg),0 0 0 4px var(--accent);
+  /* density */
+  --h-control:28px; --h-row:30px; --h-tree:27px; --h-tab:34px; --h-field-row:40px;
+  /* motion */
+  --t-fast:120ms; --t-panel:180ms;
+  background:var(--bg); color:var(--text); font-family:var(--font-ui); font-size:var(--fs-body); line-height:1.4;
+}
+.lt.day{
+  --bg:#eef0f3; --chrome:#f6f7f9; --panel:#ffffff; --raised:#f2f4f6; --overlay:#ffffff;
+  --border:#dde1e6; --border-strong:#c5ccd4;
+  --text:#15181c; --muted:#56606c; --faint:#6f7984; --on-accent:#ffffff;
+  --accent:#2f6fe4; --accent-hover:#2a62cc; --accent-tint:rgba(47,111,228,.12);
+  --ok:#1f9a63; --ok-tint:rgba(31,154,99,.12); --warn:#a86f16; --warn-tint:rgba(168,111,22,.12);
+  --danger:#c8432f; --danger-tint:rgba(200,67,47,.1);
+  --heat-0:#e8eef6; --heat-1:#e2eef0; --heat-2:#e4efe3; --heat-3:#eef0dc; --heat-4:#f5ecd3; --heat-5:#f7e2c4; --heat-6:#f5d3b0; --heat-7:#f0c39d;
+  --div-0:#cfe0f7; --div-1:#dbe7f6; --div-2:#e7eef6; --div-3:#f1f2f4; --div-4:#f6efe4; --div-5:#f4dfc2; --div-6:#f0cc9f; --div-7:#eab67c;
+  --series-1:#2f6fe4; --series-2:#b4740f; --series-3:#1f9a63; --series-4:#8d4fd1; --series-5:#cc3f5c; --series-6:#178f9a;
+  --cell-text:#1b1f24; --cell-line:rgba(0,0,0,.07); --live-ring:#15181c;
+  --shadow-pop:0 10px 28px rgba(20,30,40,.16),0 0 0 1px var(--border);
+  --shadow-win:0 24px 60px rgba(20,30,40,.18);
+}
+.lt.compact{ --h-control:24px; --h-row:25px; --h-tree:24px; --h-tab:30px; --h-field-row:32px; --fs-body:12px; --fs-cell:12px; }
+
+/* type */
+.t-display{font-size:20px;font-weight:600;letter-spacing:-.01em;margin:0}
+.t-title{font-size:15px;font-weight:600;margin:0}
+.t-section{font-size:13.5px;font-weight:600;margin:0}
+.t-body{font-size:13px;line-height:1.5}
+.t-label{font-size:12px;font-weight:500;color:var(--muted)}
+.t-caption{font-size:11.5px;color:var(--faint)}
+.t-over{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}
+.t-num{font-family:var(--font-num);font-variant-numeric:tabular-nums}
+.t-num-lg{font-family:var(--font-num);font-size:24px;font-weight:600}
+.t-num-xl{font-family:var(--font-num);font-size:44px;font-weight:600;line-height:1.1}
+.muted{color:var(--muted)} .faint{color:var(--faint)}
+kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
+.kbd-key{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 5px;border:1px solid var(--border-strong);border-bottom-width:2px;border-radius:var(--r-sm);font-family:var(--font-num);font-size:11px;color:var(--muted);box-sizing:border-box}
+
+/* buttons */
+:where(.lt) button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--sp-3);height:var(--h-control);padding:0 12px;border-radius:var(--r-md);border:1px solid var(--border-strong);background:var(--raised);color:var(--text);font-size:12.5px;font-weight:500;white-space:nowrap;box-sizing:border-box;transition:background var(--t-fast)}
+.btn:hover,.btn.is-hover{background:var(--overlay);border-color:var(--faint)}
+.btn.is-pressed{transform:translateY(1px)}
+.btn.is-focus{box-shadow:var(--focus)}
+.btn.is-disabled{opacity:.45;cursor:not-allowed}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
+.btn.primary.is-hover{background:var(--accent-hover)}
+.btn.ghost{background:none;border-color:transparent}
+.btn.ghost.is-hover{background:var(--raised)}
+.btn.danger{background:none;border-color:var(--danger);color:var(--danger)}
+.btn.danger.solid{background:var(--danger);color:#fff}
+.btn.icon{width:var(--h-control);padding:0}
+.btn.sm{height:24px;padding:0 8px;font-size:12px}
+.spinner{width:12px;height:12px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;display:inline-block;box-sizing:border-box;animation:lt-spin .9s linear infinite}
+@keyframes lt-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spinner{animation:none}}
+
+/* inputs */
+.field{display:flex;align-items:center;gap:var(--sp-4);height:var(--h-control);padding:0 10px;border:1px solid var(--border-strong);border-radius:var(--r-md);background:var(--bg);font:500 12.5px var(--font-num);color:var(--text);box-sizing:border-box;min-width:0}
+.field .v{flex:1;text-align:right} .field .u{font:12px var(--font-ui);color:var(--muted);min-width:24px}
+.field.text .v{text-align:left;font-family:var(--font-ui)}
+.field.is-focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-tint)}
+.field.is-modified{box-shadow:inset 3px 0 0 var(--accent)}
+.field.is-invalid{border-color:var(--danger);box-shadow:0 0 0 3px var(--danger-tint)}
+.field.is-clamped{border-color:var(--warn)}
+.field.is-disabled{opacity:.45}
+.field .step{display:flex;flex-direction:column;margin-right:-6px;color:var(--faint);font-size:8px;line-height:9px}
+.help{font-size:11.5px;color:var(--faint);margin-top:4px} .help.bad{color:var(--danger)} .help.warn{color:var(--warn)}
+.select{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-4);height:var(--h-control);padding:0 8px 0 10px;border:1px solid var(--border-strong);border-radius:var(--r-md);background:var(--bg);font-size:12.5px;box-sizing:border-box}
+.select.is-open{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-tint)}
+.switch{position:relative;display:inline-block;width:34px;height:20px;border-radius:10px;background:var(--raised);box-shadow:inset 0 0 0 1px var(--border-strong);flex-shrink:0}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:left var(--t-fast)}
+.switch.on{background:var(--accent);box-shadow:none} .switch.on::after{left:16px}
+.switch.is-disabled{opacity:.45}
+.check,.radio{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:var(--r-sm);box-shadow:inset 0 0 0 1px var(--border-strong);background:var(--bg);color:var(--on-accent);flex-shrink:0;box-sizing:border-box}
+.radio{border-radius:50%}
+.check.on{background:var(--accent);box-shadow:none}
+.check.mixed{background:var(--accent);box-shadow:none}
+.radio.on{box-shadow:inset 0 0 0 5px var(--accent)}
+.opt{display:inline-flex;align-items:center;gap:var(--sp-4);font-size:13px}
+.seg{display:inline-flex;gap:2px;padding:2px;border-radius:7px;background:var(--raised)}
+.seg > span{display:inline-flex;align-items:center;height:calc(var(--h-control) - 4px);padding:0 10px;border-radius:5px;font-size:12px;color:var(--muted)}
+.seg > span.on{background:var(--panel);color:var(--text);box-shadow:0 0 0 1px var(--border-strong)}
+/* A switch between views or modes (lenses, Grid | 3D, Night | Day, USB | WiFi) puts a 14px icon before each
+   label, 6px apart, in the label's colour; switches between units or Off | On stay words only. */
+.seg > span > svg{width:14px;height:14px;margin-right:6px;flex-shrink:0}
+.slider{position:relative;height:4px;border-radius:2px;background:var(--raised);box-shadow:inset 0 0 0 1px var(--border)}
+.slider > .fill{position:absolute;inset:0 auto 0 0;border-radius:2px;background:var(--accent)}
+.slider > .knob{position:absolute;top:50%;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.35),0 0 0 1px var(--border-strong);transform:translate(-50%,-50%)}
+
+/* menus, popovers */
+.pop{background:var(--overlay);border-radius:var(--r-lg);box-shadow:var(--shadow-pop);padding:var(--sp-2);min-width:200px;box-sizing:border-box}
+.mi{display:flex;align-items:center;gap:var(--sp-4);height:28px;padding:0 8px;border-radius:var(--r-sm);font-size:13px;white-space:nowrap}
+.mi.on{background:var(--accent);color:var(--on-accent)} .mi.on kbd,.mi.on .faint{color:inherit;opacity:.8}
+.mi.is-disabled{color:var(--faint)}
+.mi kbd{margin-left:auto;padding-left:24px}
+.msep{height:1px;margin:var(--sp-2) 0;background:var(--border)}
+.mgroup{padding:6px 8px 2px;font-size:11px;font-weight:600;color:var(--faint)}
+.tip{display:inline-block;max-width:240px;padding:6px 9px;border-radius:var(--r-md);background:var(--text);color:var(--bg);font-size:12px;line-height:1.45}
+
+/* status */
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--border-strong);flex-shrink:0}
+.dot.ok{background:var(--ok)} .dot.warn{background:var(--warn)} .dot.danger{background:var(--danger)} .dot.accent{background:var(--accent)}
+.dot.live{background:var(--ok);box-shadow:0 0 0 3px var(--ok-tint)}
+.chip{display:inline-flex;align-items:center;gap:7px;height:26px;padding:0 11px;border:1px solid var(--border);border-radius:var(--r-full);font-size:12px;color:var(--faint);white-space:nowrap;box-sizing:border-box}
+.chip.on{color:var(--text);background:var(--accent-tint);border-color:transparent}
+.chip.page{height:30px;padding:0 12px;font-size:13px;border-color:var(--border-strong);color:var(--muted)} .chip.page.on{color:var(--text)} .chip.page .d{font:11px var(--mono);color:var(--faint)}
+/* Data tables (a log's Stats): headings sort, numbers right-aligned in mono */
+.dt th{height:32px;padding:0 10px;font-size:12px;font-weight:500;color:var(--muted);text-align:left;cursor:pointer} .dt th.num{text-align:right} .dt th.sorted{color:var(--text)}
+.dt td{height:34px;padding:0 10px;border-top:1px solid var(--border)} .dt td.num{text-align:right;font:12.5px var(--mono)}
+.spread{height:20px;display:flex;align-items:flex-end;gap:1px} .spread > i{flex:1;background:var(--accent);opacity:.7}
+.linkchip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 4px 0 12px;border-radius:15px;background:var(--accent-tint);font-size:13px} .linkchip .num{color:var(--muted)}
+.live{display:flex;flex-direction:column;gap:2px} .live > .l{font-size:12px;color:var(--muted)} .live > .v{font:600 18px/1.4 var(--font-num)} .live > .v small{font:400 12px Inter,sans-serif;color:var(--muted);margin-left:5px}
+.stat{flex:1 1 150px;min-width:0;display:flex;flex-direction:column;gap:6px;padding:12px 14px;border:1px solid var(--border);border-radius:10px;background:var(--panel)} .stat > .l{font-size:12.5px;color:var(--muted)} .stat > .v{font:400 24px/1.15 var(--font-num)} .stat > .h{font-size:12px;color:var(--faint)}
+/* strip: a time line coloured by stretch (what happened when); 1.5px --text ticks above it, a 1.5px --text line at the cursor */
+.strip{display:flex;flex-direction:column;gap:3px} .strip > .ticks{height:7px;position:relative} .strip > .ticks > i{position:absolute;top:0;width:1.5px;height:7px;background:var(--text)} .strip > .band{height:18px;border-radius:4px;overflow:hidden;display:flex;background:var(--raised)}
+.chip.warn{color:var(--text);border-color:var(--warn)} .chip.danger{color:var(--text);border-color:var(--danger);background:var(--danger-tint)}
+.tag{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:5px;font-size:11px;font-weight:500;white-space:nowrap;background:var(--raised);color:var(--muted)}
+.tag.accent{background:var(--accent-tint);color:var(--accent)} .tag.warn{background:var(--warn-tint);color:var(--warn)}
+.tag.danger{background:var(--danger-tint);color:var(--danger)} .tag.ok{background:var(--ok-tint);color:var(--ok)}
+.badge{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:var(--on-accent);font:600 11px var(--font-num);box-sizing:border-box}
+.pill{display:inline-flex;align-items:center;gap:8px;height:26px;padding:0 10px;border:1px solid var(--border);border-radius:var(--r-full);font-size:12px;white-space:nowrap;box-sizing:border-box}
+/* A small pill in the status bar (ui::pill small), e.g. "Not logging" with a faint dot, "Logging 03:07" with a blinking danger dot */
+.pill.sm{height:20px;padding:0 8px;gap:6px}
+.note{display:flex;gap:10px;padding:10px 14px;border-radius:var(--r-lg);background:var(--raised);font-size:12.5px;color:var(--muted);line-height:1.5}
+.note > svg{flex-shrink:0;margin-top:2px;color:var(--faint)}
+/* A page's side column: drag its left edge to resize, a toolbar toggle hides it. */
+.side{position:relative;flex-shrink:0;width:340px;min-width:260px;max-width:720px;border-left:1px solid var(--border);background:var(--panel)}
+.side .edge{position:absolute;left:0;top:0;bottom:0;width:5px;cursor:ew-resize}
+.side .edge:hover,.side .edge.drag{background:color-mix(in srgb,var(--accent) 50%,transparent)}
+.note b{color:var(--text)}
+.note.warn{flex-wrap:wrap;align-items:center;background:var(--warn-tint);color:var(--text)}
+.note.warn{background:var(--warn-tint)} .note.warn > svg{color:var(--warn)}
+.note.danger{background:var(--danger-tint)} .note.danger > svg{color:var(--danger)}
+.note.accent{background:var(--accent-tint)} .note.accent > svg{color:var(--accent)}
+.toast{display:flex;gap:10px;align-items:flex-start;width:360px;padding:12px 14px;border-radius:var(--r-lg);background:var(--overlay);box-shadow:var(--shadow-pop);font-size:12.5px;line-height:1.45;box-sizing:border-box}
+.toast .ic{display:inline-flex;margin-top:1px}
+.progress{position:relative;height:4px;border-radius:2px;background:var(--raised);overflow:hidden}
+.progress > span{position:absolute;inset:0 auto 0 0;background:var(--accent);border-radius:2px}
+.progress.indet > span{width:30%;left:35%}
+.skel{display:block;height:10px;border-radius:4px;background:var(--raised)}
+
+/* containers */
+.sec{background:var(--panel);border:1px solid var(--border);border-radius:var(--r-xl);overflow:clip}
+.sec > header{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 16px;border-bottom:1px solid var(--border)}
+.fr{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;min-height:var(--h-field-row);padding:0 16px;border-bottom:1px solid var(--border);font-size:13px}
+.fr>:first-child{flex:1 1 180px;min-width:96px} .fr>:last-child{flex:0 1 200px;min-width:120px}
+.fr:last-child{border-bottom:0}
+.fr.dim{color:var(--faint)} .fr.dim .field,.fr.dim .select,.fr.dim .switch{opacity:.5}
+.fr.focus{background:var(--accent-tint);box-shadow:inset 2px 0 0 var(--accent)}
+.mod-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--accent);margin-right:8px;vertical-align:middle}
+.dialog{background:var(--panel);border-radius:12px;box-shadow:var(--shadow-win),0 0 0 1px var(--border-strong);overflow:hidden}
+.dialog > header{padding:18px 20px 6px} .dialog > .body{padding:6px 20px 16px} .dialog > footer{display:flex;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid var(--border);background:var(--chrome)}
+.backdrop{background:rgba(0,0,0,.45)}
+
+/* navigation */
+.tabs{display:flex;align-items:center;background:var(--chrome);border-bottom:1px solid var(--border)}
+.tab{display:inline-flex;align-items:center;gap:8px;height:var(--h-tab);padding:0 12px;font-size:12.5px;color:var(--muted);border-right:1px solid var(--border);white-space:nowrap;box-sizing:border-box}
+.tab.on{background:var(--panel);color:var(--text);box-shadow:inset 0 -2px 0 var(--accent)}
+.tab.dirty::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--muted)}
+/* A pinned tab: a 13px pin (--faint, --text on hover) where the × would be; pinned tabs come first. A copy's title ends " (2)". Right-click: the kit's popup menu (Duplicate, Pin, Move Left/Right, Move to New Pane, Close, Close Other Tabs) */
+.tab .pin{width:13px;height:13px;color:var(--faint)}
+/* A tab busy out of sight (AutoTune watching, a recording, a capture): a
+   dot after the title, saying what on hover. */
+.tab .busy{width:7px;height:7px;border-radius:50%;background:var(--danger)}
+/* Menu rows in the app (ui::menu_item, ui/menu.rs) are .mi inside the kit's menu, min 200px wide: an icon only on rows that make or copy something (New…, Duplicate…, Edit Layout), then one thing at the right: a shortcut (.mi kbd), a faint hint ("sync") or a count (.tag). Rows that delete or reset are red (.mi.danger) and come last, after a separator. Group names over rows are .mgroup; what the menu is about (a table's cell) is .menu-head */
+.mi.danger{color:var(--danger)}
+.menu-head{height:26px;padding:0 4px;font:12px var(--font-num);color:var(--muted);display:flex;align-items:center}
+.ti{display:flex;align-items:center;gap:8px;height:var(--h-tree);padding:0 8px;border-radius:var(--r-md);font-size:13px;white-space:nowrap;color:var(--text)}
+.ti > svg{color:var(--faint);flex-shrink:0}
+.ti.on{background:var(--accent-tint);font-weight:600} .ti.on > svg{color:var(--accent)}
+.ti.is-hover{background:var(--raised)}
+.ti.off{color:var(--faint)}
+.ti .end{margin-left:auto;display:inline-flex;align-items:center}
+
+/* data table */
+.grid{border-collapse:separate;border-spacing:0;overflow:clip;border:1px solid var(--border);border-radius:var(--r-lg)}
+.grid th{height:var(--h-row);padding:0 8px;font:500 calc(var(--fs-cell) - 1px) var(--font-num);color:var(--muted);background:var(--raised);border-right:1px solid var(--border);border-bottom:1px solid var(--border)}
+.grid td{height:var(--h-row);padding:0 8px;text-align:center;font:400 var(--fs-cell) var(--font-num);color:var(--cell-text);border-right:1px solid var(--cell-line);border-bottom:1px solid var(--cell-line);position:relative}
+.grid tr > *:last-child{border-right:0} .grid tbody tr:last-child > *{border-bottom:0}
+.grid td.sel{box-shadow:inset 0 0 0 999px var(--accent-tint),inset 0 0 0 1px var(--accent)}
+.grid td.live{box-shadow:inset 0 0 0 2px var(--live-ring);font-weight:600}
+.grid td.trail{text-decoration:underline dotted}
+.grid td.mod::before{content:"";position:absolute;top:3px;left:3px;width:5px;height:5px;border-radius:50%;background:var(--accent)}
+.grid td.lock::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(135deg,transparent 0 5px,rgba(127,127,127,.18) 5px 6px)}
+.grid td.bad{box-shadow:inset 0 0 0 1px var(--danger)}
+/* A log lens's cell with too few samples to go by: muted, hatched (`CellLook::few`); a cell never driven
+   is blank on --bg. A mixture error is coloured on the diverging ramp, rich (blue) to lean (orange). */
+.grid td.few{color:var(--muted)}
+.grid td.few::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(135deg,transparent 0 5px,rgba(127,127,127,.22) 5px 6px)}
+/* An AutoTune change turned down in the review: faint, struck through, uncoloured (`CellLook::rejected`). */
+.grid td.rej{color:var(--faint);text-decoration:line-through;background:var(--panel)}
+.grid td.prop{box-shadow:inset 0 0 0 2px var(--accent)}
+/* Curve plot (ui/plot.rs): framed area, grid lines at round ticks, the curve in the accent, points hollow (selected: filled accent with a halo), live X as a line + dot in --live-ring; tick labels outside, muted mono */
+.plot{background:var(--panel);border:1px solid var(--border-strong);border-radius:var(--r-lg)}
+.plot .tick{font:500 var(--fs-small) var(--font-num);color:var(--muted)}
+/* Line plot (ui/plot.rs `line_plot`, the slice under a grid): no frame, grid lines at Y's ticks, Now in --text 1.75px, proposed in --accent 2px dashed 5 4, rows either side --faint 1px at 55 %; the cell as an accent line at 50 % and a 3.5px dot; tick labels faint mono, Y in a 40px gutter */
+.lplot .tick{font:500 var(--fs-small) var(--font-num);color:var(--faint)}
+/* Series plot (ui/plot.rs `series_plot`, the dyno): no frame, grid lines at the left axis' ticks, each line in its own --series-N colour, firm 2.25px, a compared run dashed 5 4 1.5px at 70 %; peaks as 4px dots with a --text label above; ticks faint mono in a 44px gutter either side (left: power, right: torque) */
+.splot .tick{font:500 var(--fs-small) var(--font-num);color:var(--faint)}
+/* A line plot's key: a 16px line as the plot draws it, then its name. */
+.lkey{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-small);color:var(--muted)} .lkey i{display:inline-block;width:16px;height:0;border-top:2px solid currentColor} .lkey i.dash{border-top-style:dashed} .lkey i.faint{border-top-width:1px}
+.stepplot{position:relative} .stepplot .band{position:absolute;top:0;bottom:0;background:color-mix(in srgb,var(--accent) 10%,transparent)} .stepplot .mark{position:absolute;top:0;bottom:0;width:1.5px;background:var(--accent)} .stepplot .mark b{position:absolute;top:2px;left:6px;font:500 var(--fs-small) var(--font-num);color:var(--accent);white-space:nowrap}
+.lkey i.live{border-top-color:var(--accent)} .lkey i.band{width:12px;height:10px;border:0;border-radius:2px;background:color-mix(in srgb,var(--accent) 22%,transparent)}
+.grip{position:absolute;top:8px;bottom:8px;width:12px;margin-left:-6px;display:flex;align-items:center;justify-content:center;cursor:ew-resize} .grip > i{width:8px;height:26px;border-radius:4px;background:var(--accent);border:1px solid var(--chrome)} .grip:hover > i{height:32px}
+.grid td.pending{color:var(--accent)}
+.grid td.editing{padding:0 6px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--accent);text-align:left}
+/* The live trail over the grid (ui/grid.rs grid_trail): 2.5px line at 60% and 3px dots at 75% in the trail colour (setting, default --accent), older ones fading out; the newest 3.5px with an 8px halo at 18%, so the live value reads through */
+.trail{position:absolute;inset:0;pointer-events:none}
+/* A table as a surface (ui/surface.rs): drawn on a canvas, shapes in the --heat hues at s 62% l 24–58% by light, 0.7px seams; box lines --border-strong; selected values --accent dots; live point --danger dot ringed --live-ring with a drop line */
+.surface{background:var(--panel);border:1px solid var(--border);border-radius:8px}
+/* The value being edited: --accent square ringed --bg, drop line, value tag on --overlay edged --accent. Info top left: name --muted 84px, value mono --text */
+.surface-info{position:absolute;top:12px;left:14px;font-size:12px;display:grid;grid-template-columns:84px auto;gap:2px 8px}
+.grid td.up,.grid td.down{font-size:calc(var(--fs-cell) - 1px)}
+.grid td .delta{display:block;font-size:10px;line-height:1;color:var(--muted)}
+/* In the app the X bins stay on top and the Y bins on the left while the values
+   scroll; cells share the page's width between 52 and 88px, then scroll. The
+   corner names both axes, X above (right) and Y below (left). */
+.grid th.edit{box-shadow:inset 0 0 0 1px var(--accent);color:var(--text)}
+.h0{background:var(--heat-0)}.h1{background:var(--heat-1)}.h2{background:var(--heat-2)}.h3{background:var(--heat-3)}.h4{background:var(--heat-4)}.h5{background:var(--heat-5)}.h6{background:var(--heat-6)}.h7{background:var(--heat-7)}
+.d0{background:var(--div-0)}.d1{background:var(--div-1)}.d2{background:var(--div-2)}.d3{background:var(--div-3)}.d4{background:var(--div-4)}.d5{background:var(--div-5)}.d6{background:var(--div-6)}.d7{background:var(--div-7)}
+
+/* gauges */
+.card{background:var(--panel);border:1px solid var(--border);border-radius:var(--r-xl);padding:12px 14px;min-width:0;box-sizing:border-box}
+.card .lab{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted)}
+.bar{position:relative;height:6px;border-radius:3px;background:var(--raised)}
+.bar > span{position:absolute;inset:0 auto 0 0;border-radius:3px;background:var(--accent)}
+.bar > i{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--warn)}
+/* Dashboard instruments (ui/gauge.rs, added 2026-12). Flat cards on a grid that reflows (cells ≥190px, 12px gaps, rows 104–150px; tiles 1×1, 2×1, 2×2, full×2). Label --muted 12px; number --font-num semibold, --text, turning --warn / --danger past a limit; units --muted 12px on its baseline. Only graphics glide; numbers show the latest value */
+.gauge{background:var(--panel);border:1px solid var(--border);border-radius:var(--r-xl);padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0;box-sizing:border-box;overflow:hidden}
+/* In a section (an INI dialog's gauge or live graph): no frame of its own, the whole label over the number */
+.gauge.plain{background:none;border:0;border-radius:0;padding:0;gap:4px;overflow:visible} .gauge.plain .lab{white-space:normal}
+.gauge .lab{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gauge .num{font-family:var(--font-num);font-weight:600;font-size:24px;line-height:1.05;color:var(--text)}
+.gauge .num.big{font-size:30px}
+.gauge .num.warn{color:var(--warn)} .gauge .num.danger{color:var(--danger)}
+.gauge .num small{font-family:var(--font-ui);font-weight:400;font-size:12px;color:var(--muted);margin-left:5px}
+/* bar: 6px --raised track, --accent fill (the level's colour past a limit), 2×12px marks where limits begin in --warn/--danger, a --muted peak mark; ends below in --faint mono 11px */
+.gauge .bar{height:6px;border-radius:3px;background:var(--raised);position:relative}
+.gauge .bar > span{position:absolute;inset:0 auto 0 0;border-radius:3px;background:var(--accent)}
+.gauge .bar > i{position:absolute;top:-3px;bottom:-3px;width:2px}
+.gauge .ends{display:flex;justify-content:space-between;font-family:var(--font-num);font-size:11px;color:var(--faint)}
+/* dial: a 270° arc open at the bottom, stroke 4.5% of the box (5–9px), --raised track, round-ended value arc in --accent; stretches past the limits as a 2px ring 4px outside; a --muted peak tick; the number inside (42% of the radius, at most 44px), units under it; ends under the arc's tips */
+/* spark: the history as a 1.5px line in --accent (or the level's colour) over a fill fading from 26% to 0, a 3px dot at the latest, limit lines dashed at 50% */
+/* trend: 1px --border grid lines at quarters, one line per channel in --series-1…6 on its own range, legend of dots, labels and latest values above */
+/* indicators: a strip of 26px pills above the cards; lit: the tint of --accent / --warn / --danger with a 7px dot in the colour; dark: --raised with a --faint dot and --muted text */
+.gauge-light{display:inline-flex;align-items:center;gap:7px;height:26px;padding:0 10px;border-radius:var(--r-full);background:var(--raised);color:var(--muted);font-size:12px}
+.gauge-light::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--faint)}
+.gauge-light.on{background:var(--accent-tint);color:var(--text)} .gauge-light.on::before{background:var(--accent)}
+/* Dashboard designer (dash/mod.rs edit_card, dash/panel.rs): a card's toolbar sits at its top right on an
+   --overlay chip (grip, Settings, Duplicate, Delete as .btn.ghost.icon), shown on hover and on the chosen card;
+   the chosen card is ringed 2px --accent; the Add Card tile is a 1px dashed --border-strong card, --muted text,
+   --panel on hover. The card's settings are a 340px column (--panel, 1px --border on its left): a .seg for the
+   kind and the size, a .search over the INI's gauges then the channels (small --muted group headings), .field /
+   number fields in pairs, a .switch. While editing, each light is ringed 2px (--accent when chosen) and an
+   Add Light chip (1px dashed --border-strong, full radius) follows them; a light's settings use the same column. */
+.gauge-light.warn{background:var(--warn-tint)} .gauge-light.warn::before{background:var(--warn)}
+.gauge-light.danger{background:var(--danger-tint)} .gauge-light.danger::before{background:var(--danger)}
+
+/* Page controls (added with the GPUI app, 2026-12). The chrome sizes above
+   (28 px .btn, 24 px .btn.sm, 20 px .kbd-key) read as too small on full
+   pages such as Settings, so pages use these; chrome strips keep the above.
+   In the app: crates/libretune-gpui/src/ui/ (index in mod.rs). */
+.btn.page{height:32px;padding:0 12px;font-size:13px}
+.btn.ghost.icon.page{width:32px;height:32px}
+/* One of a few explained choices (ui/field.rs choice_row), e.g. how a recording starts: a 16px radio, a title and a muted line */
+.choice{display:flex;align-items:flex-start;gap:10px;padding:12px 16px;cursor:pointer}
+.choice:hover{background:var(--raised)}
+.choice .radio{width:16px;height:16px;margin-top:2px;flex-shrink:0;border-radius:50%;border:1px solid var(--border-strong);box-sizing:border-box}
+.choice.on .radio{border-color:var(--accent);background:var(--accent);box-shadow:inset 0 0 0 5px var(--accent),inset 0 0 0 8px #fff}
+.choice .t{font-size:13px;font-weight:500}
+.choice .d{font-size:12px;color:var(--muted);line-height:1.4}
+/* A table or curve toolbar (ui/layout.rs toolbar_row, toolbar_divider): buttons 8px apart, wrapping on a narrow pane; a 1px divider between groups */
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-4);min-height:34px;flex-shrink:0}
+.toolbar .vsep{width:1px;height:20px;margin:0 4px;background:var(--border)}
+/* A tool button (ui/button.rs tool_button): a 16px Lucide icon before the label, e.g. the table and curve toolbars */
+.btn .ico{width:16px;height:16px;flex-shrink:0;color:var(--muted)}
+/* A text field on a page (ui/field.rs text_field): the number field's box in --font-ui, regular weight */
+/* A number field on a page (ui/field.rs number_field), 32px to sit with .btn.page, e.g. the table toolbar's Multiply / Add amount */
+.field.page{height:32px;font-size:12.5px}
+.search{display:flex;align-items:center;gap:var(--sp-4);height:36px;padding:0 4px 0 12px;border:1px solid var(--border-strong);border-radius:var(--r-lg);background:var(--bg);font-size:13px;box-sizing:border-box}
+.group-h{display:flex;align-items:baseline;gap:var(--sp-4);font-size:15px;font-weight:600;color:var(--text)}
+.group-h small{font-size:13px;font-weight:400;color:var(--faint)}
+.sec > .row + .row{border-top:1px solid var(--border)}
+/* A row in a list of things to open (ui/layout.rs list_row), e.g. the new tab's results: icon, name, where it is; .on is the row Enter opens */
+.lrow{display:flex;align-items:center;gap:10px;height:36px;padding:0 10px;border-radius:6px;font-size:13px;cursor:pointer}
+.lrow:hover,.lrow.on{background:var(--raised)}
+.lrow .ico{width:15px;height:15px;color:var(--muted)}
+.lrow b{color:var(--accent);font-weight:600}
+.lrow small{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--faint);font-size:13px}
+.tag.lg{height:22px;padding:0 8px;font-size:12px}
+.kbd-key.lg{min-width:26px;height:26px;padding:0 7px;border-color:var(--border-strong);border-radius:5px;background:var(--raised);font-family:var(--font-ui);font-size:12.5px;color:var(--text)}
+
+/* Motion (GPUI app, 2026-12). Five kinds, and only these; the app's
+   ui/motion.rs implements each. --t-panel 180ms ease-out (quint), --t-fast
+   120ms. The system's reduce-motion setting shows end states.
+   .slide   a selection indicator moves from the old pick to the new one,
+            resizing on the way: .seg's raised piece, the Settings section
+            highlight, the active tab's underline. --t-panel.
+   .appear  new content fades in, rising 4px (a Settings page when it
+            changes, banners; not a tab's content, which shows at once); overlays and drop previews fade only.
+            List rows a folder adds cascade in 15ms apart (at most 8
+            steps); rows it removes fade out, rising, before the folder
+            closes. --t-fast.
+   .reveal  a panel opens or closes by growing or shrinking along one axis,
+            its content clipped, not reflowed; it slides out towards its own
+            side (the sidebar). --t-panel.
+   .fade    a label trades colour with a sliding indicator; a picked card or
+            swatch's ring comes on. --t-panel.
+   .spinner a ring turns evenly, 900ms a turn, while the app works on
+            something with no known end. A step waiting for the user is still.
+   Never animated: live values (gauges, readouts, the status bar: data must
+   not lag), hover (instant), table cells. Toasts animate in gpui-kit. */
+
+/* Table colours "Vivid" (Settings › Appearance): blue to red in every theme, blended between the steps; Calm is the theme's own --heat-* in 8 bands. */
+.lt.vivid{ --heat-0:#204688; --heat-1:#14597b; --heat-2:#126868; --heat-3:#1c6e45; --heat-4:#3e6d1d; --heat-5:#786411; --heat-6:#9a5319; --heat-7:#af392c; }
+.lt.vivid.day{ --heat-0:#a9c6f5; --heat-1:#97d5f2; --heat-2:#8fe0dc; --heat-3:#97e6b4; --heat-4:#b9e78c; --heat-5:#f7dc6a; --heat-6:#f8bd82; --heat-7:#f3a197; }
+/* Ink theme: teal seed, blue-tinted greys. Usually paired with .compact. */
+.lt.ink{
+  --bg:#0a0d12; --chrome:#0e1218; --panel:#11161d; --raised:#171d27; --overlay:#1b2230; --border:#212a37; --border-strong:#313c4c;
+  --text:#e2e7ee; --muted:#93a0b2; --faint:#6d7a8e; --on-accent:#04201c;
+  --accent:#3cc5b4; --accent-hover:#5dd3c4; --accent-tint:rgba(60,197,180,.15); --ok:#3cc58a; --warn:#eea43b; --series-1:#3cc5b4; --series-6:#5b9cff;
+}
+.lt.ink.day{
+  --bg:#edf1f4; --chrome:#f5f8fa; --panel:#ffffff; --raised:#eef3f6; --overlay:#ffffff; --border:#d6dee5; --border-strong:#bfcad4;
+  --text:#111820; --muted:#4f5d6c; --faint:#6a7888; --on-accent:#ffffff;
+  --accent:#138a7d; --accent-hover:#0f766b; --accent-tint:rgba(19,138,125,.12); --ok:#1f9a63; --warn:#a86f16; --series-1:#138a7d; --series-6:#2f6fe4;
+}
+/* A button that stays in (Follow, ui::held_button): a darker fill mixed from the border; where borders are strong (Contrast) the accent's tint */
+.btn.on{background:var(--overlay)} .lt.contrast .btn.on{background:var(--accent-tint)}
+/* On a light accent (contrast with white under 2:1: Carbon, Slate, Pine and Contrast at night) a switch's knob and a radio's dot
+   are --on-accent instead of white (theme.rs knob). The picker (settings_view.rs theme_cards, ThemePicker.dc.html): one 180px card a theme,
+   its night half and day half side by side, the name and a line on what it is for. */
+/* More themes (M11, 2026-12-22). Each block has every colour token, so nothing is taken from Graphite. */
+.lt.carbon{ --bg:#000000; --chrome:#0a0a0a; --panel:#0f0f0f; --raised:#1a1a1a; --overlay:#1f1f1f; --border:#262626; --border-strong:#404040; --text:#f2f2f2; --muted:#a3a3a3; --faint:#7d7d7d; --on-accent:#0a0a0a; --accent:#ededed; --accent-hover:#ffffff; --ok:#46b882; --warn:#e3a64a; --danger:#f0604d; --cell-text:#f5f5f5; --live-ring:#ffd23f; --heat-0:#13263b; --heat-1:#163540; --heat-2:#1a4344; --heat-3:#295041; --heat-4:#465a3a; --heat-5:#635d33; --heat-6:#7e5a2f; --heat-7:#96502c; --div-0:#1f3f6e; --div-1:#24456f; --div-2:#273f5c; --div-3:#1c1f24; --div-4:#25211c; --div-5:#5b4126; --div-6:#7a4c22; --div-7:#94541f; --series-1:#ededed; --series-2:#e3a64a; --series-3:#46b882; --series-4:#c38bf0; --series-5:#ef7a8e; --series-6:#5b9cff; --accent-tint:rgba(237,237,237,.15); --ok-tint:rgba(70,184,130,.15); --warn-tint:rgba(227,166,74,.15); --danger-tint:rgba(240,96,77,.15); --cell-line:rgba(0,0,0,.3); }
+.lt.carbon.day{ --bg:#f2f2f2; --chrome:#fafafa; --panel:#ffffff; --raised:#f0f0f0; --overlay:#ffffff; --border:#dedede; --border-strong:#c2c2c2; --text:#111111; --muted:#555555; --faint:#707070; --on-accent:#ffffff; --accent:#1a1a1a; --accent-hover:#000000; --ok:#1b8757; --warn:#96610f; --danger:#c23a27; --cell-text:#141414; --live-ring:#d9480f; --heat-0:#e6eef7; --heat-1:#dfeeef; --heat-2:#e2f0e0; --heat-3:#eef1d8; --heat-4:#f6edcc; --heat-5:#f8e1bd; --heat-6:#f6d0a8; --heat-7:#f0bd94; --div-0:#cfe0f7; --div-1:#dbe7f6; --div-2:#e7eef6; --div-3:#f1f2f4; --div-4:#f6efe4; --div-5:#f4dfc2; --div-6:#f0cc9f; --div-7:#eab67c; --series-1:#1a1a1a; --series-2:#b4740f; --series-3:#1f9a63; --series-4:#8d4fd1; --series-5:#cc3f5c; --series-6:#2f6fe4; --accent-tint:rgba(26,26,26,.09); --ok-tint:rgba(27,135,87,.09); --warn-tint:rgba(150,97,15,.09); --danger-tint:rgba(194,58,39,.09); --cell-line:rgba(0,0,0,.07); }
+.lt.slate{ --bg:#262b33; --chrome:#2b3039; --panel:#303641; --raised:#3a414d; --overlay:#3d4552; --border:#434b58; --border-strong:#596374; --text:#eceff4; --muted:#b4bdca; --faint:#929daf; --on-accent:#14222b; --accent:#8ec5dc; --accent-hover:#a9d5e7; --ok:#8fcf9b; --warn:#ebc26f; --danger:#f28f86; --cell-text:#f4f6f9; --live-ring:#ffffff; --heat-0:#2f465f; --heat-1:#305262; --heat-2:#335d60; --heat-3:#40655a; --heat-4:#576a50; --heat-5:#6d6a4b; --heat-6:#7f6648; --heat-7:#8d5e49; --div-0:#2f568a; --div-1:#335880; --div-2:#365270; --div-3:#343f4f; --div-4:#40403f; --div-5:#634f3b; --div-6:#7c5936; --div-7:#8f5f34; --series-1:#8ec5dc; --series-2:#ebc26f; --series-3:#8fcf9b; --series-4:#cba8ee; --series-5:#f09bab; --series-6:#7fa9f0; --accent-tint:rgba(142,197,220,.17); --ok-tint:rgba(143,207,155,.17); --warn-tint:rgba(235,194,111,.17); --danger-tint:rgba(242,143,134,.17); --cell-line:rgba(0,0,0,.16); }
+.lt.slate.day{ --bg:#e6e9ee; --chrome:#eff1f5; --panel:#f8f9fb; --raised:#e9ecf1; --overlay:#ffffff; --border:#d0d6df; --border-strong:#b3bcc9; --text:#242a35; --muted:#505b6c; --faint:#667082; --on-accent:#ffffff; --accent:#2f6e8c; --accent-hover:#275d77; --ok:#2c7a4b; --warn:#8a5d10; --danger:#b8423a; --cell-text:#232933; --live-ring:#242a35; --heat-0:#dde7f1; --heat-1:#d9e8ea; --heat-2:#dbe9de; --heat-3:#e5ebd8; --heat-4:#eee8d0; --heat-5:#f1dfc6; --heat-6:#efd2b8; --heat-7:#eac4aa; --div-0:#cfe0f7; --div-1:#dbe7f6; --div-2:#e7eef6; --div-3:#f1f2f4; --div-4:#f6efe4; --div-5:#f4dfc2; --div-6:#f0cc9f; --div-7:#eab67c; --series-1:#2f6e8c; --series-2:#a56a12; --series-3:#2c7a4b; --series-4:#7d55b5; --series-5:#b84863; --series-6:#3565c4; --accent-tint:rgba(47,110,140,.13); --ok-tint:rgba(44,122,75,.13); --warn-tint:rgba(138,93,16,.13); --danger-tint:rgba(184,66,58,.13); --cell-line:rgba(0,0,0,.08); }
+.lt.ember{ --bg:#0f0a08; --chrome:#150e0b; --panel:#19110d; --raised:#241914; --overlay:#2a1d17; --border:#33241c; --border-strong:#51392c; --text:#f3dcc8; --muted:#b99c87; --faint:#8c7261; --on-accent:#230e02; --accent:#f58a3c; --accent-hover:#ffa361; --ok:#8fb35c; --warn:#f0d35e; --danger:#ff5b4a; --cell-text:#fbe9d9; --live-ring:#fff3e0; --heat-0:#1c1410; --heat-1:#2e1b11; --heat-2:#422113; --heat-3:#552514; --heat-4:#682a15; --heat-5:#7a3217; --heat-6:#8a3c18; --heat-7:#994819; --div-0:#23405c; --div-1:#28425a; --div-2:#2b3b49; --div-3:#25221f; --div-4:#2c1f17; --div-5:#53331d; --div-6:#74401b; --div-7:#934d1a; --series-1:#f58a3c; --series-2:#f0d35e; --series-3:#8fb35c; --series-4:#c9a0d8; --series-5:#f08a8a; --series-6:#7fb0b8; --accent-tint:rgba(245,138,60,.16); --ok-tint:rgba(143,179,92,.16); --warn-tint:rgba(240,211,94,.16); --danger-tint:rgba(255,91,74,.16); --cell-line:rgba(0,0,0,.25); }
+.lt.ember.day{ --bg:#efece8; --chrome:#f6f4f1; --panel:#fdfcfb; --raised:#f1eeea; --overlay:#ffffff; --border:#ddd7d0; --border-strong:#c4bbb1; --text:#231a14; --muted:#65564a; --faint:#7b6c60; --on-accent:#ffffff; --accent:#a65300; --accent-hover:#8a4500; --ok:#4d7a26; --warn:#7d6400; --danger:#b8172f; --cell-text:#241b15; --live-ring:#231a14; --heat-0:#f6efe6; --heat-1:#f7ead9; --heat-2:#f8e4cb; --heat-3:#f8dcbc; --heat-4:#f7d3ac; --heat-5:#f5c99d; --heat-6:#f2bf90; --heat-7:#edb384; --div-0:#cfe0f7; --div-1:#dbe7f6; --div-2:#e7eef6; --div-3:#f1f2f4; --div-4:#f6efe4; --div-5:#f4dfc2; --div-6:#f0cc9f; --div-7:#eab67c; --series-1:#a65300; --series-2:#8a6a00; --series-3:#4d7a26; --series-4:#8550a5; --series-5:#b83c5a; --series-6:#2c7480; --accent-tint:rgba(166,83,0,.11); --ok-tint:rgba(77,122,38,.11); --warn-tint:rgba(125,100,0,.11); --danger-tint:rgba(184,23,47,.11); --cell-line:rgba(0,0,0,.08); }
+.lt.dusk{ --bg:#131017; --chrome:#18141d; --panel:#1d1823; --raised:#272030; --overlay:#2b2435; --border:#342b40; --border-strong:#4c405c; --text:#ebe5f1; --muted:#a99db6; --faint:#81758f; --on-accent:#22102b; --accent:#cf9be8; --accent-hover:#dfb6f2; --ok:#55bf90; --warn:#e6b054; --danger:#f2685a; --cell-text:#f5f1f9; --live-ring:#ffffff; --heat-0:#1f2a4a; --heat-1:#2c2f55; --heat-2:#3b335d; --heat-3:#4c375f; --heat-4:#5e3b5a; --heat-5:#6f4050; --heat-6:#7f4842; --heat-7:#8d5234; --div-0:#243f74; --div-1:#2a4472; --div-2:#2c3d5f; --div-3:#24243a; --div-4:#2d2529; --div-5:#5b4028; --div-6:#7a4c26; --div-7:#925525; --series-1:#cf9be8; --series-2:#e6b054; --series-3:#55bf90; --series-4:#6fa8f5; --series-5:#f2849a; --series-6:#5cc6d0; --accent-tint:rgba(207,155,232,.16); --ok-tint:rgba(85,191,144,.16); --warn-tint:rgba(230,176,84,.16); --danger-tint:rgba(242,104,90,.16); --cell-line:rgba(0,0,0,.2); }
+.lt.dusk.day{ --bg:#f0edf3; --chrome:#f7f5f9; --panel:#ffffff; --raised:#f3f0f6; --overlay:#ffffff; --border:#dfd9e5; --border-strong:#c8bfd1; --text:#1d1723; --muted:#5d5268; --faint:#766b81; --on-accent:#ffffff; --accent:#8a3fa8; --accent-hover:#75328f; --ok:#1c8658; --warn:#94600f; --danger:#c03a2c; --cell-text:#1f1925; --live-ring:#1d1723; --heat-0:#e6eaf8; --heat-1:#eae6f7; --heat-2:#f0e3f4; --heat-3:#f5e2ee; --heat-4:#f8e3e4; --heat-5:#f9e2d6; --heat-6:#f7dbc5; --heat-7:#f2d0b2; --div-0:#cfe0f7; --div-1:#dbe7f6; --div-2:#e7eef6; --div-3:#f1f2f4; --div-4:#f6efe4; --div-5:#f4dfc2; --div-6:#f0cc9f; --div-7:#eab67c; --series-1:#8a3fa8; --series-2:#b4740f; --series-3:#1f9a63; --series-4:#2f6fe4; --series-5:#cc3f5c; --series-6:#178f9a; --accent-tint:rgba(138,63,168,.1); --ok-tint:rgba(28,134,88,.1); --warn-tint:rgba(148,96,15,.1); --danger-tint:rgba(192,58,44,.1); --cell-line:rgba(0,0,0,.07); }
+.lt.pine{ --bg:#0b100e; --chrome:#101614; --panel:#141b18; --raised:#1c2521; --overlay:#202a26; --border:#26322d; --border-strong:#3a4a43; --text:#e4ebe7; --muted:#98a9a1; --faint:#6f8178; --on-accent:#0e1a06; --accent:#a3c76d; --accent-hover:#b8d78a; --ok:#3fbfa0; --warn:#e8b04d; --danger:#ec6a57; --cell-text:#f1f6f3; --live-ring:#ffffff; --heat-0:#14302f; --heat-1:#173c34; --heat-2:#204738; --heat-3:#33513a; --heat-4:#4a5a39; --heat-5:#615f38; --heat-6:#785e35; --heat-7:#8a5532; --div-0:#1f3f6e; --div-1:#24456f; --div-2:#273f5c; --div-3:#1c2729; --div-4:#28261e; --div-5:#5b4126; --div-6:#7a4c22; --div-7:#94541f; --series-1:#a3c76d; --series-2:#e8b04d; --series-3:#3fbfa0; --series-4:#c38bf0; --series-5:#ef7a8e; --series-6:#5b9cff; --accent-tint:rgba(163,199,109,.15); --ok-tint:rgba(63,191,160,.15); --warn-tint:rgba(232,176,77,.15); --danger-tint:rgba(236,106,87,.15); --cell-line:rgba(0,0,0,.2); }
+.lt.pine.day{ --bg:#ebf0ec; --chrome:#f4f8f5; --panel:#ffffff; --raised:#eef3ef; --overlay:#ffffff; --border:#d6dfd9; --border-strong:#bccac1; --text:#131c17; --muted:#4d5d54; --faint:#64756b; --on-accent:#ffffff; --accent:#476f16; --accent-hover:#3b5d11; --ok:#13806a; --warn:#92600d; --danger:#c1402e; --cell-text:#16201a; --live-ring:#131c17; --heat-0:#e2eef0; --heat-1:#dfefe8; --heat-2:#e2f1de; --heat-3:#ebf2d6; --heat-4:#f4eecb; --heat-5:#f7e3bf; --heat-6:#f4d5ad; --heat-7:#eec69b; --div-0:#cfe0f7; --div-1:#dbe7f6; --div-2:#e7eef6; --div-3:#f1f2f4; --div-4:#f6efe4; --div-5:#f4dfc2; --div-6:#f0cc9f; --div-7:#eab67c; --series-1:#476f16; --series-2:#b4740f; --series-3:#13806a; --series-4:#8d4fd1; --series-5:#cc3f5c; --series-6:#2f6fe4; --accent-tint:rgba(71,111,22,.12); --ok-tint:rgba(19,128,106,.12); --warn-tint:rgba(146,96,13,.12); --danger-tint:rgba(193,64,46,.12); --cell-line:rgba(0,0,0,.07); }
+.lt.contrast{ --bg:#000000; --chrome:#000000; --panel:#0a0a0a; --raised:#1c1c1c; --overlay:#1c1c1c; --border:#6e6e6e; --border-strong:#9a9a9a; --text:#ffffff; --muted:#d6d6d6; --faint:#b8b8b8; --on-accent:#00121f; --accent:#6cc4ff; --accent-hover:#9ad7ff; --ok:#2fd6a5; --warn:#ffc21a; --danger:#ff7d6b; --cell-text:#ffffff; --live-ring:#ffffff; --heat-0:#0a2c62; --heat-1:#193462; --heat-2:#283b5e; --heat-3:#374257; --heat-4:#46484b; --heat-5:#524d3b; --heat-6:#5e522a; --heat-7:#695714; --div-0:#003f8f; --div-1:#174079; --div-2:#263f5f; --div-3:#262c36; --div-4:#302b22; --div-5:#54401c; --div-6:#6b4a12; --div-7:#805205; --series-1:#6cc4ff; --series-2:#ffc21a; --series-3:#2fd6a5; --series-4:#f0a6d8; --series-5:#ff7d6b; --series-6:#e8e8e8; --accent-tint:rgba(108,196,255,.24); --ok-tint:rgba(47,214,165,.24); --warn-tint:rgba(255,194,26,.24); --danger-tint:rgba(255,125,107,.24); --cell-line:rgba(0,0,0,.55); }
+.lt.contrast.day{ --bg:#ffffff; --chrome:#ffffff; --panel:#ffffff; --raised:#ededed; --overlay:#ffffff; --border:#767676; --border-strong:#4d4d4d; --text:#000000; --muted:#333333; --faint:#474747; --on-accent:#ffffff; --accent:#0046b8; --accent-hover:#00358c; --ok:#005c63; --warn:#7a4300; --danger:#9c0030; --cell-text:#000000; --live-ring:#000000; --heat-0:#c3d8f8; --heat-1:#cfdef5; --heat-2:#dce4f0; --heat-3:#e8eaea; --heat-4:#f1eedd; --heat-5:#f6eec5; --heat-6:#f9eba7; --heat-7:#fbe784; --div-0:#a9c8f7; --div-1:#c2d7f7; --div-2:#dbe5f5; --div-3:#f2f2f2; --div-4:#f8ecd6; --div-5:#f8dcae; --div-6:#f5c980; --div-7:#eeb450; --series-1:#0046b8; --series-2:#8a5a00; --series-3:#005c63; --series-4:#7a3fa0; --series-5:#9c0030; --series-6:#000000; --accent-tint:rgba(0,70,184,.14); --ok-tint:rgba(0,92,99,.14); --warn-tint:rgba(122,67,0,.14); --danger-tint:rgba(156,0,48,.14); --cell-line:rgba(0,0,0,.35); }
+.lt.lager{ --bg:#121314; --chrome:#181a1b; --panel:#1c1e20; --raised:#25282a; --overlay:#2a2d30; --border:#303437; --border-strong:#4a5054; --text:#f7f3ea; --muted:#aaa9a4; --faint:#7f8080; --on-accent:#1f1300; --accent:#f7a11b; --accent-hover:#ffb84a; --ok:#5fbf83; --warn:#f5e663; --danger:#f4624e; --cell-text:#fbf8f1; --live-ring:#ffffff; --heat-0:#232a31; --heat-1:#2b343c; --heat-2:#363d40; --heat-3:#45443b; --heat-4:#584a33; --heat-5:#6b502a; --heat-6:#7c5622; --heat-7:#8d5b1a; --div-0:#1f3f6e; --div-1:#24456f; --div-2:#273f5c; --div-3:#22282e; --div-4:#2b2824; --div-5:#5b4126; --div-6:#7a4c22; --div-7:#94541f; --series-1:#f7a11b; --series-2:#9fb4c4; --series-3:#5fbf83; --series-4:#c9a0ea; --series-5:#f0808c; --series-6:#62c3cf; --accent-tint:rgba(247,161,27,.16); --ok-tint:rgba(95,191,131,.16); --warn-tint:rgba(245,230,99,.16); --danger-tint:rgba(244,98,78,.16); --cell-line:rgba(0,0,0,.24); }
+.lt.lager.day{ --bg:#f1f0ed; --chrome:#f9f8f6; --panel:#ffffff; --raised:#f3f2ef; --overlay:#ffffff; --border:#dfddd8; --border-strong:#c4c1ba; --text:#1b1a18; --muted:#595750; --faint:#73716a; --on-accent:#ffffff; --accent:#9a5700; --accent-hover:#7f4800; --ok:#237a4b; --warn:#756200; --danger:#bf2f22; --cell-text:#1d1c19; --live-ring:#1b1a18; --heat-0:#e9edf0; --heat-1:#eeeeea; --heat-2:#f3eedd; --heat-3:#f8edcd; --heat-4:#fbe7b8; --heat-5:#fcdda0; --heat-6:#fad188; --heat-7:#f6c36f; --div-0:#cfe0f7; --div-1:#dbe7f6; --div-2:#e7eef6; --div-3:#f1f2f4; --div-4:#f6efe4; --div-5:#f4dfc2; --div-6:#f0cc9f; --div-7:#eab67c; --series-1:#9a5700; --series-2:#4f6b7e; --series-3:#237a4b; --series-4:#8550b8; --series-5:#c03a55; --series-6:#1c7f8c; --accent-tint:rgba(154,87,0,.12); --ok-tint:rgba(35,122,75,.12); --warn-tint:rgba(117,98,0,.12); --danger-tint:rgba(191,47,34,.12); --cell-line:rgba(0,0,0,.08); }
+.lt.cobalt{ --bg:#0c0e26; --chrome:#1a1d55; --panel:#14173a; --raised:#1f2350; --overlay:#252a5e; --border:#2b3068; --border-strong:#454c94; --text:#eceeff; --muted:#a6acd8; --faint:#7d84b8; --on-accent:#090c2a; --accent:#8499ff; --accent-hover:#a3b3ff; --ok:#46c39a; --warn:#f0b14c; --danger:#ff7466; --cell-text:#f4f5ff; --live-ring:#ffffff; --heat-0:#1a2470; --heat-1:#1e3581; --heat-2:#1f478a; --heat-3:#20598a; --heat-4:#2c6680; --heat-5:#4b6d6c; --heat-6:#71694f; --heat-7:#8c6038; --div-0:#1f48a0; --div-1:#234a90; --div-2:#263f74; --div-3:#212648; --div-4:#2e2738; --div-5:#5b4030; --div-6:#7a4c26; --div-7:#945420; --series-1:#8499ff; --series-2:#f0b14c; --series-3:#46c39a; --series-4:#d592f0; --series-5:#ff8a9c; --series-6:#54cbe0; --accent-tint:rgba(132,153,255,.18); --ok-tint:rgba(70,195,154,.18); --warn-tint:rgba(240,177,76,.18); --danger-tint:rgba(255,116,102,.18); --cell-line:rgba(0,0,0,.22); }
+.lt.cobalt.day{ --bg:#eceffb; --chrome:#f5f7fe; --panel:#ffffff; --raised:#f0f2fc; --overlay:#ffffff; --border:#d5daf0; --border-strong:#b7bfe2; --text:#15184a; --muted:#4b5182; --faint:#676d9c; --on-accent:#ffffff; --accent:#3138ad; --accent-hover:#252b8c; --ok:#147a55; --warn:#8f5a0c; --danger:#c23230; --cell-text:#171a42; --live-ring:#15184a; --heat-0:#d8defa; --heat-1:#d6e4fb; --heat-2:#d5ebf8; --heat-3:#daf0ee; --heat-4:#e6f1dc; --heat-5:#f4edcb; --heat-6:#f8e1b9; --heat-7:#f5d0a5; --div-0:#cfe0f7; --div-1:#dbe7f6; --div-2:#e7eef6; --div-3:#f1f2f4; --div-4:#f6efe4; --div-5:#f4dfc2; --div-6:#f0cc9f; --div-7:#eab67c; --series-1:#3138ad; --series-2:#b06c0c; --series-3:#147a55; --series-4:#9340b8; --series-5:#c93a5c; --series-6:#10829c; --accent-tint:rgba(49,56,173,.11); --ok-tint:rgba(20,122,85,.11); --warn-tint:rgba(143,90,12,.11); --danger-tint:rgba(194,50,48,.11); --cell-line:rgba(0,0,0,.08); }
+/* Dialog pages (dialog_view.rs): first-level panels are .sec with a header; rows are .fr (ui::field_row; a switch row's control column is as wide as the switch); West/East or xAxis panels sit side by side (dialog_layout.rs arranges them for the width: a table takes the room, short panels stack beside a long one, long lists get columns); a disabled row is .fr.dim */
+.light{display:flex;align-items:center;gap:8px;min-height:30px;padding:4px 10px;border-radius:var(--r-md);background:var(--raised);color:var(--muted);font-size:12px}
+.light::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--faint)}
+.light.on{background:var(--ok-tint);color:var(--ok)} .light.on::before{background:currentColor}
+.light.on.warn{background:var(--warn-tint);color:var(--warn)} .light.on.danger{background:var(--danger-tint);color:var(--danger)} .light.on.accent{background:var(--accent-tint);color:var(--accent)}
+/* Start-page actions (ui::tile, added 2026-12, the welcome screen): rows that wrap; each a --panel card, 1px --border, radius 10, 16px padding, ≥220px wide;
+   a 32px --accent-tint square with a 16px --accent icon, the title 13px semibold, a --muted 12px hint; hover: --raised, --border-strong; disabled: 50% opacity */
+.tile{display:flex;flex-direction:column;gap:10px;flex:1 1 220px;padding:16px;border-radius:10px;border:1px solid var(--border);background:var(--panel);cursor:pointer}
+.tile:hover{background:var(--raised);border-color:var(--border-strong)}
+.tile.static{cursor:default} .tile.static:hover{background:var(--panel);border-color:var(--border)}
+.tile > .ic{width:32px;height:32px;display:grid;place-items:center;border-radius:8px;background:var(--accent-tint);color:var(--accent)}
+.tile b{font-size:13px;font-weight:600} .tile small{font-size:12px;color:var(--muted);line-height:1.4}
+/* Find anything, the command palette (⌘K, ui/palette.rs, Palette.dc.html, 2026-12): a floating .pick 820px wide, 96px from the top, over a dimmed window;
+   the search 54px tall; results in groups (.pick-group 11px semibold --faint), each a 40px .pick-row (icon, title with matched letters bold and underlined,
+   where it is on the right in --faint); the row Enter opens is filled with --accent in --on-accent; a row switched off by the tune is --faint.
+   A 290px aside describes the picked row; the footer (--chrome, 40px) has .key-hint keycaps and the count. */
+.pick{position:absolute;left:50%;top:96px;width:820px;margin-left:-410px;display:flex;flex-direction:column;background:var(--overlay);border:1px solid var(--border-strong);border-radius:12px;box-shadow:var(--shadow-pop),0 30px 80px rgba(0,0,0,.4);overflow:hidden}
+.pick-group{padding:10px 18px 4px;font-size:11px;font-weight:600;color:var(--faint)}
+.pick-row{display:grid;grid-template-columns:20px 1fr auto;align-items:center;gap:10px;height:40px;padding:0 12px;margin:0 6px;border-radius:7px;font-size:13px;cursor:pointer}
+.pick-row:hover{background:var(--raised)}
+.pick-row > .ico,.pick-row small{color:var(--faint)} .pick-row small{font-size:12px;white-space:nowrap}
+.pick-row.on{background:var(--accent);color:var(--on-accent)} .pick-row.on > .ico,.pick-row.on small{color:inherit;opacity:.85}
+.pick-row.off{color:var(--faint)}
+.pick-row b{font-weight:700;text-decoration:underline;text-underline-offset:3px}
+.key-hint{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+/* Motion, .fade (added 2026-12): a field found from the palette or the sidebar's search is lit with --accent-tint and a 2px --accent ring, which fade out over 1.6s. */
+/* Start Here (added 2026-12) */
+.mk{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;flex-shrink:0;border-radius:50%;border:1px solid var(--border-strong);color:var(--faint);font-size:11px;font-weight:600;box-sizing:border-box}
+.mk.done{border:0;background:var(--ok-tint);color:var(--ok)} .mk.now{border:0;background:var(--accent);color:var(--on-accent)}
+.gs{display:flex;align-items:center;gap:12px;padding:11px 16px} .gs.on{background:var(--accent-tint)}
+.gs b{font-size:14px;font-weight:600} .gs small{font-size:12px;color:var(--muted)}

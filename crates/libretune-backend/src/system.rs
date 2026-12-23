@@ -6,7 +6,7 @@ use libretune_core::protocol::serial::{list_ports, list_ports_unprobed, PortInfo
 use serde::Serialize;
 
 /// One serial port with its transport, for the connection picker.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SerialPortEntry {
     pub name: String,

@@ -1564,6 +1564,122 @@ impl Backend {
         lambda_delay_table_name: Option<String>,
         strict_lambda_match: Option<bool>,
     ) -> BackendResult<()> {
+        let config = self
+            .autotune_session_config(
+                table_name,
+                secondary_table_name,
+                load_source,
+                settings,
+                filters,
+                authority_limits,
+                target_afr_table_name,
+                lambda_delay_table_name,
+                strict_lambda_match,
+            )
+            .await?;
+        let table_name = config.table_name.clone();
+        let secondary_table_name = config.secondary_table_name.clone();
+        let reference_tables = config.reference_tables.clone();
+        let strict = config.strict_lambda_match;
+        let table_kind = config.table_kind;
+
+        // Snapshot the session already configured, before it is overwritten: a
+        // mid-session re-configuration must keep the accumulated recommendations
+        // of any slot whose table and bins did not change.
+        let prev = {
+            let cfg_guard = self.autotune_config.lock().await;
+            cfg_guard.as_ref().map(|c| {
+                (
+                    c.table_name.clone(),
+                    c.secondary_table_name.clone(),
+                    c.x_bins.clone(),
+                    c.y_bins.clone(),
+                    c.secondary_x_bins.clone(),
+                    c.secondary_y_bins.clone(),
+                )
+            })
+        };
+
+        // Compare the incoming slots against the previous config before `config`
+        // (which owns the bins) is moved into self.
+        let primary_same = same_slot(
+            prev.as_ref().map(|p| p.0.as_str()),
+            prev.as_ref().map(|p| p.2.as_slice()),
+            prev.as_ref().map(|p| p.3.as_slice()),
+            config.table_name.as_str(),
+            config.x_bins.as_slice(),
+            config.y_bins.as_slice(),
+        );
+        let secondary_same = same_slot(
+            prev.as_ref().and_then(|p| p.1.as_deref()),
+            prev.as_ref().and_then(|p| p.4.as_deref()),
+            prev.as_ref().and_then(|p| p.5.as_deref()),
+            config.secondary_table_name.as_deref().unwrap_or(""),
+            config.secondary_x_bins.as_deref().unwrap_or(&[]),
+            config.secondary_y_bins.as_deref().unwrap_or(&[]),
+        );
+
+        *self.autotune_config.lock().await = Some(config);
+
+        let mut guard = self.autotune_state.lock().await;
+        guard.set_reference_tables(reference_tables.clone());
+        guard.set_strict_lambda_match(strict);
+        let primary_continues = primary_same && guard.is_running;
+        guard.table_name = Some(table_name.clone());
+        if primary_continues {
+            tracing::info!(
+                table = %table_name,
+                "start_autotune: primary slot unchanged — keeping accumulated recommendations"
+            );
+        } else {
+            // Before `start()`: `set_table_kind` is a no-op on a running session.
+            // In the branch above the session is continuing on the same table, so
+            // its kind was already set when that session began.
+            guard.set_table_kind(table_kind);
+            guard.start();
+        }
+
+        let mut secondary_guard = self.autotune_secondary_state.lock().await;
+        secondary_guard.set_reference_tables(reference_tables);
+        secondary_guard.set_strict_lambda_match(strict);
+        let secondary_continues = secondary_same && secondary_guard.is_running;
+        secondary_guard.table_name = secondary_table_name.clone();
+        if secondary_table_name.is_some() {
+            if secondary_continues {
+                tracing::info!(
+                    "start_autotune: secondary slot unchanged — keeping accumulated recommendations"
+                );
+            } else {
+                secondary_guard.start();
+            }
+        } else {
+            secondary_guard.stop();
+        }
+        tracing::info!(
+            table = %table_name,
+            secondary_running = secondary_table_name.is_some(),
+            "start_autotune: session started"
+        );
+        Ok(())
+    }
+
+    /// The session `start_autotune` would start, resolved but not started:
+    /// the tables' axes, the load the table is on, the target and delay
+    /// tables, what is tuned and from which sensor. A log replayed through
+    /// AutoTune is read by it too, so it is tuned as a drive would be.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn autotune_session_config(
+        &self,
+        table_name: String,
+        secondary_table_name: Option<String>,
+        load_source: Option<AutoTuneLoadSource>,
+        settings: AutoTuneSettings,
+        filters: AutoTuneFilters,
+        authority_limits: AutoTuneAuthorityLimits,
+        target_afr_table_name: Option<String>,
+        lambda_delay_table_name: Option<String>,
+        strict_lambda_match: Option<bool>,
+    ) -> BackendResult<AutoTuneConfig> {
         tracing::info!(
             table = %table_name,
             secondary = ?secondary_table_name,
@@ -1849,26 +1965,8 @@ impl Backend {
         drop(cache_guard);
         drop(def_guard);
 
-        // Snapshot the session already configured, before it is overwritten: a
-        // mid-session re-configuration must keep the accumulated recommendations
-        // of any slot whose table and bins did not change.
-        let prev = {
-            let cfg_guard = self.autotune_config.lock().await;
-            cfg_guard.as_ref().map(|c| {
-                (
-                    c.table_name.clone(),
-                    c.secondary_table_name.clone(),
-                    c.x_bins.clone(),
-                    c.y_bins.clone(),
-                    c.secondary_x_bins.clone(),
-                    c.secondary_y_bins.clone(),
-                )
-            })
-        };
-
-        // Store the config for realtime stream to use
         let strict = strict_lambda_match.unwrap_or(true);
-        let config = AutoTuneConfig {
+        Ok(AutoTuneConfig {
             table_name: table_name.clone(),
             definition_signature,
             secondary_table_name: secondary_table_name.clone(),
@@ -1882,73 +1980,11 @@ impl Backend {
             secondary_y_bins,
             last_tps: None,
             last_timestamp_ms: None,
-            reference_tables: reference_tables.clone(),
+            reference_tables,
             strict_lambda_match: strict,
             afr_channel,
             table_kind,
-        };
-
-        // Compare the incoming slots against the previous config before `config`
-        // (which owns the bins) is moved into self.
-        let primary_same = same_slot(
-            prev.as_ref().map(|p| p.0.as_str()),
-            prev.as_ref().map(|p| p.2.as_slice()),
-            prev.as_ref().map(|p| p.3.as_slice()),
-            config.table_name.as_str(),
-            config.x_bins.as_slice(),
-            config.y_bins.as_slice(),
-        );
-        let secondary_same = same_slot(
-            prev.as_ref().and_then(|p| p.1.as_deref()),
-            prev.as_ref().and_then(|p| p.4.as_deref()),
-            prev.as_ref().and_then(|p| p.5.as_deref()),
-            config.secondary_table_name.as_deref().unwrap_or(""),
-            config.secondary_x_bins.as_deref().unwrap_or(&[]),
-            config.secondary_y_bins.as_deref().unwrap_or(&[]),
-        );
-
-        *self.autotune_config.lock().await = Some(config);
-
-        let mut guard = self.autotune_state.lock().await;
-        guard.set_reference_tables(reference_tables.clone());
-        guard.set_strict_lambda_match(strict);
-        let primary_continues = primary_same && guard.is_running;
-        guard.table_name = Some(table_name.clone());
-        if primary_continues {
-            tracing::info!(
-                table = %table_name,
-                "start_autotune: primary slot unchanged — keeping accumulated recommendations"
-            );
-        } else {
-            // Before `start()`: `set_table_kind` is a no-op on a running session.
-            // In the branch above the session is continuing on the same table, so
-            // its kind was already set when that session began.
-            guard.set_table_kind(table_kind);
-            guard.start();
-        }
-
-        let mut secondary_guard = self.autotune_secondary_state.lock().await;
-        secondary_guard.set_reference_tables(reference_tables);
-        secondary_guard.set_strict_lambda_match(strict);
-        let secondary_continues = secondary_same && secondary_guard.is_running;
-        secondary_guard.table_name = secondary_table_name.clone();
-        if secondary_table_name.is_some() {
-            if secondary_continues {
-                tracing::info!(
-                    "start_autotune: secondary slot unchanged — keeping accumulated recommendations"
-                );
-            } else {
-                secondary_guard.start();
-            }
-        } else {
-            secondary_guard.stop();
-        }
-        tracing::info!(
-            table = %table_name,
-            secondary_running = secondary_table_name.is_some(),
-            "start_autotune: session started"
-        );
-        Ok(())
+        })
     }
 }
 

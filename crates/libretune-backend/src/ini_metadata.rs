@@ -4,7 +4,7 @@ use crate::{Backend, BackendResult};
 use libretune_core::ini::{IniCapabilities, VeAnalyzeConfig};
 use serde::Serialize;
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone, Debug)]
 pub struct ProtocolDefaults {
     pub default_baud_rate: u32,
     pub inter_write_delay: u32,

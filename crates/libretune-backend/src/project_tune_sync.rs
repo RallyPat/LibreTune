@@ -78,6 +78,19 @@ pub fn write_pages_and_burn<C: PageWriteTarget + ?Sized>(
 }
 
 impl Backend {
+    /// Write the project's tune to the ECU and burn it; an entry and a burn marker in the change history.
+    pub async fn write_project_tune_to_ecu(self: &Arc<Self>) -> BackendResult<()> {
+        use libretune_core::tune::history::{Mark, Source};
+        self.record_history(Source::You).await;
+        let done = self.write_project_tune_to_ecu_inner().await;
+        self.record_history_as(Source::Loaded, "The project's tune, sent to the ECU".into())
+            .await;
+        if done.is_ok() {
+            self.mark_history(Mark::Burned).await;
+        }
+        done
+    }
+
     /// Flag the tune as having unsaved changes.
     pub async fn mark_tune_modified(&self) -> BackendResult<()> {
         *self.tune_modified.lock().await = true;
@@ -90,7 +103,7 @@ impl Backend {
     /// once, and restarts the realtime stream it paused — on the failure path too,
     /// so a failed write never leaves the app without realtime data. Callers must
     /// not burn or restart the stream again.
-    pub async fn write_project_tune_to_ecu(self: &Arc<Self>) -> BackendResult<()> {
+    async fn write_project_tune_to_ecu_inner(self: &Arc<Self>) -> BackendResult<()> {
         // Lock order: definition before current_project, matching apply_base_map —
         // avoids an AB-BA deadlock against it.
         let def_guard = self.definition.lock().await;

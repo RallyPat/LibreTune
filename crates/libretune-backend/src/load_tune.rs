@@ -9,7 +9,21 @@ use libretune_core::tune::{PageState, TuneCache, TuneFile};
 use std::path::PathBuf;
 
 impl Backend {
+    /// Load a tune file over the project's; one entry in the change
+    /// history, named after the file.
     pub async fn load_tune(&self, path: String) -> BackendResult<TuneInfo> {
+        use libretune_core::tune::history::Source;
+        self.record_history(Source::You).await;
+        let name = std::path::Path::new(&path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.clone());
+        let loaded = self.load_tune_inner(path).await;
+        self.record_history_as(Source::Loaded, name).await;
+        loaded
+    }
+
+    async fn load_tune_inner(&self, path: String) -> BackendResult<TuneInfo> {
         eprintln!("\n[INFO] ========================================");
         eprintln!("[INFO] LOADING TUNE FILE: {}", path);
         eprintln!("[INFO] ========================================");

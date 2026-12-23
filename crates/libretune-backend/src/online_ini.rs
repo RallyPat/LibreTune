@@ -6,14 +6,14 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 /// Serializable version of OnlineIniEntry for the frontend
-#[derive(Serialize)]
+#[derive(Serialize, Clone, Debug)]
 pub struct OnlineIniEntryResponse {
-    source: String,
-    name: String,
-    signature: Option<String>,
-    download_url: String,
-    repo_path: String,
-    size: Option<u64>,
+    pub source: String,
+    pub name: String,
+    pub signature: Option<String>,
+    pub download_url: String,
+    pub repo_path: String,
+    pub size: Option<u64>,
 }
 
 impl From<OnlineIniEntry> for OnlineIniEntryResponse {

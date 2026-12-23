@@ -10,8 +10,7 @@ use std::time::Duration;
 /// The INI demo mode actually loads, so these tests fail if the simulator
 /// stops coping with a real-world definition rather than a tidy fixture.
 fn demo_definition() -> EcuDefinition {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../libretune-app/src-tauri/resources/demo.ini");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/demo.ini");
     EcuDefinition::from_file(&path).expect("the bundled demo INI parses")
 }
 
@@ -375,4 +374,30 @@ fn read_realtime_block(
     // it whole appends two stray bytes the ECU never asked for.
     let len = u16::try_from(def.protocol.och_block_size).expect("the demo block fits a u16");
     request_realtime(channel, len)
+}
+
+#[test]
+fn the_wideband_and_the_ve_load_read_as_the_firmware_sends_them() {
+    // The demo INI reads the wideband as AFRValue (AutoTune and the AFR
+    // readout pick it before lambda) and the VE table's load as
+    // veTableYAxis: left unfilled they read 0, and AutoTune left every
+    // sample out with the wideband "at its limit".
+    let def = demo_definition();
+    let simulator = EcuSimulator::from_definition(&def);
+    simulator.tick_engine(Duration::from_secs(2));
+    let mut channel = simulator.channel();
+    let block = read_realtime_block(&mut channel, &def);
+    let read = |name: &str| {
+        def.output_channels
+            .get(name)
+            .unwrap_or_else(|| panic!("the demo INI declares {name}"))
+            .parse(&block, def.endianness)
+            .expect("decodes")
+    };
+    let (afr, lambda) = (read("AFRValue"), read("lambdaValue"));
+    assert!(
+        (afr / 14.7 - lambda).abs() < 0.01,
+        "AFR {afr} against lambda {lambda}"
+    );
+    assert!((read("veTableYAxis") - read("MAPValue")).abs() < 0.5);
 }

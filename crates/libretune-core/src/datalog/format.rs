@@ -17,6 +17,9 @@ pub enum LogFormat {
     Mlg,
     /// Native LibreTune binary log
     Ltlog,
+    /// Text logs from other tuning software (`.msl`, `.log`): tab- or
+    /// comma-separated after a preamble, with a units row — read only
+    Msl,
 }
 
 impl LogFormat {
@@ -26,6 +29,7 @@ impl LogFormat {
             "csv" => Some(LogFormat::Csv),
             "mlg" => Some(LogFormat::Mlg),
             "ltlog" => Some(LogFormat::Ltlog),
+            "msl" | "log" => Some(LogFormat::Msl),
             _ => None,
         }
     }
@@ -36,6 +40,7 @@ impl LogFormat {
             LogFormat::Csv => "csv",
             LogFormat::Mlg => "mlg",
             LogFormat::Ltlog => "ltlog",
+            LogFormat::Msl => "msl",
         }
     }
 }
@@ -72,6 +77,7 @@ pub fn read_log<P: AsRef<Path>>(path: P) -> io::Result<(Vec<String>, Vec<LogEntr
         Some(LogFormat::Csv) => read_csv(path),
         Some(LogFormat::Mlg) => super::mlg::read_mlg(path),
         Some(LogFormat::Ltlog) => super::ltlog::read_ltlog(path),
+        Some(LogFormat::Msl) => read_msl(path),
         None => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("{} is not a log format LibreTune reads", path.display()),
@@ -107,6 +113,31 @@ pub fn write_csv<P: AsRef<Path>>(
 
     writer.flush()?;
     Ok(())
+}
+
+/// Write a log (any format [`visit_log`] reads) as a CSV that [`read_csv`]
+/// reads back: a `Time` column, then one per channel. An `.ltlog` is
+/// streamed, so a long log needs no more memory than a short one.
+pub fn copy_as_csv<P: AsRef<Path>, Q: AsRef<Path>>(src: P, dst: Q) -> io::Result<()> {
+    let src = src.as_ref();
+    let channels = match LogFormat::from_extension(src) {
+        Some(LogFormat::Ltlog) => super::ltlog::read_ltlog_schema(src)?.channel_names(),
+        _ => read_log(src)?.0,
+    };
+    let mut writer = BufWriter::new(File::create(dst)?);
+    write!(writer, "Time")?;
+    for channel in &channels {
+        write!(writer, ",{channel}")?;
+    }
+    writeln!(writer)?;
+    visit_log(src, |entry| {
+        write!(writer, "{:.3}", entry.timestamp.as_secs_f64())?;
+        for value in &entry.values {
+            write!(writer, ",{value:.4}")?;
+        }
+        writeln!(writer)
+    })?;
+    writer.flush()
 }
 
 /// Read a CSV log back into `(channels, entries)`.
@@ -203,9 +234,185 @@ pub fn read_csv<P: AsRef<Path>>(path: P) -> io::Result<(Vec<String>, Vec<LogEntr
     Ok((channels, entries))
 }
 
+/// How far into a text log its header may be, past a preamble.
+const HEADER_SCAN_LINES: usize = 10;
+
+/// Read a text log from other tuning software (`.msl`, `.log`).
+///
+/// Such a file may open with a preamble (a signature line, capture notes, a
+/// `#`), so the header is the first of the first lines that splits into
+/// several fields with a time column (`Time`, in seconds, or
+/// `timestamp_ms`); tabs are tried before commas. A units row may follow
+/// it (its time field isn't a number). A field that isn't a number is
+/// `On`/`Off` (1/0) or keeps the channel's last value. The times needn't
+/// start at 0 or come in order (a stretch cut out of a longer log keeps the
+/// longer log's times): the samples are put in order and start at 0.
+pub fn read_msl<P: AsRef<Path>>(path: P) -> io::Result<(Vec<String>, Vec<LogEntry>)> {
+    let bytes = std::fs::read(path)?;
+    let raw = String::from_utf8_lossy(&bytes);
+    let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+    parse_msl(raw)
+}
+
+fn parse_msl(raw: &str) -> io::Result<(Vec<String>, Vec<LogEntry>)> {
+    let split = |line: &str, sep: char| -> Vec<String> {
+        line.split(sep)
+            .map(|f| f.trim().trim_matches('"').to_string())
+            .collect()
+    };
+    let is_time = |name: &str| {
+        matches!(
+            name.to_lowercase().as_str(),
+            "time" | "timestamp_ms" | "timestamp"
+        )
+    };
+    let lines: Vec<&str> = raw.lines().collect();
+    let (head, sep) = lines
+        .iter()
+        .take(HEADER_SCAN_LINES)
+        .enumerate()
+        .find_map(|(i, line)| {
+            ['\t', ','].into_iter().find_map(|sep| {
+                let f = split(line, sep);
+                (f.len() > 1 && f.iter().any(|n| is_time(n))).then_some((i, sep))
+            })
+        })
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "no header with a time column in the first lines",
+            )
+        })?;
+    let header = split(lines[head], sep);
+    let time = header.iter().position(|n| is_time(n)).expect("found above");
+    let seconds = !header[time].to_lowercase().contains("ms");
+    let channels: Vec<String> = header
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != time)
+        .map(|(_, n)| n.clone())
+        .collect();
+    let mut last = vec![0.0; channels.len()];
+    let mut rows: Vec<(f64, Vec<f64>)> = Vec::new();
+    for line in &lines[head + 1..] {
+        let fields = split(line, sep);
+        if fields.len() < header.len() {
+            continue;
+        }
+        // A units row, or any other row without a time.
+        let Ok(t) = fields[time].parse::<f64>() else {
+            continue;
+        };
+        let mut numbers = 0;
+        let values: Vec<f64> = fields
+            .iter()
+            .take(header.len())
+            .enumerate()
+            .filter(|(i, _)| *i != time)
+            .enumerate()
+            .map(|(c, (_, f))| {
+                let v = match f.parse::<f64>() {
+                    Ok(v) => Some(v),
+                    Err(_) => match f.to_lowercase().as_str() {
+                        "on" | "true" | "yes" => Some(1.0),
+                        "off" | "false" | "no" => Some(0.0),
+                        _ => None,
+                    },
+                };
+                if let Some(v) = v {
+                    numbers += 1;
+                    last[c] = v;
+                }
+                last[c]
+            })
+            .collect();
+        if numbers > 0 {
+            rows.push((if seconds { t } else { t / 1000.0 }, values));
+        }
+    }
+    if rows.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "log has no parsable data rows",
+        ));
+    }
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let start = rows[0].0;
+    let entries = rows
+        .into_iter()
+        .map(|(t, values)| LogEntry::new(std::time::Duration::from_secs_f64(t - start), values))
+        .collect();
+    Ok((channels, entries))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_log_copies_as_a_csv_that_reads_back() {
+        use crate::datalog::ltlog::{write_ltlog, LtlogChannel, LtlogSchema};
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("drive.ltlog");
+        let schema = LtlogSchema {
+            created_utc: String::new(),
+            ini_signature: None,
+            sample_rate_hz: 20.0,
+            channels: ["rpm", "afr"]
+                .map(|name| LtlogChannel {
+                    name: name.into(),
+                    unit: String::new(),
+                    ini_type: String::new(),
+                })
+                .to_vec(),
+        };
+        let entries: Vec<LogEntry> = (0..300)
+            .map(|i| LogEntry::new(Duration::from_millis(i * 50), vec![800. + i as f64, 14.7]))
+            .collect();
+        write_ltlog(&src, &schema, &entries).unwrap();
+
+        let dst = dir.path().join("drive.csv");
+        copy_as_csv(&src, &dst).unwrap();
+        let (channels, read) = read_csv(&dst).unwrap();
+        assert_eq!(channels, ["rpm", "afr"]);
+        assert_eq!(read.len(), 300);
+        assert_eq!(read[299].values, [1099., 14.7]);
+        assert_eq!(read[299].timestamp, Duration::from_millis(299 * 50));
+    }
+
+    #[test]
+    fn a_text_log_with_a_preamble_and_units_row_is_read() {
+        let raw = "\"speeduino 202501: Speeduino 2025.01.4\"\n\
+                   \"Capture Date: Tue Jan 07 2025\"\n\
+                   #\n\
+                   Time\tRPM\tMAP\tFan\n\
+                   s\trpm\tkPa\t\n\
+                   -11923.5\t900\t35.5\tOff\n\
+                   0.000\t850\t34\tOn\n\
+                   -11923.4\t910\t36\tOn\n\
+                   -11923.3\t920\t-\tOff\n";
+        let (channels, entries) = parse_msl(raw).unwrap();
+        assert_eq!(channels, ["RPM", "MAP", "Fan"]);
+        assert_eq!(entries.len(), 4);
+        // In time order from 0: the 0.000 row comes last, far along.
+        assert_eq!(entries[0].timestamp, std::time::Duration::ZERO);
+        assert_eq!(entries[0].values, [900.0, 35.5, 0.0]);
+        assert!((entries[1].timestamp.as_secs_f64() - 0.1).abs() < 1e-6);
+        // A dash keeps the channel's last value.
+        assert_eq!(entries[2].values, [920.0, 36.0, 0.0]);
+        assert!((entries[3].timestamp.as_secs_f64() - 11923.5).abs() < 1e-6);
+        assert_eq!(entries[3].values, [850.0, 34.0, 1.0]);
+    }
+
+    #[test]
+    fn a_comma_text_log_in_milliseconds_is_read_and_junk_is_refused() {
+        let (channels, entries) = parse_msl("timestamp_ms,rpm\n0,800\n500,820\n").unwrap();
+        assert_eq!(channels, ["rpm"]);
+        assert!((entries[1].timestamp.as_secs_f64() - 0.5).abs() < 1e-9);
+        assert!(parse_msl("hello\nworld\n").is_err());
+        assert!(parse_msl("Time\trpm\ns\trpm\n").is_err());
+    }
 
     #[test]
     fn test_format_detection() {
@@ -285,9 +492,9 @@ mod tests {
     #[test]
     fn read_log_rejects_an_extension_it_has_no_reader_for() {
         let dir = tempfile::tempdir().unwrap();
-        // Readable CSV under a .msl name: read_csv would happily parse it, so
+        // Readable CSV under a .txt name: read_csv would happily parse it, so
         // the rejection can only come from the extension, not the content.
-        let path = dir.path().join("log.msl");
+        let path = dir.path().join("log.txt");
         std::fs::write(&path, "Time,rpm\n0.0,900\n").unwrap();
 
         let error = read_log(&path).unwrap_err();

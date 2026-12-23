@@ -26,6 +26,10 @@ pub struct CurveData {
     pub x_output_channel: Option<String>,
     /// Gauge name for live display
     pub gauge: Option<String>,
+    /// Units (worked out when the INI writes them as an expression),
+    /// decimals and range of the X and Y values, from their constants.
+    pub x_format: crate::table_internals::ValueFormat,
+    pub y_format: crate::table_internals::ValueFormat,
 }
 /// # Arguments
 /// * `curve_name` - Curve name from INI definition
@@ -310,8 +314,31 @@ impl Backend {
         let y_axis = curve.y_axis;
         let x_output_channel = curve.x_output_channel.clone();
         let gauge = curve.gauge.clone();
+        let mut formats = [
+            crate::table_internals::ValueFormat::of(&x_const),
+            crate::table_internals::ValueFormat::of(&y_const),
+        ];
 
         drop(def_guard);
+
+        let names = formats
+            .iter()
+            .flat_map(|f| crate::string_context::referenced_identifiers(&f.units))
+            .collect();
+        let string_ctx =
+            crate::string_context::build_string_context_filtered(self, Some(&names)).await;
+        let numeric = {
+            let tune = self.current_tune.lock().await;
+            crate::string_context::numeric_context_from_tune(tune.as_ref())
+        };
+        for format in &mut formats {
+            format.units = libretune_core::ini::expression::evaluate_display_string(
+                &format.units,
+                &numeric,
+                Some(&string_ctx),
+            );
+        }
+        let [x_format, y_format] = formats;
 
         // Get tune and connection
         // Lock order: connection before current_tune, matching the convention used
@@ -338,6 +365,8 @@ impl Backend {
             y_axis,
             x_output_channel,
             gauge,
+            x_format,
+            y_format,
         })
     }
 

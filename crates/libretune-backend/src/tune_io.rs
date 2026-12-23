@@ -156,6 +156,16 @@ pub fn parse_command_string(
 }
 
 impl Backend {
+    /// Burn the ECU's RAM to flash, and mark it in the change history.
+    pub async fn burn_to_ecu(&self, force: Option<bool>) -> BackendResult<()> {
+        let burned = self.burn_to_ecu_inner(force).await;
+        if burned.is_ok() {
+            self.mark_history(libretune_core::tune::history::Mark::Burned)
+                .await;
+        }
+        burned
+    }
+
     /// Lists all tune files in the projects directory.
     ///
     /// Scans for MSQ and JSON tune files.
@@ -205,7 +215,7 @@ impl Backend {
     /// after the fact as a Settings Error).
     ///
     /// Returns: Nothing on success
-    pub async fn burn_to_ecu(&self, force: Option<bool>) -> BackendResult<()> {
+    async fn burn_to_ecu_inner(&self, force: Option<bool>) -> BackendResult<()> {
         if !force.unwrap_or(false) {
             let report = crate::pin_conflicts::scan_pin_conflicts(self).await?;
             if report.has_conflicts() {

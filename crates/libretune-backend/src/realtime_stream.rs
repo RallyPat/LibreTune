@@ -15,7 +15,7 @@ use libretune_core::demo::DemoSimulator;
 
 /// Canonical dashboard channel names → ECU-specific output channel names.
 /// Only inserts when the canonical name is absent from `data`.
-const REALTIME_CHANNEL_ALIASES: &[(&str, &[&str])] = &[
+pub(crate) const REALTIME_CHANNEL_ALIASES: &[(&str, &[&str])] = &[
     (
         "rpm",
         &["RPMValue", "rpm", "RPM", "engineSpeed", "rpmSensor"],
@@ -141,6 +141,15 @@ const REALTIME_CHANNEL_ALIASES: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// The ECU channel names a canonical name ("rpm", "afr", …) stands for, in
+/// the order they are tried; empty for a name that isn't canonical.
+pub fn channel_candidates(canonical: &str) -> &'static [&'static str] {
+    REALTIME_CHANNEL_ALIASES
+        .iter()
+        .find(|(alias, _)| *alias == canonical)
+        .map_or(&[], |(_, candidates)| candidates)
+}
+
 /// Map ECU-specific output channel names to the canonical names used by default
 /// dashboards. Also applies derived aliases (e.g. totalFuelCorrection → correction %).
 pub fn apply_channel_aliases(data: &mut HashMap<String, f64>) {
@@ -209,29 +218,72 @@ pub async fn feed_data_logger(app_state: &Backend, data: &HashMap<String, f64>) 
     logger.record(values);
 }
 
-pub async fn feed_autotune_data(
-    app_state: &Backend,
+/// Every channel name [`take_sample`] looks a reading up by, besides the
+/// definition's own filters' channels and a trim's cylinder sensor: the
+/// channels a log replayed through AutoTune is read for. Kept beside it, so
+/// a name added there is added here.
+pub(crate) const SAMPLE_CHANNELS: &[&str] = &[
+    "rpm",
+    "RPM",
+    "rpmValue",
+    "map",
+    "MAP",
+    "mapValue",
+    "fuelingLoad",
+    "maf",
+    "MAF",
+    "mafValue",
+    "airMass",
+    "airMassFlow",
+    "airflow",
+    "airFlow",
+    "tps",
+    "TPS",
+    "tpsValue",
+    "afr",
+    "AFR",
+    "afr1",
+    "AFRValue",
+    "lambda",
+    "lambda1",
+    "ve",
+    "VE",
+    "veValue",
+    "VEtable",
+    "clt",
+    "CLT",
+    "coolant",
+    "coolantTemperature",
+    "accelEnrichActive",
+    "tpsaccaen",
+    "mapaccaen",
+    "DFCOOn",
+    "dfco",
+];
+
+/// A realtime sample as AutoTune takes it.
+#[derive(Debug, Clone)]
+pub(crate) struct TakenSample {
+    /// The point for the table tuned; `None` when a trim session's
+    /// cylinder has no reading this tick.
+    pub primary: Option<VEDataPoint>,
+    /// The engine's point, for the second table.
+    pub base: VEDataPoint,
+    /// The definition's own filter that leaves it out, by its label.
+    pub declared: Option<String>,
+}
+
+/// Reads `data` (one sample, its channels aliased) as AutoTune does for the
+/// session `config` describes: `None` when it's missing a reading AutoTune
+/// needs. Keeps the throttle and time for the next sample's throttle rate.
+/// `ve_from_table`: the correction anchors on the table's cells, so a
+/// sample with no VE channel isn't dropped (a replayed log).
+pub(crate) fn take_sample(
+    config: &mut crate::state::AutoTuneConfig,
     data: &HashMap<String, f64>,
     current_time_ms: u64,
-) {
-    // Check if AutoTune is running
-    let autotune_guard = app_state.autotune_state.lock().await;
-    if !autotune_guard.is_running {
-        return;
-    }
-    drop(autotune_guard);
-
-    // Get the config
-    let mut config_guard = app_state.autotune_config.lock().await;
-    let config = match config_guard.as_mut() {
-        Some(c) => c,
-        None => return,
-    };
-
-    // A per-cylinder fuel trim session is corrected from its own cylinder's
-    // sensor and from the trim table's own cell. It therefore needs neither
-    // the engine's AFR channel nor a VE channel, and must not be dropped for
-    // lacking them (see the two requirement checks below).
+    ve_from_table: bool,
+) -> Option<TakenSample> {
     let is_trim_session = matches!(config.table_kind, TuneTableKind::FuelTrim { .. });
 
     // Extract channel values (try common channel names)
@@ -257,7 +309,7 @@ pub async fn feed_autotune_data(
         .copied();
     if map_opt.is_none() && config.load_source == AutoTuneLoadSource::Map {
         missing_channel_warning("MAP");
-        return;
+        return None;
     }
     let map = map_opt.unwrap_or(0.0);
 
@@ -359,7 +411,7 @@ pub async fn feed_autotune_data(
             .map(|v| libretune_core::autotune::normalise_to_afr(*v))
         else {
             missing_channel_warning("AFR");
-            return;
+            return None;
         };
         afr
     };
@@ -375,17 +427,22 @@ pub async fn feed_autotune_data(
     let ve = if is_trim_session {
         0.0
     } else {
-        let Some(ve) = data
+        match data
             .get("ve")
             .or_else(|| data.get("VE"))
             .or_else(|| data.get("veValue"))
             .or_else(|| data.get("VEtable"))
             .copied()
-        else {
-            missing_channel_warning("VE");
-            return;
-        };
-        ve
+        {
+            Some(ve) => ve,
+            // Replayed from a log against the table, the cell's own value
+            // anchors the correction: the ECU's VE at the time isn't needed.
+            None if ve_from_table => 0.0,
+            None => {
+                missing_channel_warning("VE");
+                return None;
+            }
+        }
     };
 
     let clt = data
@@ -412,7 +469,7 @@ pub async fn feed_autotune_data(
             .any(|v| !v.is_finite())
     };
     if non_finite {
-        return;
+        return None;
     }
 
     // `tps` was read above (before load_value) so a TPS load source can use it.
@@ -478,25 +535,13 @@ pub async fn feed_autotune_data(
         timestamp_ms: current_time_ms,
     };
 
-    // Clone the config values before we release the guard
-    let x_bins = config.x_bins.clone();
-    let y_bins = config.y_bins.clone();
-    let secondary_x_bins = config.secondary_x_bins.clone();
-    let secondary_y_bins = config.secondary_y_bins.clone();
-    let settings = config.settings.clone();
-    let filters = config.filters.clone();
-    let authority = config.authority_limits.clone();
-    // Set only for a per-cylinder fuel trim session.
-    let afr_channel = config.afr_channel.clone();
-    drop(config_guard);
-
     // A trim session is corrected from its own cylinder's sensor, not the
     // engine's: that is the whole point of a per-cylinder trim. If this tick
     // carries no finite reading from that sensor there is nothing to correct
     // from, so the primary slot gets no sample this tick. The secondary slot
-    // (always a VE table) is still fed below.
-    let primary_point = match afr_channel {
-        Some(ref channel) => match data.get(channel).copied() {
+    // (always a VE table) is still fed.
+    let primary = match &config.afr_channel {
+        Some(channel) => match data.get(channel).copied() {
             Some(v) if v.is_finite() => Some(VEDataPoint {
                 afr: v,
                 ..data_point.clone()
@@ -506,22 +551,89 @@ pub async fn feed_autotune_data(
         None => Some(data_point.clone()),
     };
 
+    // The definition's own filters test channels a sample doesn't carry
+    // (`engine`, `pulseWidth`), so they are asked here, of the raw values.
+    let declared = config
+        .filters
+        .declared
+        .iter()
+        .find(|f| f.rejects(data))
+        .map(|f| f.reason().to_string());
+
+    Some(TakenSample {
+        primary,
+        base: data_point,
+        declared,
+    })
+}
+
+pub async fn feed_autotune_data(
+    app_state: &Backend,
+    data: &HashMap<String, f64>,
+    current_time_ms: u64,
+) {
+    // Check if AutoTune is running
+    let autotune_guard = app_state.autotune_state.lock().await;
+    if !autotune_guard.is_running {
+        return;
+    }
+    drop(autotune_guard);
+
+    // Get the config
+    let mut config_guard = app_state.autotune_config.lock().await;
+    let config = match config_guard.as_mut() {
+        Some(c) => c,
+        None => return,
+    };
+
+    // A per-cylinder fuel trim session is corrected from its own cylinder's
+    // sensor and from the trim table's own cell. It therefore needs neither
+    // the engine's AFR channel nor a VE channel, and must not be dropped for
+    // lacking them (see the two requirement checks below).
+    let Some(taken) = take_sample(config, data, current_time_ms, false) else {
+        return;
+    };
+
+    // Clone the config values before we release the guard
+    let x_bins = config.x_bins.clone();
+    let y_bins = config.y_bins.clone();
+    let secondary_x_bins = config.secondary_x_bins.clone();
+    let secondary_y_bins = config.secondary_y_bins.clone();
+    let settings = config.settings.clone();
+    let filters = config.filters.clone();
+    let authority = config.authority_limits.clone();
+    drop(config_guard);
+    let TakenSample {
+        primary: primary_point,
+        base: data_point,
+        declared,
+    } = taken;
+
     // Feed to AutoTune
     if let Some(point) = primary_point {
         let mut autotune_guard = app_state.autotune_state.lock().await;
-        autotune_guard.add_data_point(point, &x_bins, &y_bins, &settings, &filters, &authority);
+        match &declared {
+            Some(reason) => autotune_guard.reject_data_point(point, reason, &settings, &filters),
+            None => autotune_guard
+                .add_data_point(point, &x_bins, &y_bins, &settings, &filters, &authority),
+        }
     }
 
     if let (Some(sec_x_bins), Some(sec_y_bins)) = (secondary_x_bins, secondary_y_bins) {
         let mut secondary_guard = app_state.autotune_secondary_state.lock().await;
-        secondary_guard.add_data_point(
-            data_point,
-            &sec_x_bins,
-            &sec_y_bins,
-            &settings,
-            &filters,
-            &authority,
-        );
+        match &declared {
+            Some(reason) => {
+                secondary_guard.reject_data_point(data_point, reason, &settings, &filters)
+            }
+            None => secondary_guard.add_data_point(
+                data_point,
+                &sec_x_bins,
+                &sec_y_bins,
+                &settings,
+                &filters,
+                &authority,
+            ),
+        }
     }
 }
 
@@ -691,10 +803,9 @@ impl Backend {
                 crate::string_context::numeric_context_from_tune_def(tune.as_ref(), def.as_ref())
             };
 
-            // Cache app settings once — load_settings() reads from disk and must not run every tick.
-            let rpm_settings = app_state.load_settings();
-            let rpm_key_on_threshold = rpm_settings.key_on_threshold_rpm;
-            let rpm_key_off_timeout = rpm_settings.key_off_timeout_sec;
+            // The key-on/off limits, from the settings (kept up to date by
+            // `update_setting` after this).
+            app_state.refresh_key_limits().await;
 
             // Determine transfer mode once and initialize stream stats
             {
@@ -841,12 +952,10 @@ impl Backend {
                                 .copied()
                                 .unwrap_or(0.0);
 
-                            let mut tracker = app_state.rpm_state_tracker.lock().await;
-
-                            if let Some(new_state) =
-                                tracker.update(rpm, rpm_key_on_threshold, rpm_key_off_timeout)
-                            {
+                            let changed = app_state.rpm_state_tracker.lock().await.step(rpm);
+                            if let Some(new_state) = changed {
                                 app_state.host.emit(Event::KeyStateChanged(new_state));
+                                app_state.record_on_key_state(new_state).await;
                             }
                         }
 
@@ -1070,14 +1179,14 @@ impl Backend {
                                     .copied()
                                     .unwrap_or(0.0);
 
-                                if let Ok(mut tracker) = app_state.rpm_state_tracker.try_lock() {
-                                    if let Some(new_state) = tracker.update(
-                                        rpm,
-                                        rpm_key_on_threshold,
-                                        rpm_key_off_timeout,
-                                    ) {
-                                        app_state.host.emit(Event::KeyStateChanged(new_state));
-                                    }
+                                let changed = app_state
+                                    .rpm_state_tracker
+                                    .try_lock()
+                                    .ok()
+                                    .and_then(|mut tracker| tracker.step(rpm));
+                                if let Some(new_state) = changed {
+                                    app_state.host.emit(Event::KeyStateChanged(new_state));
+                                    app_state.record_on_key_state(new_state).await;
                                 }
                             }
 
@@ -1125,6 +1234,8 @@ impl Backend {
         });
 
         *task_guard = Some(handle);
+        drop(task_guard);
+        self.record_on_stream_start().await;
         Ok(())
     }
 
@@ -1587,6 +1698,39 @@ mod autotune_feed_tests {
         session.autotune_state.lock().await.start();
         feed_autotune_data(&session, &tick(&[], &[]), 0).await;
         assert_eq!(fed(&*session.autotune_state.lock().await), 0, "no config");
+    }
+
+    /// The definition's own filters are asked of the raw channels: a sample
+    /// with Speeduino's accel bit set in `engine` is left out under the
+    /// filter's label; one without it is kept; switched off, it keeps all.
+    #[tokio::test]
+    async fn the_definitions_filters_leave_out_samples_under_their_label() {
+        use libretune_core::autotune::declared_filters::{DeclaredFilterSpec, DeclaredOp};
+        let accel = |enabled| DeclaredFilterSpec {
+            name: "accelFilter".into(),
+            label: "Accel Flag".into(),
+            channel: "engine".into(),
+            operator: DeclaredOp::BitwiseAnd,
+            value: 16.0,
+            enabled,
+            adjustable: false,
+        };
+        for (enabled, engine, kept) in [(true, 24.0, false), (true, 1.0, true), (false, 24.0, true)]
+        {
+            let session = running(AutoTuneLoadSource::Map).await;
+            if let Some(config) = session.autotune_config.lock().await.as_mut() {
+                config.filters.declared = vec![accel(enabled)];
+            }
+            feed_autotune_data(&session, &tick(&[("engine", engine)], &[]), 0).await;
+            let state = session.autotune_state.lock().await;
+            assert_eq!(fed(&state), 1);
+            assert_eq!(state.total_samples() == 1, kept, "{enabled} {engine}");
+            assert_eq!(
+                rejected_for(&state, "Accel Flag"),
+                !kept,
+                "{enabled} {engine}"
+            );
+        }
     }
 
     /// A missing reading is not a zero: AFR, VE, and MAP on a speed-density

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name={{name}}
+Comment={{comment}}
+Exec={{exec}}
+Icon={{icon}}
+Categories=Utility;Engineering;
+StartupWMClass=libretune
+Terminal=false

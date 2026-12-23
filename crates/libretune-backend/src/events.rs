@@ -1,10 +1,8 @@
 //! Events a session sends to the UI.
 //!
-//! Each variant is one event the Tauri frontend listens for. [`Event::name`]
-//! and [`Event::payload`] are exactly what the frontend has always received,
-//! so the Tauri shell forwards them unchanged; the GPUI shell will match on
-//! the variants instead. Variants are added as the code that sends them moves
-//! into this crate.
+//! The app matches on the variants. [`Event::name`] and [`Event::payload`]
+//! are the same events as a name and JSON, for the tests and for anything that
+//! isn't Rust.
 
 use serde::Serialize;
 
@@ -66,6 +64,9 @@ pub enum Event {
     KeyStateChanged(RpmState),
     /// Demo mode was switched on (`true`) or off (`false`).
     DemoChanged(bool),
+    /// A recording started (`true`) or stopped (`false`), by the user or by
+    /// the recording mode.
+    LoggingChanged(bool),
     /// The loaded definition was replaced wholesale (demo mode swapped in
     /// its own INI), so views built from it must be rebuilt.
     DefinitionChanged,
@@ -105,6 +106,10 @@ pub enum TuneSource {
     /// The ECU's tune was kept over the project's after a mismatch, and
     /// saved as the project's tune.
     Ecu,
+    /// Undone, redone, or taken back to an entry of the change history.
+    History,
+    /// AutoTune's changes taken in its review.
+    AutoTune,
 }
 
 impl TuneSource {
@@ -118,6 +123,8 @@ impl TuneSource {
             TuneSource::BaseMap => "base-map",
             TuneSource::EcuSync => "ecu-sync",
             TuneSource::Ecu => "ecu",
+            TuneSource::History => "history",
+            TuneSource::AutoTune => "autotune",
         }
     }
 }
@@ -163,6 +170,7 @@ impl Event {
             Event::RealtimeError(_) => "realtime:error",
             Event::KeyStateChanged(_) => "realtime:key_state_changed",
             Event::DemoChanged(_) => "demo:changed",
+            Event::LoggingChanged(_) => "logging:changed",
             Event::DefinitionChanged => "definition:changed",
             Event::AfrDelayTestProgress(_) => "afr_delay_test:progress",
             Event::ToothLogRecords(_) => "tooth-log-records",
@@ -202,6 +210,7 @@ impl Event {
             Event::KeyStateChanged(RpmState::On) => Value::from("on"),
             Event::KeyStateChanged(RpmState::Off) => Value::from("off"),
             Event::DemoChanged(enabled) => Value::from(*enabled),
+            Event::LoggingChanged(recording) => Value::from(*recording),
             Event::DefinitionChanged => Value::Null,
             Event::AfrDelayTestProgress(progress) => to_value(progress),
             Event::ToothLogRecords(records) => to_value(records),
@@ -444,6 +453,8 @@ mod tests {
                 Event::AgentProgress(AgentProgress::ReadingTool {
                     round: 2,
                     tool: "read_table".into(),
+                    doing: String::new(),
+                    done: String::new(),
                 }),
                 "agent:progress",
                 json!({ "phase": "reading_tool", "round": 2, "tool": "read_table" }),
@@ -475,6 +486,7 @@ mod tests {
             ),
             (Event::DemoChanged(true), "demo:changed", json!(true)),
             (Event::DemoChanged(false), "demo:changed", json!(false)),
+            (Event::LoggingChanged(true), "logging:changed", json!(true)),
             (Event::DefinitionChanged, "definition:changed", json!(null)),
             (
                 Event::TuneLoaded(TuneSource::Ecu),

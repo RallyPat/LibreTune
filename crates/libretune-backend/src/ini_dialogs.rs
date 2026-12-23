@@ -46,6 +46,43 @@ impl Backend {
         Ok(val.as_bool())
     }
 
+    /// Evaluates several boolean INI expressions against one set of live
+    /// values (the dashboard's enabled conditions, every 250 ms): one
+    /// string context and one fold of the computed channels for all of
+    /// them. Each result is `None` when its expression can't be read or
+    /// evaluated.
+    pub async fn evaluate_conditions(
+        &self,
+        expressions: Vec<String>,
+        context: HashMap<String, f64>,
+    ) -> BackendResult<Vec<Option<bool>>> {
+        let names: std::collections::HashSet<String> = expressions
+            .iter()
+            .flat_map(|e| referenced_identifiers(e))
+            .collect();
+        let string_ctx = build_string_context_filtered(self, Some(&names)).await;
+        let def_guard = self.definition.lock().await;
+        let mut context = context;
+        if let Some(def) = def_guard.as_ref() {
+            for (name, ch) in &def.output_channels {
+                if ch.is_computed() {
+                    context.remove(name);
+                }
+            }
+            def.fold_computed_output_channels(&mut context);
+        }
+        drop(def_guard);
+        Ok(expressions
+            .iter()
+            .map(|e| {
+                let expr = Parser::new(e).parse().ok()?;
+                evaluate(&expr, &context, Some(&string_ctx))
+                    .ok()
+                    .map(|v| v.as_bool())
+            })
+            .collect())
+    }
+
     /// Evaluate a display string that may be a braced INI expression (e.g. gauge titles).
     pub async fn evaluate_string_expression(
         &self,
@@ -89,6 +126,23 @@ impl Backend {
         }
 
         Err(format!("Dialog {} not found", name).into())
+    }
+
+    /// The table a dialog is built around, if it has exactly one table
+    /// panel ([`libretune_core::ini::EcuDefinition::dialog_table`]): its
+    /// name, as `get_table_data` takes it.
+    pub async fn get_dialog_table(&self, name: String) -> BackendResult<Option<String>> {
+        let def_guard = self.definition.lock().await;
+        let def = def_guard.as_ref().ok_or("Definition not loaded")?;
+        Ok(def.dialog_table(&name).map(|t| t.name.clone()))
+    }
+
+    /// The table a dialog is nothing but (see
+    /// `EcuDefinition::table_only_dialog`): such a dialog opens as the table.
+    pub async fn get_table_only_dialog(&self, name: String) -> BackendResult<Option<String>> {
+        let def_guard = self.definition.lock().await;
+        let def = def_guard.as_ref().ok_or("Definition not loaded")?;
+        Ok(def.table_only_dialog(&name).map(|t| t.name.clone()))
     }
 
     /// Retrieves an indicator panel definition from the INI file.
@@ -201,8 +255,109 @@ impl Backend {
     }
 }
 
+/// An INI help topic as plain text, ready to show.
+#[derive(Debug, Clone, serde::Serialize, PartialEq)]
+pub struct HelpPage {
+    pub title: String,
+    /// Lines of text; an empty one separates paragraphs.
+    pub lines: Vec<String>,
+    /// Its web help, when that is an http(s) link.
+    pub web_url: Option<String>,
+}
+
+/// Help text as INIs write it (`text =` lines, sometimes with HTML tags,
+/// entities or a literal `\n`) as plain lines: tags dropped, `<br>`, `<p>`
+/// and `<li>` as line breaks (a list item with a bullet), entities decoded,
+/// runs of empty lines made one, none at either end.
+pub fn plain_help(text_lines: &[String]) -> Vec<String> {
+    let joined = text_lines.join("\n").replace("\\n", "\n");
+    let mut out = String::new();
+    let mut rest = joined.as_str();
+    while let Some(open) = rest.find('<') {
+        out.push_str(&rest[..open]);
+        let Some(close) = rest[open..].find('>') else {
+            out.push_str(&rest[open..]);
+            rest = "";
+            break;
+        };
+        let tag = rest[open + 1..open + close].trim().to_ascii_lowercase();
+        let name = tag
+            .trim_start_matches('/')
+            .split_whitespace()
+            .next()
+            .unwrap_or("");
+        match name {
+            "br" | "br/" | "p" | "div" | "ul" | "ol" | "tr" => out.push('\n'),
+            "li" if !tag.starts_with('/') => out.push_str("\n• "),
+            _ => {}
+        }
+        rest = &rest[open + close + 1..];
+    }
+    out.push_str(rest);
+    let decoded = out
+        .replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&");
+    let mut lines: Vec<String> = Vec::new();
+    for line in decoded.lines().map(str::trim) {
+        if line.is_empty() && lines.last().is_none_or(|l: &String| l.is_empty()) {
+            continue;
+        }
+        lines.push(line.to_string());
+    }
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    lines
+}
+
+impl Backend {
+    /// The help topic `name`, as plain text.
+    pub async fn help_page(&self, name: String) -> BackendResult<HelpPage> {
+        let topic = self.get_help_topic(name).await?;
+        Ok(HelpPage {
+            title: topic.title,
+            lines: plain_help(&topic.text_lines),
+            web_url: topic
+                .web_url
+                .filter(|u| u.starts_with("http://") || u.starts_with("https://")),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn help_text_becomes_plain_lines() {
+        let lines: Vec<String> = [
+            "",
+            "P = % per kPa error<br>I = % per kPa-seconds",
+            "",
+            "",
+            "Tom &amp; Jerry <b>bold</b>\\nnext<ul><li>one</li><li>two</li></ul>",
+            "",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            super::plain_help(&lines),
+            vec![
+                "P = % per kPa error",
+                "I = % per kPa-seconds",
+                "",
+                "Tom & Jerry bold",
+                "next",
+                "",
+                "• one",
+                "• two",
+            ]
+        );
+    }
+
     use crate::port_editor::PortEditorAssignment;
     use crate::test_fixtures::{parse, session_with_project, DIALOG_INI, INI_SYMBOLS, TEST_INI};
     use crate::Backend;
@@ -216,6 +371,24 @@ mod tests {
 
     fn context(pairs: &[(&str, f64)]) -> HashMap<String, f64> {
         pairs.iter().map(|(k, v)| (k.to_string(), *v)).collect()
+    }
+
+    #[tokio::test]
+    async fn conditions_are_evaluated_together() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = with_definition(DIALOG_INI).await;
+        let out = session
+            .evaluate_conditions(
+                vec![
+                    "rpm > 1000".into(),
+                    "rpmDoubled == 3000".into(),
+                    "rpm >".into(),
+                ],
+                context(&[("rpm", 1500.0)]),
+            )
+            .await
+            .unwrap();
+        assert_eq!(out, [Some(true), Some(true), None]);
     }
 
     #[tokio::test]

@@ -3,11 +3,11 @@ resolver = "2"
 members = [
     "crates/libretune-core",
     "crates/libretune-backend",
-    "crates/libretune-app/src-tauri",
+    "crates/libretune-gpui",
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 authors = ["LibreTune Contributors"]
@@ -53,7 +53,8 @@ rand = "0.8"
 # Floor 49.0.6: RUSTSEC-2026-0566..0573 (wasmtime 49.0.5 — WASI memory growth, panics, GC aborts)
 # 50.0.4: RUSTSEC-2026-0633/-0635/-0636/-0639..0643/-0646..0648 (wasmtime
 # 49.x — no patched 49 release; host panics, segfaults, missing Spectre guards)
-wasmtime = "50.0.4"
+# Floor 50.0.5: RUSTSEC-2026-0691..0693 (wasmtime 50.0.4: host abort, memory corruption)
+wasmtime = "50.0.5"
 
 # Testing
 pretty_assertions = "1.4"

@@ -21,8 +21,182 @@
 use crate::{Backend, BackendResult};
 use std::path::PathBuf;
 
-/// The body of [`save_tune`], reachable without a `tauri::State` so the lock
-/// order above is unit-testable.
+/// Copy the cache (the tune as it is now, every edit included) into `tune`:
+/// its pages, and each constant decoded by name. Saving does this first; so
+/// does comparing the open tune with a file. Returns how many constants it
+/// wrote.
+pub(crate) fn copy_cache_into_tune(
+    tune: &mut libretune_core::tune::TuneFile,
+    cache: &libretune_core::tune::TuneCache,
+    def: &libretune_core::ini::EcuDefinition,
+) -> usize {
+    // Copy all pages from cache to tune file
+    for page_num in 0..def.n_pages {
+        if let Some(page_data) = cache.get_page(page_num) {
+            tune.pages.insert(page_num, page_data.to_vec());
+        }
+    }
+
+    // Read constants from cache and add to tune file
+    use libretune_core::tune::TuneValue;
+    let mut constants_saved = 0;
+
+    for (name, constant) in &def.constants {
+        // Skip PC variables - they're stored separately
+        if constant.is_pc_variable {
+            // Get PC variable from local_values
+            if let Some(value) = cache.local_values.get(name) {
+                tune.set_constant_with_page(name.clone(), TuneValue::Scalar(*value), constant.page);
+                constants_saved += 1;
+            }
+            continue;
+        }
+
+        // Handle bits constants specially - they have zero size_bytes() but we need to read them
+        if constant.data_type == libretune_core::ini::DataType::Bits {
+            // Read the byte(s) containing the bits
+            let byte_offset = (constant.bit_position.unwrap_or(0) / 8) as u16;
+            let bit_in_byte = constant.bit_position.unwrap_or(0) % 8;
+            let bit_size = constant.bit_size.unwrap_or(0);
+            let bytes_needed = (bit_in_byte + bit_size).div_ceil(8).max(1) as u16;
+
+            if let Some(bytes) =
+                cache.read_bytes(constant.page, constant.offset + byte_offset, bytes_needed)
+            {
+                // Extract the bit value
+                let mut bit_val: u32 = 0;
+                let mut bits_remaining = bit_size;
+                let mut current_bit = bit_in_byte;
+
+                for byte in bytes.iter().take(bytes_needed as usize) {
+                    let bits_in_this_byte = bits_remaining.min(8 - current_bit);
+                    // Safe shift: ensure we don't shift by 8 or more
+                    let mask = if bits_in_this_byte == 0 {
+                        0
+                    } else if bits_in_this_byte == 8 && current_bit == 0 {
+                        // All bits in this byte
+                        0xFFu8
+                    } else {
+                        // bits_in_this_byte is guaranteed to be < 8 here
+                        let base_mask = (1u8 << bits_in_this_byte.min(7)) - 1;
+                        base_mask << current_bit
+                    };
+                    let extracted = ((*byte & mask) >> current_bit) as u32;
+                    bit_val |= extracted << (bit_size - bits_remaining);
+
+                    bits_remaining = bits_remaining.saturating_sub(bits_in_this_byte);
+                    if bits_remaining == 0 {
+                        break;
+                    }
+                    current_bit = 0;
+                }
+
+                // Label, or the number itself where the slot has no usable
+                // label, so it reads back as the same value (as registered TS writes it).
+                tune.set_constant_with_page(
+                    name.clone(),
+                    TuneValue::String(constant.bit_label_for_value(bit_val)),
+                    constant.page,
+                );
+                constants_saved += 1;
+            }
+            continue;
+        }
+
+        // Skip constants with zero size
+        let length = constant.size_bytes() as u16;
+        if length == 0 {
+            continue;
+        }
+
+        // Read constant from cache
+        let page_state = cache.page_state(constant.page);
+        let page_size = cache.page_size(constant.page);
+        let page_data_opt = cache.get_page(constant.page);
+        let page_data_len = page_data_opt.map(|p| p.len()).unwrap_or(0);
+
+        if name == "veTable" || name == "veRpmBins" || name == "veLoadBins" {
+            eprintln!("[DEBUG] save_tune: Attempting to save '{}' - page={}, offset={}, len={}, page_state={:?}, page_size={:?}, page_data_len={}", 
+                name, constant.page, constant.offset, length, page_state, page_size, page_data_len);
+        }
+
+        if let Some(raw_data) = cache.read_bytes(constant.page, constant.offset, length) {
+            let element_count = constant.shape.element_count();
+            let element_size = constant.data_type.size_bytes();
+
+            // Strings are bytes, not numbers, and must not go through the
+            // numeric loop below: DataType::String reports a size of 0 and
+            // read_from_bytes returns None for it, so every element read
+            // failed and was padded to 0.0 - overwriting the string in the
+            // tune with an array of zeros, on every save. The Speeduino
+            // 202501 INI declares 24 of these (the CAN AUX input aliases).
+            // Decoded the same way constants_read and csv_io already do.
+            if constant.data_type == libretune_core::ini::DataType::String {
+                let text = String::from_utf8_lossy(raw_data)
+                    .trim_end_matches('\0')
+                    .to_string();
+                tune.set_constant_with_page(name.clone(), TuneValue::String(text), constant.page);
+                constants_saved += 1;
+                continue;
+            }
+
+            // A numeric element cannot fail to decode here - `length` is
+            // `size_bytes()`, which is `element_size * element_count` for
+            // every numeric type - so this refuses rather than padding to
+            // 0.0. Padding was how the string case above went unnoticed.
+            let mut values = Vec::with_capacity(element_count);
+            let mut undecodable = None;
+            for i in 0..element_count {
+                let offset = i * element_size;
+                match constant
+                    .data_type
+                    .read_from_bytes(raw_data, offset, def.endianness)
+                {
+                    Some(raw_val) => values.push(constant.raw_to_display(raw_val)),
+                    None => {
+                        undecodable = Some(i);
+                        break;
+                    }
+                }
+            }
+            if let Some(i) = undecodable {
+                eprintln!(
+                    "[WARN] save_tune: element {i} of {element_count} in '{name}' would                          not decode; leaving the tune's existing value rather than writing                          zeros over it"
+                );
+                continue;
+            }
+
+            // Convert to TuneValue format
+            let tune_value = if element_count == 1 {
+                TuneValue::Scalar(values[0])
+            } else {
+                TuneValue::Array(values)
+            };
+
+            tune.set_constant_with_page(name.clone(), tune_value, constant.page);
+            constants_saved += 1;
+
+            if name == "veTable" || name == "veRpmBins" || name == "veLoadBins" {
+                eprintln!(
+                    "[DEBUG] save_tune: ✓ Saved '{}' - {} elements",
+                    name, element_count
+                );
+            }
+        } else if name == "veTable" || name == "veRpmBins" || name == "veLoadBins" {
+            eprintln!("[DEBUG] save_tune: ✗ Failed to read '{}' from cache - page_state={:?}, page_size={:?}, page_data_len={}, required_offset={}", 
+                name, page_state, page_size, page_data_len, constant.offset as usize + length as usize);
+        }
+    }
+
+    eprintln!(
+        "[DEBUG] save_tune: Saved {} constants from cache to tune file",
+        constants_saved
+    );
+    constants_saved
+}
+
+/// The body of [`save_tune`], apart so the lock order above is
+/// unit-testable.
 pub async fn save_tune_inner(
     state: &crate::Backend,
     path: Option<String>,
@@ -41,176 +215,7 @@ pub async fn save_tune_inner(
 
     // Write TuneCache data to TuneFile before saving (ensures offline changes are saved)
     if let Some(cache) = cache_guard.as_ref() {
-        // Copy all pages from cache to tune file
-        for page_num in 0..def.n_pages {
-            if let Some(page_data) = cache.get_page(page_num) {
-                tune.pages.insert(page_num, page_data.to_vec());
-            }
-        }
-
-        // Read constants from cache and add to tune file
-        use libretune_core::tune::TuneValue;
-        let mut constants_saved = 0;
-
-        for (name, constant) in &def.constants {
-            // Skip PC variables - they're stored separately
-            if constant.is_pc_variable {
-                // Get PC variable from local_values
-                if let Some(value) = cache.local_values.get(name) {
-                    tune.set_constant_with_page(
-                        name.clone(),
-                        TuneValue::Scalar(*value),
-                        constant.page,
-                    );
-                    constants_saved += 1;
-                }
-                continue;
-            }
-
-            // Handle bits constants specially - they have zero size_bytes() but we need to read them
-            if constant.data_type == libretune_core::ini::DataType::Bits {
-                // Read the byte(s) containing the bits
-                let byte_offset = (constant.bit_position.unwrap_or(0) / 8) as u16;
-                let bit_in_byte = constant.bit_position.unwrap_or(0) % 8;
-                let bit_size = constant.bit_size.unwrap_or(0);
-                let bytes_needed = (bit_in_byte + bit_size).div_ceil(8).max(1) as u16;
-
-                if let Some(bytes) =
-                    cache.read_bytes(constant.page, constant.offset + byte_offset, bytes_needed)
-                {
-                    // Extract the bit value
-                    let mut bit_val: u32 = 0;
-                    let mut bits_remaining = bit_size;
-                    let mut current_bit = bit_in_byte;
-
-                    for byte in bytes.iter().take(bytes_needed as usize) {
-                        let bits_in_this_byte = bits_remaining.min(8 - current_bit);
-                        // Safe shift: ensure we don't shift by 8 or more
-                        let mask = if bits_in_this_byte == 0 {
-                            0
-                        } else if bits_in_this_byte == 8 && current_bit == 0 {
-                            // All bits in this byte
-                            0xFFu8
-                        } else {
-                            // bits_in_this_byte is guaranteed to be < 8 here
-                            let base_mask = (1u8 << bits_in_this_byte.min(7)) - 1;
-                            base_mask << current_bit
-                        };
-                        let extracted = ((*byte & mask) >> current_bit) as u32;
-                        bit_val |= extracted << (bit_size - bits_remaining);
-
-                        bits_remaining = bits_remaining.saturating_sub(bits_in_this_byte);
-                        if bits_remaining == 0 {
-                            break;
-                        }
-                        current_bit = 0;
-                    }
-
-                    // Label, or the number itself where the slot has no usable
-                    // label, so it reads back as the same value (as registered TS writes it).
-                    tune.set_constant_with_page(
-                        name.clone(),
-                        TuneValue::String(constant.bit_label_for_value(bit_val)),
-                        constant.page,
-                    );
-                    constants_saved += 1;
-                }
-                continue;
-            }
-
-            // Skip constants with zero size
-            let length = constant.size_bytes() as u16;
-            if length == 0 {
-                continue;
-            }
-
-            // Read constant from cache
-            let page_state = cache.page_state(constant.page);
-            let page_size = cache.page_size(constant.page);
-            let page_data_opt = cache.get_page(constant.page);
-            let page_data_len = page_data_opt.map(|p| p.len()).unwrap_or(0);
-
-            if name == "veTable" || name == "veRpmBins" || name == "veLoadBins" {
-                eprintln!("[DEBUG] save_tune: Attempting to save '{}' - page={}, offset={}, len={}, page_state={:?}, page_size={:?}, page_data_len={}", 
-                    name, constant.page, constant.offset, length, page_state, page_size, page_data_len);
-            }
-
-            if let Some(raw_data) = cache.read_bytes(constant.page, constant.offset, length) {
-                let element_count = constant.shape.element_count();
-                let element_size = constant.data_type.size_bytes();
-
-                // Strings are bytes, not numbers, and must not go through the
-                // numeric loop below: DataType::String reports a size of 0 and
-                // read_from_bytes returns None for it, so every element read
-                // failed and was padded to 0.0 - overwriting the string in the
-                // tune with an array of zeros, on every save. The Speeduino
-                // 202501 INI declares 24 of these (the CAN AUX input aliases).
-                // Decoded the same way constants_read and csv_io already do.
-                if constant.data_type == libretune_core::ini::DataType::String {
-                    let text = String::from_utf8_lossy(raw_data)
-                        .trim_end_matches('\0')
-                        .to_string();
-                    tune.set_constant_with_page(
-                        name.clone(),
-                        TuneValue::String(text),
-                        constant.page,
-                    );
-                    constants_saved += 1;
-                    continue;
-                }
-
-                // A numeric element cannot fail to decode here - `length` is
-                // `size_bytes()`, which is `element_size * element_count` for
-                // every numeric type - so this refuses rather than padding to
-                // 0.0. Padding was how the string case above went unnoticed.
-                let mut values = Vec::with_capacity(element_count);
-                let mut undecodable = None;
-                for i in 0..element_count {
-                    let offset = i * element_size;
-                    match constant
-                        .data_type
-                        .read_from_bytes(raw_data, offset, def.endianness)
-                    {
-                        Some(raw_val) => values.push(constant.raw_to_display(raw_val)),
-                        None => {
-                            undecodable = Some(i);
-                            break;
-                        }
-                    }
-                }
-                if let Some(i) = undecodable {
-                    eprintln!(
-                        "[WARN] save_tune: element {i} of {element_count} in '{name}' would                          not decode; leaving the tune's existing value rather than writing                          zeros over it"
-                    );
-                    continue;
-                }
-
-                // Convert to TuneValue format
-                let tune_value = if element_count == 1 {
-                    TuneValue::Scalar(values[0])
-                } else {
-                    TuneValue::Array(values)
-                };
-
-                tune.set_constant_with_page(name.clone(), tune_value, constant.page);
-                constants_saved += 1;
-
-                if name == "veTable" || name == "veRpmBins" || name == "veLoadBins" {
-                    eprintln!(
-                        "[DEBUG] save_tune: ✓ Saved '{}' - {} elements",
-                        name, element_count
-                    );
-                }
-            } else if name == "veTable" || name == "veRpmBins" || name == "veLoadBins" {
-                eprintln!("[DEBUG] save_tune: ✗ Failed to read '{}' from cache - page_state={:?}, page_size={:?}, page_data_len={}, required_offset={}", 
-                    name, page_state, page_size, page_data_len, constant.offset as usize + length as usize);
-            }
-        }
-
-        eprintln!(
-            "[DEBUG] save_tune: Saved {} constants from cache to tune file",
-            constants_saved
-        );
+        copy_cache_into_tune(tune, cache, def);
     }
 
     // Update modified timestamp
@@ -326,6 +331,36 @@ mod tests {
         assert_eq!(saved, expected.to_string_lossy());
         assert!(expected.exists());
         assert_eq!(*session.current_tune_path.lock().await, Some(expected));
+    }
+
+    /// `load_tune` takes `current_project`, then `current_tune_path`; saving
+    /// must not hold the path while it waits for the project, or the two
+    /// deadlock.
+    #[tokio::test]
+    async fn saving_lets_go_of_the_tunes_path_before_taking_the_project() {
+        use std::time::Duration;
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = std::sync::Arc::new(Backend::for_test());
+        let def = parse(TEST_INI);
+        *session.current_tune.lock().await = Some(sample_tune(&def, None));
+        *session.definition.lock().await = Some(def);
+        let target = session.app_data_dir().join("saved.msq");
+
+        let project = session.current_project.lock().await;
+        let s = session.clone();
+        let path = target.to_string_lossy().into_owned();
+        let saver = tokio::spawn(async move { s.save_tune(Some(path)).await });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!saver.is_finished(), "it waits for the project");
+        assert!(session.current_tune_path.try_lock().is_ok());
+
+        drop(project);
+        tokio::time::timeout(Duration::from_secs(5), saver)
+            .await
+            .expect("saving did not finish")
+            .unwrap()
+            .unwrap();
+        assert!(target.is_file());
     }
 
     /// TEST_INI with a string constant after veRow.

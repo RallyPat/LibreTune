@@ -96,15 +96,28 @@ impl Backend {
             .map(|c| c.to_string());
 
         let tune_guard = self.current_tune.lock().await;
+        let cache_guard = self.tune_cache.lock().await;
         let read_scalar = |name: &str| -> Option<f64> {
-            tune_guard
+            let named = tune_guard
                 .as_ref()
                 .and_then(|t| t.get_value(name))
                 .and_then(|v| match v {
                     libretune_core::tune::TuneValue::Scalar(f) => Some(*f),
                     libretune_core::tune::TuneValue::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
                     _ => None,
-                })
+                });
+            // Tunes kept as page bytes (and the demo) carry no named value:
+            // read the constant from its loaded page instead.
+            named.or_else(|| {
+                let constant = def.constants.get(name)?;
+                let cache = cache_guard.as_ref()?;
+                cache.get_page(constant.page)?;
+                Some(crate::cache_read::read_constant_from_cache(
+                    constant,
+                    def.endianness,
+                    cache,
+                ))
+            })
         };
 
         let min_constant = MIN_CONSTANT_CANDIDATES
@@ -253,6 +266,19 @@ mod tests {
             (info.current_min, info.current_max),
             (Some(31.0), Some(1.0))
         );
+
+        // Without named values, a loaded page gives them.
+        *session.current_tune.lock().await = None;
+        let def = parse(CALIBRATION_INI);
+        let min = def.constants["tpsMin"].clone();
+        let mut cache = libretune_core::tune::TuneCache::from_definition(&def);
+        let mut page = vec![0u8; 4096];
+        page[min.offset as usize] = 42;
+        cache.load_page(min.page, page);
+        *session.tune_cache.lock().await = Some(cache);
+        let info = session.get_tps_calibration_info().await.unwrap();
+        assert_eq!(info.current_min, Some(42.0));
+        *session.tune_cache.lock().await = None;
 
         // An INI with none of these gets the byte range and no names.
         *session.definition.lock().await = Some(parse(TEST_INI));

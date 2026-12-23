@@ -7,9 +7,8 @@ license.workspace = true
 edition.workspace = true
 repository.workspace = true
 
-# This crate must never depend on a UI toolkit (Tauri, GPUI, ...): both the
-# current Tauri app and the planned GPUI app sit on top of it. CI checks this
-# with scripts/check-backend-deps.sh.
+# This crate must never depend on a UI toolkit (GPUI, ...), so its logic can be
+# tested without one. CI checks this with scripts/check-backend-deps.sh.
 
 [features]
 # `testing::RecordingHost` and `Session::for_test`, for this crate's tests and
@@ -49,6 +48,9 @@ axum = "0.8"
 rmcp = { version = "3.10", features = ["server", "transport-streamable-http-server"] }
 base64 = "0.22"
 rand = { workspace = true }
+# "Install and restart" for a newer release: checks its signature and puts it
+# in this copy's place. Uses the reqwest above, TLS included.
+cargo-packager-updater = { version = "0.2.3", default-features = false }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 ring = "0.17"
 uuid = { workspace = true }

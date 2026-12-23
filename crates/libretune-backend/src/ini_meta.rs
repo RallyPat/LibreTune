@@ -18,7 +18,7 @@ pub struct CurveInfo {
 }
 
 /// Gauge configuration info returned to frontend
-#[derive(Serialize)]
+#[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct GaugeInfo {
     pub name: String,
     pub channel: String,
@@ -95,7 +95,7 @@ fn resolve_gauge_field(
 /// Build the expression context for gauge ranges: scalar constant values from
 /// the tune/cache, plus INI `defaultValue` entries (PcVariables like
 /// `rpmhigh` live there) filling any gaps.
-fn gauge_expr_context(
+pub(crate) fn gauge_expr_context(
     def: &libretune_core::ini::EcuDefinition,
     tune: Option<&libretune_core::tune::TuneFile>,
     cache: Option<&libretune_core::tune::TuneCache>,
@@ -132,11 +132,23 @@ fn gauge_to_info(
     ctx: &std::collections::HashMap<String, f64>,
     string_ctx: &libretune_core::ini::expression::StringContext,
 ) -> GaugeInfo {
+    let display = |text: &str| evaluate_display_string(text, ctx, Some(string_ctx));
+    gauge_info(g, ctx, display(&g.title), display(&g.units))
+}
+
+/// A gauge with its range and limits worked out in `ctx`, under a title and
+/// units already made ready to show.
+pub(crate) fn gauge_info(
+    g: &libretune_core::ini::GaugeConfig,
+    ctx: &std::collections::HashMap<String, f64>,
+    title: String,
+    units: String,
+) -> GaugeInfo {
     GaugeInfo {
         name: g.name.clone(),
         channel: g.channel.clone(),
-        title: evaluate_display_string(&g.title, ctx, Some(string_ctx)),
-        units: evaluate_display_string(&g.units, ctx, Some(string_ctx)),
+        title,
+        units,
         lo: resolve_gauge_field(g.lo, g.lo_expr.as_deref(), ctx),
         hi: resolve_gauge_field(g.hi, g.hi_expr.as_deref(), ctx),
         low_warning: resolve_gauge_field(g.low_warning, g.low_warning_expr.as_deref(), ctx),

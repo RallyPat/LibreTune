@@ -1,10 +1,8 @@
 //! The state of one running LibreTune: the open project, the loaded
 //! definition and tune, the ECU connection and the background tasks.
 //!
-//! There is one [`Backend`] per process. The UI shell owns it (Tauri keeps it
-//! as managed state) and every operation reads or locks its fields. The
-//! fields are `pub` while the Tauri commands still lock them directly; they
-//! move behind methods as the commands move into this crate.
+//! There is one [`Backend`] per process. The app owns it, and every operation
+//! reads or locks its fields.
 
 use libretune_core::autotune::{
     AutoTuneAuthorityLimits, AutoTuneFilters, AutoTuneReferenceTables, AutoTuneSettings,
@@ -37,6 +35,10 @@ pub type ConnectionFactory = dyn Fn(ConnectionConfig, Option<ProtocolSettings>, 
 pub struct RpmStateTracker {
     pub current_state: RpmState,
     pub pending_off_start: Option<std::time::Instant>,
+    /// The engine is on at this rpm and above (`key_on_threshold_rpm`).
+    pub on_rpm: f64,
+    /// And off after this many seconds below it (`key_off_timeout_sec`).
+    pub off_after_s: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,7 +58,23 @@ impl RpmStateTracker {
         Self {
             current_state: RpmState::Off,
             pending_off_start: None,
+            on_rpm: 100.0,
+            off_after_s: 2,
         }
+    }
+
+    /// [`Self::update`] with the tracker's own limits, which follow the
+    /// settings as they change.
+    pub fn step(&mut self, rpm: f64) -> Option<RpmState> {
+        self.update(rpm, self.on_rpm, self.off_after_s)
+    }
+
+    /// The link went away: the engine counts as off until it's seen again.
+    /// `Some(Off)` when it was on.
+    pub fn reset(&mut self) -> Option<RpmState> {
+        self.pending_off_start = None;
+        let was = std::mem::replace(&mut self.current_state, RpmState::Off);
+        (was == RpmState::On).then_some(RpmState::Off)
     }
 
     /// Update RPM and check for state transitions.
@@ -265,6 +283,8 @@ pub struct Backend {
     pub autotune_secondary_state: Mutex<AutoTuneState>,
     pub connection_factory: Mutex<Option<Arc<ConnectionFactory>>>,
     pub autotune_config: Mutex<Option<AutoTuneConfig>>,
+    /// The AFR delay test's measurements, kept with the open project.
+    pub(crate) delay_measurements: Mutex<crate::afr_delay_test::Measurements>,
     pub streaming_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     #[allow(dead_code)]
     pub autotune_send_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -285,6 +305,8 @@ pub struct Backend {
     pub tune_mismatch_snapshot: Mutex<Option<TuneMismatchSnapshot>>,
     /// Issues found when the current project was loaded (see `commands::load_audit`).
     pub load_audit: Mutex<Vec<libretune_core::load_audit::LoadIssue>>,
+    /// The open project's change history (`history.rs`).
+    pub history: Mutex<Option<crate::history::Kept>>,
     pub demo_mode: Mutex<bool>,
     pub wasm_plugin_manager: Mutex<Option<WasmPluginManager>>,
     pub migration_report: Mutex<Option<MigrationReport>>,
@@ -409,6 +431,7 @@ impl Backend {
             autotune_state: Mutex::new(AutoTuneState::new()),
             autotune_secondary_state: Mutex::new(AutoTuneState::new()),
             autotune_config: Mutex::new(None),
+            delay_measurements: Mutex::new(Default::default()),
             streaming_task: Mutex::new(None),
             autotune_send_task: Mutex::new(None),
             metrics_task: Mutex::new(None),
@@ -423,6 +446,7 @@ impl Backend {
             ecu_unconfirmed: Mutex::new(Default::default()),
             tune_mismatch_snapshot: Mutex::new(None),
             load_audit: Mutex::new(Vec::new()),
+            history: Mutex::new(None),
             demo_mode: Mutex::new(false),
             console_history: Mutex::new(Vec::new()),
             rpm_state_tracker: Mutex::new(RpmStateTracker::new()),

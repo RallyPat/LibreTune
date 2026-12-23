@@ -10,9 +10,15 @@
 //!            zstd payload:
 //!              u16 n_samples  u64 t0_us
 //!              per sample: u32 dt_us  f32[n_channels]
+//! marker*    "LTMK" u64 t_us u32 text_len text(UTF-8) u32 crc32(t_us..text)
+//!            (between blocks; readers that don't know it skip it as junk)
 //! footer     "LTFT" u64 samples u32 blocks u64 duration_us u32 crc32
 //!            (optional; a file without one is still valid)
 //! ```
+//!
+//! Every block is handed to the OS as it is written, and the file is
+//! synced to the disk every [`SYNC_EVERY`], so a crash loses about a
+//! second and a power cut a couple of seconds at most.
 
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
@@ -27,6 +33,11 @@ use super::LogEntry;
 const MAGIC: &[u8; 4] = b"LTLg";
 const BLOCK_SYNC: &[u8; 4] = b"LTBK";
 const FOOTER_SYNC: &[u8; 4] = b"LTFT";
+const MARKER_SYNC: &[u8; 4] = b"LTMK";
+/// The longest marker text kept (bytes).
+pub const MARKER_TEXT_MAX: usize = 200;
+/// How often the file is synced to the disk while recording.
+pub const SYNC_EVERY: Duration = Duration::from_secs(2);
 const VERSION: u16 = 1;
 /// Flush a block once this many samples are pending.
 const BLOCK_SAMPLES: usize = 128;
@@ -68,8 +79,17 @@ pub struct LtlogWriter {
     samples_written: u64,
     blocks_written: u32,
     last_flush: Instant,
+    last_sync: Instant,
     finished: bool,
     last_duration_us: u64,
+}
+
+/// A note put in the log at a moment of it (Space while recording).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LogMarker {
+    /// From the log's start.
+    pub time: Duration,
+    pub text: String,
 }
 
 impl LtlogWriter {
@@ -89,6 +109,7 @@ impl LtlogWriter {
             samples_written: 0,
             blocks_written: 0,
             last_flush: Instant::now(),
+            last_sync: Instant::now(),
             finished: false,
             last_duration_us: 0,
         })
@@ -127,8 +148,28 @@ impl LtlogWriter {
         self.blocks_written += 1;
         self.pending.clear();
         self.last_flush = Instant::now();
+        self.hand_over()
+    }
+
+    /// To the OS now; to the disk every [`SYNC_EVERY`] (a power cut
+    /// loses what the OS still held).
+    fn hand_over(&mut self) -> io::Result<()> {
         self.file.flush()?;
+        if self.last_sync.elapsed() >= SYNC_EVERY {
+            self.file.get_ref().sync_data()?;
+            self.last_sync = Instant::now();
+        }
         Ok(())
+    }
+
+    /// Put a marker in at `time`, after every sample pushed so far.
+    pub fn push_marker(&mut self, time: Duration, text: &str) -> io::Result<()> {
+        if self.finished {
+            return Err(io::Error::other("ltlog writer already finished"));
+        }
+        self.flush_block()?;
+        write_marker(&mut self.file, time, text)?;
+        self.hand_over()
     }
 
     /// Write any pending samples so a concurrent reader sees them.
@@ -152,6 +193,7 @@ impl LtlogWriter {
             self.last_duration_us,
         )?;
         self.file.flush()?;
+        self.file.get_ref().sync_all()?;
         self.finished = true;
         Ok(())
     }
@@ -304,7 +346,16 @@ pub fn extract_ltlog_columns<P: AsRef<Path>>(
     Ok((schema, time_ms, cols))
 }
 
-fn footer_sample_count(path: &Path) -> Option<u64> {
+/// What a finished log's footer says: its sample count and length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LtlogFooter {
+    pub samples: u64,
+    pub duration: Duration,
+}
+
+/// A finished log's footer, read from its last 28 bytes. `None` for a log
+/// still being written, or one cut short (a crash), which has none.
+pub fn read_ltlog_footer<P: AsRef<Path>>(path: P) -> Option<LtlogFooter> {
     let mut f = File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
     if len < 28 {
@@ -320,7 +371,31 @@ fn footer_sample_count(path: &Path) -> Option<u64> {
     if crc32fast::hash(&buf[4..24]) != crc {
         return None;
     }
-    Some(u64::from_le_bytes(buf[4..12].try_into().ok()?))
+    Some(LtlogFooter {
+        samples: u64::from_le_bytes(buf[4..12].try_into().ok()?),
+        duration: Duration::from_micros(u64::from_le_bytes(buf[16..24].try_into().ok()?)),
+    })
+}
+
+/// A log's length: its footer's, or for one cut short (no footer: the app
+/// crashed or was killed while recording) its last sample's time, read
+/// block by block.
+pub fn ltlog_length<P: AsRef<Path>>(path: P) -> Option<Duration> {
+    let path = path.as_ref();
+    if let Some(footer) = read_ltlog_footer(path) {
+        return Some(footer.duration);
+    }
+    let mut last = None;
+    visit_ltlog(path, |e| {
+        last = Some(e.timestamp);
+        Ok(())
+    })
+    .ok()?;
+    last
+}
+
+fn footer_sample_count(path: &Path) -> Option<u64> {
+    read_ltlog_footer(path).map(|f| f.samples)
 }
 
 fn write_header<W: Write>(w: &mut W, schema: &LtlogSchema) -> io::Result<()> {
@@ -518,6 +593,106 @@ fn find_sync<R: Read>(r: &mut R, block: &[u8; 4], footer: &[u8; 4]) -> io::Resul
     }
 }
 
+fn write_marker<W: Write>(w: &mut W, time: Duration, text: &str) -> io::Result<()> {
+    let mut end = text.len().min(MARKER_TEXT_MAX);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let text = &text.as_bytes()[..end];
+    let mut body = Vec::with_capacity(12 + text.len());
+    body.write_u64::<LittleEndian>(time.as_micros() as u64)?;
+    body.write_u32::<LittleEndian>(text.len() as u32)?;
+    body.extend_from_slice(text);
+    w.write_all(MARKER_SYNC)?;
+    w.write_all(&body)?;
+    w.write_u32::<LittleEndian>(crc32fast::hash(&body))?;
+    Ok(())
+}
+
+/// The markers in a log, in order. Blocks are stepped over, not read; a
+/// marker torn or corrupt (its checksum wrong) is left out.
+pub fn read_ltlog_markers<P: AsRef<Path>>(path: P) -> io::Result<Vec<LogMarker>> {
+    let mut r = BufReader::new(File::open(path)?);
+    read_header(&mut r)?;
+    let mut out = Vec::new();
+    let mut window = [0u8; 4];
+    if r.read_exact(&mut window).is_err() {
+        return Ok(out);
+    }
+    loop {
+        let mut step = true;
+        if &window == FOOTER_SYNC {
+            break;
+        }
+        if &window == BLOCK_SYNC {
+            let at = r.stream_position()?;
+            let lens = (|| -> io::Result<(u32, u32)> {
+                let raw = r.read_u32::<LittleEndian>()?;
+                let z = r.read_u32::<LittleEndian>()?;
+                r.read_u32::<LittleEndian>()?;
+                Ok((raw, z))
+            })();
+            match lens {
+                Ok((raw, z)) if z <= 64 * 1024 * 1024 && raw <= 128 * 1024 * 1024 => {
+                    r.seek_relative(i64::from(z))?;
+                    step = false;
+                }
+                // Not a real block: on from the byte after its sync.
+                Ok(_) => {
+                    r.seek(SeekFrom::Start(at))?;
+                }
+                Err(_) => break,
+            }
+        } else if &window == MARKER_SYNC {
+            let at = r.stream_position()?;
+            match read_marker_body(&mut r) {
+                Ok(Some(m)) => {
+                    out.push(m);
+                    step = false;
+                }
+                Ok(None) => {
+                    r.seek(SeekFrom::Start(at))?;
+                }
+                Err(_) => break,
+            }
+        }
+        if step {
+            window.copy_within(1.., 0);
+            let mut b = [0u8; 1];
+            if r.read(&mut b)? == 0 {
+                break;
+            }
+            window[3] = b[0];
+        } else if r.read_exact(&mut window).is_err() {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// A marker after its sync; `None` when its checksum is wrong.
+fn read_marker_body<R: Read>(r: &mut R) -> io::Result<Option<LogMarker>> {
+    let t_us = r.read_u64::<LittleEndian>()?;
+    let len = r.read_u32::<LittleEndian>()? as usize;
+    if len > MARKER_TEXT_MAX {
+        return Ok(None);
+    }
+    let mut text = vec![0u8; len];
+    r.read_exact(&mut text)?;
+    let crc = r.read_u32::<LittleEndian>()?;
+    let mut body = Vec::with_capacity(12 + len);
+    body.write_u64::<LittleEndian>(t_us)?;
+    body.write_u32::<LittleEndian>(len as u32)?;
+    body.extend_from_slice(&text);
+    if crc32fast::hash(&body) != crc {
+        return Ok(None);
+    }
+    Ok(Some(LogMarker {
+        time: Duration::from_micros(t_us),
+        text: String::from_utf8_lossy(&text).into_owned(),
+    }))
+}
+
 fn write_footer<W: Write>(
     w: &mut W,
     samples: u64,
@@ -579,6 +754,39 @@ mod tests {
         assert_eq!(read.len(), 3);
         assert!((read[1].values[0] - 1200.0).abs() < 0.01);
         assert_eq!(read[2].timestamp, Duration::from_millis(40));
+    }
+
+    #[test]
+    fn a_finished_log_says_its_length_and_an_unfinished_one_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("run.ltlog");
+        let entries = vec![sample(0, vec![800.0]), sample(1500, vec![900.0])];
+        write_ltlog(&path, &schema(&["rpm"]), &entries).unwrap();
+        assert_eq!(
+            read_ltlog_footer(&path),
+            Some(LtlogFooter {
+                samples: 2,
+                duration: Duration::from_millis(1500),
+            })
+        );
+
+        // Still being written: blocks, no footer yet.
+        let open = dir.path().join("open.ltlog");
+        let mut w = LtlogWriter::create(&open, &schema(&["rpm"])).unwrap();
+        w.push(&sample(0, vec![800.0])).unwrap();
+        w.flush_pending().unwrap();
+        assert_eq!(read_ltlog_footer(&open), None);
+        assert_eq!(read_ltlog_footer(dir.path().join("missing.ltlog")), None);
+
+        // Cut short (killed while recording): the length is the last
+        // sample's time.
+        w.push(&sample(2250, vec![900.0])).unwrap();
+        w.flush_pending().unwrap();
+        std::mem::forget(w);
+        assert_eq!(read_ltlog_footer(&open), None);
+        assert_eq!(ltlog_length(&open), Some(Duration::from_millis(2250)));
+        assert_eq!(ltlog_length(&path), Some(Duration::from_millis(1500)));
+        assert_eq!(ltlog_length(dir.path().join("missing.ltlog")), None);
     }
 
     #[test]
@@ -736,5 +944,79 @@ mod tests {
         assert_eq!(time.len(), 2);
         assert_eq!(cols[0], vec![40.0, 55.0]);
         assert!(cols[1].is_empty());
+    }
+
+    #[test]
+    fn markers_sit_between_samples_and_old_readers_skip_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m.ltlog");
+        let mut w = LtlogWriter::create(&path, &schema(&["rpm"])).unwrap();
+        for i in 0..300u64 {
+            w.push(&sample(i * 10, vec![i as f64])).unwrap();
+            if i == 100 {
+                w.push_marker(Duration::from_millis(1000), "Third gear pull")
+                    .unwrap();
+            }
+            if i == 250 {
+                w.push_marker(Duration::from_millis(2500), "Marker 2")
+                    .unwrap();
+            }
+        }
+        w.finish().unwrap();
+
+        let markers = read_ltlog_markers(&path).unwrap();
+        assert_eq!(
+            markers,
+            [
+                LogMarker {
+                    time: Duration::from_millis(1000),
+                    text: "Third gear pull".into()
+                },
+                LogMarker {
+                    time: Duration::from_millis(2500),
+                    text: "Marker 2".into()
+                },
+            ]
+        );
+        // The samples read as before, every one of them.
+        let (_, entries) = read_ltlog(&path).unwrap();
+        assert_eq!(entries.len(), 300);
+        assert_eq!(entries[299].values, vec![299.0]);
+        assert_eq!(ltlog_length(&path), Some(Duration::from_millis(2990)));
+    }
+
+    #[test]
+    fn a_torn_marker_is_left_out_and_a_long_one_is_cut() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.ltlog");
+        let mut w = LtlogWriter::create(&path, &schema(&["rpm"])).unwrap();
+        w.push(&sample(0, vec![1.0])).unwrap();
+        w.push_marker(Duration::from_millis(5), &"é".repeat(150))
+            .unwrap();
+        w.push_marker(Duration::from_millis(9), "kept").unwrap();
+        w.push(&sample(10, vec![2.0])).unwrap();
+        drop(w);
+        let markers = read_ltlog_markers(&path).unwrap();
+        assert_eq!(markers.len(), 2);
+        assert_eq!(
+            markers[0].text.chars().count(),
+            MARKER_TEXT_MAX / 2,
+            "cut on a char"
+        );
+
+        // Flip a byte of the second marker's text: it goes, the rest stays.
+        let mut bytes = std::fs::read(&path).unwrap();
+        let at = bytes.windows(4).position(|w| w == b"kept").unwrap();
+        bytes[at] ^= 0xff;
+        std::fs::write(&path, &bytes).unwrap();
+        let markers = read_ltlog_markers(&path).unwrap();
+        assert_eq!(markers.len(), 1);
+        assert_eq!(read_ltlog(&path).unwrap().1.len(), 2);
+
+        // Cut off inside a marker (a crash): the ones before it read.
+        let cut = bytes.windows(4).position(|w| w == b"LTMK").unwrap() + 10;
+        std::fs::write(&path, &bytes[..cut]).unwrap();
+        assert_eq!(read_ltlog_markers(&path).unwrap(), []);
+        assert_eq!(read_ltlog(&path).unwrap().1.len(), 1);
     }
 }

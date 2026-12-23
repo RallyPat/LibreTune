@@ -2933,6 +2933,24 @@ impl Connection {
         }
     }
 
+    /// Read what the ECU has printed since the last read (rusEFI family,
+    /// modern protocol): one 'G' (TS_GET_TEXT), its `msg` entries as lines.
+    /// Empty on the legacy protocol, which has no buffered output.
+    pub fn poll_text(&mut self) -> Result<String, ProtocolError> {
+        if !self.use_modern_protocol {
+            return Ok(String::new());
+        }
+        let response = self.send_packet(Packet::new(vec![b'G']))?;
+        let text = match response.payload.split_first() {
+            Some((0, rest)) => rest,
+            Some((_, _)) => &response.payload[..],
+            None => &[],
+        };
+        Ok(Self::parse_rusefi_text_output(&String::from_utf8_lossy(
+            text,
+        )))
+    }
+
     /// Drain the ECU's text output buffer by sending 'G' until empty.
     /// This discards stale boot messages, periodic status, wave charts, etc.
     fn drain_text_buffer(&mut self) {

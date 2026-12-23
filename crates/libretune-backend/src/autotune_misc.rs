@@ -41,7 +41,7 @@ fn check_definition_matches(
 /// The session runs in the backend and survives the AutoTune view unmounting
 /// (e.g. switching to the dashboard and back). The view calls this on mount to
 /// re-attach instead of assuming no session exists.
-#[derive(serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutotuneStatus {
     pub running: bool,
@@ -62,14 +62,14 @@ pub struct AutotuneStatus {
 }
 
 /// One row of the rejection tally exposed by [`AutotuneStatus`].
-#[derive(serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutotuneRejectionCount {
     pub reason: String,
     pub count: u64,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AutoTuneHeatEntry {
     pub cell_x: usize,
     pub cell_y: usize,
@@ -81,6 +81,28 @@ pub struct AutoTuneHeatEntry {
 }
 
 impl Backend {
+    /// Send AutoTune's recommendations; one entry in the change history.
+    pub async fn send_autotune_recommendations(&self, table_name: String) -> BackendResult<()> {
+        use libretune_core::tune::history::Source;
+        self.record_history(Source::You).await;
+        let sent = self.send_autotune_recommendations_inner(table_name).await;
+        self.record_history(Source::AutoTune).await;
+        sent
+    }
+
+    /// Send and burn AutoTune's recommendations; an entry and a burn marker
+    /// in the change history.
+    pub async fn burn_autotune_recommendations(&self, table_name: String) -> BackendResult<()> {
+        use libretune_core::tune::history::{Mark, Source};
+        self.record_history(Source::You).await;
+        let burned = self.burn_autotune_recommendations_inner(table_name).await;
+        self.record_history(Source::AutoTune).await;
+        if burned.is_ok() {
+            self.mark_history(Mark::Burned).await;
+        }
+        burned
+    }
+
     pub async fn get_autotune_status(&self) -> BackendResult<AutotuneStatus> {
         let config_guard = self.autotune_config.lock().await;
         // Sample tallies come from the live state, not the config, so the
@@ -89,10 +111,7 @@ impl Backend {
         let rejections = state_guard
             .rejection_counts()
             .into_iter()
-            .map(|(reason, count)| AutotuneRejectionCount {
-                reason: reason.to_string(),
-                count,
-            })
+            .map(|(reason, count)| AutotuneRejectionCount { reason, count })
             .collect();
         let accepted_samples = state_guard.total_samples();
         Ok(match config_guard.as_ref() {
@@ -186,7 +205,16 @@ impl Backend {
             .as_ref()
             .and_then(|config| config.secondary_table_name.clone());
 
-        let recs = if matches!(
+        // By the table each state holds, which outlives a stop (the
+        // config doesn't): after a stop the second table's review read the
+        // first's proposals.
+        let held = match table_name.as_deref() {
+            Some(t) => self.autotune_state_of(t).await,
+            None => None,
+        };
+        let recs = if let Some(state) = held {
+            state.lock().await.get_recommendations()
+        } else if matches!(
             (table_name.as_deref(), secondary_name.as_deref()),
             (Some(table), Some(secondary)) if table == secondary
         ) {
@@ -246,7 +274,7 @@ impl Backend {
     /// * `table_name` - Target VE table name
     ///
     /// Returns: Nothing on success
-    pub async fn send_autotune_recommendations(&self, table_name: String) -> BackendResult<()> {
+    async fn send_autotune_recommendations_inner(&self, table_name: String) -> BackendResult<()> {
         let session_signature = {
             let config_guard = self.autotune_config.lock().await;
             config_guard
@@ -418,7 +446,7 @@ impl Backend {
     /// * `table_name` - Target table to burn
     ///
     /// Returns: Nothing on success
-    pub async fn burn_autotune_recommendations(&self, table_name: String) -> BackendResult<()> {
+    async fn burn_autotune_recommendations_inner(&self, table_name: String) -> BackendResult<()> {
         let session_signature = self
             .autotune_config
             .lock()

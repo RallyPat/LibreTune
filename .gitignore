@@ -14,9 +14,11 @@
 .DS_Store
 Thumbs.db
 
-# Node (for Tauri frontend)
-node_modules/
-dist/
+# Installers (scripts/package.sh)
+/dist/
+
+# What a checkout of the old Tauri app leaves behind (node_modules, dist)
+/crates/libretune-app/
 
 # Logs
 *.log
@@ -33,12 +35,6 @@ dist/
 
 # Reference materials (not for distribution)
 /reference/
-
-# Release build outputs
-/releases/linux/
-/releases/macos/
-/releases/windows/
-/releases/BUILD_INFO.txt.impeccable/
 
 # Python bytecode (scripts/*.py)
 __pycache__/

@@ -1,0 +1,33 @@
+# AI Assistant
+
+The assistant answers questions about your tune, your logs and what the engine is doing, and proposes changes. It uses your own AI account, or a model running on your computer.
+
+![Proposals from the assistant, accepted or rejected one by one.](../screenshots/assistant-review.png)
+
+**An AI can be confidently wrong.** A bad fuel or ignition value can damage an engine. Read each proposal as you would one from a stranger on a forum.
+
+## Setting it up
+
+In **Settings › AI Assistant**:
+
+1. Read the risk and accept it.
+2. Pick a provider: Anthropic, OpenAI, Google, another service that speaks OpenAI's language, or Ollama and LM Studio, which run on your computer.
+3. Paste the API key, or sign in. Keys go into the system's keychain, never into the project.
+4. Choose what it may do:
+   - **Read only** looks and explains, and proposes nothing.
+   - **Propose tune changes** is for tables.
+   - **Propose configuration changes** adds settings and Lua scripts.
+
+What you ask, and the parts of the tune and logs it reads, go to the provider you picked. With Ollama or LM Studio on this computer, they stay here.
+
+## Asking
+
+⌘I (Ctrl+I) opens it at the side of the window. **Ask** on a table starts a question about that table. While it works, it says what it is reading; **Stop** ends it.
+
+Good questions are narrow ones: "Is there a dip in the VE table around 3000 rpm?" gets a better answer than "tune my car".
+
+## Its proposals
+
+Each one shows the old value and the new, and a warning if it is large or risky. Accept or reject them one at a time, then press **Apply**. That writes to the ECU's working memory and saves a restore point first. Undo takes it back. **It never burns.**
+
+Chats are kept with the project.

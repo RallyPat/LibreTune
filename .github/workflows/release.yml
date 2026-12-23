@@ -27,34 +27,31 @@ jobs:
     timeout-minutes: 5
     outputs:
       tag_name: ${{ steps.get_version.outputs.VERSION || 'manual' }}
-      # JSON merged into tauri.conf.json by `tauri build --config` (RFC 7396).
-      # Tag builds stamp the version from the tag and produce signed updater
-      # artifacts; manual runs build exactly what is in the repo, unsigned.
-      tauri_config: ${{ steps.get_version.outputs.TAURI_CONFIG || '{}' }}
+      # What the app calls itself: the tag's version, or a numbered one for a
+      # manual run (which is neither signed nor published).
+      version: ${{ steps.get_version.outputs.APP_VERSION }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Get version from tag
+      - name: Get version
         id: get_version
-        if: startsWith(github.ref, 'refs/tags/')
         run: |
-          VERSION=${GITHUB_REF#refs/tags/}
-          echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
-          SEMVER=${VERSION#v}
-          echo "TAURI_CONFIG={\"version\":\"$SEMVER\",\"bundle\":{\"createUpdaterArtifacts\":true}}" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            VERSION=${GITHUB_REF#refs/tags/}
+            echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
+            echo "APP_VERSION=${VERSION#v}" >> "$GITHUB_OUTPUT"
+          else
+            # Numeric: the .msi takes no other pre-release.
+            echo "APP_VERSION=0.2.0-${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Require updater signing key for tagged releases
         if: startsWith(github.ref, 'refs/tags/')
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
-          pubkey="$(jq -r '.plugins.updater.pubkey' crates/libretune-app/src-tauri/tauri.conf.json)"
-          if [ -z "$pubkey" ]; then
-            echo "::error::plugins.updater.pubkey in tauri.conf.json is empty; see CONTRIBUTING.md → Release Builds"
-            exit 1
-          fi
           if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            echo "::error::TAURI_SIGNING_PRIVATE_KEY secret is not set; see CONTRIBUTING.md → Release Builds"
+            echo "::error::TAURI_SIGNING_PRIVATE_KEY secret is missing; see CONTRIBUTING.md → Release Builds"
             exit 1
           fi
 
@@ -62,7 +59,7 @@ jobs:
     name: Build Linux
     needs: create-release
     # Build on the OLDEST supported Ubuntu, not ubuntu-latest. The AppImage
-    # bundles WebKitGTK/GLib/etc. from the build host but relies on the user's
+    # bundles some libraries from the build host but relies on the user's
     # system glibc, so every bundled lib must link against a glibc no newer
     # than the oldest distro we support. ubuntu-latest moved to 26.04
     # (glibc 2.43), which broke the AppImage on Ubuntu 24.04 / Mint 22
@@ -78,37 +75,25 @@ jobs:
 
       - uses: ./.github/actions/setup-linux-deps
 
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: crates/libretune-app/package-lock.json
+      - uses: ./.github/actions/setup-packager
 
-      - name: Install frontend dependencies
-        working-directory: crates/libretune-app
-        run: npm ci
-
-      - name: Build Tauri app (Linux)
-        working-directory: crates/libretune-app
+      - name: Build and package (Linux)
+        shell: bash
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ startsWith(github.ref, 'refs/tags/') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
-        run: npx tauri build --target x86_64-unknown-linux-gnu --config '${{ needs.create-release.outputs.tauri_config }}'
+          # Named for the app this key was made for; the installed copies
+          # trust it, so it stays.
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ startsWith(github.ref, 'refs/tags/') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: scripts/package.sh --version '${{ needs.create-release.outputs.version }}' --target x86_64-unknown-linux-gnu
 
       - name: Check AppImage glibc baseline
-        run: scripts/check-appimage-glibc.sh 2.35
-
-      - uses: ./.github/actions/collect-tauri-artifacts
-        with:
-          platform: linux
-          dest: crates/libretune-app/artifacts/linux
+        run: scripts/check-appimage-glibc.sh 2.35 dist/*.AppImage
 
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-x86_64
-          path: crates/libretune-app/artifacts/linux/*
+          path: dist/*
           if-no-files-found: error
           retention-days: 30
 
@@ -124,34 +109,22 @@ jobs:
         with:
           cache_key: release-windows
 
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: crates/libretune-app/package-lock.json
+      - uses: ./.github/actions/setup-packager
 
-      - name: Install frontend dependencies
-        working-directory: crates/libretune-app
-        run: npm ci
-
-      - name: Build Tauri app (Windows)
-        working-directory: crates/libretune-app
+      - name: Build and package (Windows)
+        shell: bash
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ startsWith(github.ref, 'refs/tags/') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
-        run: npx tauri build --target x86_64-pc-windows-msvc --config '${{ needs.create-release.outputs.tauri_config }}'
-
-      - uses: ./.github/actions/collect-tauri-artifacts
-        with:
-          platform: windows
-          dest: crates/libretune-app/artifacts/windows
+          # Named for the app this key was made for; the installed copies
+          # trust it, so it stays.
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ startsWith(github.ref, 'refs/tags/') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: scripts/package.sh --version '${{ needs.create-release.outputs.version }}' --target x86_64-pc-windows-msvc
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-x86_64
-          path: crates/libretune-app/artifacts/windows/*
+          path: dist/*
           if-no-files-found: error
           retention-days: 30
 
@@ -167,46 +140,36 @@ jobs:
         with:
           cache_key: release-macos
 
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: crates/libretune-app/package-lock.json
-
-      - name: Install frontend dependencies
-        working-directory: crates/libretune-app
-        run: npm ci
-
       - name: Add Rust targets
         run: |
           rustup target add aarch64-apple-darwin
           rustup target add x86_64-apple-darwin
 
-      - name: Build Tauri app (macOS ARM)
-        working-directory: crates/libretune-app
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ startsWith(github.ref, 'refs/tags/') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
-        run: npx tauri build --target aarch64-apple-darwin --config '${{ needs.create-release.outputs.tauri_config }}'
+      - uses: ./.github/actions/setup-packager
 
-      - name: Build Tauri app (macOS Intel)
-        working-directory: crates/libretune-app
+      - name: Build and package (Apple Silicon)
+        shell: bash
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ startsWith(github.ref, 'refs/tags/') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
-        run: npx tauri build --target x86_64-apple-darwin --config '${{ needs.create-release.outputs.tauri_config }}'
+          # Named for the app this key was made for; the installed copies
+          # trust it, so it stays.
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ startsWith(github.ref, 'refs/tags/') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: scripts/package.sh --version '${{ needs.create-release.outputs.version }}' --target aarch64-apple-darwin
 
-      - uses: ./.github/actions/collect-tauri-artifacts
-        with:
-          platform: macos
-          dest: crates/libretune-app/artifacts/macos
+      - name: Build and package (Intel)
+        shell: bash
+        env:
+          # Named for the app this key was made for; the installed copies
+          # trust it, so it stays.
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ startsWith(github.ref, 'refs/tags/') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: scripts/package.sh --version '${{ needs.create-release.outputs.version }}' --target x86_64-apple-darwin
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-aarch64-x86_64
-          path: crates/libretune-app/artifacts/macos/*
+          path: dist/*
           if-no-files-found: error
           retention-days: 30
 
@@ -226,7 +189,7 @@ jobs:
           merge-multiple: false
 
       # The in-app updater reads releases/latest/download/latest.json. Build it
-      # from the .sig files the bundler emitted, and refuse to publish unless
+      # from the .sig files scripts/package.sh made, and refuse to publish unless
       # every platform's signature verifies against the public key the app
       # ships with — a wrong key would otherwise only surface on users' machines.
       - name: Build and verify updater manifest
@@ -237,8 +200,7 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           sudo apt-get update -q && sudo apt-get install -y -q minisign
-          jq -r '.plugins.updater.pubkey' crates/libretune-app/src-tauri/tauri.conf.json \
-            | base64 -d > updater.pub
+          base64 -d packaging/updater.pub > updater.pub
 
           one() { # one <glob> → exactly one match or fail
             local m=( $1 )
@@ -255,7 +217,7 @@ jobs:
             [ -f "$sig" ] || { echo "::error::missing signature $sig"; exit 1; }
             base64 -d "$sig" > /tmp/sig.minisig
             minisign -Vq -p updater.pub -x /tmp/sig.minisig -m "$2" \
-              || { echo "::error::signature of $2 does not verify against plugins.updater.pubkey"; exit 1; }
+              || { echo "::error::signature of $2 does not verify against packaging/updater.pub"; exit 1; }
             # -c: one compact line per entry (jq pretty-prints by default, which
             # would break the entry-count check below).
             jq -c -n --arg k "$1" --arg sig "$(cat "$sig")" \
@@ -270,9 +232,10 @@ jobs:
           mac_arm="$(one 'artifacts/macos-aarch64-x86_64/*_aarch64-apple-darwin.app.tar.gz')"
           mac_x64="$(one 'artifacts/macos-aarch64-x86_64/*_x86_64-apple-darwin.app.tar.gz')"
 
-          # The plugin looks up "<target>-<arch>-<installer>" first and falls
-          # back to "<target>-<arch>", so a .deb install must not be handed an
-          # AppImage. Generic keys point at the documented default installer.
+          # The app looks up "<system>-<arch>-<installer>" for the kind it was
+          # installed with, so a .deb install is not handed an AppImage. The
+          # Tauri app (0.1.x) reads the same file, and falls back to
+          # "<system>-<arch>": keep both, or its users stop being updated.
           : > /tmp/platforms.jsonl
           entry linux-x86_64-appimage "$appimage"
           entry linux-x86_64-deb      "$deb"
