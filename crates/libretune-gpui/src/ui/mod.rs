@@ -16,7 +16,7 @@
 //! | `keycap.rs` | [`keycaps`] | `.kbd-key.lg` |
 //! | `palette.rs` | [`pick_frame`], [`pick_group`], [`pick_row`], [`key_hint`] | `.pick`, `.pick-group`, `.pick-row`, `.key-hint` |
 //! | `grid.rs` | [`grid_frame`], [`grid_row`], [`grid_head`], [`grid_corner`], [`grid_cell`] ([`CellLook`]), [`grid_editor`], [`grid_trail`] | `.grid`, `.trail`, `th`, `td.sel/.live/.lock/.mod/.bad/.pending/.editing/.few/.rej`, `.h0`–`.h7` |
-//! | `gauge.rs` | [`number_card`], [`missing_card`], [`bar_card`], [`dial_card`], [`graph_card`], [`trend_card`] ([`Reading`], [`Scale`], [`History`], [`TrendLine`], [`Level`]), [`indicator`] | `.gauge`, `.gauge .bar/.dial/.spark/.trend`, `.gauge-light` |
+//! | `gauge.rs` | [`number_card`], [`missing_card`], [`bar_card`], [`dial_card`], [`graph_card`], [`trend_card`], [`gauge_plain`], [`trend_plain`] ([`Reading`], [`Scale`], [`History`], [`TrendLine`], [`Level`]), [`indicator`] | `.gauge`, `.gauge .bar/.dial/.spark/.trend`, `.gauge.plain`, `.gauge-light` |
 //! | `pen.rs` | [`pen::Pen`]: canvas drawing (boxes, arcs, bands, lines, text) for the graphics above | — |
 //! | `plot.rs` | [`curve_plot`] ([`PlotData`]), [`line_plot`] ([`LinePlot`], [`PlotLine`], [`LineLook`]), [`step_plot`] ([`StepPlot`]), [`series_plot`] ([`SeriesPlot`], [`Series`], [`SeriesMark`]), [`line_key`], [`band_key`], [`window_grip`] | `.plot`, `.lplot`, `.stepplot`, `.splot`, `.lkey`, `.grip` |
 //! | `surface.rs` | [`table_surface`] ([`SurfaceLook`]), [`surface_marks`] ([`Picked`]), [`surface_info`] | `.surface`, `.surface-info` |

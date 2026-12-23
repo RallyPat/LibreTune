@@ -5,6 +5,7 @@
 //! again after each write, so siblings whose conditions changed follow.
 
 use crate::constant_values::{collect_scalar_constant_values, read_constant_from_cache_or_tune};
+use crate::ini_meta::{gauge_expr_context, gauge_info, GaugeInfo};
 use crate::table_internals::ValueFormat;
 use crate::{Backend, BackendResult};
 use libretune_core::ini::expression::{evaluate, evaluate_display_string, Parser, StringContext};
@@ -89,8 +90,18 @@ pub enum Item {
     /// rusEFI's CAN wideband controller, live ([`wideband`]): drawn
     /// beside the `canReWidebandNewTools` panel.
     Wideband,
-    /// Something this page doesn't draw yet (a gauge, an indicator or
-    /// readout panel, a port editor…), by kind and name.
+    /// A gauge of the INI's `[GaugeConfigurations]`, its range and limits
+    /// worked out for the tune.
+    Gauge(GaugeInfo),
+    /// A `liveGraph`: channels drawn over the last seconds. No title when
+    /// the INI only calls it "Graph".
+    Graph {
+        name: String,
+        title: Option<String>,
+        lines: Vec<GraphLine>,
+    },
+    /// Something this page doesn't draw (a port editor, a name the INI
+    /// doesn't define…), by kind and name.
     Other {
         what: String,
         name: String,
@@ -185,6 +196,14 @@ pub struct Readout {
     pub title: String,
     pub units: String,
     pub digits: u8,
+}
+
+/// One channel on a `liveGraph`.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct GraphLine {
+    pub channel: String,
+    pub label: String,
+    pub units: String,
 }
 
 /// What an INI colour means on a light, in the theme's terms.
@@ -407,6 +426,8 @@ struct Walk<'a, J: Judge> {
     strings: Vec<String>,
     /// The lights' expressions, for the constants they read.
     expressions: Vec<String>,
+    /// What gauges' ranges are worked out in, made for the first gauge.
+    gauge_context: Option<HashMap<String, f64>>,
 }
 
 impl<J: Judge> Walk<'_, J> {
@@ -578,10 +599,21 @@ impl<J: Judge> Walk<'_, J> {
                         .unwrap_or_default(),
                 })
             }
-            C::LiveGraph { name, .. } => Some(Item::Other {
-                what: "liveGraph".into(),
-                name: name.clone(),
-            }),
+            C::LiveGraph {
+                name,
+                title,
+                channels,
+                ..
+            } => {
+                let title = self.judge.display(title);
+                let title = title.trim();
+                Some(Item::Graph {
+                    name: name.clone(),
+                    title: (!title.is_empty() && !title.eq_ignore_ascii_case("graph"))
+                        .then(|| title.to_string()),
+                    lines: channels.iter().filter_map(|c| self.graph_line(c)).collect(),
+                })
+            }
             C::Table { name } => Some(self.named_panel(name, None, depth)),
             C::Indicator {
                 expression,
@@ -610,11 +642,45 @@ impl<J: Judge> Walk<'_, J> {
                     enabled,
                 })
             }
-            C::Gauge { name, .. } => Some(Item::Other {
-                what: "gauge".into(),
-                name: name.clone(),
-            }),
+            C::Gauge { name, .. } => Some(self.gauge(name)),
         }
+    }
+
+    fn gauge(&mut self, name: &str) -> Item {
+        let Some(gauge) = self.def.gauges.get(name) else {
+            return Item::Other {
+                what: "missing gauge".into(),
+                name: name.into(),
+            };
+        };
+        let title = self.judge.display(&gauge.title);
+        let units = self.judge.display(&gauge.units);
+        let context = match (&self.gauge_context, &self.values) {
+            (None, Some(v)) => self
+                .gauge_context
+                .insert(gauge_expr_context(v.def, v.tune, v.cache)),
+            // The first pass has no values, and keeps nothing it makes.
+            _ => self.gauge_context.get_or_insert_default(),
+        };
+        Item::Gauge(gauge_info(gauge, context, title, units))
+    }
+
+    /// A `graphLine`: the channel comes first, a range may follow.
+    fn graph_line(&mut self, line: &str) -> Option<GraphLine> {
+        let name = line.split(',').next().unwrap_or_default().trim();
+        if name.is_empty() {
+            return None;
+        }
+        let channel = self.def.output_channels.get(name);
+        let label = channel
+            .and_then(|c| c.label.clone())
+            .filter(|l| !l.trim().is_empty());
+        let units = channel.map(|c| c.units.clone()).unwrap_or_default();
+        Some(GraphLine {
+            channel: name.to_string(),
+            label: label.map_or_else(|| name.to_string(), |l| self.judge.display(&l)),
+            units: self.judge.display(&units),
+        })
     }
 
     /// A panel by name: a dialog (or `std_*` panel), a table, a curve, or
@@ -799,6 +865,7 @@ impl Backend {
                 values: None,
                 strings: Vec::new(),
                 expressions: Vec::new(),
+                gauge_context: None,
             };
             let dialog = walk
                 .dialog(&name)
@@ -828,6 +895,7 @@ impl Backend {
                 }),
                 strings: Vec::new(),
                 expressions: Vec::new(),
+                gauge_context: None,
             };
             let dialog = walk
                 .dialog(&name)
@@ -936,6 +1004,14 @@ dialog = presets, "Presets"
         settingOption = "Zero", level=0, greyed=0
         settingOption = "Some", level=1.5, greyed=3
 
+dialog = meters, "Meters"
+    gauge = levelGauge, West
+    gauge = goneGauge
+    liveGraph = meters_1, "Graph", South
+        graphLine = speed
+        graphLine = unknown, "x", 0, 100
+    liveGraph = meters_2, "Speeds", South
+
 dialog = onlyWhenOn, ""
     field = "Shown when on", greyed, { mode == 2 }, {}
 
@@ -947,7 +1023,47 @@ dialog = outer, "Outer"
     panel = inner, West
     panel = gone, East, {}, { mode == 2 }
     panel = onlyWhenOn, South
+
+[GaugeConfigurations]
+levelGauge = speed, "Speed", "rpm", 0, { level * 100 }, 10, 20, { level * 80 }, 900, 1, 1
+
+[OutputChannels]
+ochBlockSize = 4
+speed = scalar, U16, 0, "rpm", 1, 0
 "##;
+
+    #[tokio::test]
+    async fn gauges_and_graphs_come_ready_to_draw() {
+        let _symbols = crate::test_fixtures::INI_SYMBOLS.lock().await;
+        let session = Backend::new(crate::testing::RecordingHost::new());
+        let def = crate::test_fixtures::parse(DIALOG_INI);
+        let mut cache = libretune_core::tune::TuneCache::from_definition(&def);
+        // level (offset 1) is 50 × 0.1 = 5.
+        let mut bytes = vec![0; 16];
+        bytes[1] = 50;
+        cache.load_page(def.constants["mode"].page, bytes);
+        *session.tune_cache.lock().await = Some(cache);
+        *session.definition.lock().await = Some(def);
+        let page = session.dialog_page("meters".into()).await.unwrap();
+        let [Item::Gauge(gauge), Item::Other { what, name }, Item::Graph { title, lines, .. }, Item::Graph { title: named, .. }] =
+            &page.body.items[..]
+        else {
+            panic!("{:?}", page.body.items)
+        };
+        assert_eq!((gauge.channel.as_str(), gauge.lo), ("speed", 0.));
+        assert_eq!((gauge.hi, gauge.high_warning), (500., 400.), "from level");
+        assert_eq!(
+            (what.as_str(), name.as_str()),
+            ("missing gauge", "goneGauge")
+        );
+        assert_eq!(*title, None, "\"Graph\" says nothing");
+        assert_eq!(named.as_deref(), Some("Speeds"));
+        let lines: Vec<_> = lines
+            .iter()
+            .map(|l| (l.channel.as_str(), l.units.as_str()))
+            .collect();
+        assert_eq!(lines, [("speed", "rpm"), ("unknown", "")]);
+    }
 
     #[test]
     fn choices_leave_out_invalid_and_name_empty_ones() {

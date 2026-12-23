@@ -677,6 +677,14 @@ impl TableView {
                 cx.listener(|this, _, _, _| this.turning = None),
             )
             .on_scroll(cx.listener(|this, e: &gpui_kit::ScrollEvent, _, cx| {
+                // In a dialog the wheel scrolls the page; with Cmd or Ctrl
+                // held it zooms here.
+                if this.in_dialog {
+                    if !e.modifiers.secondary(cx) {
+                        return;
+                    }
+                    cx.stop_propagation();
+                }
                 let dy = f32::from(e.delta.pixel_delta(px(16.)).y);
                 if dy != 0.0 {
                     this.camera = this.camera.zoomed(f64::from((dy / 300.0).exp()));
@@ -3002,17 +3010,7 @@ impl Render for TableView {
                 .child(page_heading(self.target.clone(), "Table", &lt))
                 .into_any_element();
         };
-        let this = cx.entity().downgrade();
-        let switch = segmented(
-            "table-mode",
-            vec![("Grid", Mode::Grid), ("3D", Mode::Surface)],
-            self.mode,
-            &lt,
-            move |mode, cx| {
-                let _ = this.update(cx, |this, cx| this.set_mode(mode, cx));
-            },
-        )
-        .icons(&[crate::assets::icon::GRID, crate::assets::icon::SURFACE]);
+        let switch = mode_buttons(&cx.entity(), self.mode, &lt);
         let body = match self.mode {
             Mode::Grid => self.grid(&data, &prefs, &lt, cx).into_any_element(),
             Mode::Surface => self.surface_view(&data, &prefs, &lt, cx).into_any_element(),
@@ -3088,6 +3086,28 @@ impl Render for TableView {
         .child(self.status(&data, &prefs, &lt))
         .into_any_element()
     }
+}
+
+/// The Grid / 3D switch of a table drawn in a dialog, whose heading is the
+/// dialog's.
+pub fn mode_switch(view: &Entity<TableView>, lt: &Lt, cx: &App) -> impl IntoElement {
+    mode_buttons(view, view.read(cx).mode, lt)
+}
+
+fn mode_buttons(view: &Entity<TableView>, mode: Mode, lt: &Lt) -> impl IntoElement {
+    let view = view.downgrade();
+    div().id(("table-mode-of", view.entity_id())).child(
+        segmented(
+            "table-mode",
+            vec![("Grid", Mode::Grid), ("3D", Mode::Surface)],
+            mode,
+            lt,
+            move |mode, cx| {
+                let _ = view.update(cx, |this, cx| this.set_mode(mode, cx));
+            },
+        )
+        .icons(&[crate::assets::icon::GRID, crate::assets::icon::SURFACE]),
+    )
 }
 
 /// A table's columns and rows.

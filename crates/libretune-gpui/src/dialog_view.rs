@@ -7,7 +7,7 @@
 //! whose conditions changed follow. West / East panels sit side by side, as
 //! do all of a panel's panels when the INI asks for `xAxis`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::DropdownMenu as _;
@@ -17,8 +17,10 @@ use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use libretune_backend::dialog_page::{
-    wideband, Control, DialogPage, Field, Item, Light, Panel, TextStyle, Tone as LightTone,
+    wideband, Control, DialogPage, Field, GraphLine, Item, Light, Panel, TextStyle,
+    Tone as LightTone,
 };
+use libretune_backend::ini_meta::GaugeInfo;
 use libretune_core::display_units::UnitPrefs;
 use libretune_core::ini::expression::{evaluate, identifiers, Expr, Parser};
 use libretune_core::table_grid;
@@ -83,6 +85,8 @@ pub struct DialogView {
     exprs: HashMap<String, Option<Expr>>,
     /// What the live parts show, to redraw only when that changes.
     shown_live: Vec<String>,
+    /// The last values of the channels on its live graphs, oldest first.
+    history: HashMap<String, VecDeque<f64>>,
     #[cfg(debug_assertions)]
     debug_op: Option<String>,
     /// The project, for the tables' saved view settings.
@@ -221,6 +225,7 @@ impl DialogView {
             live: HashMap::new(),
             exprs: HashMap::new(),
             shown_live: Vec::new(),
+            history: HashMap::new(),
             #[cfg(debug_assertions)]
             debug_op: std::env::var("LIBRETUNE_DEBUG_DIALOG_OP").ok(),
             #[cfg(debug_assertions)]
@@ -404,6 +409,7 @@ impl DialogView {
         self.watch.clear();
         self.exprs.clear();
         let mut lights = Vec::new();
+        let mut graphed = Vec::new();
         each_item(&page.body, &mut |item| match item {
             Item::Live { channel, .. } => {
                 self.watch.insert(channel.clone());
@@ -412,11 +418,20 @@ impl DialogView {
                 self.watch
                     .extend(readouts.iter().map(|r| r.channel.clone()));
             }
+            Item::Gauge(gauge) => {
+                self.watch.insert(gauge.channel.clone());
+            }
+            Item::Graph { lines, .. } => graphed.extend(lines.iter().map(|l| l.channel.clone())),
             Item::Indicator(light) => lights.push(light.expression.clone()),
             Item::Lights { lights: l, .. } => lights.extend(l.iter().map(|l| l.expression.clone())),
             Item::Wideband => self.watch.extend(wideband::channels().map(String::from)),
             _ => {}
         });
+        self.watch.extend(graphed.iter().cloned());
+        self.history.retain(|name, _| graphed.contains(name));
+        for name in graphed {
+            self.history.entry(name).or_default();
+        }
         for expression in lights {
             self.watch.extend(
                 identifiers(&expression)
@@ -627,11 +642,71 @@ impl DialogView {
                 None => self.live.remove(name),
             };
         }
+        let mut moved = false;
+        for (name, past) in &mut self.history {
+            if let Some(v) = values.get(name) {
+                if past.len() == crate::dash::HISTORY {
+                    past.pop_front();
+                }
+                past.push_back(*v);
+                moved = true;
+            }
+        }
         let shown = self.live_texts(cx);
-        if shown != self.shown_live {
+        if moved || shown != self.shown_live {
             self.shown_live = shown;
             cx.notify();
         }
+    }
+
+    /// The INI's gauges, in as many columns as fit.
+    fn gauges(&self, gauges: &[&GaugeInfo], lt: &Lt, cx: &App) -> AnyElement {
+        let prefs = Units::get(cx);
+        let shown = gauges
+            .iter()
+            .map(|g| crate::dash::ini_gauge(g, self.live.get(&g.channel).copied(), &prefs, lt))
+            .collect();
+        div()
+            .px(px(16.))
+            .py(px(6.))
+            .child(in_columns(shown, gauges.len().min(4), GAUGE_MIN_W, 20.))
+            .into_any_element()
+    }
+
+    /// A `liveGraph`: its channels' last values, each on its own range.
+    fn graph(&self, title: Option<&str>, lines: &[GraphLine], lt: &Lt, cx: &App) -> AnyElement {
+        let prefs = Units::get(cx);
+        let lines: Vec<crate::ui::TrendLine> = lines
+            .iter()
+            .enumerate()
+            .map(|(i, line)| {
+                let (value, units) = crate::readouts::shown(
+                    self.live.get(&line.channel).copied(),
+                    &line.units,
+                    None,
+                    &prefs,
+                );
+                crate::ui::TrendLine {
+                    label: line.label.clone().into(),
+                    value: format!("{value} {units}").trim().to_string().into(),
+                    color: lt.colors.series[i % lt.colors.series.len()],
+                    points: self
+                        .history
+                        .get(&line.channel)
+                        .map(on_own_range)
+                        .unwrap_or_default(),
+                }
+            })
+            .collect();
+        div()
+            .px(px(16.))
+            .py(px(6.))
+            .child(div().h(px(170.)).child(crate::ui::trend_plain(
+                title.map(|t| t.to_string().into()),
+                &lines,
+                lt,
+            )))
+            .into_any_element()
     }
 
     /// Every live value and light as shown, in page order.
@@ -654,6 +729,15 @@ impl DialogView {
                 )
                 .0
             })),
+            Item::Gauge(g) => out.push(
+                crate::readouts::shown(
+                    self.live.get(&g.channel).copied(),
+                    &g.units,
+                    Some(g.digits),
+                    &prefs,
+                )
+                .0,
+            ),
             Item::Indicator(l) => out.push(self.lit(l).to_string()),
             Item::Lights { lights, .. } => {
                 out.extend(lights.iter().map(|l| self.lit(l).to_string()))
@@ -940,8 +1024,19 @@ impl DialogView {
                 rows.push(self.card(None, std::mem::take(fields), lt));
             }
         };
-        for item in &panel.items {
+        let mut items = panel.items.iter().peekable();
+        while let Some(item) = items.next() {
             match item {
+                Item::Gauge(first) => {
+                    // Gauges one after another share a row where they fit.
+                    let mut run = vec![first];
+                    while let Some(Item::Gauge(next)) = items.peek() {
+                        run.push(next);
+                        items.next();
+                    }
+                    flush(&mut columns, &mut rows);
+                    fields.push(self.gauges(&run, lt, cx));
+                }
                 Item::Panel(child) => {
                     let side = panel.side_by_side
                         || child.position.as_deref().is_some_and(|p| {
@@ -1137,6 +1232,11 @@ impl DialogView {
                     Kind::Table => self.tables.get(&name).map(|(v, _)| v.clone().into()),
                     _ => self.curves.get(&name).map(|(v, _)| v.clone().into()),
                 };
+                let mode = self
+                    .tables
+                    .get(&name)
+                    .filter(|_| kind == Kind::Table)
+                    .map(|(v, _)| crate::table_view::mode_switch(v, lt, cx));
                 let open = button(SharedString::from(format!("open-{name}")), "Open in a Tab")
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(DialogEvent::Open(kind, name.clone(), title.clone()))
@@ -1156,7 +1256,13 @@ impl DialogView {
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(shown),
                             )
-                            .child(open),
+                            .child(
+                                h_flex()
+                                    .flex_shrink_0()
+                                    .gap(px(8.))
+                                    .children(mode)
+                                    .child(open),
+                            ),
                     )
                     .children(editor.map(|e| {
                         div()
@@ -1197,7 +1303,7 @@ impl DialogView {
                         self.live_row(title, value, units, lt)
                     })
                     .collect();
-                in_columns(rows, (*columns).max(1) as usize, 0.)
+                in_columns(rows, (*columns).max(1) as usize, READOUT_MIN_W, 0.)
             }
             Item::Presets {
                 label,
@@ -1246,6 +1352,7 @@ impl DialogView {
                         .map(|l| self.light(l, lt).into_any_element())
                         .collect(),
                     (*columns).max(1) as usize,
+                    LIGHT_MIN_W,
                     6.,
                 ))
                 .into_any_element(),
@@ -1274,6 +1381,8 @@ impl DialogView {
                 .into_any_element()
             }
             Item::Wideband => self.wideband(lt, cx),
+            Item::Gauge(gauge) => self.gauges(&[gauge], lt, cx),
+            Item::Graph { title, lines, .. } => self.graph(title.as_deref(), lines, lt, cx),
             Item::Other { what, name } => div()
                 .px(px(16.))
                 .py(px(6.))
@@ -1281,7 +1390,8 @@ impl DialogView {
                 .text_color(colors.faint)
                 .child(match what.as_str() {
                     "missing" => format!("Panel “{name}” isn't in this INI"),
-                    _ => format!("{name} ({what}) isn't drawn yet"),
+                    "missing gauge" => format!("Gauge “{name}” isn't in this INI"),
+                    _ => format!("{name} ({what}) can't be shown here"),
                 })
                 .into_any_element(),
             Item::Panel(_) => div().into_any_element(),
@@ -1534,29 +1644,56 @@ fn each_item(panel: &Panel, f: &mut impl FnMut(&Item)) {
     }
 }
 
-/// Elements in `columns` equal columns, filled row by row.
-fn in_columns(items: Vec<AnyElement>, columns: usize, gap: f32) -> AnyElement {
-    let mut rows = Vec::new();
-    let mut items = items.into_iter().peekable();
-    while items.peek().is_some() {
-        let row: Vec<AnyElement> = items.by_ref().take(columns).collect();
-        let missing = columns - row.len();
-        rows.push(
-            h_flex()
-                .w_full()
-                .gap(px(gap))
-                .children(
-                    row.into_iter()
-                        .map(|e| div().flex_1().min_w(px(0.)).child(e)),
-                )
-                .children((0..missing).map(|_| div().flex_1()))
-                .into_any_element(),
-        );
-    }
-    v_flex()
+/// Recent values as fractions of the range they covered; a steady line
+/// runs through the middle.
+fn on_own_range(past: &VecDeque<f64>) -> Vec<f32> {
+    let (lo, hi) = past
+        .iter()
+        .filter(|v| v.is_finite())
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+            (lo.min(*v), hi.max(*v))
+        });
+    let span = hi - lo;
+    past.iter()
+        .filter(|v| v.is_finite())
+        .map(|v| {
+            if span > f64::EPSILON {
+                (0.05 + 0.9 * (v - lo) / span) as f32
+            } else {
+                0.5
+            }
+        })
+        .collect()
+}
+
+/// The narrowest a light, a live value or a gauge still reads well in.
+const LIGHT_MIN_W: f32 = 132.;
+const READOUT_MIN_W: f32 = 220.;
+const GAUGE_MIN_W: f32 = 200.;
+
+/// Elements in `columns` equal columns, filled row by row; in fewer where
+/// they would be narrower than `min_w`, as in a page's side panel.
+fn in_columns(items: Vec<AnyElement>, columns: usize, min_w: f32, gap: f32) -> AnyElement {
+    let cell = move || {
+        div()
+            .flex_grow(1.)
+            .flex_shrink(1.)
+            .flex_basis(relative(1. / columns as f32))
+            .min_w(px(min_w))
+    };
+    // Empty cells after the last keep a short last row in its columns.
+    let fill = (columns > 1 && items.len() > 1).then_some(columns - 1);
+    div()
         .w_full()
-        .gap(px(gap))
-        .children(rows)
+        .child(
+            // Each cell carries half the gap on every side.
+            div()
+                .flex()
+                .flex_wrap()
+                .m(px(-gap / 2.))
+                .children(items.into_iter().map(|e| cell().p(px(gap / 2.)).child(e)))
+                .children((0..fill.unwrap_or(0)).map(|_| cell().h(px(0.)))),
+        )
         .into_any_element()
 }
 
@@ -1746,5 +1883,19 @@ impl DialogView {
     pub fn restore_view(&mut self, state: crate::view_state::ViewState) {
         self.scroll.restore(state.scroll);
         self.parts = state.parts;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::on_own_range;
+
+    #[test]
+    fn a_graph_line_fills_its_own_range() {
+        let line = |v: &[f64]| on_own_range(&v.iter().copied().collect());
+        assert_eq!(line(&[800., 900., 1000.]), [0.05, 0.5, 0.95]);
+        assert_eq!(line(&[7., 7.]), [0.5, 0.5], "steady: the middle");
+        assert_eq!(line(&[1., f64::NAN, 3.]), [0.05, 0.95], "gaps left out");
+        assert!(line(&[]).is_empty());
     }
 }

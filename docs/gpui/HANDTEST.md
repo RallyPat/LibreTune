@@ -154,6 +154,16 @@ ECU unless they say otherwise.
   in a dark car and Contrast in the sun; the theme still there after a
   restart.
 
+## From the PR's review (2026-12-23)
+
+- [ ] **Gauges, lights and graphs in dialogs** — on the demo, Fuel › Long term
+  fuel trims, then narrow the window; with a rusEFI, FOME or epicEFI ECU, a
+  page with a live graph. Look for: the gauges following the ECU; whole words
+  on the lights; no value drawn over another.
+- [ ] **3D in a dialog** — Fuel › VE Table, press 3D. Look for: drag turning
+  it; the wheel scrolling the page, and zooming with ⌘ (Ctrl) held; the 3D
+  view still there after a restart.
+
 ## The packaged app (M11, from 2026-12-22)
 
 - [x] **The Mac app** — `scripts/package.sh`, open the `.dmg` from `dist/`,

@@ -841,6 +841,18 @@ Measured on the demo, release build: ~3 % CPU on the dashboard.
 | M10 | Guidance (asked 2026-12-17): a first-run walk-through and wizards that hold a newcomer's hand (connect, a first tune, a first log, AutoTune), and help finding their way around (where things are, what to do next); the manual's pages rewritten for this app (they still describe main's menus, keys and screens). Designed first: mockups on the canvas and a Mobbin look, agreed before any is built | A newcomer gets from first launch to a connected, logging, tuning ECU without the manual |
 | M11 | More themes (asked 2026-12-21; built 2026-12-22, ten in all). Hardware pass (FOME board, Speeduino), remove Tauri (the locale files move out of `libretune-app` first: the GPUI app reads them from there; `docs/src` takes the GPUI manual's pages, and the manual tab gets Open in browser back), PR (the relicense to GPL-3.0-or-later landed on main with #441, 2026-12-17) | |
 
+### The PR's review (from 2026-12-23)
+
+Comments on the draft PR, in the order they are taken:
+
+1. Dialogs: gauges and live graphs drawn, lights and live values in fewer
+   columns where the INI's don't fit, Grid / 3D on tables in dialogs. Built
+   2026-12-23.
+2. Page layout: the window's width used and columns balanced, PWM and user
+   tables beside their settings, the input/output report as one row per pin.
+   Mockups first.
+3. Livelier heatmap colours: undecided; the current ones stay until then.
+
 ## Early risks
 
 - **Disk**: GPUI's dependency tree is large; the worktree may share a build

@@ -141,6 +141,40 @@ fn fill_color(level: Level, lt: &Lt) -> Hsla {
 /// A number over a thin bar (`.gauge .bar`), its limits marked, its ends
 /// below.
 pub fn bar_card(r: &Reading, s: &Scale, lt: &Lt) -> AnyElement {
+    card(lt)
+        .justify_between()
+        .child(
+            h_flex()
+                .justify_between()
+                .items_baseline()
+                .gap(px(8.))
+                .child(label(r.label.clone(), lt))
+                .child(number(r, text::NUM_LG, lt)),
+        )
+        .child(bar(r, s, lt))
+        .into_any_element()
+}
+
+/// A gauge inside a section (`.gauge.plain`): no frame of its own, the
+/// whole label over the number, and the bar when there is a scale.
+pub fn gauge_plain(r: &Reading, s: Option<&Scale>, lt: &Lt) -> AnyElement {
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(px(4.))
+        .child(
+            div()
+                .text_size(lt.text(text::LABEL))
+                .text_color(lt.colors.muted)
+                .child(r.label.clone()),
+        )
+        .child(number(r, text::NUM_LG, lt))
+        .children(s.map(|s| bar(r, s, lt)))
+        .into_any_element()
+}
+
+/// The bar, its limits marked, and its ends below.
+fn bar(r: &Reading, s: &Scale, lt: &Lt) -> Div {
     let track = rgba(lt.colors.raised);
     let fill = rgba(fill_color(r.level, lt));
     let muted = rgba(lt.colors.muted);
@@ -182,25 +216,12 @@ pub fn bar_card(r: &Reading, s: &Scale, lt: &Lt) -> AnyElement {
             .text_color(lt.colors.faint)
             .child(s.clone())
     };
-    card(lt)
-        .justify_between()
-        .child(
-            h_flex()
-                .justify_between()
-                .items_baseline()
-                .gap(px(8.))
-                .child(label(r.label.clone(), lt))
-                .child(number(r, text::NUM_LG, lt)),
-        )
-        .child(
-            v_flex().gap(px(4.)).child(bar).child(
-                h_flex()
-                    .justify_between()
-                    .child(ends(&s.ends.0))
-                    .child(ends(&s.ends.1)),
-            ),
-        )
-        .into_any_element()
+    v_flex().w_full().gap(px(4.)).child(bar).child(
+        h_flex()
+            .justify_between()
+            .child(ends(&s.ends.0))
+            .child(ends(&s.ends.1)),
+    )
 }
 
 /// The arc's start (radians): 135°, so 270° of travel leaves the gap at the
@@ -424,6 +445,29 @@ pub struct TrendLine {
 /// Several channels on one chart, each on its own range, with a legend of
 /// their latest values (`.gauge .trend`).
 pub fn trend_card(title: SharedString, lines: &[TrendLine], lt: &Lt) -> AnyElement {
+    let (legend, chart) = trend(lines, lt);
+    card(lt)
+        .child(label(title, lt))
+        .child(legend)
+        .child(chart)
+        .into_any_element()
+}
+
+/// A trend inside a section (`.gauge.plain`): no frame of its own; a title
+/// only when there is one.
+pub fn trend_plain(title: Option<SharedString>, lines: &[TrendLine], lt: &Lt) -> AnyElement {
+    let (legend, chart) = trend(lines, lt);
+    v_flex()
+        .size_full()
+        .min_w_0()
+        .gap(px(6.))
+        .children(title.map(|t| label(t, lt)))
+        .child(legend)
+        .child(chart)
+        .into_any_element()
+}
+
+fn trend(lines: &[TrendLine], lt: &Lt) -> (Div, impl IntoElement) {
     let grid = rgba(lt.colors.border);
     let drawn: Vec<(Vec<f32>, Rgba)> = lines
         .iter()
@@ -470,11 +514,7 @@ pub fn trend_card(title: SharedString, lines: &[TrendLine], lt: &Lt) -> AnyEleme
                         .child(l.value.clone()),
                 )
         }));
-    card(lt)
-        .child(label(title, lt))
-        .child(legend)
-        .child(chart)
-        .into_any_element()
+    (legend, chart)
 }
 
 /// An on/off light as a pill (`.gauge-light`): lit, a tinted pill with a

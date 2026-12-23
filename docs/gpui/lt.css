@@ -252,6 +252,8 @@ kbd,.kbd{font-family:var(--font-num);font-size:11px;color:var(--faint)}
 .bar > i{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--warn)}
 /* Dashboard instruments (ui/gauge.rs, added 2026-12). Flat cards on a grid that reflows (cells ≥190px, 12px gaps, rows 104–150px; tiles 1×1, 2×1, 2×2, full×2). Label --muted 12px; number --font-num semibold, --text, turning --warn / --danger past a limit; units --muted 12px on its baseline. Only graphics glide; numbers show the latest value */
 .gauge{background:var(--panel);border:1px solid var(--border);border-radius:var(--r-xl);padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0;box-sizing:border-box;overflow:hidden}
+/* In a section (an INI dialog's gauge or live graph): no frame of its own, the whole label over the number */
+.gauge.plain{background:none;border:0;border-radius:0;padding:0;gap:4px;overflow:visible} .gauge.plain .lab{white-space:normal}
 .gauge .lab{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .gauge .num{font-family:var(--font-num);font-weight:600;font-size:24px;line-height:1.05;color:var(--text)}
 .gauge .num.big{font-size:30px}

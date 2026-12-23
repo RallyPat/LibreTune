@@ -41,7 +41,7 @@ use model::{Kind, SeriesSpec, Tile};
 use prefs::DashPrefs;
 
 /// How many samples a channel's history keeps (at 20 Hz, 15 s).
-const HISTORY: usize = 300;
+pub const HISTORY: usize = 300;
 /// The grid: its padding, the gap between cards, a cell's narrowest width.
 const PAD: f32 = 16.;
 const GAP: f32 = 12.;
@@ -2380,6 +2380,53 @@ fn find_key(values: &HashMap<String, f64>, channel: &str) -> Option<String> {
         .keys()
         .find(|k| k.eq_ignore_ascii_case(channel))
         .cloned()
+}
+
+/// One of the INI's gauges, for a dialog that shows it: a bar
+/// between its ends with its limits marked, or just the number when the INI
+/// gives no usable range.
+pub fn ini_gauge(info: &GaugeInfo, value: Option<f64>, prefs: &UnitPrefs, lt: &Lt) -> AnyElement {
+    let limit = |v: f64| Some(v).filter(|v| v.is_finite());
+    let g = convert(
+        &GaugeConfig {
+            title: info.title.clone(),
+            units: info.units.clone(),
+            output_channel: info.channel.clone(),
+            min: info.lo,
+            max: info.hi,
+            low_warning: limit(info.low_warning),
+            high_warning: limit(info.high_warning),
+            low_critical: limit(info.low_danger),
+            high_critical: limit(info.high_danger),
+            value_digits: i32::from(info.digits),
+            label_digits: i32::from(info.digits),
+            ..Default::default()
+        },
+        prefs,
+    );
+    let value = value.map(|v| to_preferred(v, &info.units, prefs));
+    let reading = ui::Reading {
+        label: model::label_of(&g).into(),
+        value: value.map_or_else(|| "—".into(), |v| fixed(v, g.value_digits).into()),
+        units: g.units.clone().into(),
+        level: value.map_or(ui::Level::Normal, |v| level_of(zone(&g, v, Zone::Normal))),
+    };
+    if !g.min.is_finite() || !g.max.is_finite() || (g.max - g.min).abs() < f64::EPSILON {
+        return ui::gauge_plain(&reading, None, lt);
+    }
+    let scale = ui::Scale {
+        fill: value.map_or(0., |v| geom::fraction(&g, v)),
+        zones: model::zones(&g)
+            .into_iter()
+            .map(|(a, b, l)| (a, b, level_of_model(l)))
+            .collect(),
+        peak: None,
+        ends: (
+            fixed(g.min, g.label_digits).into(),
+            fixed(g.max, g.label_digits).into(),
+        ),
+    };
+    ui::gauge_plain(&reading, Some(&scale), lt)
 }
 
 /// A gauge in the preferred units: its ends, limits and unit label

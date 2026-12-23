@@ -69,7 +69,9 @@ installer with `scripts/package.sh`.
 - **Help** — a "?" tooltip on fields; Help opens a link or the INI help as a tab. Test: a dialog with `topicHelp`. Look for: clean text.
 - **Command buttons** — first use warns, with Always Allow remembered. Test: press a command button twice. Look for: the warning only until Always Allow.
 - **Preset drop-downs** — show which preset the tune matches, or "Custom". Test: pick a preset, change one of its fields. Look for: "Custom".
-- **Embedded tables and curves** — full editors in the page, with "Open in a Tab". Test: edit an embedded table with its tab open. Look for: both updated.
+- **Embedded tables and curves** — full editors in the page, with Grid / 3D and "Open in a Tab". Test: edit an embedded table with its tab open; switch it to 3D. Look for: both updated; the wheel scrolling the page, and zooming the 3D view with ⌘ (Ctrl) held.
+- **Gauges and live graphs** — gauges as a number over a bar with its limits marked; live graphs drawn (React: placeholder text). Test: Fuel › Long term fuel trims, connected. Look for: ranges from the INI, in your units.
+- **Status lights and live values** — in the INI's columns, or fewer where they don't fit. Test: the same page in a narrow window. Look for: whole words, nothing overlapping.
 - **Wideband live status** — λ, temperature, heater and state on the CAN wideband panel. Test: with a CAN wideband controller. Look for: sane values (not yet seen with a real one).
 - **AFR sensor calibration** — the INI's presets or a two-point line, with the curve and a checked Write. Test: write a calibration on a Speeduino. Look for: the checked result (not yet run on hardware).
 - **Temperature sensor calibration** — one page using the INI's thermistor options, with the fitted curve. Test: pick an INI option in °F, write it. Look for: the checked result.
@@ -311,7 +313,7 @@ installer with `scripts/package.sh`.
 - **`.rpm` packages** — the packaging tool can't make them; Fedora users have the AppImage.
 - **Menus and toolbar** — Edit › Reset to Defaults, View › Dashboard and Theme ▸, Help › Keyboard Shortcuts; title-bar Open Tune, Connect and Settings.
 - **Sidebar and tabs** — greyed items with the reason their condition fails (the palette says it); the dirty dot on tabs; status bar paging.
-- **Tables** — the big step, PageUp/PageDown and step sizes; the λ preview beside AFR tables; live readout for GPPWM and user tables; heatmap scheme choice; curve Scale and axis Min/Max; a gauge beside curves and in dialogs; liveGraph in dialogs; 3D wireframe, pan, picking, trail, axis box and info bar.
+- **Tables** — the big step, PageUp/PageDown and step sizes; the λ preview beside AFR tables; live readout for GPPWM and user tables; heatmap scheme choice; curve Scale and axis Min/Max; a gauge beside curves; 3D wireframe, pan, picking, trail, axis box and info bar.
 - **Themes** — React's Synthwave, Solarized, Nord and Dracula have no counterpart; an own accent colour goes on any theme.
 - **Dashboard (dropped with the redesign)** — free placement, backgrounds, images and the asset manager, snap / lock / align options, the legacy layout toggle and compatibility banner; hysteresis and per-light conditions in the designer.
 - **Port editor dropped** — `std_port_edit` notes that pins are set in the ECU's own dialogs.
