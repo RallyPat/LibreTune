@@ -99,7 +99,7 @@ impl ToothSummary {
         } else {
             1
         };
-        (t > 0.0).then(|| 60e6 * span as f64 / (t * positions as f64))
+        (t > 0.0).then_some(60e6 * span as f64 / (t * positions as f64))
     }
 
     /// How far a tooth is from its neighbours, as a share (−0.38: 38 %
@@ -163,7 +163,7 @@ pub fn summarise(times: &[f64], wheel: Option<Wheel>) -> ToothSummary {
                 .sum::<f64>()
                 / gaps.len() as f64
         }))
-        .and_then(|(g, m)| (m > 0.0).then(|| g / m));
+        .and_then(|(g, m)| (m > 0.0).then_some(g / m));
 
     let revs: Vec<Rev> = gaps
         .windows(2)
@@ -205,7 +205,7 @@ pub fn summarise(times: &[f64], wheel: Option<Wheel>) -> ToothSummary {
             .map(|r| times[r.start..r.start + r.teeth].iter().sum::<f64>())
             .sum::<f64>()
             / revs.len() as f64;
-        (rev_us > 0.0).then(|| 60e6 / rev_us)
+        (rev_us > 0.0).then_some(60e6 / rev_us)
     };
 
     ToothSummary {

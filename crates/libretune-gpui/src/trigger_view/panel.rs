@@ -179,7 +179,7 @@ impl TriggerView {
         let Some(sum) = &shot.composite else {
             return out;
         };
-        let rate = (sum.duration_ms > 0.0).then(|| c.x.len() as f64 / (sum.duration_ms / 1000.0));
+        let rate = (sum.duration_ms > 0.0).then_some(c.x.len() as f64 / (sum.duration_ms / 1000.0));
         out = out
             .child(heading("This capture", lt))
             .child(if sum.duration_ms >= 1000.0 {
