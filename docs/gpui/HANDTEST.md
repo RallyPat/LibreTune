@@ -185,6 +185,9 @@ ECU unless they say otherwise.
   page and as a tab, then make the window small. Look for: all rows at once
   when they fit; the usual size and scrolling when they don't; typing, the
   selection and the live cell still in the right place.
+- [ ] **Flip a table** — VE table, ⋯ › Put the First Bin at the Bottom, then
+  back. Look for: low load at the bottom, the arrows still going the way they
+  point; other tables flipped too; no such row in 3D.
 - [ ] **Table colours** — Settings › Appearance › Table colours: switch between
   Calm and Vivid with the VE table open, in Grid and 3D, night and day. Look
   for: Calm exactly as before; Vivid's numbers, selection and live trail easy
