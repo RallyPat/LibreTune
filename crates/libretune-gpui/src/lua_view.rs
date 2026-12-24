@@ -15,6 +15,7 @@
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::base::input::{Diagnostic, DiagnosticSeverity};
@@ -32,7 +33,7 @@ use libretune_core::ini::EcuType;
 use libretune_core::lua_assist::{
     lua_changed_rows, lua_check, lua_completions, lua_hover, LuaIssue, LuaItemKind, LuaSeverity,
 };
-use libretune_core::lua_reference::{lua_group_note, LuaFunction, LUA_GROUPS};
+use libretune_core::lua_reference::{lua_group_note, LuaApi, LuaFunction, LUA_GROUPS};
 use lsp_types::{
     CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse, CompletionTextEdit,
     Documentation, Hover, HoverContents, MarkupContent, MarkupKind, TextEdit,
@@ -171,7 +172,7 @@ impl LineDecorationProvider for AddedLines {
 /// Completion and hover for the editor, from core's `lua_assist`, for the
 /// ECU the tab is on.
 struct LuaHelp {
-    ecu: Rc<Cell<EcuType>>,
+    api: Rc<RefCell<Arc<LuaApi>>>,
 }
 
 impl CompletionProvider for LuaHelp {
@@ -183,7 +184,7 @@ impl CompletionProvider for LuaHelp {
         _: &mut Window,
         _: &mut App,
     ) -> Task<anyhow::Result<CompletionResponse>> {
-        let found = lua_completions(&text.to_string(), offset, self.ecu.get());
+        let found = lua_completions(&text.to_string(), offset, &self.api.borrow());
         let range = lsp_types::Range {
             start: text.offset_to_position(found.replace.start),
             end: text.offset_to_position(found.replace.end),
@@ -232,7 +233,8 @@ impl HoverProvider for LuaHelp {
         _: &mut Window,
         _: &mut App,
     ) -> Task<anyhow::Result<Option<Hover>>> {
-        let found = lua_hover(&text.to_string(), offset, self.ecu.get());
+        let api = self.api.borrow();
+        let found = lua_hover(&text.to_string(), offset, &api);
         Task::ready(Ok(found.map(|f| Hover {
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,
@@ -285,7 +287,7 @@ pub struct LuaView {
     /// A screenshot seed: the checks leave it alone.
     frozen: bool,
     /// The firmware, for completion, hover and the checks.
-    ecu: Rc<Cell<EcuType>>,
+    api: Rc<RefCell<Arc<LuaApi>>>,
     /// What the script check found, newest.
     issues: Vec<LuaIssue>,
     _check: Option<Task<()>>,
@@ -342,7 +344,7 @@ impl LuaView {
             side_drag: None,
             side_fold: SideFold::default(),
             frozen: false,
-            ecu: Rc::new(Cell::new(EcuType::Unknown)),
+            api: Rc::new(RefCell::new(Arc::new(LuaApi::bundled(EcuType::Unknown)))),
             issues: Vec::new(),
             _check: None,
             confirm_send: false,
@@ -413,11 +415,12 @@ impl LuaView {
                 let was_blocked = this.info.as_ref().map(|i| i.blocker.is_some());
                 let blocked = info.blocker.is_some();
                 if this.info.as_ref() != Some(&info) {
-                    let new_ecu = this.ecu.get() != info.kind;
-                    this.ecu.set(info.kind);
+                    let new_api = *this.api.borrow() != info.api;
+                    this.api.replace(info.api.clone());
                     this.info = Some(info);
-                    if new_ecu {
+                    if new_api {
                         this.recheck(cx);
+                        this.fetch_api(cx);
                     }
                     cx.notify();
                 }
@@ -688,6 +691,18 @@ impl LuaView {
         self.read(true, cx);
     }
 
+    /// Look for the list of this ECU's own version, and use it when there
+    /// is one (`check` picks it up).
+    fn fetch_api(&mut self, cx: &mut Context<Self>) {
+        let fetched = self.backend.run(|b| async move { b.fetch_lua_api().await });
+        cx.spawn(async move |this, cx| {
+            if fetched.await.unwrap_or(false) {
+                let _ = this.update(cx, |this, cx| this.check(cx));
+            }
+        })
+        .detach();
+    }
+
     /// Check the script again once typing pauses.
     fn recheck_soon(&mut self, cx: &mut Context<Self>) {
         self.confirm_send = false;
@@ -702,10 +717,10 @@ impl LuaView {
         let Some(editor) = self.editor.clone() else {
             return;
         };
-        let ecu = self.ecu.get();
+        let api = self.api.borrow().clone();
         self.issues = editor.update(cx, |e, cx| {
             let rope = e.text().clone();
-            let issues = lua_check(&rope.to_string(), ecu);
+            let issues = lua_check(&rope.to_string(), &api);
             if let Some(set) = e.diagnostics_mut() {
                 set.reset(&rope);
                 for issue in &issues {
@@ -854,7 +869,7 @@ impl LuaView {
             self._added_band = Some(added);
             editor.update(cx, |e, _| {
                 let help = Rc::new(LuaHelp {
-                    ecu: self.ecu.clone(),
+                    api: self.api.clone(),
                 });
                 let lsp = e.lsp_mut();
                 lsp.completion_provider = Some(help.clone());
@@ -965,7 +980,8 @@ fn found<'a>(
 impl LuaView {
     fn reference(&self, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = lt.colors;
-        let reference = self.info.as_ref().map_or(&[][..], |i| i.reference);
+        let api = self.info.as_ref().map(|i| i.api.clone());
+        let reference = api.as_ref().map_or(&[][..], |a| &a.functions[..]);
         let ecu = self.info.as_ref().map_or("", |i| i.ecu.as_str());
         let find = self
             .find
@@ -1001,7 +1017,7 @@ impl LuaView {
             );
             for f in items {
                 let on = picked.is_some_and(|p| p.name == f.name);
-                let name = f.name;
+                let name = f.name.to_string();
                 list.push(
                     div()
                         .id(SharedString::from(format!("lua-ref-{name}")))
@@ -1014,9 +1030,9 @@ impl LuaView {
                         .text_size(lt.text(text::CONTROL))
                         .when(on, |r| r.bg(colors.accent_tint).text_color(colors.accent))
                         .when(!on, |r| r.hover(|r| r.bg(colors.raised)))
-                        .child(name)
+                        .child(name.clone())
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.saved.picked = Some(name.to_string());
+                            this.saved.picked = Some(name.clone());
                             cx.notify();
                         }))
                         .into_any_element(),
@@ -1032,7 +1048,7 @@ impl LuaView {
                     .child(if ecu.is_empty() {
                         "Reading the ECU…".to_string()
                     } else {
-                        format!("LibreTune has no list of {ecu}'s Lua functions yet: only FOME's.")
+                        format!("LibreTune has no list of Lua functions for {ecu}.")
                     })
                     .into_any_element(),
             );
@@ -1062,7 +1078,7 @@ impl LuaView {
                     div()
                         .font_family(text::NUM_FONT)
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(f.call),
+                        .child(f.call.to_string()),
                 )
                 .child(div().text_color(colors.muted).child(f.about))
                 .children(f.example.map(|e| {
@@ -1138,9 +1154,10 @@ impl LuaView {
                         .text_size(lt.text(text::SMALL))
                         .text_color(colors.muted)
                         .child(format!(
-                            "{} functions {ecu}'s scripts can call. Click one to read about it.",
+                            "{} functions. Click one to read about it.",
                             reference.len()
-                        )),
+                        ))
+                        .children(api.as_ref().and_then(|a| a.basis_text())),
                 )
             })
     }
@@ -1525,7 +1542,7 @@ impl Render for LuaView {
 #[cfg(debug_assertions)]
 impl LuaView {
     /// `help`: a script with problems underlined and completions open.
-    pub fn debug_seed(&mut self, help: bool, cx: &mut Context<Self>) {
+    pub fn debug_seed(&mut self, help: bool, ecu: EcuType, cx: &mut Context<Self>) {
         let script = r#"-- Launch control: hold launchRpm with the clutch in
 local launchRpm = 4000
 
@@ -1566,14 +1583,14 @@ end
             self.debug_complete_at = script.find("setTimi\n").map(|i| i + "setTimi".len());
         }
         self.frozen = true;
-        self.ecu.set(EcuType::FOME);
+        let api = Arc::new(LuaApi::bundled(ecu));
+        self.api.replace(api.clone());
         self.info = Some(LuaInfo {
-            kind: EcuType::FOME,
-            ecu: "FOME".into(),
+            ecu: ecu.display_name().into(),
             constant: Some("luaScript".into()),
             max_len: 8000,
             blocker: None,
-            reference: libretune_core::lua_reference::FOME_LUA,
+            api,
         });
         self.saved.ecu_copy = Some(script.replace("or 0\n", "\n"));
         self.set_text(script.to_string(), cx);
@@ -1639,7 +1656,7 @@ mod tests {
         let sensors = found(FOME_LUA, "GETSENSOR");
         let names: Vec<_> = sensors
             .iter()
-            .flat_map(|g| g.1.iter().map(|f| f.name))
+            .flat_map(|g| g.1.iter().map(|f| &*f.name))
             .collect();
         assert_eq!(names, ["getSensor", "getSensorRaw"]);
         assert!(!found(FOME_LUA, "spark").is_empty(), "by its words");

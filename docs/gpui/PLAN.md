@@ -280,7 +280,10 @@ TCP stands in for an ECU.
      left (resizes, hides, searches) is core `lua_reference`: FOME's 77
      functions in LibreTune's own words, checked against the definitions
      proposed in FOME-Tech/fome-fw#888 (which may move to FOME's wiki) and
-     the names the firmware registers; none yet for rusEFI or epicEFI. The
+     the names the firmware registers. *Since 2026-12-24* also rusEFI's, and
+     both read from the source of the day the ECU's firmware was built (core
+     `lua_source`, backend `lua_source`); epicEFI gets rusEFI's as a guide,
+     its source isn't public. The
      editor's text, the ECU's copy, the output and the picked function are
      kept with the tab. The assistant's column comes with step 3.
   2b. Editor help, asked 2026-12-20 ("like in VS Code"). *Built
