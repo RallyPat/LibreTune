@@ -41,11 +41,11 @@ use crate::locks::Locks;
 use crate::look::{AppData, Lt};
 use crate::theme::text;
 use crate::ui::{
-    button, grid_cell, grid_corner, grid_editor, grid_frame, grid_head, grid_row, grid_trail,
-    held_button, keep_cell_in_view, menu_heading, menu_row_keyed, note, number_field, page_heading,
-    primary_button, segmented, surface_info, surface_marks, table_surface, tool_button,
-    toolbar_divider, toolbar_row, CellLook, Picked, SurfaceLook, CELL_MAX_W, CELL_MIN_W,
-    HAND_SCROLL_HOLD, HEAD_W,
+    button, cell_w_for, fit_cells, grid_cell, grid_corner, grid_editor, grid_frame, grid_head,
+    grid_row, grid_trail, held_button, keep_cell_in_view, menu_heading, menu_row_keyed, note,
+    number_field, page_heading, primary_button, segmented, surface_info, surface_marks,
+    table_surface, tool_button, toolbar_divider, toolbar_row, CellLook, Picked, SurfaceLook,
+    CELL_MAX_W, CELL_MIN_H, CELL_MIN_W, HAND_SCROLL_HOLD, HEAD_W,
 };
 use crate::units::Units;
 use gpui_kit::component::tooltip::Tooltip;
@@ -156,10 +156,10 @@ pub struct TableView {
     scrolled_by_hand: Option<Instant>,
     /// How wide the page was last drawn, to share out over the columns.
     page_w: f32,
-    /// The height the grid can have in a dialog, when last drawn, and the
-    /// whole editor's there.
+    /// The height the grid can have, when last drawn, and the whole
+    /// editor's.
     grid_h: f32,
-    dialog_h: f32,
+    page_h: f32,
     focus: FocusHandle,
     /// The value being typed, in the selection's focus cell.
     edit: Option<Edit>,
@@ -321,7 +321,7 @@ impl TableView {
             scrolled_by_hand: None,
             page_w: 0.0,
             grid_h: 0.0,
-            dialog_h: 0.0,
+            page_h: 0.0,
             focus: cx.focus_handle(),
             edit: None,
             adjust: None,
@@ -534,7 +534,7 @@ impl TableView {
             &self.scroll,
             (col, shown),
             (cols, rows),
-            self.cell_w(cols),
+            self.cell_w(cols, &Units::get(cx), Lt::get(cx)),
             self.row_h(rows, Lt::get(cx)),
         );
     }
@@ -712,35 +712,38 @@ impl TableView {
     /// A value cell's width: the page shared out over the columns, between
     /// the narrowest a value fits in and the widest that still reads as a
     /// grid.
-    fn cell_w(&self, cols: usize) -> f32 {
-        if cols == 0 {
-            CELL_MIN_W
+    fn cell_w(&self, cols: usize, prefs: &UnitPrefs, lt: &Lt) -> f32 {
+        let most = if self.in_dialog {
+            CELL_MAX_IN_DIALOG.0
         } else {
-            let most = if self.in_dialog {
-                CELL_MAX_IN_DIALOG.0
-            } else {
-                CELL_MAX_W
-            };
-            ((self.page_w - HEAD_W - 2.) / cols as f32).clamp(CELL_MIN_W, most)
-        }
+            CELL_MAX_W
+        };
+        let chars = self.data.as_ref().map_or(0, |d| longest_label(d, prefs));
+        let least = cell_w_for(chars, lt).min(CELL_MIN_W);
+        fit_cells(cols, self.page_w - HEAD_W - 2., least, CELL_MIN_W, most)
     }
 
-    /// A row's height: the usual one, or in a dialog taller, to fill the
-    /// place it has beside the settings.
+    /// A row's height: the usual one; less when the whole table then fits;
+    /// in a dialog also more, to fill the place it has beside the settings.
     fn row_h(&self, rows: usize, lt: &Lt) -> f32 {
         let usual = lt.metrics.row;
-        if !self.in_dialog || rows == 0 || self.grid_h <= 0. {
-            return usual;
-        }
-        ((self.grid_h - usual - 2.) / rows as f32)
-            .floor()
-            .clamp(usual, CELL_MAX_IN_DIALOG.1)
+        let most = if self.in_dialog {
+            CELL_MAX_IN_DIALOG.1
+        } else {
+            usual
+        };
+        let least = Self::least_row_h(lt);
+        fit_cells(rows, self.grid_h - usual - 2., least, usual, most).floor()
     }
 
-    /// The height a dialog gave it.
-    pub fn set_dialog_height(&mut self, height: f32, cx: &mut Context<Self>) {
-        if (self.dialog_h - height).abs() > 0.5 {
-            self.dialog_h = height;
+    fn least_row_h(lt: &Lt) -> f32 {
+        f32::from(lt.text(CELL_MIN_H)).min(lt.metrics.row)
+    }
+
+    /// The height its tab or dialog gave it.
+    pub fn set_height(&mut self, height: f32, cx: &mut Context<Self>) {
+        if (self.page_h - height).abs() > 0.5 {
+            self.page_h = height;
             cx.notify();
         }
     }
@@ -753,6 +756,15 @@ impl TableView {
         match self.mode {
             Mode::Surface => f32::INFINITY,
             Mode::Grid => rows as f32 * CELL_MAX_IN_DIALOG.1 + lt.metrics.row + 90.,
+        }
+    }
+
+    /// The height a dialog shows all its rows in, at their shortest.
+    pub fn whole_height(&self, lt: &Lt) -> f32 {
+        let (_, rows) = self.cols_rows();
+        match self.mode {
+            Mode::Surface => 0.,
+            Mode::Grid => rows as f32 * Self::least_row_h(lt) + lt.metrics.row + 90.,
         }
     }
 
@@ -1248,7 +1260,7 @@ impl TableView {
         window.focus(&self.focus, cx);
         // Centre it in the values' view, as far as they scroll.
         let view = self.scroll.bounds().size;
-        let cell_w = self.cell_w(cols);
+        let cell_w = self.cell_w(cols, &Units::get(cx), crate::look::Lt::get(cx));
         let row_h = gpui_kit::px(self.row_h(rows, crate::look::Lt::get(cx)));
         let shown = if self.zero_at_bottom {
             rows - 1 - cell.1
@@ -2316,7 +2328,7 @@ impl TableView {
         // The X bins' row keeps the usual height.
         let head_h = lt.metrics.row;
         let row_h = self.row_h(rows, lt);
-        let cell_w = self.cell_w(cols);
+        let cell_w = self.cell_w(cols, prefs, lt);
         let offset = self.scroll.offset();
 
         // The corner has room for short names only: the whole of both
@@ -3023,26 +3035,25 @@ impl Render for TableView {
             // The page's width (its heading spans it), for the cell widths.
             .on_children_prepainted({
                 let this = cx.entity().downgrade();
+                let sliced = self.slice && self.mode == Mode::Grid && !self.in_dialog;
+                let grid_at = if sliced { 2 } else { 1 };
                 move |bounds, _, cx| {
                     let Some(heading) = bounds.first() else {
                         return;
                     };
                     let w = f32::from(heading.size.width);
-                    // In a dialog the grid is the last but one, the status
-                    // line last: what the others leave of the page is its.
+                    // The status line is last, the slice before it when
+                    // open, then the grid: what the others leave of the
+                    // page is its.
                     let others: f32 = bounds
                         .iter()
                         .rev()
                         .enumerate()
-                        .filter(|(i, _)| *i != 1)
+                        .filter(|(i, _)| *i != grid_at)
                         .map(|(_, b)| f32::from(b.size.height) + 12.)
                         .sum();
                     let _ = this.update(cx, |this, cx| {
-                        let h = if this.in_dialog {
-                            this.dialog_h - others
-                        } else {
-                            0.
-                        };
+                        let h = this.page_h - others;
                         if (this.page_w - w).abs() > 0.5 || (this.grid_h - h).abs() > 0.5 {
                             this.page_w = w;
                             this.grid_h = h;
@@ -3103,49 +3114,64 @@ impl Render for TableView {
                 },
             ))
         });
-        page.when(!self.in_dialog, |page| {
-            page.child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_start()
-                    .justify_between()
-                    .gap(px(16.))
-                    .child(page_heading(
-                        data.title.clone(),
-                        format!("Table · {}", data.name),
-                        &lt,
-                    ))
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child({
-                                let title = data.title.clone();
-                                crate::ui::tool_button(
-                                    "table-ask",
-                                    crate::assets::icon::SPARKLES,
-                                    "Ask",
-                                )
-                                .tooltip("Ask the AI assistant about this table")
-                                .on_click(cx.listener(
-                                    move |_, _, _, cx| cx.emit(TableEvent::Ask(title.clone())),
-                                ))
-                            })
-                            .children(slice_toggle)
-                            .child(switch),
-                    ),
-            )
-        })
-        .children(self.log_strip(&lt, cx))
-        .children(self.log_note.clone().map(|n| note(n, &lt)))
-        .child(self.toolbar(&data, &prefs, &lt, window, cx))
-        .child(body)
-        .children(slice)
-        .child(self.status(&data, &prefs, &lt))
-        .into_any_element()
+        let page = page
+            .when(!self.in_dialog, |page| {
+                page.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_start()
+                        .justify_between()
+                        .gap(px(16.))
+                        .child(page_heading(
+                            data.title.clone(),
+                            format!("Table · {}", data.name),
+                            &lt,
+                        ))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .child({
+                                    let title = data.title.clone();
+                                    crate::ui::tool_button(
+                                        "table-ask",
+                                        crate::assets::icon::SPARKLES,
+                                        "Ask",
+                                    )
+                                    .tooltip("Ask the AI assistant about this table")
+                                    .on_click(cx.listener(
+                                        move |_, _, _, cx| cx.emit(TableEvent::Ask(title.clone())),
+                                    ))
+                                })
+                                .children(slice_toggle)
+                                .child(switch),
+                        ),
+                )
+            })
+            .children(self.log_strip(&lt, cx))
+            .children(self.log_note.clone().map(|n| note(n, &lt)))
+            .child(self.toolbar(&data, &prefs, &lt, window, cx))
+            .child(body)
+            .children(slice)
+            .child(self.status(&data, &prefs, &lt));
+        if self.in_dialog {
+            // The dialog says how tall it is.
+            return page.into_any_element();
+        }
+        let this = cx.entity().downgrade();
+        div()
+            .size_full()
+            .on_children_prepainted(move |bounds, _, cx| {
+                if let Some(b) = bounds.first() {
+                    let h = f32::from(b.size.height);
+                    let _ = this.update(cx, |this, cx| this.set_height(h, cx));
+                }
+            })
+            .child(page)
+            .into_any_element()
     }
 }
 
@@ -3189,6 +3215,25 @@ pub(crate) struct Shown {
     conversion: Option<Conversion>,
     pub(crate) digits: u8,
     pub(crate) units: SharedString,
+}
+
+/// The most characters a value or an X bin takes. The digits after the
+/// point are fixed, so the ends of the range are the longest.
+fn longest_label(data: &TableData, prefs: &UnitPrefs) -> usize {
+    let z = Shown::new(&data.z_format, prefs);
+    let x = Shown::new(&data.x_format, prefs);
+    let (lo, hi) = table_grid::value_range(&data.z_values);
+    let values = [lo, hi].map(|v| table_grid::format_value(z.value(v), z.digits));
+    let bins = data
+        .x_bins
+        .iter()
+        .map(|b| table_grid::bin_label(x.value(*b), x.digits));
+    values
+        .into_iter()
+        .chain(bins)
+        .map(|s| s.chars().count())
+        .max()
+        .unwrap_or(0)
 }
 
 impl Shown {
