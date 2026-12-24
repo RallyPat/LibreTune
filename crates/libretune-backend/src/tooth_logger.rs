@@ -45,7 +45,7 @@ use crate::events::Event;
 use crate::{Backend, BackendResult};
 use libretune_core::ini::diagnostic_logger::DiagnosticLogger;
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
 /// Above this the logger is refused ON A LEGACY CONNECTION ONLY.
 ///
@@ -58,9 +58,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// (`SERIAL_TRANSMIT_TOOTH_INPROGRESS`), so it has no such stall and gets no
 /// RPM limit, same as the reference tuning software.
 const MAX_SAFE_RPM_LEGACY: f64 = 1500.0;
-
-/// Set while a capture is running; cleared to ask it to stop.
-static RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// One decoded record, with its fields under the names the INI gives them.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -126,18 +123,18 @@ impl Backend {
         logger_name: Option<String>,
         max_seconds: Option<u64>,
     ) -> BackendResult<CaptureStatus> {
-        if RUNNING.swap(true, Ordering::SeqCst) {
+        if self.tooth_capture_running.swap(true, Ordering::SeqCst) {
             return Err("A capture is already running".into());
         }
         let result = self.run_capture(logger_name, max_seconds).await;
-        RUNNING.store(false, Ordering::SeqCst);
+        self.tooth_capture_running.store(false, Ordering::SeqCst);
         Ok(result?)
     }
 
     /// Ask a running capture to finish. It stops after the read in flight.
     /// True when a capture was running.
     pub fn stop_tooth_capture(&self) -> bool {
-        RUNNING.swap(false, Ordering::SeqCst)
+        self.tooth_capture_running.swap(false, Ordering::SeqCst)
     }
 
     async fn run_capture(
@@ -208,7 +205,7 @@ impl Backend {
         let mut last_payload: Option<Vec<u8>> = None;
 
         loop {
-            if !RUNNING.load(Ordering::SeqCst) {
+            if !self.tooth_capture_running.load(Ordering::SeqCst) {
                 break;
             }
             if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
