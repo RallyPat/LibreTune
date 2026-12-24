@@ -191,6 +191,7 @@ installer with `scripts/package.sh`.
 ### Firmware
 
 - **Firmware tab** — main's update and DFU recovery as a page instead of a dialog: the flash tools found on the computer with links to the missing ones, the tool's output streaming in, and the result and log kept with the tab. The write button says what's still missing (a file, a connection, the risk tick), and every write asks first. Main recommended serial (OpenBLT) updates, which it then refuses; DFU is now recommended. After a successful update it connects again on its own. Test (needs a board you can re-flash): Tools › Update ECU Firmware…, choose a `.hex`, Write firmware; and Tools › Enter DFU Mode…. Look for: the log as it happens; the reconnect afterwards. *(waiting for the hand test)*
+- **A `.bin` goes where it belongs** — the flash address is read from the file, and asked for only when the file doesn't say; main put every `.bin` at 0x08008000, where a file that holds the bootloader too (FOME's `fome.bin`, rusEFI's `rusefi.bin`) doesn't start. Recovery takes such a file alone. Test: choose `fome.bin` or `rusefi.bin` from a release. Look for: the note saying what's in the file and its address.
 
 ![The firmware tab after a write](screenshots/firmware.png)
 

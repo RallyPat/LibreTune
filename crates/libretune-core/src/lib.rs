@@ -53,6 +53,7 @@ pub mod display_units;
 pub mod dynamic_table;
 pub mod ecu;
 pub mod find_anything;
+pub mod firmware_image;
 pub mod fuzzy;
 pub mod hotkeys;
 pub mod i18n;
