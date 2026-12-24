@@ -3,7 +3,9 @@
 use crate::events::Event;
 use crate::tune_io::{resolve_controller_command, send_controller_command_bytes};
 use crate::{Backend, BackendResult};
+use libretune_core::firmware_image::{bin_start_address, FLASH_START, HEADER_LEN};
 use serde::Serialize;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -369,6 +371,9 @@ pub struct FirmwareCompanionSuggestion {
     pub companion_path: Option<String>,
     pub companion_kind: String,
     pub message: String,
+    /// Where a raw `.bin` was built to start ("0x08008000"), when the file
+    /// says; the flash address needn't be typed then.
+    pub bin_address: Option<String>,
 }
 
 fn ini_prefer_prefix(signature: Option<&str>) -> Option<String> {
@@ -546,12 +551,38 @@ fn parse_flash_address(value: Option<&str>) -> Result<Option<u32>, String> {
         .map_err(|_| format!("Invalid flash address: {}", raw))
 }
 
-fn default_bin_flash_address() -> u32 {
-    // rusEFI / epicEFI application region when a bootloader occupies the first 32 KB.
-    0x0800_8000
+/// The address a raw `.bin` was built for, read from the file itself.
+fn read_bin_address(path: &Path) -> Option<u32> {
+    let mut header = Vec::with_capacity(HEADER_LEN);
+    std::fs::File::open(path)
+        .ok()?
+        .take(HEADER_LEN as u64)
+        .read_to_end(&mut header)
+        .ok()?;
+    bin_start_address(&header)
 }
 
-const OPENBLT_BOOTLOADER_ADDRESS: u32 = 0x0800_0000;
+/// Where to write a raw `.bin`: the address the file was built for, or the
+/// one `typed` when the file doesn't say. The two disagreeing is refused, as
+/// the ECU wouldn't start.
+fn resolve_bin_address(path: &Path, typed: Option<&str>) -> Result<u32, String> {
+    let typed = parse_flash_address(typed)?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    match (read_bin_address(path), typed) {
+        (Some(built_for), Some(typed)) if typed != built_for => Err(format!(
+            "{name} is built to start at 0x{built_for:08X}, not 0x{typed:08X}. Written there, \
+             the ECU would not start."
+        )),
+        (Some(address), _) | (None, Some(address)) => Ok(address),
+        (None, None) => Err(format!(
+            "LibreTune can't read from {name} where it belongs. Use the .hex file, or give the \
+             flash address."
+        )),
+    }
+}
 
 /// How long to give the ECU to reboot into its bootloader and show up as a
 /// USB device. The tests' simulated ECU needs no time.
@@ -592,9 +623,7 @@ fn flash_with_stm32_programmer(
 
     let ext = firmware_extension(firmware_path);
     let address_arg = if ext == "bin" {
-        let address = bin_address.ok_or(
-            "Binary (.bin) files require a flash start address (default: 0x08008000 for rusEFI/epicEFI)",
-        )?;
+        let address = bin_address.ok_or("Binary (.bin) files require a flash start address")?;
         format!("0x{:08X}", address)
     } else {
         String::new()
@@ -637,9 +666,7 @@ fn flash_with_dfu_util(
 
     let ext = firmware_extension(firmware_path);
     let (ok, output) = if ext == "bin" {
-        let address = bin_address.ok_or(
-            "Binary (.bin) files require a flash start address (default: 0x08008000 for rusEFI/epicEFI)",
-        )?;
+        let address = bin_address.ok_or("Binary (.bin) files require a flash start address")?;
         let sector = format!("0x{:X}:leave", address);
         let args = ["-a", "0", "-s", sector.as_str(), "-D", firmware];
         run_command_capture(tool, &args)?
@@ -766,12 +793,15 @@ fn classify_firmware_file(path: &Path, method: &str) -> FirmwareUpdateGuidance {
             risk_level = "low";
         }
         ("dfu", "raw_bin") => {
-            risk_level = "medium";
-            warnings.push(
-                "Raw .bin via DFU writes the application at 0x08008000. Prefer rusefi.hex — \
-                 STM32CubeProgrammer reads addresses from the file automatically."
-                    .into(),
-            );
+            if read_bin_address(path).is_none() {
+                risk_level = "medium";
+                warnings.push(
+                    "LibreTune can't read from this .bin where it belongs, and at the wrong \
+                     address the ECU won't start. Use the .hex file if there is one: it carries \
+                     its addresses."
+                        .into(),
+                );
+            }
         }
         ("dfu", "srec" | "update_srec") => {
             risk_level = "medium";
@@ -841,71 +871,23 @@ fn validate_recovery_image(path: &Path, label: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Write `files` in one go; each comes with its address when it is a raw
+/// `.bin`, which carries none.
 fn flash_recovery_with_stm32_programmer(
     cli: &Path,
-    bootloader_path: &Path,
-    app_path: &Path,
-    app_address: u32,
-    full_erase: bool,
+    files: &[(PathBuf, Option<u32>)],
 ) -> Result<String, String> {
     let port = stm32_programmer_port(cli);
-    let port_arg = format!("port={}", port);
-    let bootloader = bootloader_path
-        .to_str()
-        .ok_or_else(|| "Invalid bootloader path".to_string())?;
-    let app_firmware = app_path
-        .to_str()
-        .ok_or_else(|| "Invalid application firmware path".to_string())?;
-    let bootloader_addr = format!("0x{:08X}", OPENBLT_BOOTLOADER_ADDRESS);
-    let app_addr = format!("0x{:08X}", app_address);
-
-    let mut args: Vec<&str> = vec!["-c", port_arg.as_str()];
-    if full_erase {
-        args.extend(["-e", "all"]);
+    let mut args = vec!["-c".to_string(), format!("port={port}")];
+    for (path, address) in files {
+        let path = path
+            .to_str()
+            .ok_or_else(|| "Invalid firmware path".to_string())?;
+        args.extend(["-w".to_string(), path.to_string()]);
+        args.extend(address.map(|a| format!("0x{a:08X}")));
     }
-
-    match (
-        firmware_extension(bootloader_path).as_str(),
-        firmware_extension(app_path).as_str(),
-    ) {
-        ("bin", "bin") => {
-            args.extend([
-                "-w",
-                bootloader,
-                bootloader_addr.as_str(),
-                "-w",
-                app_firmware,
-                app_addr.as_str(),
-                "-v",
-                "-s",
-            ]);
-        }
-        ("bin", "hex") => {
-            args.extend([
-                "-w",
-                bootloader,
-                bootloader_addr.as_str(),
-                "-w",
-                app_firmware,
-                "-v",
-                "-s",
-            ]);
-        }
-        ("hex", "bin") => {
-            args.extend([
-                "-w",
-                bootloader,
-                "-w",
-                app_firmware,
-                app_addr.as_str(),
-                "-v",
-                "-s",
-            ]);
-        }
-        _ => {
-            args.extend(["-w", bootloader, "-w", app_firmware, "-v", "-s"]);
-        }
-    }
+    args.extend(["-v".to_string(), "-s".to_string()]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
 
     let (ok, output) = run_command_capture(cli, &args)?;
     if ok {
@@ -945,12 +927,20 @@ impl Backend {
         }
 
         let ext = firmware_extension(&path);
+        let bin_address = (ext == "bin").then(|| read_bin_address(&path)).flatten();
         let mut message = match ext.as_str() {
-            "bin" => {
-                "rusefi.bin is the correct file for a normal serial update (same as rusEFI Console \
-                 and epicEFI). LibreTune converts it automatically for BootCommander."
-                    .into()
-            }
+            "bin" => match bin_address {
+                Some(FLASH_START) => {
+                    "This .bin holds the bootloader and the application, so it is written from the \
+                     start of the flash (0x08000000)."
+                        .into()
+                }
+                Some(address) => format!(
+                    "This .bin holds the application alone, written at 0x{address:08X}. The \
+                     bootloader already on the ECU stays."
+                ),
+                None => String::new(),
+            },
             "hex" => {
                 "rusefi.hex includes flash addresses — best for DFU recovery with STM32CubeProgrammer. \
                  For a normal in-car update, prefer rusefi.bin with the serial (OpenBLT) method."
@@ -984,6 +974,7 @@ impl Backend {
             companion_path,
             companion_kind: ext,
             message,
+            bin_address: bin_address.map(|a| format!("0x{a:08X}")),
         })
     }
 
@@ -1099,10 +1090,7 @@ impl Backend {
 
         let ext = firmware_extension(&path);
         let resolved_bin_address = if ext == "bin" {
-            Some(
-                parse_flash_address(bin_flash_address.as_deref())?
-                    .unwrap_or_else(default_bin_flash_address),
-            )
+            Some(resolve_bin_address(&path, bin_flash_address.as_deref())?)
         } else {
             None
         };
@@ -1146,15 +1134,11 @@ impl Backend {
         let flash_output = match method.as_str() {
             "dfu" => {
                 if let Some(cli) = find_stm32_programmer_cli() {
-                    if ext == "bin" {
+                    if let Some(address) = resolved_bin_address {
                         push_log(
                             self,
                             &mut log,
-                            format!(
-                                "Flashing .bin at 0x{:08X} with {}…",
-                                resolved_bin_address.unwrap_or(default_bin_flash_address()),
-                                cli.display()
-                            ),
+                            format!("Flashing .bin at 0x{address:08X} with {}…", cli.display()),
                         );
                     } else {
                         push_log(self, &mut log, format!("Flashing with {}…", cli.display()));
@@ -1197,8 +1181,7 @@ impl Backend {
                     (port, baud)
                 };
 
-                let flash_path = if ext == "bin" {
-                    let address = resolved_bin_address.unwrap_or_else(default_bin_flash_address);
+                let flash_path = if let Some(address) = resolved_bin_address {
                     push_log(
                         self,
                         &mut log,
@@ -1258,6 +1241,8 @@ impl Backend {
 
     /// DFU recovery for ECUs that no longer boot after an app-only flash.
     /// Does not require an ECU connection — put the board in DFU manually first.
+    /// A `.bin` that holds the bootloader too is written alone, and
+    /// `bootloader_path` isn't looked at.
     pub async fn recover_ecu_firmware_dfu(
         &self,
         bootloader_path: String,
@@ -1267,11 +1252,20 @@ impl Backend {
     ) -> BackendResult<FirmwareUpdateResult> {
         let bootloader = PathBuf::from(&bootloader_path);
         let app_firmware = PathBuf::from(&app_firmware_path);
-        validate_recovery_image(&bootloader, "Bootloader")?;
         validate_recovery_image(&app_firmware, "Application")?;
+        let app_address = (firmware_extension(&app_firmware) == "bin")
+            .then(|| resolve_bin_address(&app_firmware, app_flash_address.as_deref()))
+            .transpose()?;
 
-        let app_address = parse_flash_address(app_flash_address.as_deref())?
-            .unwrap_or_else(default_bin_flash_address);
+        let mut files = Vec::new();
+        if app_address != Some(FLASH_START) {
+            validate_recovery_image(&bootloader, "Bootloader")?;
+            let address = (firmware_extension(&bootloader) == "bin")
+                .then(|| resolve_bin_address(&bootloader, Some("0x08000000")))
+                .transpose()?;
+            files.push((bootloader, address));
+        }
+        files.push((app_firmware.clone(), app_address));
 
         let cli = find_stm32_programmer_cli()
             .ok_or("STM32CubeProgrammer (STM32_Programmer_CLI) is required for DFU recovery.")?;
@@ -1280,26 +1274,16 @@ impl Backend {
         push_log(
             self,
             &mut log,
-            "Starting DFU recovery (OpenBLT bootloader + application)…",
+            if files.len() == 1 {
+                "Starting DFU recovery (the file holds the bootloader and the application)…"
+            } else {
+                "Starting DFU recovery (OpenBLT bootloader + application)…"
+            },
         );
-        push_log(
-            self,
-            &mut log,
-            format!(
-                "Bootloader: {} @ 0x{:08X}",
-                bootloader.display(),
-                OPENBLT_BOOTLOADER_ADDRESS
-            ),
-        );
-        push_log(
-            self,
-            &mut log,
-            format!(
-                "Application: {} @ 0x{:08X}",
-                app_firmware.display(),
-                app_address
-            ),
-        );
+        for (path, address) in &files {
+            let at = address.map_or(String::new(), |a| format!(" @ 0x{a:08X}"));
+            push_log(self, &mut log, format!("Writing {}{at}", path.display()));
+        }
 
         if full_erase {
             let erase_cli = cli.clone();
@@ -1323,17 +1307,8 @@ impl Backend {
         }
 
         push_log(self, &mut log, format!("Flashing with {}…", cli.display()));
-        let app_for_flash = app_firmware.clone();
-        let flash_output = blocking_flash_step(move || {
-            flash_recovery_with_stm32_programmer(
-                &cli,
-                &bootloader,
-                &app_for_flash,
-                app_address,
-                false,
-            )
-        })
-        .await?;
+        let flash_output =
+            blocking_flash_step(move || flash_recovery_with_stm32_programmer(&cli, &files)).await?;
         for line in flash_output
             .lines()
             .map(str::trim)
@@ -1356,7 +1331,7 @@ impl Backend {
 
 /// Why a normal update can't start yet, in words for the button's hint;
 /// `None` when it can. `file` is the picked firmware file, `method` "dfu" or
-/// "openblt", `address` the flash address typed for a raw `.bin`.
+/// "openblt", `address` a raw `.bin`'s flash address, read from it or typed.
 pub fn update_blocker(
     connected: bool,
     file: Option<&str>,
@@ -1394,8 +1369,8 @@ pub fn update_blocker(
         return Some("Install STM32CubeProgrammer or dfu-util first.".into());
     }
     if file.to_ascii_lowercase().ends_with(".bin") {
-        if let Err(e) = parse_flash_address(Some(address))
-            .and_then(|a| a.ok_or_else(|| "Give the flash address for a .bin file.".to_string()))
+        if let Err(e) =
+            parse_flash_address(Some(address)).and_then(|a| a.ok_or_else(|| NO_ADDRESS.to_string()))
         {
             return Some(e);
         }
@@ -1406,23 +1381,30 @@ pub fn update_blocker(
     None
 }
 
-/// Why a DFU recovery can't start yet; `None` when it can.
+/// The hint for a `.bin` with no address, read or typed.
+const NO_ADDRESS: &str = "Give the flash address for a .bin file.";
+
+/// Why a DFU recovery can't start yet; `None` when it can. `address` is the
+/// application's when it is a raw `.bin`, read from the file or typed.
 pub fn recovery_blocker(
     bootloader: Option<&str>,
     app: Option<&str>,
     address: &str,
     tools: Option<&FirmwareFlasherInfo>,
 ) -> Option<String> {
-    if bootloader.is_none_or(|b| b.trim().is_empty()) {
-        return Some("Choose the OpenBLT bootloader file.".into());
-    }
-    if app.is_none_or(|a| a.trim().is_empty()) {
+    let Some(app) = app.filter(|a| !a.trim().is_empty()) else {
         return Some("Choose the application firmware file.".into());
+    };
+    let mut holds_bootloader = false;
+    if app.to_ascii_lowercase().ends_with(".bin") {
+        match parse_flash_address(Some(address)) {
+            Ok(Some(a)) => holds_bootloader = a == FLASH_START,
+            Ok(None) => return Some(NO_ADDRESS.into()),
+            Err(e) => return Some(e),
+        }
     }
-    match parse_flash_address(Some(address)) {
-        Ok(Some(_)) => {}
-        Ok(None) => return Some("Give the application's flash address.".into()),
-        Err(e) => return Some(e),
+    if !holds_bootloader && bootloader.is_none_or(|b| b.trim().is_empty()) {
+        return Some("Choose the OpenBLT bootloader file.".into());
     }
     if tools.is_some_and(|t| t.stm32_programmer_cli.is_none()) {
         return Some("Install STM32CubeProgrammer first: recovery needs it.".into());
@@ -1440,6 +1422,44 @@ mod tests {
         let p = dir.join(name);
         fs::write(&p, b"x").unwrap();
         p
+    }
+
+    /// A `.bin` built to start at `start`: a vector table's first words.
+    fn image(dir: &Path, name: &str, start: u32) -> PathBuf {
+        let p = dir.join(name);
+        let words = [0x2000_1020, start + 0x351, start + 0x3d95, start + 0x391];
+        let bytes: Vec<u8> = words.iter().flat_map(|w: &u32| w.to_le_bytes()).collect();
+        fs::write(&p, bytes).unwrap();
+        p
+    }
+
+    #[test]
+    fn a_bin_goes_where_it_was_built_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let whole = image(dir.path(), "fome.bin", 0x0800_0000);
+        let h7 = image(dir.path(), "app_h7.bin", 0x0802_0000);
+        let unknown = write(dir.path(), "unknown.bin");
+        assert_eq!(resolve_bin_address(&whole, None), Ok(0x0800_0000));
+        assert_eq!(resolve_bin_address(&h7, None), Ok(0x0802_0000));
+        assert_eq!(
+            resolve_bin_address(&h7, Some("0x08020000")),
+            Ok(0x0802_0000)
+        );
+        assert_eq!(
+            resolve_bin_address(&whole, Some("0x08008000")),
+            Err(
+                "fome.bin is built to start at 0x08000000, not 0x08008000. Written there, the \
+                 ECU would not start."
+                    .into()
+            )
+        );
+        assert_eq!(
+            resolve_bin_address(&unknown, Some("0x08008000")),
+            Ok(0x0800_8000)
+        );
+        assert!(resolve_bin_address(&unknown, None)
+            .unwrap_err()
+            .starts_with("LibreTune can't read from unknown.bin where it belongs."));
     }
 
     #[test]
@@ -1760,7 +1780,7 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
             "Firmware file not found"
         );
 
-        let bin = write(bundle.path(), "firmware.bin");
+        let bin = image(bundle.path(), "firmware.bin", 0x0800_0000);
         write(bundle.path(), "epicefi_board.ini");
         write(bundle.path(), "rusefi_board.ini");
         let hint = session
@@ -1773,12 +1793,29 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
             hint.companion_path,
             Some(bundle.path().join("rusefi_board.ini").display().to_string())
         );
-        assert!(hint.message.starts_with("rusefi.bin is the correct file"));
+        assert!(hint
+            .message
+            .starts_with("This .bin holds the bootloader and the application"));
+        assert_eq!(hint.bin_address.as_deref(), Some("0x08000000"));
         assert!(hint.message.ends_with(
             " Found rusefi_board.ini next to the firmware — it will be copied into the project after a successful flash."
         ));
 
         let lone = tempfile::tempdir().unwrap();
+        let app = image(lone.path(), "app.bin", 0x0800_8000);
+        let hint = session
+            .suggest_firmware_companion(app.display().to_string())
+            .await
+            .unwrap();
+        assert!(hint
+            .message
+            .starts_with("This .bin holds the application alone, written at 0x08008000."));
+        let unknown = write(lone.path(), "unknown.bin");
+        let hint = session
+            .suggest_firmware_companion(unknown.display().to_string())
+            .await
+            .unwrap();
+        assert_eq!((hint.message.as_str(), hint.bin_address), ("", None));
         for (name, start) in [
             ("rusefi.hex", "rusefi.hex includes flash addresses"),
             ("rusefi.dfu", "Pre-packaged DFU image"),
@@ -1878,6 +1915,9 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
         let files = tempfile::tempdir().unwrap();
         let hex = write(files.path(), "rusefi.hex").display().to_string();
         let bin = write(files.path(), "rusefi.bin").display().to_string();
+        let whole = image(files.path(), "fome.bin", 0x0800_0000)
+            .display()
+            .to_string();
         let session = Backend::for_test();
         assert!(refusal(&session, &bin, "openblt", None)
             .await
@@ -1889,6 +1929,12 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
             refusal(&session, &bin, "dfu", Some("0xnope")).await,
             "Invalid flash address: 0xnope"
         );
+        assert!(refusal(&session, &bin, "dfu", None)
+            .await
+            .starts_with("LibreTune can't read from rusefi.bin where it belongs."));
+        assert!(refusal(&session, &whole, "dfu", Some("0x08008000"))
+            .await
+            .starts_with("fome.bin is built to start at 0x08000000"));
         assert_eq!(
             refusal(&session, &hex, "dfu", None).await,
             "No INI definition loaded"
@@ -1939,7 +1985,7 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
         let (session, host, _dir, _ecu) = connected(FIRMWARE_INI).await;
 
         let bundle = tempfile::tempdir().unwrap();
-        let bin = write(bundle.path(), "rusefi.bin");
+        let bin = image(bundle.path(), "rusefi.bin", 0x0800_0000);
         let newer = FIRMWARE_INI.replace("2026.09.02", "2026.12.01");
         fs::write(bundle.path().join("rusefi.ini"), newer).unwrap();
 
@@ -1949,12 +1995,12 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
             .unwrap();
 
         // STM32CubeProgrammer is preferred over dfu-util, on the port it
-        // lists, with a .bin written at the default application address.
+        // lists, with a .bin written where it was built to start.
         assert_eq!(
             calls(tools.path()),
             [
                 "-l".to_string(),
-                format!("-c port=USB2 -w {} 0x08008000 -v -s", bin.display()),
+                format!("-c port=USB2 -w {} 0x08000000 -v -s", bin.display()),
             ]
         );
         assert!(result.success);
@@ -1969,7 +2015,7 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
                 "Sending cmd_dfu to ECU…".to_string(),
                 "Disconnected — waiting for bootloader USB device…".to_string(),
                 format!(
-                    "Flashing .bin at 0x08008000 with {}…",
+                    "Flashing .bin at 0x08000000 with {}…",
                     tools.path().join("STM32_Programmer_CLI").display()
                 ),
                 "Download verified successfully".to_string(),
@@ -2068,6 +2114,10 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
         let boot = write(files.path(), "openblt.bin").display().to_string();
         let app = write(files.path(), "rusefi.hex").display().to_string();
         let srec = write(files.path(), "rusefi.srec").display().to_string();
+        let bin = write(files.path(), "rusefi.bin").display().to_string();
+        let app_bin = image(files.path(), "app.bin", 0x0800_8000)
+            .display()
+            .to_string();
         let recover = |boot: &str, app: &str, address: Option<&str>| {
             session.recover_ecu_firmware_dfu(
                 boot.to_string(),
@@ -2086,12 +2136,18 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
             "Application must be a .bin or .hex file (got .srec)"
         );
         assert_eq!(
-            recover(&boot, &app, Some("x"))
+            recover(&boot, &bin, Some("x"))
                 .await
                 .unwrap_err()
                 .to_string(),
             "Invalid flash address: x"
         );
+        // An application picked as the bootloader would leave none.
+        assert!(recover(&app_bin, &app, None)
+            .await
+            .unwrap_err()
+            .to_string()
+            .starts_with("app.bin is built to start at 0x08008000, not 0x08000000."));
         assert_eq!(
             recover(&boot, &app, None).await.unwrap_err().to_string(),
             "STM32CubeProgrammer (STM32_Programmer_CLI) is required for DFU recovery."
@@ -2145,7 +2201,7 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
         );
         assert_eq!(
             result.log[2],
-            format!("Application: {} @ 0x08010000", app_bin.display())
+            format!("Writing {} @ 0x08010000", app_bin.display())
         );
         assert_eq!(
             result.log[3],
@@ -2166,10 +2222,14 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
         )
         .unwrap();
 
-        // Addresses are given only for raw images; a .hex carries its own.
+        // Addresses are given only for raw images; a .hex carries its own. An
+        // image with the bootloader in it is written alone.
+        let app_built = image(files.path(), "app.bin", 0x0802_0000);
+        let whole = image(files.path(), "fome.bin", 0x0800_0000);
         let pairs = [
             (&boot_bin, &app_hex, "{b} 0x08000000 -w {a} -v -s"),
-            (&boot_hex, &app_bin, "{b} -w {a} 0x08008000 -v -s"),
+            (&boot_hex, &app_built, "{b} -w {a} 0x08020000 -v -s"),
+            (&boot_hex, &whole, "{a} 0x08000000 -v -s"),
             (&boot_hex, &app_hex, "{b} -w {a} -v -s"),
         ];
         for (boot, app, expected) in pairs {
@@ -2324,6 +2384,16 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
                 .contains("application")
         );
         assert!(recovery_blocker(Some("b.bin"), Some("a.bin"), "", Some(&tools)).is_some());
+        assert_eq!(
+            recovery_blocker(None, Some("fome.bin"), "0x08000000", Some(&tools)),
+            None,
+            "the file holds the bootloader"
+        );
+        assert_eq!(
+            recovery_blocker(Some("b.bin"), Some("a.hex"), "", Some(&tools)),
+            None,
+            "a .hex needs no address"
+        );
         assert_eq!(
             recovery_blocker(Some("b.bin"), Some("a.bin"), "0x08008000", Some(&tools)),
             None

@@ -72,6 +72,10 @@ ECU unless they say otherwise.
   try Recovery with the board in DFU mode; Tools › Enter DFU Mode…. Look
   for: the write button saying what's missing until it's ready; the log
   streaming; the reconnect afterwards (8 s, up to 10 tries).
+- [ ] **A raw `.bin` over USB (DFU)** (same board) — choose the release's
+  `fome.bin` or `rusefi.bin`, Write firmware. Look for: the note that it
+  holds the bootloader and the application; 0x08000000 in the log; the
+  ECU starting afterwards.
 
 - [x] **Language** — Settings › Language: Português, then
   Magyar, then English. Look for: the menus, the top bar and the status

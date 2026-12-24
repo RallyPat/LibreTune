@@ -63,9 +63,6 @@ impl Method {
     }
 }
 
-/// The application's flash address when a bootloader takes the first 32 kB.
-const DEFAULT_ADDRESS: &str = "0x08008000";
-
 /// The most log lines kept with the tab.
 const LOG_KEPT: usize = 400;
 
@@ -80,6 +77,9 @@ pub struct SavedFirmware {
     pub file: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bootloader: Option<String>,
+    /// The flash address typed for a `.bin` that doesn't say where it belongs.
+    /// (`address` was once saved filled in with 0x08008000, right for few files.)
+    #[serde(rename = "bin_address")]
     pub address: String,
     pub full_erase: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -95,7 +95,7 @@ impl Default for SavedFirmware {
             method: Method::Dfu,
             file: None,
             bootloader: None,
-            address: DEFAULT_ADDRESS.into(),
+            address: String::new(),
             full_erase: true,
             log: Vec::new(),
             result: None,
@@ -116,6 +116,8 @@ pub struct FirmwareView {
     tools: Option<FirmwareFlasherInfo>,
     guidance: Option<FirmwareUpdateGuidance>,
     companion: Option<FirmwareCompanionSuggestion>,
+    /// Where the picked `.bin` says it belongs; typed when it doesn't.
+    bin_address: Option<String>,
     acknowledged: bool,
     writing: bool,
     /// Connected to a real ECU (not the demo), and the demo.
@@ -137,6 +139,7 @@ impl FirmwareView {
             tools: None,
             guidance: None,
             companion: None,
+            bin_address: None,
             acknowledged: false,
             writing: false,
             connected: false,
@@ -208,6 +211,7 @@ impl FirmwareView {
 
     fn read_companion(&mut self, cx: &mut Context<Self>) {
         self.companion = None;
+        self.bin_address = None;
         let Some(file) = self.saved.file.clone() else {
             return;
         };
@@ -217,6 +221,7 @@ impl FirmwareView {
         cx.spawn(async move |this, cx| {
             let companion = read.await.ok().and_then(|r| r.ok());
             let _ = this.update(cx, |this, cx| {
+                this.bin_address = companion.as_ref().and_then(|c| c.bin_address.clone());
                 this.companion = companion.filter(|c| !c.message.is_empty());
                 cx.notify();
             });
@@ -273,6 +278,11 @@ impl FirmwareView {
             .is_some_and(|f| f.to_ascii_lowercase().ends_with(".bin"))
     }
 
+    /// The `.bin`'s flash address: the file's own, or the one typed.
+    fn flash_address(&self) -> &str {
+        self.bin_address.as_deref().unwrap_or(&self.saved.address)
+    }
+
     /// Why the write can't start yet; `None` when it can.
     fn blocker(&self) -> Option<String> {
         if self.writing {
@@ -297,13 +307,13 @@ impl FirmwareView {
                     Some(guidance),
                     self.tools.as_ref(),
                     self.acknowledged,
-                    &self.saved.address,
+                    self.flash_address(),
                 )
             }
             Mode::Recovery => recovery_blocker(
                 self.saved.bootloader.as_deref(),
                 self.saved.file.as_deref(),
-                &self.saved.address,
+                self.flash_address(),
                 self.tools.as_ref(),
             ),
         }
@@ -350,7 +360,7 @@ impl FirmwareView {
         self.saved.result = None;
         cx.notify();
         let s = self.saved.clone();
-        let bin = self.is_bin();
+        let address = self.is_bin().then(|| self.flash_address().to_string());
         let acknowledged = self.acknowledged;
         let run = self.backend.run(move |b| async move {
             match s.mode {
@@ -358,7 +368,7 @@ impl FirmwareView {
                     b.update_ecu_firmware(
                         s.file.unwrap_or_default(),
                         s.method.name().into(),
-                        bin.then_some(s.address),
+                        address,
                         acknowledged,
                     )
                     .await
@@ -367,7 +377,7 @@ impl FirmwareView {
                     b.recover_ecu_firmware_dfu(
                         s.bootloader.unwrap_or_default(),
                         s.file.unwrap_or_default(),
-                        Some(s.address),
+                        address,
                         s.full_erase,
                     )
                     .await
@@ -407,7 +417,7 @@ impl FirmwareView {
         let value = self.saved.address.clone();
         let input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(DEFAULT_ADDRESS)
+                .placeholder("0x08000000")
                 .default_value(value)
         });
         self._subs.push(
@@ -487,6 +497,19 @@ impl FirmwareView {
             )
     }
 
+    /// Asks for the flash address, for a `.bin` that doesn't say.
+    fn address_field(&self, lt: &Lt) -> Option<Div> {
+        let input = self.address.as_ref()?;
+        (self.is_bin() && self.bin_address.is_none()).then(|| {
+            Self::field(
+                "Flash address",
+                div().w(px(220.)).child(text_field(input, false, lt)),
+                Some("This .bin doesn't say where it belongs; a .hex file does.".into()),
+                lt,
+            )
+        })
+    }
+
     fn update_form(&self, lt: &Lt, cx: &mut Context<Self>) -> Div {
         let colors = lt.colors;
         let mut form = v_flex().gap(px(16.));
@@ -546,15 +569,8 @@ impl FirmwareView {
                 ),
             );
         }
-        if self.saved.method == Method::Dfu && self.is_bin() {
-            if let Some(a) = &self.address {
-                form = form.child(Self::field(
-                    "Flash address",
-                    div().w(px(220.)).child(text_field(a, false, lt)),
-                    Some("Only a raw .bin needs it; a .hex file carries its own.".into()),
-                    lt,
-                ));
-            }
+        if self.saved.method == Method::Dfu {
+            form = form.children(self.address_field(lt));
         }
         if g.requires_risk_acknowledgement {
             form = form.child(
@@ -579,8 +595,8 @@ impl FirmwareView {
         let mut form = v_flex()
             .gap(px(16.))
             .child(note(
-                "Recovery writes the OpenBLT bootloader at 0x08000000 and the application at \
-                 the address below. Use the files from your firmware build.",
+                "Recovery writes the OpenBLT bootloader and the application. A .bin that holds \
+                 both, such as FOME's fome.bin, needs no bootloader file.",
                 lt,
             ))
             .child(Self::field(
@@ -595,15 +611,10 @@ impl FirmwareView {
                 Some("Recommended: firmware/build/rusefi.hex".into()),
                 lt,
             ));
-        if let Some(a) = &self.address {
-            form = form.child(Self::field(
-                "Application flash address",
-                div().w(px(220.)).child(text_field(a, false, lt)),
-                None,
-                lt,
-            ));
+        if let Some(c) = &self.companion {
+            form = form.child(note(c.message.clone(), lt));
         }
-        form.child(
+        form.children(self.address_field(lt)).child(
             Checkbox::new("fw-erase")
                 .checked(self.saved.full_erase)
                 .label("Erase the whole chip first (recommended on STM32F7; needed after a failed write)")
@@ -922,6 +933,12 @@ impl FirmwareView {
                 self.read_guidance(cx);
             }
             "recovery" => self.saved.mode = Mode::Recovery,
+            // Any other word is a file to pick.
+            file if !file.is_empty() => {
+                self.saved.file = Some(file.into());
+                self.read_guidance(cx);
+                self.read_companion(cx);
+            }
             _ => {}
         }
         cx.notify();
@@ -947,7 +964,10 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
         assert_eq!(back, saved);
         let old: SavedFirmware = serde_json::from_str("{}").unwrap();
-        assert_eq!(old.address, "0x08008000");
+        assert_eq!(old.address, "");
+        // The address once filled in for every file isn't taken for a typed one.
+        let old: SavedFirmware = serde_json::from_str(r#"{"address":"0x08008000"}"#).unwrap();
+        assert_eq!(old.address, "");
         assert!(old.full_erase);
     }
 }
