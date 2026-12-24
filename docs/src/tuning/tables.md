@@ -46,6 +46,7 @@ Double-click a bin on an axis to change it. Bins have to stay in order.
 ## The ⋯ menu
 
 - **Load Table from File…** and **Save Table to File…** use `.table` files, which registered TS can read too. The size has to match.
+- **Put the First Bin at the Bottom** (or **Top**) turns the grid the other way up. It goes for every table, and is also in **Settings › Tables**.
 - **Generate…** makes a starting table from a few things about the engine. For the whole tune, see [Base Map](./base-map.md).
 - **Set Table Size…** appears when the firmware lets you change it.
 

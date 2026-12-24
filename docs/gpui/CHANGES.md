@@ -67,6 +67,7 @@ installer with `scripts/package.sh`.
 - **Burn without a dialog** — Burn (⌘B) burns at once and is filled while changes aren't burned; pins used twice ask first. Test: change a table, burn on the demo and a real ECU. Look for: Burn going plain after.
 - **Live position** — the live cell, trail and 3D point follow the table's axis channels; F turns them off. Test: run the demo with a table open. Look for: the trail fading, the value readable through it.
 - **Curves** — editable X bins, keyboard selection, working undo. Test: drag a point, edit an X bin, undo. Look for: values within the INI range.
+- **Flip a table from its ⋯ menu** — Put the First Bin at the Bottom / Top; the same as Settings › Tables › Y axis. Test: open two tables, flip one. Look for: both turned; the setting changed too.
 - **3D view can edit** — it starts from the low-load side, whichever way up the grid is; drag turns, scroll zooms, arrows and typing edit the marked value. Test: edit a cell in 3D, switch to Grid. Look for: the low bins in front; the same value. (Pan, picking, wireframe and trail not built yet.)
 - **Table `.table` files** — Load / Save Table in the ⋯ menu; a load is one undo step. Test: save, change, load back. Look for: a size mismatch refused.
 
