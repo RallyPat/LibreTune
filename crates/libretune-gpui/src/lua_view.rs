@@ -80,6 +80,9 @@ pub struct LuaChange {
     pub before: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Another app proposed it, over MCP.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub outside: bool,
 }
 
 /// What the assistant reads from the Lua tab.
@@ -267,6 +270,8 @@ pub struct LuaView {
     removed_lines: usize,
     _added_band: Option<LineDecorationCollection>,
     reading: bool,
+    /// The first read, into an editor that has nothing yet, isn't done.
+    filling: bool,
     sending: bool,
     /// Read from ECU was pressed with changes here: it asks once.
     replacing: bool,
@@ -327,6 +332,7 @@ impl LuaView {
             removed_lines: 0,
             _added_band: None,
             reading: false,
+            filling: false,
             sending: false,
             replacing: false,
             pending_text,
@@ -347,7 +353,9 @@ impl LuaView {
         view.mark_error();
         // The ECU's copy, to compare with; the editor's too when nothing was
         // kept.
-        view.read(view.saved.script.is_none(), cx);
+        view.filling = view.saved.script.is_none();
+        view.read(view.filling, cx);
+        view.take_proposal(cx);
         view
     }
 
@@ -473,12 +481,19 @@ impl LuaView {
             let result = read.await.and_then(|r| r.map_err(String::from));
             let _ = this.update(cx, |this, cx| {
                 this.reading = false;
+                let filling = std::mem::take(&mut this.filling);
                 if this.frozen {
                     return;
                 }
                 match result {
                     Ok(script) => {
-                        if into_editor {
+                        // A proposal that came before the script did: it
+                        // replaces the script, not an empty editor.
+                        let early = this.saved.proposal.as_mut().filter(|_| filling);
+                        if let Some(change) = early {
+                            change.before = script.clone();
+                            this.mark_added(cx);
+                        } else if into_editor {
                             this.set_text(script.clone(), cx);
                         }
                         this.saved.ecu_copy = Some(script);
@@ -520,19 +535,54 @@ impl LuaView {
     /// The assistant's new script: into the editor, marked, for the user
     /// to accept or reject. A second one before deciding still compares
     /// with the text before the first.
-    pub fn propose(&mut self, script: String, reason: Option<String>, cx: &mut Context<Self>) {
+    pub fn propose(
+        &mut self,
+        script: String,
+        reason: Option<String>,
+        outside: bool,
+        cx: &mut Context<Self>,
+    ) {
         let before = match self.saved.proposal.take() {
             Some(waiting) => waiting.before,
             None => self.text(cx),
         };
-        self.saved.proposal = Some(LuaChange { before, reason });
+        self.saved.proposal = Some(LuaChange {
+            before,
+            reason,
+            outside,
+        });
         self.set_text(script, cx);
         self.mark_added(cx);
     }
 
+    /// Take the script another app proposed over MCP, if one waits.
+    pub fn take_proposal(&mut self, cx: &mut Context<Self>) {
+        let take = self
+            .backend
+            .run(|b| async move { b.take_lua_proposal().await });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Some(p)) = take.await {
+                let _ = this.update(cx, |this, cx| this.propose(p.script, p.reason, true, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Tell the app that proposed the script how it went.
+    fn decided(&self, change: &LuaChange, accepted: bool) {
+        if change.outside {
+            drop(
+                self.backend
+                    .run(move |b| async move { b.decide_lua_proposal(accepted).await }),
+            );
+        }
+    }
+
     /// Keep the assistant's script.
     fn accept(&mut self, cx: &mut Context<Self>) {
-        self.saved.proposal = None;
+        if let Some(change) = self.saved.proposal.take() {
+            self.decided(&change, true);
+        }
         self.mark_added(cx);
         cx.notify();
     }
@@ -540,6 +590,7 @@ impl LuaView {
     /// Put back what the assistant's script replaced.
     fn reject(&mut self, cx: &mut Context<Self>) {
         if let Some(change) = self.saved.proposal.take() {
+            self.decided(&change, false);
             self.set_text(change.before, cx);
         }
         self.mark_added(cx);
@@ -560,6 +611,10 @@ impl LuaView {
     fn proposal_bar(&self, lt: &Lt, cx: &mut Context<Self>) -> Option<AnyElement> {
         let change = self.saved.proposal.as_ref()?;
         let colors = lt.colors;
+        let (from, who) = match change.outside {
+            true => ("another app", "Another app"),
+            false => ("the assistant", "The assistant"),
+        };
         let added = self.added_rows.borrow().len();
         let mut what = match added {
             0 => String::new(),
@@ -568,12 +623,9 @@ impl LuaView {
         };
         match (self.removed_lines, what.is_empty()) {
             (0, true) => what = "No changes".into(),
-            (0, false) => what.push_str(" from the assistant"),
-            (r, true) => what = format!("The assistant removes {r} line{}", plural(r)),
-            (r, false) => what.push_str(&format!(
-                " from the assistant, {r} line{} removed",
-                plural(r)
-            )),
+            (0, false) => what.push_str(&format!(" from {from}")),
+            (r, true) => what = format!("{who} removes {r} line{}", plural(r)),
+            (r, false) => what.push_str(&format!(" from {from}, {r} line{} removed", plural(r))),
         }
         Some(
             h_flex()

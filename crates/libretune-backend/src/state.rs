@@ -323,6 +323,8 @@ pub struct Backend {
     /// JoinHandle for the currently-running AI assistant turn (if any).
     /// Aborted by `agent_stop` to cancel an in-flight LLM request.
     pub agent_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// The last Lua script another app proposed over MCP.
+    pub(crate) lua_proposal: Mutex<Option<crate::lua_agent::LuaProposal>>,
     /// The local MCP server, while it runs.
     pub mcp_server: crate::mcp::server::McpServerState,
     /// The Discord Rich Presence task, while it runs, and the snapshot of
@@ -464,6 +466,7 @@ impl Backend {
             math_channels: Mutex::new(Vec::new()),
             stream_stats: Mutex::new(StreamStats::default()),
             agent_task: Mutex::new(None),
+            lua_proposal: Mutex::new(None),
             mcp_server: Default::default(),
             discord_presence: Default::default(),
             app_start_epoch: Self::process_start_epoch(),

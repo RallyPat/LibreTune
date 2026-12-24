@@ -22,6 +22,11 @@ ECU unless they say otherwise.
 - [x] **Lua editor help** — type a misspelt function and `tostring(` .
   Look for: completion (Tab), hover cards, the underline, the signature.
 - [x] **Lua reference panel** — search "Timer"; hide and resize the panel.
+- [ ] **Another app writes Lua** (MCP, FOME or the demo, Config tier) — connect
+  Claude Code with the copied command, open another tab, and ask it to read the
+  ECU's Lua context and propose a small script. Look for: a "Review" note that
+  doesn't take the view away; the script in green in the Lua tab; Reject puts
+  the old text back; on "Read only" it says it isn't allowed.
 - [x] **The assistant writes Lua** (FOME, Config tier) — with the Lua tab in
   front, ask for a script. Look for: Accept / Reject in the editor; nothing
   runs until Send to ECU.

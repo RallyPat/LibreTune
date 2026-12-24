@@ -11,13 +11,15 @@
 //! drift from what the assistant sees, and the tests below can drive the
 //! whole handler with a stub executor instead of a live app.
 //!
-//! ## Scope: read-only
-//! Only [`libretune_core::agent::tools::is_read_tool`] tools are listed and
-//! dispatched. The `propose_*` tools are withheld on purpose — a proposal
-//! needs the review queue in the app UI to mean anything, and that queue is
-//! per-chat-session frontend state today. Withholding them here is a
-//! stronger guarantee than a client-side prompt: an external agent cannot
-//! call what is not in `tools/list`.
+//! ## Scope: reading, and one proposal
+//! The assistant's read tools and its Lua read tools are listed and
+//! dispatched. The one tool that isn't reading is `propose_lua_script`, and
+//! only while the executor offers it (the user's setting, see
+//! [`super::control`]): the script waits in the app's Lua tab for the user to
+//! accept, and nothing here writes to the ECU. The other `propose_*` tools
+//! are withheld: their review queue belongs to the assistant's chat.
+//! Withholding is a stronger guarantee than a client-side prompt: a call by
+//! name is refused too.
 
 use std::sync::Arc;
 
@@ -30,7 +32,7 @@ use rmcp::{ErrorData as McpError, RoleServer, ServerHandler};
 use serde_json::{Map as JsonMap, Value as Json};
 
 use libretune_core::agent::orchestrator::ReadToolExecutor;
-use libretune_core::agent::tools;
+use libretune_core::agent::tools::{self, tool_names::PROPOSE_LUA_SCRIPT};
 
 /// Builds the executor that serves one MCP session. A factory rather than a
 /// shared instance so each session reads through a freshly-resolved view of
@@ -41,16 +43,21 @@ pub type ExecutorFactory = Arc<dyn Fn() -> Arc<dyn ReadToolExecutor> + Send + Sy
 /// assistant's framing: an MCP client's model never sees LibreTune's UI, so
 /// the "you cannot apply anything" rule has to be stated here or the model
 /// will assume otherwise.
-const MCP_INSTRUCTIONS: &str = "LibreTune's read-only tune inspection tools. \
+const MCP_INSTRUCTIONS: &str = "LibreTune's tools to inspect a tune. \
      All numeric analysis must come from these tools — never invent or \
      compute tuning numbers yourself. You can NOT change the tune, apply \
      edits, or burn to the ECU: no write tools are offered here. To change \
      anything, the user must use LibreTune's own AI assistant or edit \
-     manually — say so rather than claiming a change was made. If a tool \
+     manually — say so rather than claiming a change was made. For a Lua \
+     script, read read_lua_context and read_lua_reference first, use only \
+     functions the reference lists, and run check_lua_script. If \
+     propose_lua_script is offered, it puts the script in LibreTune's editor \
+     for the user to accept or reject; only the user sends it to the ECU, so \
+     never say it is running. If a tool \
      returns an object with an `error` field, report that reason honestly \
      instead of guessing at the answer.";
 
-/// One MCP server session over LibreTune's read tools.
+/// One MCP server session over LibreTune's tools.
 pub struct LibreTuneMcp {
     executor: ExecutorFactory,
 }
@@ -60,14 +67,19 @@ impl LibreTuneMcp {
         Self { executor }
     }
 
-    /// The read-only tool list in rmcp's shape. A plain inherent method (not
+    /// The tools offered now, in rmcp's shape. A plain inherent method (not
     /// the trait method) so tests can call it without constructing rmcp's
     /// `RequestContext`, which has no public constructor outside a real
     /// transport.
-    pub(crate) fn read_tools(&self) -> Vec<Tool> {
+    pub(crate) fn offered_tools(&self) -> Vec<Tool> {
+        let executor = (self.executor)();
         tools::catalogue()
             .into_iter()
-            .filter(|def| tools::is_read_tool(&def.name))
+            .chain(tools::lua_catalogue())
+            .filter(|def| {
+                may_offer(&def.name)
+                    && (def.name != PROPOSE_LUA_SCRIPT || executor.handles(PROPOSE_LUA_SCRIPT))
+            })
             .map(to_rmcp_tool)
             .collect()
     }
@@ -80,13 +92,20 @@ impl LibreTuneMcp {
         name: &str,
         arguments: Option<JsonMap<String, Json>>,
     ) -> CallToolResult {
-        if !tools::is_read_tool(name) {
+        if !may_offer(name) {
             return tool_error(format!(
-                "unknown tool '{name}' — this server exposes read-only tune tools only"
+                "unknown tool '{name}' — this server can't change the tune"
             ));
         }
 
         let executor = (self.executor)();
+        if name == PROPOSE_LUA_SCRIPT && !executor.handles(name) {
+            return tool_error(
+                "the user hasn't allowed proposals: that needs \"Propose configuration \
+                 changes\" in LibreTune's Settings › AI Assistant. Show them the script instead"
+                    .into(),
+            );
+        }
         if !executor.handles(name) {
             return tool_error(format!("tool '{name}' is not available right now"));
         }
@@ -94,6 +113,11 @@ impl LibreTuneMcp {
         let args = Json::Object(arguments.unwrap_or_default()).to_string();
         to_call_result(executor.execute(name, &args).await)
     }
+}
+
+/// The tools this server may offer at all.
+fn may_offer(name: &str) -> bool {
+    tools::is_read_tool(name) || tools::is_lua_read_tool(name) || name == PROPOSE_LUA_SCRIPT
 }
 
 /// A tool-level MCP error carrying `message` as plain text.
@@ -141,7 +165,7 @@ impl ServerHandler for LibreTuneMcp {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
-        Ok(ListToolsResult::with_all_items(self.read_tools()))
+        Ok(ListToolsResult::with_all_items(self.offered_tools()))
     }
 
     async fn call_tool(

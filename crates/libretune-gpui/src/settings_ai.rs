@@ -1,7 +1,8 @@
 //! Settings › AI Assistant, after the canvas's `SettingsAi.dc.html`: turning
 //! the assistant on (after accepting the risk), the provider as one row
 //! each (the chosen one opens to its key, address and model), what it may
-//! do, and the local MCP server other AI apps can read the tune through.
+//! do, and the local MCP server other AI apps can read the tune through, and
+//! propose a Lua script when the assistant may configure.
 //!
 //! The rules (what each provider saves, what's still missing) are the
 //! backend's `ai_setup`; this file draws them and saves what's typed.

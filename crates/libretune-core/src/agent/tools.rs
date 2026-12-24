@@ -30,6 +30,8 @@ pub mod tool_names {
     pub const PROPOSE_CONSTANT_CHANGE: &str = "propose_constant_change";
 
     // Lua (offered only while the user works on the ECU's Lua script)
+    pub const READ_LUA_SCRIPT: &str = "read_lua_script";
+    pub const READ_LUA_CONTEXT: &str = "read_lua_context";
     pub const READ_LUA_REFERENCE: &str = "read_lua_reference";
     pub const CHECK_LUA_SCRIPT: &str = "check_lua_script";
     pub const PROPOSE_LUA_SCRIPT: &str = "propose_lua_script";
@@ -176,13 +178,36 @@ pub fn catalogue() -> Vec<ToolDef> {
     ]
 }
 
-/// The Lua tools: offered only while the user works on the ECU's Lua
-/// script, and kept out of [`catalogue`] so the MCP server never lists
-/// them. A Lua proposal lands in the editor for the user to accept; it is
+/// The Lua tools: the assistant gets them only while the user works on the
+/// ECU's Lua script; the MCP server always lists the ones that read. A Lua
+/// proposal lands in the editor for the user to accept; it is
 /// never an [`crate::action_scripting::Action`], so nothing applies or runs
 /// it but the user's own Send to ECU.
 pub fn lua_catalogue() -> Vec<ToolDef> {
     vec![
+        ToolDef {
+            name: tool_names::READ_LUA_SCRIPT.into(),
+            description: "Read the ECU's Lua script (the tune's copy when not connected), \
+                          its size and the most it may have. The user's editor may hold \
+                          newer text that isn't sent yet. Also says whether the last \
+                          script proposed over MCP was accepted."
+                .into(),
+            parameters: json!({"type": "object", "properties": {}}),
+        },
+        ToolDef {
+            name: tool_names::READ_LUA_CONTEXT.into(),
+            description: "What this ECU offers a Lua script: firmware and signature, the \
+                          sensor names getSensor takes, script settings, tables and \
+                          curves with their values and names, CAN settings, and which \
+                          pins are in use or free. With 'find', also lists the output \
+                          channels (for getOutput) whose name holds that word, with \
+                          their values now. Read it before writing a script."
+                .into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {"find": {"type": "string"}}
+            }),
+        },
         ToolDef {
             name: tool_names::READ_LUA_REFERENCE.into(),
             description: "List the Lua functions this ECU's firmware offers. Without \
@@ -201,7 +226,7 @@ pub fn lua_catalogue() -> Vec<ToolDef> {
             name: tool_names::CHECK_LUA_SCRIPT.into(),
             description: "Check a Lua script the way the editor does before it is sent: \
                           syntax errors, functions or sensors the firmware lacks, \
-                          missing onTick. Returns the problems by line. Check every \
+                          missing onTick, too long for the ECU. Nothing runs. Returns the problems by line. Check every \
                           script before proposing it."
                 .into(),
             parameters: json!({
@@ -232,7 +257,10 @@ pub fn lua_catalogue() -> Vec<ToolDef> {
 pub fn is_lua_read_tool(name: &str) -> bool {
     matches!(
         name,
-        tool_names::READ_LUA_REFERENCE | tool_names::CHECK_LUA_SCRIPT
+        tool_names::READ_LUA_SCRIPT
+            | tool_names::READ_LUA_CONTEXT
+            | tool_names::READ_LUA_REFERENCE
+            | tool_names::CHECK_LUA_SCRIPT
     )
 }
 
@@ -416,7 +444,7 @@ mod tests {
             true,
             tool_names::PROPOSE_LUA_SCRIPT
         ));
-        // The MCP server's list (read tools of the main catalogue) stays as it was.
+        // The assistant's list without the Lua tab stays as it was.
         assert!(catalogue().iter().all(|d| !d.name.contains("lua")));
     }
 

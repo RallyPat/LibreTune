@@ -8,8 +8,10 @@
 use std::sync::Arc;
 
 use serde::Serialize;
+use serde_json::{json, Value};
 
 use libretune_core::agent::orchestrator::ReadToolExecutor;
+use libretune_core::agent::tools::{tool_names::PROPOSE_LUA_SCRIPT, CapabilityTier};
 
 use super::handler::ExecutorFactory;
 use super::server::{reconcile_mcp_server, regenerate_and_restart, MIN_MCP_PORT};
@@ -26,6 +28,47 @@ pub struct McpStatus {
     pub port: u16,
 }
 
+/// The assistant's read tools, and a Lua script proposed for the user to
+/// review when the assistant may propose configuration changes: a script
+/// drives outputs, so it needs the same permission as in the app.
+struct McpExecutor {
+    session: Arc<Backend>,
+    read: LiveReadExecutor,
+}
+
+#[async_trait::async_trait]
+impl ReadToolExecutor for McpExecutor {
+    fn handles(&self, tool_name: &str) -> bool {
+        if tool_name == PROPOSE_LUA_SCRIPT {
+            let tier = CapabilityTier::parse(&self.session.load_settings().ai_capability_tier);
+            return tier.allows(tool_name);
+        }
+        self.read.handles(tool_name)
+    }
+
+    async fn execute(&self, tool_name: &str, arguments: &str) -> String {
+        if tool_name != PROPOSE_LUA_SCRIPT {
+            return self.read.execute(tool_name, arguments).await;
+        }
+        let arguments: Value = serde_json::from_str(arguments).unwrap_or_default();
+        let text = |key: &str| arguments.get(key)?.as_str().map(str::to_string);
+        let script = text("script").unwrap_or_default();
+        match self
+            .session
+            .propose_lua_script(script, text("reason"))
+            .await
+        {
+            Ok(()) => json!({
+                "status": "waiting for the user",
+                "next": "The user accepts or rejects it in LibreTune's Lua tab, and only \
+                         they send it to the ECU. read_lua_script says how it went.",
+            })
+            .to_string(),
+            Err(e) => json!({ "error": e.to_string() }).to_string(),
+        }
+    }
+}
+
 impl Backend {
     /// Build the per-connection executor factory.
     ///
@@ -37,7 +80,10 @@ impl Backend {
     fn mcp_executor_factory(self: &Arc<Self>) -> ExecutorFactory {
         let session = Arc::clone(self);
         Arc::new(move || {
-            Arc::new(LiveReadExecutor::new(Arc::clone(&session), None)) as Arc<dyn ReadToolExecutor>
+            Arc::new(McpExecutor {
+                session: Arc::clone(&session),
+                read: LiveReadExecutor::new(Arc::clone(&session), None),
+            }) as Arc<dyn ReadToolExecutor>
         })
     }
 
@@ -312,5 +358,25 @@ mod tests {
         session.mcp_start_on_boot().await.unwrap();
         assert!(session.mcp_status().running);
         session.mcp_set_enabled(false).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn lua_proposals_need_the_configuration_tier() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, host, _dir) = session_with_project(TEST_INI).await;
+        let session = Arc::new(session);
+        let executor = session.mcp_executor_factory()();
+        for (tier, allowed) in [("read", false), ("tune", false), ("config", true)] {
+            session.with_settings(|s| s.ai_capability_tier = tier.into());
+            assert_eq!(executor.handles(PROPOSE_LUA_SCRIPT), allowed, "{tier}");
+        }
+        assert!(executor.handles("read_lua_context") && executor.handles("read_table"));
+
+        // This ECU has no script, so the proposal comes back as an error.
+        let said = executor
+            .execute(PROPOSE_LUA_SCRIPT, r#"{"script":"print(1)"}"#)
+            .await;
+        assert!(said.contains("no Lua script"), "{said}");
+        assert!(!host.events().contains(&crate::Event::LuaProposed));
     }
 }

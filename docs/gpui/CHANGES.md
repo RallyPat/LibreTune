@@ -170,7 +170,7 @@ installer with `scripts/package.sh`.
 - **Ask from a table** — an Ask button opens the panel with the table as context. Test: Ask on the ignition table, then on another.
 - **Assistant in its own window, same chat** — the header's ↗; React's pop-out started an empty, separate chat. Dock puts it back; it reopens where it was. Test: chat, pop out, keep chatting, restart, Dock.
 - **AI settings** — one list of providers; the key in the keychain. Test: set up a local Ollama and a cloud key. Look for: the key never shown in full.
-- **MCP server settings** — switch, port, token and a command to copy. Test: connect an MCP client with the copied command.
+- **MCP server settings** — switch, port, token and a command to copy. Test: connect an MCP client with the copied command. Restart the app: the client still connects.
 
 ### Plugins
 
@@ -303,6 +303,7 @@ installer with `scripts/package.sh`.
 
 - **Editor help** — completion, hover cards, and underlines for syntax errors, functions FOME lacks and misspellings. Test: type a misspelt function and `tostring(x)`. Look for: both underlined.
 - **The assistant writes Lua** — it puts a checked script in the editor with Accept / Reject (Config tier; nothing runs until Send to ECU). Test: on a FOME board, ask for a small script, accept, send; then ask it to fix an ECU error. Look for: only real FOME functions.
+- **Other AI apps write Lua too** — over MCP they read the script, the ECU's sensors, channels, CAN settings and pins, check a script, and (Config tier) propose one into the editor with Accept / Reject; nothing runs until Send to ECU. Test: connect Claude Code (Settings › AI Assistant), choose "Propose configuration changes", ask it for a small script with another tab in front. Look for: a "Review" note, then the green lines; after Accept or Reject, the app knows which.
 - **Lua reference panel** — FOME's Lua functions, searchable, beside the editor. Test: search "Timer".
 
 ### Math channels
