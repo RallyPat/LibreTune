@@ -250,7 +250,7 @@ installer with `scripts/package.sh`.
 
 - **Text size, density, accent** — Test: Settings › Appearance with a table open beside it.
 
-- **Find anything (⌘K)** — one search over every dialog, table and field in the INI, the live channels, the app's commands and Settings, grouped, with the best group first and recent picks on top. Enter on a field opens its dialog scrolled to it and lit; ⌘Enter opens it beside; a switched-off field says which condition it needs. Test: ⌘K, "idle tar", Enter on a field; Tab to narrow; ">" for commands. Look for: the right field, lit; commands running where you were.
+- **Find anything (⌘K or ⌘P)** — one search over every dialog, table and field in the INI, the live channels, the app's commands and Settings, grouped, with the best group first and recent picks on top. Enter on a field opens its dialog scrolled to it and lit; ⌘Enter opens it beside; a switched-off field says which condition it needs. Test: ⌘K, "idle tar", Enter on a field; Tab to narrow; ">" for commands. Look for: the right field, lit; commands running where you were.
 
 ![Find anything: fields, tables and live channels for "idle tar", the picked one described on the right.](screenshots/palette.png)
 

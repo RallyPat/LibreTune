@@ -177,7 +177,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         "Find anything (fields, tables, channels, commands)",
         G::View,
         S::App,
-        &["secondary-k"],
+        &["secondary-k", "secondary-p"],
         None,
     ),
     s(
