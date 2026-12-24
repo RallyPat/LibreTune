@@ -285,6 +285,8 @@ pub struct Backend {
     pub autotune_config: Mutex<Option<AutoTuneConfig>>,
     /// The AFR delay test's measurements, kept with the open project.
     pub(crate) delay_measurements: Mutex<crate::afr_delay_test::Measurements>,
+    /// The last Lua script another app proposed over MCP.
+    pub(crate) lua_proposal: Mutex<Option<crate::lua_agent::LuaProposal>>,
     pub streaming_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     #[allow(dead_code)]
     pub autotune_send_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -458,6 +460,7 @@ impl Backend {
             math_channels: Mutex::new(Vec::new()),
             stream_stats: Mutex::new(StreamStats::default()),
             agent_task: Mutex::new(None),
+            lua_proposal: Mutex::new(None),
             mcp_server: Default::default(),
             discord_presence: Default::default(),
             app_start_epoch: Self::process_start_epoch(),

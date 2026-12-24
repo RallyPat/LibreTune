@@ -24,6 +24,8 @@ use super::token::{load_or_create_token, regenerate_token, MCP_TOKEN_FILE};
 /// Answers every read tool with a fixed payload, echoing back what it was
 /// asked so dispatch's argument plumbing is observable.
 struct StubExecutor {
+    /// Whether the user allows Lua proposals.
+    proposals: bool,
     /// When set, every call returns this raw string instead of the echo.
     canned: Option<String>,
 }
@@ -32,6 +34,8 @@ struct StubExecutor {
 impl ReadToolExecutor for StubExecutor {
     fn handles(&self, tool_name: &str) -> bool {
         tools::is_read_tool(tool_name)
+            || tools::is_lua_read_tool(tool_name)
+            || (self.proposals && tool_name == tools::tool_names::PROPOSE_LUA_SCRIPT)
     }
 
     async fn execute(&self, tool_name: &str, arguments: &str) -> String {
@@ -45,7 +49,17 @@ impl ReadToolExecutor for StubExecutor {
 fn stub_factory(canned: Option<String>) -> ExecutorFactory {
     Arc::new(move || {
         Arc::new(StubExecutor {
+            proposals: false,
             canned: canned.clone(),
+        }) as Arc<dyn ReadToolExecutor>
+    })
+}
+
+fn stub_allowing_proposals() -> ExecutorFactory {
+    Arc::new(|| {
+        Arc::new(StubExecutor {
+            proposals: true,
+            canned: None,
         }) as Arc<dyn ReadToolExecutor>
     })
 }
@@ -184,19 +198,23 @@ fn tokens_match_only_on_exact_equality() {
 async fn only_read_tools_are_advertised() {
     let mcp = LibreTuneMcp::new(stub_factory(None));
     let names: Vec<String> = mcp
-        .read_tools()
+        .offered_tools()
         .iter()
         .map(|t| t.name.to_string())
         .collect();
 
-    assert_eq!(names.len(), 8, "the eight read tools, no more: {names:?}");
+    assert_eq!(names.len(), 12, "eight read tools, four for Lua: {names:?}");
     for name in &names {
-        assert!(tools::is_read_tool(name), "{name} is not a read tool");
+        assert!(
+            tools::is_read_tool(name) || tools::is_lua_read_tool(name),
+            "{name} is not a read tool"
+        );
     }
     for withheld in [
         tools::tool_names::PROPOSE_TABLE_EDIT,
         tools::tool_names::PROPOSE_BULK_OP,
         tools::tool_names::PROPOSE_CONSTANT_CHANGE,
+        tools::tool_names::PROPOSE_LUA_SCRIPT,
     ] {
         assert!(
             !names.iter().any(|n| n == withheld),
@@ -206,11 +224,33 @@ async fn only_read_tools_are_advertised() {
 }
 
 #[tokio::test]
+async fn a_lua_proposal_is_offered_only_when_the_user_allows_it() {
+    let name = tools::tool_names::PROPOSE_LUA_SCRIPT;
+    let allowed = LibreTuneMcp::new(stub_allowing_proposals());
+    assert_eq!(allowed.offered_tools().len(), 13);
+    assert_eq!(allowed.dispatch(name, None).await.is_error, Some(false));
+    // The other proposals stay out, whatever the setting.
+    for other in [
+        tools::tool_names::PROPOSE_TABLE_EDIT,
+        tools::tool_names::PROPOSE_CONSTANT_CHANGE,
+    ] {
+        assert_eq!(allowed.dispatch(other, None).await.is_error, Some(true));
+    }
+
+    let refused = LibreTuneMcp::new(stub_factory(None))
+        .dispatch(name, None)
+        .await;
+    assert_eq!(refused.is_error, Some(true));
+    let said = serde_json::to_string(&refused).unwrap();
+    assert!(said.contains("Settings"), "{said}");
+}
+
+#[tokio::test]
 async fn every_advertised_tool_has_an_object_schema() {
     // rmcp serializes `input_schema` straight to the wire; a non-object
     // schema would make the tool uncallable for a conforming client.
     let mcp = LibreTuneMcp::new(stub_factory(None));
-    for tool in mcp.read_tools() {
+    for tool in mcp.offered_tools() {
         assert_eq!(
             tool.input_schema.get("type").and_then(|t| t.as_str()),
             Some("object"),

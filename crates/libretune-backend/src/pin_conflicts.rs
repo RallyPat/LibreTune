@@ -3,12 +3,12 @@
 use crate::cache_read::read_constant_from_cache_or_tune;
 use crate::{Backend, BackendResult};
 use libretune_core::ini::expression::{evaluate, Parser};
-use libretune_core::ini::{DialogComponent, EcuDefinition};
+use libretune_core::ini::{Constant, DialogComponent, EcuDefinition};
 use libretune_core::pin_conflict::{
-    conflict_if_assigning, detect_pin_conflicts, PinConflictReport,
+    conflict_if_assigning, detect_pin_conflicts, pins_in_use, PinConflictReport,
 };
 use libretune_core::tune::TuneFile;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Constants the INI itself says are switched off, and whose pin therefore
 /// means nothing.
@@ -62,6 +62,21 @@ fn disabled_pin_constants(def: &EcuDefinition, tune: Option<&TuneFile>) -> HashM
 
 /// Scan the loaded tune for pins claimed by more than one constant.
 pub async fn scan_pin_conflicts(state: &crate::Backend) -> Result<PinConflictReport, String> {
+    scan_pins(state, |def, value| detect_pin_conflicts(def, value)).await
+}
+
+/// Every pin the loaded tune assigns, with the constants assigned to it.
+pub async fn scan_pins_in_use(
+    state: &crate::Backend,
+) -> Result<BTreeMap<String, Vec<String>>, String> {
+    scan_pins(state, |def, value| pins_in_use(def, value)).await
+}
+
+/// Run `scan` over the loaded tune's pins, leaving out switched-off features.
+async fn scan_pins<R>(
+    state: &crate::Backend,
+    scan: impl FnOnce(&EcuDefinition, &mut dyn FnMut(&str, &Constant) -> Option<usize>) -> R,
+) -> Result<R, String> {
     let def_guard = state.definition.lock().await;
     let def = def_guard.as_ref().ok_or("Definition not loaded")?;
     let cache_guard = state.tune_cache.lock().await;
@@ -69,7 +84,7 @@ pub async fn scan_pin_conflicts(state: &crate::Backend) -> Result<PinConflictRep
     let endianness = def.endianness;
     let live = disabled_pin_constants(def, tune_guard.as_ref());
 
-    Ok(detect_pin_conflicts(def, |name, constant| {
+    Ok(scan(def, &mut |name, constant| {
         // `None` drops the constant from the scan entirely.
         if live.get(name) == Some(&false) {
             return None;

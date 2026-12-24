@@ -72,6 +72,7 @@ pub mod load_tune;
 pub mod log_analysis;
 pub mod log_lens;
 pub mod lua;
+pub mod lua_agent;
 pub mod math_channels;
 pub mod mcp;
 pub mod menu;
