@@ -1,4 +1,4 @@
-//! ECU firmware update via DFU or OpenBLT bootloaders, and DFU recovery.
+//! ECU firmware update and recovery over USB (DFU).
 
 use crate::events::Event;
 use crate::tune_io::{resolve_controller_command, send_controller_command_bytes};
@@ -13,8 +13,6 @@ use tokio::time::sleep;
 pub struct FirmwareFlasherInfo {
     pub stm32_programmer_cli: Option<String>,
     pub dfu_util: Option<String>,
-    pub bootcommander: Option<String>,
-    pub objcopy: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -113,62 +111,6 @@ fn find_via_where(name: &str) -> Option<PathBuf> {
 #[cfg(not(windows))]
 fn find_via_where(_name: &str) -> Option<PathBuf> {
     None
-}
-
-#[cfg(windows)]
-fn user_downloads_dir() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join("Downloads"))
-}
-
-#[cfg(not(windows))]
-fn user_downloads_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
-}
-
-fn collect_openblt_host_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    #[cfg(windows)]
-    {
-        dirs.push(PathBuf::from(r"C:\OpenBLT\Host\Binaries"));
-        dirs.push(PathBuf::from(r"C:\OpenBLT\Host"));
-        dirs.push(PathBuf::from(r"C:\Program Files\OpenBLT\Host\Binaries"));
-        dirs.push(PathBuf::from(r"C:\Program Files\OpenBLT\Host"));
-    }
-    #[cfg(not(windows))]
-    {
-        dirs.push(PathBuf::from("/usr/local/bin"));
-        dirs.push(PathBuf::from("/opt/openblt/bin"));
-    }
-
-    if let Some(downloads) = user_downloads_dir() {
-        if let Ok(entries) = std::fs::read_dir(downloads) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if !path.is_dir() {
-                    continue;
-                }
-                let name = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                if !name.contains("openblt") {
-                    continue;
-                }
-                dirs.push(path.join("Host"));
-                if let Ok(sub_entries) = std::fs::read_dir(&path) {
-                    for sub in sub_entries.flatten() {
-                        let sub_path = sub.path();
-                        if sub_path.is_dir() {
-                            dirs.push(sub_path.join("Host"));
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    dirs
 }
 
 /// Resolve a flash tool: PATH first, then known install dirs, then `tools/` next to the app.
@@ -270,10 +212,6 @@ fn dfu_util_search_dirs() -> Vec<PathBuf> {
     ]
 }
 
-fn openblt_search_dirs() -> Vec<PathBuf> {
-    collect_openblt_host_dirs()
-}
-
 #[cfg(windows)]
 fn find_stm32_programmer_cli() -> Option<PathBuf> {
     resolve_tool(
@@ -295,72 +233,6 @@ fn find_dfu_util() -> Option<PathBuf> {
     #[cfg(not(windows))]
     {
         resolve_tool(&["dfu-util"], &dfu_util_search_dirs())
-    }
-}
-
-fn find_bootcommander() -> Option<PathBuf> {
-    #[cfg(windows)]
-    {
-        resolve_tool(
-            &["BootCommander.exe", "BootCommander"],
-            &openblt_search_dirs(),
-        )
-    }
-    #[cfg(not(windows))]
-    {
-        resolve_tool(&["BootCommander"], &openblt_search_dirs())
-    }
-}
-
-fn find_objcopy() -> Option<PathBuf> {
-    #[cfg(windows)]
-    {
-        resolve_tool(&["arm-none-eabi-objcopy.exe", "arm-none-eabi-objcopy"], &[])
-    }
-    #[cfg(not(windows))]
-    {
-        resolve_tool(&["arm-none-eabi-objcopy"], &[])
-    }
-}
-
-/// BootCommander expects S-records; convert a raw `.bin` (same as rusEFI Console uses).
-fn convert_bin_to_srec(bin_path: &Path, load_address: u32) -> Result<PathBuf, String> {
-    let objcopy = find_objcopy().ok_or(
-        "arm-none-eabi-objcopy not found on PATH. Install the ARM GCC toolchain (same as the \
-         rusEFI build) or use DFU mode with rusefi.hex instead.",
-    )?;
-    let temp_dir = std::env::temp_dir();
-    let stem = bin_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("firmware");
-    let srec_path = temp_dir.join(format!("libretune_{}_{:x}.srec", stem, load_address));
-    let bin_str = bin_path
-        .to_str()
-        .ok_or_else(|| "Invalid firmware path".to_string())?;
-    let srec_str = srec_path
-        .to_str()
-        .ok_or_else(|| "Invalid temporary path".to_string())?;
-    let address = format!("0x{:08X}", load_address);
-    let (ok, output) = run_command_capture(
-        &objcopy,
-        &[
-            "-I",
-            "binary",
-            "-O",
-            "srec",
-            &format!("--change-addresses={}", address),
-            bin_str,
-            srec_str,
-        ],
-    )?;
-    if ok && srec_path.is_file() {
-        Ok(srec_path)
-    } else {
-        Err(format!(
-            "Failed to convert .bin to .srec for BootCommander:\n{}",
-            output
-        ))
     }
 }
 
@@ -457,31 +329,17 @@ async fn install_bundled_ini(state: &Backend, firmware: &Path, log: &mut Vec<Str
     }
 }
 
-fn resolve_bootloader_command(
-    def: &libretune_core::ini::EcuDefinition,
-    method: &str,
-) -> Result<String, String> {
-    match method {
-        "dfu" => def
-            .controller_commands
-            .keys()
-            .find(|k| k.eq_ignore_ascii_case("cmd_dfu"))
-            .cloned()
-            .ok_or_else(|| "This INI has no cmd_dfu controller command".to_string()),
-        "openblt" => def
-            .controller_commands
-            .keys()
-            .find(|k| k.eq_ignore_ascii_case("cmd_openblt"))
-            .cloned()
-            .ok_or_else(|| "This INI has no cmd_openblt controller command".to_string()),
-        other => Err(format!("Unknown firmware update method: {}", other)),
-    }
+fn dfu_command(def: &libretune_core::ini::EcuDefinition) -> Result<String, String> {
+    def.controller_commands
+        .keys()
+        .find(|k| k.eq_ignore_ascii_case("cmd_dfu"))
+        .cloned()
+        .ok_or_else(|| "This INI has no cmd_dfu controller command".to_string())
 }
 
 /// Run a synchronous flash step on a blocking worker.
 ///
-/// The external flashers (`STM32_Programmer_CLI`, `dfu-util`, `BootCommander`,
-/// `arm-none-eabi-objcopy`) are driven with `std::process::Command::output()`,
+/// The external flashers (`STM32_Programmer_CLI`, `dfu-util`) are driven with `std::process::Command::output()`,
 /// which parks the calling thread for the whole multi-minute flash. Called
 /// straight from an `async` Tauri command that parks a tokio worker thread;
 /// work-stealing migrates queued tasks off it, but the runtime loses a worker
@@ -551,6 +409,7 @@ fn default_bin_flash_address() -> u32 {
     0x0800_8000
 }
 
+/// Where a recovery writes the bootloader image.
 const OPENBLT_BOOTLOADER_ADDRESS: u32 = 0x0800_0000;
 
 /// How long to give the ECU to reboot into its bootloader and show up as a
@@ -656,64 +515,16 @@ fn flash_with_dfu_util(
     }
 }
 
-fn flash_with_bootcommander(
-    tool: &Path,
-    firmware_path: &Path,
-    serial_port: &str,
-    baud_rate: u32,
-) -> Result<String, String> {
-    let firmware = firmware_path
-        .to_str()
-        .ok_or_else(|| "Invalid firmware path".to_string())?;
-    let device_arg = format!("-d={}", serial_port);
-    let baud_arg = format!("-b={}", baud_rate);
-
-    let args = vec![
-        "-s=xcp",
-        "-t=xcp_rs232",
-        device_arg.as_str(),
-        baud_arg.as_str(),
-        firmware,
-    ];
-    let (ok, output) = run_command_capture(tool, &args)?;
-    if ok {
-        Ok(output)
-    } else {
-        Err(format!("BootCommander failed:\n{}", output))
-    }
-}
-
-/// BootCommander can keep COM ports open after a failed serial flash attempt.
-fn kill_stale_bootcommander_processes() {
-    #[cfg(windows)]
-    {
-        let _ = Command::new("taskkill")
-            .args(["/IM", "BootCommander.exe", "/F"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-}
-
 #[derive(Debug, Clone, Serialize)]
 pub struct FirmwareUpdateGuidance {
-    pub recommended_method: String,
     pub file_kind: String,
     pub risk_level: String,
     pub warnings: Vec<String>,
-    pub requires_risk_acknowledgement: bool,
     pub suggested_file_hint: String,
-    pub openblt_available: bool,
     pub dfu_available: bool,
 }
 
-fn ini_has_command(def: &libretune_core::ini::EcuDefinition, name: &str) -> bool {
-    def.controller_commands
-        .keys()
-        .any(|k| k.eq_ignore_ascii_case(name))
-}
-
-fn classify_firmware_file(path: &Path, method: &str) -> FirmwareUpdateGuidance {
+fn classify_firmware_file(path: &Path) -> FirmwareUpdateGuidance {
     let file_name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -735,94 +546,33 @@ fn classify_firmware_file(path: &Path, method: &str) -> FirmwareUpdateGuidance {
         "unknown"
     };
 
-    let mut warnings = Vec::new();
-    let mut risk_level = "low";
-    let mut requires_risk_acknowledgement = false;
-
-    match (method, file_kind) {
-        ("openblt", "raw_bin") => {
-            risk_level = "low";
-        }
-        ("openblt", "hex") => {
-            risk_level = "medium";
-            warnings.push(
-                "For serial updates, rusefi.bin from firmware/build/ is preferred (same as rusEFI Console). \
-                 .hex can work if BootCommander accepts it."
-                    .into(),
-            );
-        }
-        ("openblt", "update_srec" | "srec") => {
-            risk_level = "low";
-        }
-        ("openblt", "dfu_package" | "unknown") => {
-            risk_level = "high";
-            requires_risk_acknowledgement = true;
-            warnings.push("Use firmware/build/rusefi.bin for serial updates.".into());
-        }
-        ("dfu", "hex") => {
-            risk_level = "low";
-        }
-        ("dfu", "dfu_package") => {
-            risk_level = "low";
-        }
-        ("dfu", "raw_bin") => {
-            risk_level = "medium";
-            warnings.push(
-                "Raw .bin via DFU writes the application at 0x08008000. Prefer rusefi.hex — \
-                 STM32CubeProgrammer reads addresses from the file automatically."
-                    .into(),
-            );
-        }
-        ("dfu", "srec" | "update_srec") => {
-            risk_level = "medium";
-            warnings.push(
-                "DFU mode works best with rusefi.hex or a .dfu package. Use serial update for routine flashes."
-                    .into(),
-            );
-        }
-        _ => {}
-    }
-
-    let suggested_file_hint = if method == "openblt" {
-        "firmware/build/rusefi.bin".into()
-    } else {
-        "firmware/build/rusefi.hex (or deliver/*.dfu)".into()
+    let warning = match file_kind {
+        "raw_bin" => Some(
+            "Raw .bin via DFU writes the application at 0x08008000. Prefer rusefi.hex — \
+             STM32CubeProgrammer reads addresses from the file automatically.",
+        ),
+        "srec" | "update_srec" => Some("DFU works best with rusefi.hex or a .dfu package."),
+        _ => None,
     };
 
     FirmwareUpdateGuidance {
-        recommended_method: "openblt".into(),
         file_kind: file_kind.into(),
-        risk_level: risk_level.into(),
-        warnings,
-        requires_risk_acknowledgement,
-        suggested_file_hint,
-        openblt_available: false,
+        risk_level: if warning.is_some() { "medium" } else { "low" }.into(),
+        warnings: warning.map(String::from).into_iter().collect(),
+        suggested_file_hint: "firmware/build/rusefi.hex (or deliver/*.dfu)".into(),
         dfu_available: false,
     }
 }
 
-fn validate_firmware_file(path: &Path, method: &str) -> Result<(), String> {
+fn validate_firmware_file(path: &Path) -> Result<(), String> {
     if !path.is_file() {
         return Err(format!("Firmware file not found: {}", path.display()));
     }
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    match method {
-        "dfu" if !matches!(ext.as_str(), "dfu" | "hex" | "bin" | "s19" | "srec") => {
-            return Err(
-                "DFU update expects a .dfu, .hex, .bin, or .srec firmware file".to_string(),
-            );
-        }
-        "openblt" if !matches!(ext.as_str(), "srec" | "s19" | "hex" | "bin") => {
-            return Err(
-                "Serial update expects firmware/build/rusefi.bin (or .hex / .srec if you have one)"
-                    .to_string(),
-            );
-        }
-        _ => {}
+    if !matches!(
+        firmware_extension(path).as_str(),
+        "dfu" | "hex" | "bin" | "s19" | "srec"
+    ) {
+        return Err("DFU update expects a .dfu, .hex, .bin, or .srec firmware file".to_string());
     }
     Ok(())
 }
@@ -927,8 +677,6 @@ impl Backend {
             Ok(FirmwareFlasherInfo {
                 stm32_programmer_cli: find_stm32_programmer_cli().map(|p| p.display().to_string()),
                 dfu_util: find_dfu_util().map(|p| p.display().to_string()),
-                bootcommander: find_bootcommander().map(|p| p.display().to_string()),
-                objcopy: find_objcopy().map(|p| p.display().to_string()),
             })
         })
         .await?)
@@ -947,17 +695,17 @@ impl Backend {
         let ext = firmware_extension(&path);
         let mut message = match ext.as_str() {
             "bin" => {
-                "rusefi.bin is the correct file for a normal serial update (same as rusEFI Console \
-                 and epicEFI). LibreTune converts it automatically for BootCommander."
+                "A .bin carries no flash address: check the one below. rusefi.hex has its own, so \
+                 prefer it when your build has one."
                     .into()
             }
             "hex" => {
-                "rusefi.hex includes flash addresses — best for DFU recovery with STM32CubeProgrammer. \
-                 For a normal in-car update, prefer rusefi.bin with the serial (OpenBLT) method."
+                "rusefi.hex includes its flash addresses: the best file for an update over DFU."
                     .into()
             }
             "dfu" => {
-                "Pre-packaged DFU image — use with DFU mode and STM32CubeProgrammer or dfu-util.".into()
+                "Pre-packaged DFU image — use with DFU mode and STM32CubeProgrammer or dfu-util."
+                    .into()
             }
             _ => String::new(),
         };
@@ -987,115 +735,40 @@ impl Backend {
         })
     }
 
-    /// Free a blocked COM port after a failed firmware flash (e.g. stuck BootCommander).
-    pub async fn release_serial_port_blockers(&self) -> BackendResult<()> {
-        // Replacing `self.connection` is a transition like any other.
-        let _transition = self.connection_transition.lock().await;
-        kill_stale_bootcommander_processes();
-        self.stop_metrics_task().await;
-        {
-            let mut task_guard = self.streaming_task.lock().await;
-            if let Some(handle) = task_guard.take() {
-                handle.abort();
-            }
-        }
-        {
-            let mut conn_guard = self.connection.lock().await;
-            if let Some(conn) = conn_guard.as_mut() {
-                conn.disconnect();
-            }
-            *conn_guard = None;
-        }
-        Ok(())
-    }
-
-    /// Analyze a firmware file and return safety guidance for the chosen update method.
+    /// Analyze a firmware file and return safety guidance for it.
     pub async fn get_firmware_update_guidance(
         &self,
         firmware_path: Option<String>,
-        method: String,
     ) -> BackendResult<FirmwareUpdateGuidance> {
-        let def_guard = self.definition.lock().await;
-        let def = def_guard.as_ref().ok_or("No INI definition loaded")?;
-        let openblt_available = ini_has_command(def, "cmd_openblt");
-        let dfu_available = ini_has_command(def, "cmd_dfu");
-        drop(def_guard);
-
-        let mut guidance = if let Some(path) = firmware_path.filter(|p| !p.is_empty()) {
-            classify_firmware_file(Path::new(&path), &method)
-        } else {
-            FirmwareUpdateGuidance {
-                // Serial (OpenBLT) updates are switched off (`update_ecu_firmware`
-                // refuses them), so DFU is the one to recommend when there is one.
-                recommended_method: if dfu_available || !openblt_available {
-                    "dfu".into()
-                } else {
-                    "openblt".into()
-                },
+        let dfu_available = {
+            let def_guard = self.definition.lock().await;
+            let def = def_guard.as_ref().ok_or("No INI definition loaded")?;
+            dfu_command(def).is_ok()
+        };
+        let guidance = match firmware_path.filter(|p| !p.is_empty()) {
+            Some(path) => classify_firmware_file(Path::new(&path)),
+            None => FirmwareUpdateGuidance {
                 file_kind: "none".into(),
                 risk_level: "low".into(),
                 warnings: Vec::new(),
-                requires_risk_acknowledgement: false,
-                suggested_file_hint: if dfu_available || !openblt_available {
-                    "firmware/build/rusefi.hex".into()
-                } else {
-                    "firmware/build/rusefi.bin".into()
-                },
-                openblt_available,
-                dfu_available,
-            }
+                suggested_file_hint: "firmware/build/rusefi.hex".into(),
+                dfu_available: false,
+            },
         };
-
-        guidance.openblt_available = openblt_available;
-        guidance.dfu_available = dfu_available;
-        if dfu_available {
-            guidance.recommended_method = "dfu".into();
-        } else if openblt_available {
-            guidance.recommended_method = "openblt".into();
-        }
-
-        if method != guidance.recommended_method && guidance.risk_level == "low" {
-            guidance.warnings.push(format!(
-                "This ECU supports {} — recommended for routine updates.",
-                if guidance.recommended_method == "openblt" {
-                    "serial update (OpenBLT) with rusefi.bin"
-                } else {
-                    "DFU with rusefi.hex"
-                }
-            ));
-            guidance.risk_level = "medium".into();
-        }
-
-        Ok(guidance)
+        Ok(FirmwareUpdateGuidance {
+            dfu_available,
+            ..guidance
+        })
     }
 
     /// Full firmware update workflow: enter bootloader, flash, return tool output.
     pub async fn update_ecu_firmware(
         &self,
         firmware_path: String,
-        method: String,
         bin_flash_address: Option<String>,
-        acknowledge_risk: bool,
     ) -> BackendResult<FirmwareUpdateResult> {
-        if method == "openblt" {
-            return Err(
-                "Serial (OpenBLT) firmware update is disabled in LibreTune — it can brick your ECU. \
-                 Use rusEFI Console with firmware/build/rusefi.bin for routine updates."
-                    .to_string()
-            .into(),
-            );
-        }
-
         let path = PathBuf::from(&firmware_path);
-        validate_firmware_file(&path, &method)?;
-
-        let guidance = classify_firmware_file(&path, &method);
-        if guidance.requires_risk_acknowledgement && !acknowledge_risk {
-            return Err(
-                "High-risk firmware update blocked. Read the warnings and confirm you understand the risks before proceeding.".to_string()
-            .into(),
-            );
-        }
+        validate_firmware_file(&path)?;
 
         let ext = firmware_extension(&path);
         let resolved_bin_address = if ext == "bin" {
@@ -1110,7 +783,7 @@ impl Backend {
         let command_name = {
             let def_guard = self.definition.lock().await;
             let def = def_guard.as_ref().ok_or("No INI definition loaded")?;
-            resolve_bootloader_command(def, &method)?
+            dfu_command(def)?
         };
 
         let mut log = Vec::new();
@@ -1143,93 +816,35 @@ impl Backend {
         );
         sleep(BOOTLOADER_WAIT).await;
 
-        let flash_output = match method.as_str() {
-            "dfu" => {
-                if let Some(cli) = find_stm32_programmer_cli() {
-                    if ext == "bin" {
-                        push_log(
-                            self,
-                            &mut log,
-                            format!(
-                                "Flashing .bin at 0x{:08X} with {}…",
-                                resolved_bin_address.unwrap_or(default_bin_flash_address()),
-                                cli.display()
-                            ),
-                        );
-                    } else {
-                        push_log(self, &mut log, format!("Flashing with {}…", cli.display()));
-                    }
-                    let firmware = path.clone();
-                    blocking_flash_step(move || {
-                        flash_with_stm32_programmer(&cli, &firmware, resolved_bin_address)
-                    })
-                    .await?
-                } else if let Some(tool) = find_dfu_util() {
-                    push_log(self, &mut log, format!("Flashing with {}…", tool.display()));
-                    let firmware = path.clone();
-                    blocking_flash_step(move || {
-                        flash_with_dfu_util(&tool, &firmware, resolved_bin_address)
-                    })
-                    .await?
-                } else {
-                    return Err(
-                        "No DFU flasher found. Install STM32CubeProgrammer (STM32_Programmer_CLI) or dfu-util and ensure it is on PATH.".to_string()
-                    .into(),
-                    );
-                }
-            }
-            "openblt" => {
-                let tool = find_bootcommander().ok_or(
-                    "BootCommander not found. Install OpenBLT BootCommander and ensure it is on PATH.",
-                )?;
-                let (serial_port, baud_rate) = {
-                    let project_guard = self.current_project.lock().await;
-                    let project = project_guard
-                        .as_ref()
-                        .ok_or("No project loaded — cannot determine serial port")?;
-                    let port = project
-                        .config
-                        .connection
-                        .port
-                        .clone()
-                        .ok_or("Project has no serial port configured")?;
-                    let baud = project.config.connection.baud_rate;
-                    (port, baud)
-                };
-
-                let flash_path = if ext == "bin" {
-                    let address = resolved_bin_address.unwrap_or_else(default_bin_flash_address);
-                    push_log(
-                        self,
-                        &mut log,
-                        format!(
-                            "Converting rusefi.bin to .srec for BootCommander (load address 0x{:08X})…",
-                            address
-                        ),
-                    );
-                    let firmware = path.clone();
-                    blocking_flash_step(move || convert_bin_to_srec(&firmware, address)).await?
-                } else {
-                    path.clone()
-                };
-
+        let flash_output = if let Some(cli) = find_stm32_programmer_cli() {
+            if ext == "bin" {
                 push_log(
                     self,
                     &mut log,
                     format!(
-                        "Flashing with {} on {} @ {} baud…",
-                        tool.display(),
-                        serial_port,
-                        baud_rate
+                        "Flashing .bin at 0x{:08X} with {}…",
+                        resolved_bin_address.unwrap_or(default_bin_flash_address()),
+                        cli.display()
                     ),
                 );
-                let port_for_flash = serial_port.clone();
-                blocking_flash_step(move || {
-                    flash_with_bootcommander(&tool, &flash_path, &port_for_flash, baud_rate)
-                })
-                .await?
+            } else {
+                push_log(self, &mut log, format!("Flashing with {}…", cli.display()));
             }
-            other => return Err(format!("Unknown firmware update method: {}", other).into()),
+            let firmware = path.clone();
+            blocking_flash_step(move || {
+                flash_with_stm32_programmer(&cli, &firmware, resolved_bin_address)
+            })
+            .await?
+        } else if let Some(tool) = find_dfu_util() {
+            push_log(self, &mut log, format!("Flashing with {}…", tool.display()));
+            let firmware = path.clone();
+            blocking_flash_step(move || flash_with_dfu_util(&tool, &firmware, resolved_bin_address))
+                .await?
+        } else {
+            return Err(
+                        "No DFU flasher found. Install STM32CubeProgrammer (STM32_Programmer_CLI) or dfu-util and ensure it is on PATH.".to_string()
+                    .into(),
+                    );
         };
 
         for line in flash_output
@@ -1240,11 +855,7 @@ impl Backend {
             push_log(self, &mut log, line);
         }
 
-        let message = if method == "dfu" {
-            "Firmware update complete. Power-cycle the ECU, then reconnect and verify the new firmware version."
-        } else {
-            "Firmware update complete. The ECU should reboot automatically — reconnect and verify the new firmware version."
-        };
+        let message = "Firmware update complete. Power-cycle the ECU, then reconnect and verify the new firmware version.";
 
         push_log(self, &mut log, message);
         install_bundled_ini(self, &path, &mut log).await;
@@ -1252,7 +863,7 @@ impl Backend {
             success: true,
             log,
             message: message.to_string(),
-            should_reconnect: method == "openblt",
+            should_reconnect: false,
         })
     }
 
@@ -1355,29 +966,16 @@ impl Backend {
 }
 
 /// Why a normal update can't start yet, in words for the button's hint;
-/// `None` when it can. `file` is the picked firmware file, `method` "dfu" or
-/// "openblt", `address` the flash address typed for a raw `.bin`.
+/// `None` when it can. `file` is the picked firmware file, `address` the flash
+/// address typed for a raw `.bin`.
 pub fn update_blocker(
     connected: bool,
     file: Option<&str>,
-    method: &str,
     guidance: Option<&FirmwareUpdateGuidance>,
     tools: Option<&FirmwareFlasherInfo>,
-    acknowledged: bool,
     address: &str,
 ) -> Option<String> {
-    let guidance = guidance?;
-    if !guidance.dfu_available && !guidance.openblt_available {
-        return Some("This ECU's definition has no firmware update command.".into());
-    }
-    if method == "openblt" {
-        return Some(
-            "Serial updates (OpenBLT) are switched off: they can brick the ECU. Use DFU, or \
-             the firmware project's own tool."
-                .into(),
-        );
-    }
-    if !guidance.dfu_available {
+    if !guidance?.dfu_available {
         return Some("This ECU's definition has no DFU command.".into());
     }
     if !connected {
@@ -1399,9 +997,6 @@ pub fn update_blocker(
         {
             return Some(e);
         }
-    }
-    if guidance.requires_risk_acknowledgement && !acknowledged {
-        return Some("Tick that you understand the risk.".into());
     }
     None
 }
@@ -1488,7 +1083,7 @@ mod tests {
     use crate::testing::RecordingHost;
     use std::sync::Arc;
 
-    /// A rusEFI-style INI with the two bootloader commands.
+    /// A rusEFI-style INI with the DFU command.
     const FIRMWARE_INI: &str = r#"
 [MegaTune]
 signature = "rusEFI master.2026.09.02 test"
@@ -1506,15 +1101,10 @@ reqFuel = scalar, U08, 0, "ms", 0.1, 0, 0, 25.5, 1
 
 [ControllerCommands]
 cmd_dfu = "Z\x00\xba\x00\x00"
-cmd_openblt = "Z\x00\xbc\x00\x00"
 "#;
 
-    fn dfu_only_ini() -> String {
-        FIRMWARE_INI.replace("cmd_openblt = \"Z\\x00\\xbc\\x00\\x00\"\n", "")
-    }
-
     fn no_commands_ini() -> String {
-        dfu_only_ini().replace("cmd_dfu = \"Z\\x00\\xba\\x00\\x00\"\n", "")
+        FIRMWARE_INI.replace("cmd_dfu = \"Z\\x00\\xba\\x00\\x00\"\n", "")
     }
 
     /// Points tool lookup at `dir` (and only there) until dropped. Hold
@@ -1605,63 +1195,41 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
     }
 
     #[test]
-    fn each_method_and_file_kind_gets_its_risk() {
+    fn each_file_kind_gets_its_risk() {
         let cases = [
-            ("openblt", "rusefi.bin", "raw_bin", "low", false, 0),
-            ("openblt", "rusefi.hex", "hex", "medium", false, 1),
-            (
-                "openblt",
-                "rusefi_update.srec",
-                "update_srec",
-                "low",
-                false,
-                0,
-            ),
-            ("openblt", "rusefi.s19", "srec", "low", false, 0),
-            ("openblt", "rusefi.dfu", "dfu_package", "high", true, 1),
-            ("openblt", "rusefi.elf", "unknown", "high", true, 1),
-            ("dfu", "rusefi.hex", "hex", "low", false, 0),
-            ("dfu", "rusefi.dfu", "dfu_package", "low", false, 0),
-            ("dfu", "rusefi.bin", "raw_bin", "medium", false, 1),
-            ("dfu", "rusefi.srec", "srec", "medium", false, 1),
-            ("dfu", "rusefi.elf", "unknown", "low", false, 0),
+            ("rusefi.hex", "hex", "low", 0),
+            ("rusefi.dfu", "dfu_package", "low", 0),
+            ("rusefi.bin", "raw_bin", "medium", 1),
+            ("rusefi.srec", "srec", "medium", 1),
+            ("rusefi_update.srec", "update_srec", "medium", 1),
+            ("rusefi.elf", "unknown", "low", 0),
         ];
-        for (method, file, kind, risk, ack, warnings) in cases {
-            let g = classify_firmware_file(Path::new(file), method);
+        for (file, kind, risk, warnings) in cases {
+            let g = classify_firmware_file(Path::new(file));
             assert_eq!(
                 (g.file_kind.as_str(), g.risk_level.as_str()),
                 (kind, risk),
-                "{method} {file}"
+                "{file}"
             );
-            assert_eq!(g.requires_risk_acknowledgement, ack, "{method} {file}");
-            assert_eq!(g.warnings.len(), warnings, "{method} {file}");
+            assert_eq!(g.warnings.len(), warnings, "{file}");
+            assert!(g.suggested_file_hint.contains("rusefi.hex"));
         }
-        assert_eq!(
-            classify_firmware_file(Path::new("a.bin"), "openblt").suggested_file_hint,
-            "firmware/build/rusefi.bin"
-        );
-        assert!(classify_firmware_file(Path::new("a.bin"), "dfu")
-            .suggested_file_hint
-            .contains("rusefi.hex"));
     }
 
     #[test]
     fn firmware_and_recovery_files_are_checked_before_flashing() {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("missing.bin");
-        assert!(validate_firmware_file(&missing, "dfu")
+        assert!(validate_firmware_file(&missing)
             .unwrap_err()
             .starts_with("Firmware file not found"));
         let elf = write(dir.path(), "rusefi.elf");
-        assert!(validate_firmware_file(&elf, "dfu")
+        assert!(validate_firmware_file(&elf)
             .unwrap_err()
             .starts_with("DFU update expects"));
-        assert!(validate_firmware_file(&elf, "openblt")
-            .unwrap_err()
-            .starts_with("Serial update expects"));
         for name in ["a.dfu", "a.hex", "a.bin", "a.s19", "a.srec"] {
             let file = write(dir.path(), name);
-            assert_eq!(validate_firmware_file(&file, "dfu"), Ok(()), "{name}");
+            assert_eq!(validate_firmware_file(&file), Ok(()), "{name}");
         }
         assert_eq!(
             validate_recovery_image(&missing, "Bootloader"),
@@ -1675,29 +1243,14 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
     }
 
     #[test]
-    fn the_bootloader_command_is_found_whatever_its_case() {
+    fn the_dfu_command_is_found_whatever_its_case() {
         let _lock = INI_SYMBOLS.blocking_lock();
         let def = crate::test_fixtures::parse(&FIRMWARE_INI.replace("cmd_dfu", "CMD_DFU"));
-        assert_eq!(
-            resolve_bootloader_command(&def, "dfu").as_deref(),
-            Ok("CMD_DFU")
-        );
-        assert_eq!(
-            resolve_bootloader_command(&def, "openblt").as_deref(),
-            Ok("cmd_openblt")
-        );
-        assert_eq!(
-            resolve_bootloader_command(&def, "jtag"),
-            Err("Unknown firmware update method: jtag".to_string())
-        );
+        assert_eq!(dfu_command(&def).as_deref(), Ok("CMD_DFU"));
         let def = crate::test_fixtures::parse(&no_commands_ini());
         assert_eq!(
-            resolve_bootloader_command(&def, "dfu"),
+            dfu_command(&def),
             Err("This INI has no cmd_dfu controller command".to_string())
-        );
-        assert_eq!(
-            resolve_bootloader_command(&def, "openblt"),
-            Err("This INI has no cmd_openblt controller command".to_string())
         );
     }
 
@@ -1718,30 +1271,15 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
         let tools = tempfile::tempdir().unwrap();
         let _fake = FakeTools::in_dir(tools.path());
         let info = session.get_firmware_flasher_info().await.unwrap();
-        assert_eq!(
-            (
-                info.stm32_programmer_cli,
-                info.dfu_util,
-                info.bootcommander,
-                info.objcopy
-            ),
-            (None, None, None, None)
-        );
+        assert_eq!((info.stm32_programmer_cli, info.dfu_util), (None, None));
 
-        for name in [
-            "STM32_Programmer_CLI",
-            "dfu-util",
-            "BootCommander",
-            "arm-none-eabi-objcopy",
-        ] {
+        for name in ["STM32_Programmer_CLI", "dfu-util"] {
             write(tools.path(), name);
         }
         let info = session.get_firmware_flasher_info().await.unwrap();
         let shown = |name: &str| Some(tools.path().join(name).display().to_string());
         assert_eq!(info.stm32_programmer_cli, shown("STM32_Programmer_CLI"));
         assert_eq!(info.dfu_util, shown("dfu-util"));
-        assert_eq!(info.bootcommander, shown("BootCommander"));
-        assert_eq!(info.objcopy, shown("arm-none-eabi-objcopy"));
     }
 
     #[tokio::test]
@@ -1773,14 +1311,14 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
             hint.companion_path,
             Some(bundle.path().join("rusefi_board.ini").display().to_string())
         );
-        assert!(hint.message.starts_with("rusefi.bin is the correct file"));
+        assert!(hint.message.starts_with("A .bin carries no flash address"));
         assert!(hint.message.ends_with(
             " Found rusefi_board.ini next to the firmware — it will be copied into the project after a successful flash."
         ));
 
         let lone = tempfile::tempdir().unwrap();
         for (name, start) in [
-            ("rusefi.hex", "rusefi.hex includes flash addresses"),
+            ("rusefi.hex", "rusefi.hex includes its flash addresses"),
             ("rusefi.dfu", "Pre-packaged DFU image"),
         ] {
             let file = write(lone.path(), name);
@@ -1803,70 +1341,51 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
     }
 
     #[tokio::test]
-    async fn guidance_follows_the_bootloaders_the_ini_offers() {
+    async fn guidance_says_what_the_file_is_and_whether_the_ini_has_dfu() {
         let _lock = INI_SYMBOLS.lock().await;
         let session = Backend::for_test();
         assert_eq!(
             session
-                .get_firmware_update_guidance(None, "dfu".into())
+                .get_firmware_update_guidance(None)
                 .await
                 .unwrap_err()
                 .to_string(),
             "No INI definition loaded"
         );
 
-        // Both offered: DFU is recommended, as serial (OpenBLT) updates are
-        // refused by `update_ecu_firmware`.
         let (session, _host, _dir) = session_with_project(FIRMWARE_INI).await;
         let g = session
-            .get_firmware_update_guidance(Some(String::new()), "dfu".into())
+            .get_firmware_update_guidance(Some(String::new()))
             .await
             .unwrap();
         assert_eq!(g.file_kind, "none");
-        assert_eq!(g.recommended_method, "dfu");
         assert_eq!(g.suggested_file_hint, "firmware/build/rusefi.hex");
-        assert!(g.openblt_available && g.dfu_available);
+        assert!(g.dfu_available);
         assert_eq!((g.risk_level.as_str(), g.warnings.len()), ("low", 0));
-
-        // A .hex sent over serial is a medium risk, with a word on why.
         let g = session
-            .get_firmware_update_guidance(Some("rusefi.hex".into()), "openblt".into())
+            .get_firmware_update_guidance(Some("rusefi.bin".into()))
             .await
             .unwrap();
-        assert_eq!(g.file_kind, "hex");
-        assert_eq!(g.risk_level, "medium");
-        assert!(!g.warnings.is_empty());
-
-        let (session, _host, _dir) = session_with_project(&dfu_only_ini()).await;
-        let g = session
-            .get_firmware_update_guidance(None, "dfu".into())
-            .await
-            .unwrap();
-        assert_eq!(g.recommended_method, "dfu");
-        assert_eq!(g.suggested_file_hint, "firmware/build/rusefi.hex");
-        assert!(!g.openblt_available && g.dfu_available);
-        let g = session
-            .get_firmware_update_guidance(Some("rusefi.bin".into()), "openblt".into())
-            .await
-            .unwrap();
-        assert_eq!(g.recommended_method, "dfu");
         assert_eq!(
-            g.warnings,
-            ["This ECU supports DFU with rusefi.hex — recommended for routine updates."]
+            (g.file_kind.as_str(), g.risk_level.as_str()),
+            ("raw_bin", "medium")
         );
+        assert!(g.dfu_available);
 
-        let (session, _host, _dir) = session_with_project(&no_commands_ini()).await;
-        let g = session
-            .get_firmware_update_guidance(None, "dfu".into())
-            .await
-            .unwrap();
-        assert_eq!(g.recommended_method, "dfu");
-        assert!(!g.openblt_available && !g.dfu_available);
+        // A serial bootloader command alone is no way to update here.
+        for ini in [
+            no_commands_ini(),
+            FIRMWARE_INI.replace("cmd_dfu", "cmd_openblt"),
+        ] {
+            let (session, _host, _dir) = session_with_project(&ini).await;
+            let g = session.get_firmware_update_guidance(None).await.unwrap();
+            assert!(!g.dfu_available);
+        }
     }
 
-    async fn refusal(session: &Backend, path: &str, method: &str, address: Option<&str>) -> String {
+    async fn refusal(session: &Backend, path: &str, address: Option<&str>) -> String {
         session
-            .update_ecu_firmware(path.into(), method.into(), address.map(Into::into), false)
+            .update_ecu_firmware(path.into(), address.map(Into::into))
             .await
             .unwrap_err()
             .to_string()
@@ -1879,31 +1398,25 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
         let hex = write(files.path(), "rusefi.hex").display().to_string();
         let bin = write(files.path(), "rusefi.bin").display().to_string();
         let session = Backend::for_test();
-        assert!(refusal(&session, &bin, "openblt", None)
-            .await
-            .starts_with("Serial (OpenBLT) firmware update is disabled"));
-        assert!(refusal(&session, "/nonexistent/rusefi.hex", "dfu", None)
+        assert!(refusal(&session, "/nonexistent/rusefi.hex", None)
             .await
             .starts_with("Firmware file not found"));
         assert_eq!(
-            refusal(&session, &bin, "dfu", Some("0xnope")).await,
+            refusal(&session, &bin, Some("0xnope")).await,
             "Invalid flash address: 0xnope"
         );
         assert_eq!(
-            refusal(&session, &hex, "dfu", None).await,
+            refusal(&session, &hex, None).await,
             "No INI definition loaded"
         );
 
         let (session, host, _dir) = session_with_project(&no_commands_ini()).await;
         assert_eq!(
-            refusal(&session, &hex, "dfu", None).await,
+            refusal(&session, &hex, None).await,
             "This INI has no cmd_dfu controller command"
         );
         let (session, host2, _dir2) = session_with_project(FIRMWARE_INI).await;
-        assert_eq!(
-            refusal(&session, &hex, "dfu", None).await,
-            "Not connected to ECU"
-        );
+        assert_eq!(refusal(&session, &hex, None).await, "Not connected to ECU");
         // Only the first step was announced; nothing was flashed.
         assert!(log_events(&host).is_empty());
         assert_eq!(
@@ -1921,7 +1434,7 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
         let files = tempfile::tempdir().unwrap();
         let hex = write(files.path(), "rusefi.hex");
         let err = session
-            .update_ecu_firmware(hex.display().to_string(), "dfu".into(), None, false)
+            .update_ecu_firmware(hex.display().to_string(), None)
             .await
             .unwrap_err();
         assert!(err.to_string().starts_with("No DFU flasher found."));
@@ -1944,7 +1457,7 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
         fs::write(bundle.path().join("rusefi.ini"), newer).unwrap();
 
         let result = session
-            .update_ecu_firmware(bin.display().to_string(), "dfu".into(), None, false)
+            .update_ecu_firmware(bin.display().to_string(), None)
             .await
             .unwrap();
 
@@ -1998,12 +1511,7 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
         let bin = write(files.path(), "rusefi.bin");
 
         let result = session
-            .update_ecu_firmware(
-                bin.display().to_string(),
-                "dfu".into(),
-                Some("0x08010000".into()),
-                false,
-            )
+            .update_ecu_firmware(bin.display().to_string(), Some("0x08010000".into()))
             .await
             .unwrap();
         assert_eq!(
@@ -2211,94 +1719,51 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
             .starts_with("Recovery flash failed (port=USB2):"));
     }
 
-    #[tokio::test]
-    async fn releasing_the_serial_port_drops_the_connection() {
-        let _lock = INI_SYMBOLS.lock().await;
-        let (session, _host, _dir, _ecu) = connected(FIRMWARE_INI).await;
-        session.release_serial_port_blockers().await.unwrap();
-        assert!(session.connection.lock().await.is_none());
-        assert!(session.streaming_task.lock().await.is_none());
-    }
-
     #[test]
     fn an_update_says_what_it_still_needs() {
         use super::{update_blocker, FirmwareFlasherInfo, FirmwareUpdateGuidance};
         let guidance = FirmwareUpdateGuidance {
-            recommended_method: "dfu".into(),
             file_kind: "hex".into(),
             risk_level: "low".into(),
             warnings: Vec::new(),
-            requires_risk_acknowledgement: false,
             suggested_file_hint: String::new(),
-            openblt_available: true,
             dfu_available: true,
         };
         let tools = FirmwareFlasherInfo {
             stm32_programmer_cli: None,
             dfu_util: Some("/usr/local/bin/dfu-util".into()),
-            bootcommander: None,
-            objcopy: None,
         };
-        let check = |connected, file, method, ack, address| {
-            update_blocker(
-                connected,
-                file,
-                method,
-                Some(&guidance),
-                Some(&tools),
-                ack,
-                address,
-            )
+        let check = |connected, file, address| {
+            update_blocker(connected, file, Some(&guidance), Some(&tools), address)
         };
-        assert!(check(true, Some("a.hex"), "openblt", false, "")
-            .unwrap()
-            .contains("switched off"));
-        assert!(check(false, Some("a.hex"), "dfu", false, "")
+        assert!(check(false, Some("a.hex"), "")
             .unwrap()
             .starts_with("Connect"));
-        assert!(check(true, None, "dfu", false, "")
-            .unwrap()
-            .contains("Choose"));
-        assert_eq!(check(true, Some("a.hex"), "dfu", false, ""), None);
-        assert!(check(true, Some("a.BIN"), "dfu", false, "")
-            .unwrap()
-            .contains("address"));
-        assert!(check(true, Some("a.bin"), "dfu", false, "zz").is_some());
-        assert_eq!(check(true, Some("a.bin"), "dfu", false, "0x08008000"), None);
-        let risky = FirmwareUpdateGuidance {
-            requires_risk_acknowledgement: true,
+        assert!(check(true, None, "").unwrap().contains("Choose"));
+        assert_eq!(check(true, Some("a.hex"), ""), None);
+        assert!(check(true, Some("a.BIN"), "").unwrap().contains("address"));
+        assert!(check(true, Some("a.bin"), "zz").is_some());
+        assert_eq!(check(true, Some("a.bin"), "0x08008000"), None);
+        let no_dfu = FirmwareUpdateGuidance {
+            dfu_available: false,
             ..guidance.clone()
         };
-        let ask = |ack| {
-            update_blocker(
-                true,
-                Some("a.hex"),
-                "dfu",
-                Some(&risky),
-                Some(&tools),
-                ack,
-                "",
-            )
-        };
-        assert!(ask(false).unwrap().contains("risk"));
-        assert_eq!(ask(true), None);
+        assert!(
+            update_blocker(true, Some("a.hex"), Some(&no_dfu), Some(&tools), "")
+                .unwrap()
+                .contains("no DFU command")
+        );
         let none = FirmwareFlasherInfo {
             dfu_util: None,
             ..tools.clone()
         };
-        assert!(update_blocker(
-            true,
-            Some("a.hex"),
-            "dfu",
-            Some(&guidance),
-            Some(&none),
-            false,
-            ""
-        )
-        .unwrap()
-        .contains("Install"));
+        assert!(
+            update_blocker(true, Some("a.hex"), Some(&guidance), Some(&none), "")
+                .unwrap()
+                .contains("Install")
+        );
         assert_eq!(
-            update_blocker(true, Some("a.hex"), "dfu", None, Some(&tools), false, ""),
+            update_blocker(true, Some("a.hex"), None, Some(&tools), ""),
             None,
             "nothing is said before the guidance has come"
         );
@@ -2310,8 +1775,6 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
         let tools = FirmwareFlasherInfo {
             stm32_programmer_cli: Some("/opt/st/STM32_Programmer_CLI".into()),
             dfu_util: None,
-            bootcommander: None,
-            objcopy: None,
         };
         assert!(
             recovery_blocker(None, Some("a.bin"), "0x08008000", Some(&tools))

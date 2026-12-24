@@ -190,7 +190,7 @@ installer with `scripts/package.sh`.
 
 ### Firmware
 
-- **Firmware tab** — main's update and DFU recovery as a page instead of a dialog: the flash tools found on the computer with links to the missing ones, the tool's output streaming in, and the result and log kept with the tab. The write button says what's still missing (a file, a connection, the risk tick), and every write asks first. Main recommended serial (OpenBLT) updates, which it then refuses; DFU is now recommended. After a successful update it connects again on its own. Test (needs a board you can re-flash): Tools › Update ECU Firmware…, choose a `.hex`, Write firmware; and Tools › Enter DFU Mode…. Look for: the log as it happens; the reconnect afterwards. *(waiting for the hand test)*
+- **Firmware tab** — main's update and DFU recovery as a page instead of a dialog: the flash tools found on the computer with links to the missing ones, the tool's output streaming in, and the result and log kept with the tab. The write button says what's still missing (a file, a connection), and every write asks first. Updates go over USB (DFU) only: main offered serial (OpenBLT) updates and then refused them, so they are gone (#416). After a successful update it connects again on its own. Test (needs a board you can re-flash): Tools › Update ECU Firmware…, choose a `.hex`, Write firmware; and Tools › Enter DFU Mode…. Look for: the log as it happens; the reconnect afterwards. *(waiting for the hand test)*
 
 ![The firmware tab after a write](screenshots/firmware.png)
 

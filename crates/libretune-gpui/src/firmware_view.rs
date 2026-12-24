@@ -4,9 +4,7 @@
 //! - **Update**: the ECU is connected; LibreTune asks it to restart into its
 //!   bootloader, then writes the file over USB (DFU) with STM32CubeProgrammer
 //!   or dfu-util. The backend's guidance (`get_firmware_update_guidance`)
-//!   says what the file is and how risky the write is; a high risk needs
-//!   ticking. Serial (OpenBLT) can be picked, as on main, but the backend
-//!   refuses it as unsafe, and the tab says so.
+//!   says what the file is and how risky the write is.
 //! - **Recovery**: the ECU no longer starts; the board is put in DFU mode by
 //!   hand and the bootloader and the application are written back.
 //!
@@ -45,24 +43,6 @@ pub enum Mode {
     Recovery,
 }
 
-/// How the update reaches the ECU (the backend's method names).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Method {
-    #[default]
-    Dfu,
-    Openblt,
-}
-
-impl Method {
-    fn name(self) -> &'static str {
-        match self {
-            Method::Dfu => "dfu",
-            Method::Openblt => "openblt",
-        }
-    }
-}
-
 /// The application's flash address when a bootloader takes the first 32 kB.
 const DEFAULT_ADDRESS: &str = "0x08008000";
 
@@ -75,7 +55,6 @@ const LOG_KEPT: usize = 400;
 #[serde(default)]
 pub struct SavedFirmware {
     pub mode: Mode,
-    pub method: Method,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -92,7 +71,6 @@ impl Default for SavedFirmware {
     fn default() -> Self {
         Self {
             mode: Mode::Update,
-            method: Method::Dfu,
             file: None,
             bootloader: None,
             address: DEFAULT_ADDRESS.into(),
@@ -116,7 +94,6 @@ pub struct FirmwareView {
     tools: Option<FirmwareFlasherInfo>,
     guidance: Option<FirmwareUpdateGuidance>,
     companion: Option<FirmwareCompanionSuggestion>,
-    acknowledged: bool,
     writing: bool,
     /// Connected to a real ECU (not the demo), and the demo.
     connected: bool,
@@ -137,7 +114,6 @@ impl FirmwareView {
             tools: None,
             guidance: None,
             companion: None,
-            acknowledged: false,
             writing: false,
             connected: false,
             demo: false,
@@ -189,13 +165,10 @@ impl FirmwareView {
     }
 
     fn read_guidance(&mut self, cx: &mut Context<Self>) {
-        let (file, method) = (
-            self.saved.file.clone(),
-            self.saved.method.name().to_string(),
-        );
+        let file = self.saved.file.clone();
         let read = self
             .backend
-            .run(move |b| async move { b.get_firmware_update_guidance(file, method).await });
+            .run(move |b| async move { b.get_firmware_update_guidance(file).await });
         cx.spawn(async move |this, cx| {
             let guidance = read.await.ok().and_then(|r| r.ok());
             let _ = this.update(cx, |this, cx| {
@@ -229,13 +202,6 @@ impl FirmwareView {
         cx.notify();
     }
 
-    fn set_method(&mut self, method: Method, cx: &mut Context<Self>) {
-        self.saved.method = method;
-        self.acknowledged = false;
-        self.read_guidance(cx);
-        cx.notify();
-    }
-
     /// Pick a file: the firmware (`bootloader` false) or the bootloader.
     fn pick(&mut self, bootloader: bool, cx: &mut Context<Self>) {
         let picked = cx.prompt_for_paths(PathPromptOptions {
@@ -256,7 +222,6 @@ impl FirmwareView {
                     this.saved.bootloader = Some(path);
                 } else {
                     this.saved.file = Some(path);
-                    this.acknowledged = false;
                     this.read_guidance(cx);
                     this.read_companion(cx);
                 }
@@ -293,10 +258,8 @@ impl FirmwareView {
                 update_blocker(
                     self.connected,
                     self.saved.file.as_deref(),
-                    self.saved.method.name(),
                     Some(guidance),
                     self.tools.as_ref(),
-                    self.acknowledged,
                     &self.saved.address,
                 )
             }
@@ -351,17 +314,11 @@ impl FirmwareView {
         cx.notify();
         let s = self.saved.clone();
         let bin = self.is_bin();
-        let acknowledged = self.acknowledged;
         let run = self.backend.run(move |b| async move {
             match s.mode {
                 Mode::Update => {
-                    b.update_ecu_firmware(
-                        s.file.unwrap_or_default(),
-                        s.method.name().into(),
-                        bin.then_some(s.address),
-                        acknowledged,
-                    )
-                    .await
+                    b.update_ecu_firmware(s.file.unwrap_or_default(), bin.then_some(s.address))
+                        .await
                 }
                 Mode::Recovery => {
                     b.recover_ecu_firmware_dfu(
@@ -488,36 +445,15 @@ impl FirmwareView {
     }
 
     fn update_form(&self, lt: &Lt, cx: &mut Context<Self>) -> Div {
-        let colors = lt.colors;
         let mut form = v_flex().gap(px(16.));
         let Some(g) = &self.guidance else {
             return form;
         };
-        if !g.dfu_available && !g.openblt_available {
+        if !g.dfu_available {
             return form.child(warn_note(
-                "This ECU's definition has no firmware update command (cmd_dfu or \
-                 cmd_openblt), so LibreTune can't put it in its bootloader. Use the firmware \
+                "This ECU's definition has no DFU command (cmd_dfu), so \
+                 LibreTune can't put it in its bootloader. Use the firmware \
                  project's own tool, or Recovery if the board is in DFU mode.",
-                lt,
-            ));
-        }
-        if g.dfu_available && g.openblt_available {
-            let this = cx.entity().downgrade();
-            form = form.child(Self::field(
-                "Method",
-                h_flex().child(segmented(
-                    "fw-method",
-                    vec![
-                        ("DFU (USB)", Method::Dfu),
-                        ("Serial (OpenBLT)", Method::Openblt),
-                    ],
-                    self.saved.method,
-                    lt,
-                    move |m, cx| {
-                        let _ = this.update(cx, |v, cx| v.set_method(m, cx));
-                    },
-                )),
-                None,
                 lt,
             ));
         }
@@ -532,21 +468,12 @@ impl FirmwareView {
         }
         if !g.warnings.is_empty() && self.saved.file.is_some() {
             let label = match g.risk_level.as_str() {
-                "high" => "High risk",
                 "medium" => "Caution",
                 _ => "Note",
             };
             form = form.child(warn_note(format!("{label}: {}", g.warnings.join(" ")), lt));
         }
-        if self.saved.method != Method::Dfu && g.dfu_available {
-            form = form.child(
-                div().child(
-                    button("fw-switch", "Use DFU instead (recommended)")
-                        .on_click(cx.listener(|this, _, _, cx| this.set_method(Method::Dfu, cx))),
-                ),
-            );
-        }
-        if self.saved.method == Method::Dfu && self.is_bin() {
+        if self.is_bin() {
             if let Some(a) = &self.address {
                 form = form.child(Self::field(
                     "Flash address",
@@ -556,22 +483,6 @@ impl FirmwareView {
                 ));
             }
         }
-        if g.requires_risk_acknowledgement {
-            form = form.child(
-                Checkbox::new("fw-ack")
-                    .checked(self.acknowledged)
-                    .label(
-                        "I understand this write is high risk and can leave the ECU unable to \
-                         start if its bootloader is missing or damaged.",
-                    )
-                    .disabled(self.writing)
-                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                        this.acknowledged = *checked;
-                        cx.notify();
-                    })),
-            );
-        }
-        let _ = colors;
         form
     }
 
@@ -618,31 +529,19 @@ impl FirmwareView {
     fn tools_box(&self, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = lt.colors;
         let t = self.tools.as_ref();
-        let list: Vec<(&str, Option<String>, &str)> = match (self.saved.mode, self.saved.method) {
-            (Mode::Recovery, _) => vec![(
+        let list: Vec<(&str, Option<String>, &str)> = match self.saved.mode {
+            Mode::Recovery => vec![(
                 "STM32CubeProgrammer",
                 t.and_then(|t| t.stm32_programmer_cli.clone()),
                 STM32_URL,
             )],
-            (Mode::Update, Method::Dfu) => vec![
+            Mode::Update => vec![
                 (
                     "STM32CubeProgrammer",
                     t.and_then(|t| t.stm32_programmer_cli.clone()),
                     STM32_URL,
                 ),
                 ("dfu-util", t.and_then(|t| t.dfu_util.clone()), DFU_UTIL_URL),
-            ],
-            (Mode::Update, Method::Openblt) => vec![
-                (
-                    "BootCommander",
-                    t.and_then(|t| t.bootcommander.clone()),
-                    BOOTCOMMANDER_URL,
-                ),
-                (
-                    "arm-none-eabi-objcopy",
-                    t.and_then(|t| t.objcopy.clone()),
-                    OBJCOPY_URL,
-                ),
             ],
         };
         let rows = list.into_iter().enumerate().map(|(i, (name, found, url))| {
@@ -774,9 +673,6 @@ impl FirmwareView {
 
 const STM32_URL: &str = "https://www.st.com/en/development-tools/stm32cubeprog.html";
 const DFU_UTIL_URL: &str = "https://dfu-util.sourceforge.net/";
-const BOOTCOMMANDER_URL: &str = "https://www.feaser.com/openblt/doku.php?id=manual:bootcommander";
-const OBJCOPY_URL: &str = "https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads";
-
 impl Render for FirmwareView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.make_inputs(window, cx);
@@ -852,14 +748,6 @@ impl Render for FirmwareView {
                             .child(subtitle),
                     ),
             )
-            .when(self.saved.mode == Mode::Update, |l| {
-                l.child(warn_note(
-                    "Serial updates (OpenBLT) are switched off in LibreTune: they can leave the \
-                     ECU unable to start. Write over USB (DFU) here, or use the firmware \
-                     project's own tool for a serial update.",
-                    &lt,
-                ))
-            })
             .child(section_box(&lt).child(div().p(px(20.)).child(form)))
             .child(action)
             .children(self.log_box(&lt));
@@ -930,13 +818,12 @@ impl FirmwareView {
 
 #[cfg(test)]
 mod tests {
-    use super::{Method, Mode, SavedFirmware};
+    use super::{Mode, SavedFirmware};
 
     #[test]
     fn the_tab_keeps_its_picks_and_the_last_write() {
         let saved = SavedFirmware {
             mode: Mode::Recovery,
-            method: Method::Openblt,
             file: Some("/b/rusefi.hex".into()),
             bootloader: Some("/b/openblt.bin".into()),
             log: vec!["Download verified successfully".into()],
@@ -946,7 +833,8 @@ mod tests {
         let back: SavedFirmware =
             serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
         assert_eq!(back, saved);
-        let old: SavedFirmware = serde_json::from_str("{}").unwrap();
+        // What an older version saved still opens, the method it had too.
+        let old: SavedFirmware = serde_json::from_str(r#"{"method":"openblt"}"#).unwrap();
         assert_eq!(old.address, "0x08008000");
         assert!(old.full_erase);
     }
