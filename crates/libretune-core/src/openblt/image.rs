@@ -159,7 +159,7 @@ fn read_record(line: &str) -> Option<Record> {
         b'1' => 2,
         b'2' => 3,
         b'3' => 4,
-        b'7' | b'8' | b'9' => return Some(Record::End),
+        b'7'..=b'9' => return Some(Record::End),
         b'0' | b'5' | b'6' => return Some(Record::Other),
         _ => return None,
     };
