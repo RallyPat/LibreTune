@@ -80,6 +80,14 @@ ECU unless they say otherwise.
   connected on its own; after the pulled cable, a message that the ECU
   stays in its bootloader, and the second write working; the wrong files
   refused with the reason. On Windows, an F7 and an H7 too, if there is one.
+- [ ] **Firmware releases** (no ECU needed; better with one) — in a FOME or
+  rusEFI project, Tools › Update ECU Firmware…: Download a release, switch
+  to DFU and back, press Use on one downloaded before, open the release
+  notes; restart the app; try once without internet. In the demo, look at
+  the note instead of the list. Look for: only your board named under the
+  list; the bar while it downloads; "On your ECU" when connected; the file
+  changing with the method; the same file after the restart; a plain
+  message and Try again offline.
 - [ ] **A raw `.bin` over USB (DFU)** (same board) — choose the release's
   `fome.bin` or `rusefi.bin`, Write firmware. Look for: the note that it
   holds the bootloader and the application; 0x08000000 in the log; the

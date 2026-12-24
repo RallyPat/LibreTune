@@ -7,6 +7,9 @@
 //!   bootloader; over DFU it uses STM32CubeProgrammer or dfu-util. The
 //!   backend's guidance (`get_firmware_update_guidance`) says what the file
 //!   is and whether it fits the method.
+//!   Above the file, the releases with a build for this board (backend
+//!   `firmware_releases`; FOME and rusEFI): Download fetches one and picks
+//!   its file for the method.
 //! - **Recovery**: the ECU no longer starts; the board is put in DFU mode by
 //!   hand and the bootloader and the application are written back.
 //!
@@ -15,15 +18,18 @@
 //! (`Event::FirmwareUpdateLog`); after a successful update the workspace
 //! connects again (when Settings says so). Writing always asks first.
 
+use futures::StreamExt as _;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use libretune_backend::firmware_releases::FirmwareChoice;
 use libretune_backend::firmware_update::{
     recovery_blocker, update_blocker, FirmwareCompanionSuggestion, FirmwareFlasherInfo,
     FirmwareUpdateGuidance, FirmwareUpdateResult,
 };
+use libretune_core::firmware_releases::{FirmwareFiles, FirmwareRelease, ReleaseKind};
 use serde::{Deserialize, Serialize};
 
 use crate::assets::icon;
@@ -32,8 +38,8 @@ use crate::look::Lt;
 use crate::theme::text;
 use crate::ui::motion::spinner;
 use crate::ui::{
-    button, icon_path_button, note, primary_button, section_box, section_header, segmented,
-    text_field, warn_note,
+    button, divided, icon_path_button, note, primary_button, progress, section_box, section_header,
+    segmented, tag, text_field, warn_note, Tone,
 };
 
 /// Update a running ECU, or bring back one that no longer starts.
@@ -59,6 +65,25 @@ impl Method {
         match self {
             Method::Dfu => "dfu",
             Method::Openblt => "openblt",
+        }
+    }
+
+    /// The file for this method in a downloaded release.
+    fn file_of(self, files: &FirmwareFiles) -> Option<String> {
+        match self {
+            Method::Dfu => files.dfu.as_ref(),
+            Method::Openblt => files.openblt.as_ref(),
+        }
+        .map(|p| p.to_string_lossy().into_owned())
+    }
+
+    /// What to say when a release has none.
+    fn no_file(self) -> &'static str {
+        match self {
+            Method::Openblt => {
+                "This release has no OpenBLT update file for your board. Use DFU instead."
+            }
+            Method::Dfu => "This release has no file for DFU for your board. Use OpenBLT instead.",
         }
     }
 }
@@ -123,6 +148,16 @@ pub struct FirmwareView {
     companion: Option<FirmwareCompanionSuggestion>,
     /// Where the picked `.bin` says it belongs; typed when it doesn't.
     bin_address: Option<String>,
+    /// The releases for the board; `None` while they are being read.
+    releases: Option<Result<FirmwareChoice, String>>,
+    /// The release being downloaded, and how much of it is here (0–1).
+    downloading: Option<(String, f32)>,
+    /// Why the last download, or the release's file, can't be used.
+    release_problem: Option<String>,
+    /// The picked release's files, when none is for the method in use:
+    /// changing the method takes the other.
+    other_method: Option<FirmwareFiles>,
+    releases_read: Task<()>,
     writing: bool,
     /// Connected to a real ECU (not the demo), and the demo.
     connected: bool,
@@ -144,6 +179,11 @@ impl FirmwareView {
             guidance: None,
             companion: None,
             bin_address: None,
+            releases: None,
+            downloading: None,
+            release_problem: None,
+            other_method: None,
+            releases_read: Task::ready(()),
             writing: false,
             connected: false,
             demo: false,
@@ -153,6 +193,7 @@ impl FirmwareView {
         view.find_tools(cx);
         view.read_guidance(cx);
         view.read_companion(cx);
+        view.find_releases(false, cx);
         view
     }
 
@@ -166,6 +207,8 @@ impl FirmwareView {
             self.connected = connected;
             self.demo = demo;
             self.read_guidance(cx);
+            // Another ECU may be another board.
+            self.find_releases(false, cx);
             cx.notify();
         }
     }
@@ -197,12 +240,17 @@ impl FirmwareView {
     fn read_guidance(&mut self, cx: &mut Context<Self>) {
         let asked = self.method();
         let (file, method) = (self.saved.file.clone(), asked.name().to_string());
+        let about = file.clone();
         let read = self
             .backend
             .run(move |b| async move { b.get_firmware_update_guidance(file, method).await });
         cx.spawn(async move |this, cx| {
             let guidance = read.await.ok().and_then(|r| r.ok());
             let _ = this.update(cx, |this, cx| {
+                // Another file was picked meanwhile, and asked about.
+                if this.saved.file != about {
+                    return;
+                }
                 this.guidance = guidance;
                 // Only the answer says which methods the ECU has.
                 if this.guidance.is_some() && this.method() != asked {
@@ -220,12 +268,16 @@ impl FirmwareView {
         let Some(file) = self.saved.file.clone() else {
             return;
         };
+        let about = file.clone();
         let read = self
             .backend
             .run(move |b| async move { b.suggest_firmware_companion(file).await });
         cx.spawn(async move |this, cx| {
             let companion = read.await.ok().and_then(|r| r.ok());
             let _ = this.update(cx, |this, cx| {
+                if this.saved.file.as_deref() != Some(&*about) {
+                    return;
+                }
                 this.bin_address = companion.as_ref().and_then(|c| c.bin_address.clone());
                 this.companion = companion.filter(|c| !c.message.is_empty());
                 cx.notify();
@@ -241,8 +293,133 @@ impl FirmwareView {
 
     fn set_method(&mut self, method: Method, cx: &mut Context<Self>) {
         self.saved.method = method;
+        self.release_problem = None;
         self.read_guidance(cx);
+        self.swap_file(cx);
         cx.notify();
+    }
+
+    /// A downloaded release has a file for each method: take the one for
+    /// the method in use.
+    fn swap_file(&mut self, cx: &mut Context<Self>) {
+        if let Some(files) = self.other_method.take() {
+            return self.use_files(&files, cx);
+        }
+        let Some(file) = self.saved.file.clone() else {
+            return;
+        };
+        let was = file.clone();
+        let read = self
+            .backend
+            .run(move |b| async move { b.downloaded_with(file.as_ref()) });
+        cx.spawn(async move |this, cx| {
+            let Ok(Some(files)) = read.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                if this.saved.file.as_deref() == Some(&*was) {
+                    this.use_files(&files, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Pick a downloaded release's file for the method in use.
+    fn use_files(&mut self, files: &FirmwareFiles, cx: &mut Context<Self>) {
+        let method = self.method();
+        self.saved.file = method.file_of(files);
+        let none = self.saved.file.is_none();
+        self.release_problem = none.then(|| method.no_file().into());
+        self.other_method = none.then(|| files.clone());
+        self.read_guidance(cx);
+        self.read_companion(cx);
+        cx.notify();
+    }
+
+    /// Read the releases for the ECU's board; `again` asks GitHub anew.
+    fn find_releases(&mut self, again: bool, cx: &mut Context<Self>) {
+        self.releases = None;
+        let read = self
+            .backend
+            .run(move |b| async move { b.firmware_releases(again).await });
+        self.releases_read = cx.spawn(async move |this, cx| {
+            let releases = match read.await {
+                Ok(r) => r.map_err(|e| e.to_string()),
+                Err(e) => Err(e),
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.releases = Some(releases);
+                cx.notify();
+            });
+        });
+    }
+
+    fn download(&mut self, tag: String, cx: &mut Context<Self>) {
+        if self.downloading.is_some() || self.writing {
+            return;
+        }
+        self.downloading = Some((tag.clone(), 0.));
+        self.release_problem = None;
+        cx.notify();
+        let (tell, mut heard) = futures::channel::mpsc::unbounded();
+        let wanted = tag.clone();
+        let run = self.backend.run(move |b| async move {
+            // A word per percent, not per packet.
+            let last = std::sync::atomic::AtomicU32::new(0);
+            b.download_firmware(wanted, |f| {
+                let percent = (f * 100.) as u32;
+                if last.swap(percent, std::sync::atomic::Ordering::Relaxed) != percent {
+                    let _ = tell.unbounded_send(f);
+                }
+            })
+            .await
+        });
+        cx.spawn(async move |this, cx| {
+            while let Some(f) = heard.next().await {
+                let _ = this.update(cx, |this, cx| {
+                    if let Some((_, here)) = &mut this.downloading {
+                        *here = f;
+                    }
+                    cx.notify();
+                });
+            }
+            let done = run.await;
+            let _ = this.update(cx, |this, cx| {
+                this.downloading = None;
+                match done {
+                    Ok(Ok(files)) => {
+                        if let Some(Ok(FirmwareChoice::Releases { downloaded, .. })) =
+                            &mut this.releases
+                        {
+                            downloaded.retain(|(t, _)| *t != tag);
+                            downloaded.push((tag, files.clone()));
+                        }
+                        this.use_files(&files, cx);
+                    }
+                    Ok(Err(e)) => this.release_problem = Some(e.to_string()),
+                    Err(e) => this.release_problem = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The downloaded release the picked file is from.
+    fn picked_release(&self) -> Option<&FirmwareRelease> {
+        let Some(Ok(FirmwareChoice::Releases {
+            found, downloaded, ..
+        })) = &self.releases
+        else {
+            return None;
+        };
+        let file = std::path::Path::new(self.saved.file.as_deref()?);
+        let (tag, _) = downloaded.iter().find(|(_, files)| {
+            [&files.openblt, &files.dfu]
+                .into_iter()
+                .flatten()
+                .any(|f| f == file)
+        })?;
+        found.releases.iter().find(|r| r.tag == *tag)
     }
 
     /// The method in use: the one picked, or the only one the ECU has.
@@ -278,6 +455,8 @@ impl FirmwareView {
                     this.saved.bootloader = Some(path);
                 } else {
                     this.saved.file = Some(path);
+                    this.release_problem = None;
+                    this.other_method = None;
                     this.read_guidance(cx);
                     this.read_companion(cx);
                 }
@@ -561,9 +740,18 @@ impl FirmwareView {
                 lt,
             ));
         }
+        form = form.child(self.releases_field(lt, cx));
+        // A download's path is long and says little.
+        let shown = self.saved.file.as_deref().map(|f| {
+            let name = std::path::Path::new(f).file_name();
+            match (self.picked_release(), name) {
+                (Some(r), Some(name)) => format!("{} from {}", name.to_string_lossy(), r.name),
+                _ => f.to_string(),
+            }
+        });
         form = form.child(Self::field(
             "Firmware file",
-            self.file_row("fw-file", self.saved.file.as_deref(), false, lt, cx),
+            self.file_row("fw-file", shown.as_deref(), false, lt, cx),
             Some(g.suggested_file_hint.clone().into()),
             lt,
         ));
@@ -591,6 +779,205 @@ impl FirmwareView {
             form = form.children(self.address_field(lt));
         }
         form
+    }
+
+    /// The releases with a build for the ECU's board, newest first.
+    fn releases_field(&self, lt: &Lt, cx: &mut Context<Self>) -> Div {
+        let colors = lt.colors;
+        let again = |label: &'static str, cx: &mut Context<Self>| {
+            button("fw-releases-again", label)
+                .icon(Icon::empty().path(icon::REFRESH))
+                .disabled(self.downloading.is_some())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.find_releases(true, cx);
+                    cx.notify();
+                }))
+        };
+        let (build, from_ecu, found, downloaded, page) = match &self.releases {
+            None => {
+                return Self::field(
+                    "Releases",
+                    h_flex()
+                        .gap(px(8.))
+                        .text_size(lt.text(text::CONTROL))
+                        .text_color(colors.muted)
+                        .child(spinner("fw-releases", 14., colors.accent))
+                        .child("Looking for firmware for your board…"),
+                    None,
+                    lt,
+                )
+            }
+            Some(Err(e)) => {
+                return Self::field(
+                    "Releases",
+                    v_flex()
+                        .gap(px(8.))
+                        .child(warn_note(e.clone(), lt))
+                        .child(h_flex().child(again("Try again", cx))),
+                    None,
+                    lt,
+                )
+            }
+            Some(Ok(FirmwareChoice::NoList(why))) => {
+                return Self::field("Releases", note(why.clone(), lt), None, lt)
+            }
+            Some(Ok(FirmwareChoice::Releases {
+                build,
+                from_ecu,
+                found,
+                downloaded,
+                page,
+            })) => (build, *from_ecu, found, downloaded, page.clone()),
+        };
+        let picked = self.picked_release().map(|r| r.tag.as_str());
+        let rows = found.releases.iter().enumerate().map(|(i, r)| {
+            let here = downloaded.iter().find(|(t, _)| *t == r.tag);
+            let coming = self.downloading.as_ref().filter(|(t, _)| *t == r.tag);
+            let notes = r.page.clone();
+            let action: AnyElement = if picked == Some(r.tag.as_str()) {
+                h_flex()
+                    .h(px(32.))
+                    .px(px(8.))
+                    .gap(px(6.))
+                    .text_size(lt.text(text::CONTROL))
+                    .text_color(colors.ok)
+                    .child(Icon::empty().path(icon::CHECK).size(px(15.)))
+                    .child("Chosen")
+                    .into_any_element()
+            } else if let Some((_, files)) = here {
+                let files = files.clone();
+                button(("fw-use", i), "Use")
+                    .icon(Icon::empty().path(icon::CHECK))
+                    .disabled(self.writing || self.downloading.is_some())
+                    .on_click(cx.listener(move |this, _, _, cx| this.use_files(&files, cx)))
+                    .into_any_element()
+            } else {
+                let release = r.tag.clone();
+                button(("fw-download", i), "Download")
+                    .icon(Icon::empty().path(icon::DOWNLOAD))
+                    .disabled(self.writing || self.downloading.is_some())
+                    .on_click(cx.listener(move |this, _, _, cx| this.download(release.clone(), cx)))
+                    .into_any_element()
+            };
+            let row = v_flex()
+                .px(px(12.))
+                .py(px(8.))
+                .gap(px(8.))
+                .child(
+                    h_flex()
+                        .gap(px(8.))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(2.))
+                                .child(
+                                    h_flex()
+                                        .gap(px(8.))
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_size(lt.text(text::ROW))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .child(r.name.clone()),
+                                        )
+                                        .children(match r.kind {
+                                            ReleaseKind::Stable => None,
+                                            // rusEFI's say it in the name.
+                                            _ if r.name.starts_with("Nightly") => None,
+                                            ReleaseKind::PreRelease => {
+                                                Some(tag("Pre-release", Tone::Warn, lt))
+                                            }
+                                            ReleaseKind::Nightly => {
+                                                Some(tag("Nightly", Tone::Neutral, lt))
+                                            }
+                                        })
+                                        .when(r.current, |d| {
+                                            let says = if from_ecu {
+                                                "On your ECU"
+                                            } else {
+                                                "Your project's"
+                                            };
+                                            d.child(tag(says, Tone::Accent, lt))
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(text::NUM_FONT)
+                                        .text_size(lt.text(text::SMALL))
+                                        .text_color(colors.faint)
+                                        .child(about(r)),
+                                ),
+                        )
+                        .child(
+                            icon_path_button(("fw-notes", i), icon::EXTERNAL, "Release notes")
+                                .on_click(move |_, _, cx| cx.open_url(&notes)),
+                        )
+                        // One width, so the rows line up.
+                        .child(h_flex().w(px(116.)).justify_end().child(action)),
+                )
+                .children(coming.map(|(_, f)| progress(*f, true, lt)));
+            divided(i, row, lt)
+        });
+        let list = div()
+            .id("fw-releases-list")
+            .max_h(px(290.))
+            .overflow_y_scroll()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(colors.border)
+            .children(rows);
+        let body = v_flex()
+            .gap(px(8.))
+            .children(found.newest_without.as_ref().map(|newest| {
+                note(
+                    format!(
+                        "{newest}, the newest, has no build for a {}.",
+                        build.board_name()
+                    ),
+                    lt,
+                )
+            }))
+            .map(|b| {
+                if found.releases.is_empty() {
+                    b.child(note(
+                        format!(
+                            "No recent {} release has a build for the {} board.",
+                            build.project.name(),
+                            build.board
+                        ),
+                        lt,
+                    ))
+                } else {
+                    b.child(list)
+                }
+            })
+            .children(self.release_problem.clone().map(|p| warn_note(p, lt)))
+            .child(
+                h_flex().gap(px(8.)).child(again("Check again", cx)).child(
+                    button("fw-all-releases", "All releases")
+                        .icon(Icon::empty().path(icon::EXTERNAL))
+                        .on_click(move |_, _, cx| cx.open_url(&page)),
+                ),
+            );
+        let whose = if from_ecu {
+            "the connected ECU"
+        } else {
+            "your project's definition"
+        };
+        Self::field(
+            "Releases",
+            body,
+            Some(
+                format!(
+                    "Builds for the {} only, the board {whose} names.",
+                    build.board_name()
+                )
+                .into(),
+            ),
+            lt,
+        )
     }
 
     fn recovery_form(&self, lt: &Lt, cx: &mut Context<Self>) -> Div {
@@ -776,6 +1163,12 @@ impl FirmwareView {
     }
 }
 
+/// A release's date and the size of its download: "20 Dec 2026 · 19 MB".
+fn about(r: &FirmwareRelease) -> String {
+    let mb = (r.bundle.size as f64 / 1e6).max(1.);
+    format!("{} · {mb:.0} MB", r.date.format("%-d %b %Y"))
+}
+
 const STM32_URL: &str = "https://www.st.com/en/development-tools/stm32cubeprog.html";
 const DFU_UTIL_URL: &str = "https://dfu-util.sourceforge.net/";
 
@@ -895,6 +1288,73 @@ impl Render for FirmwareView {
 /// (`LIBRETUNE_DEBUG_OPEN=Firmware:log`); nothing is written.
 #[cfg(debug_assertions)]
 impl FirmwareView {
+    /// Made-up releases, one of them on its way (`Firmware:releases`).
+    fn debug_releases(&mut self) {
+        use libretune_core::firmware_releases::{BoardReleases, Bundle, FirmwareBuild};
+        let release =
+            |tag: &str, name: &str, date: (i32, u32, u32), kind, current| FirmwareRelease {
+                tag: tag.into(),
+                name: name.into(),
+                date: chrono::NaiveDate::from_ymd_opt(date.0, date.1, date.2).unwrap_or_default(),
+                kind,
+                page: "https://example.invalid".into(),
+                bundle: Bundle {
+                    url: String::new(),
+                    size: 19_200_000,
+                    sha256: None,
+                },
+                current,
+            };
+        let files = FirmwareFiles {
+            definition: "/made-up/fome_proteus_f4.ini".into(),
+            openblt: Some("/made-up/fome_update.srec".into()),
+            dfu: Some("/made-up/fome.bin".into()),
+        };
+        self.releases_read = Task::ready(());
+        self.saved.file = Method::Openblt.file_of(&files);
+        self.downloading = Some(("release_251103_01".into(), 0.4));
+        self.releases = Some(Ok(FirmwareChoice::Releases {
+            build: FirmwareBuild::read("rusEFI (FOME) .2026.06.03.proteus_f4.1")
+                .unwrap_or_else(|e| panic!("{e}")),
+            from_ecu: true,
+            found: BoardReleases {
+                releases: vec![
+                    release(
+                        "release_261210_02",
+                        "December 2026 Release",
+                        (2026, 12, 20),
+                        ReleaseKind::PreRelease,
+                        false,
+                    ),
+                    release(
+                        "release_260501_02",
+                        "May 2026 Release Patch 1",
+                        (2026, 6, 4),
+                        ReleaseKind::Stable,
+                        true,
+                    ),
+                    release(
+                        "release_251103_01",
+                        "November 2025 Release!",
+                        (2025, 11, 3),
+                        ReleaseKind::PreRelease,
+                        false,
+                    ),
+                    release(
+                        "release_250220_04",
+                        "February 2025 Release!",
+                        (2025, 2, 20),
+                        ReleaseKind::Stable,
+                        false,
+                    ),
+                ],
+                newest_without: None,
+            },
+            downloaded: vec![("release_261210_02".into(), files)],
+            page: "https://example.invalid".into(),
+        }));
+    }
+
     pub fn debug_seed(&mut self, what: &str, cx: &mut Context<Self>) {
         match what {
             "log" => {
@@ -919,6 +1379,10 @@ impl FirmwareView {
                 // The file is made up too, so the guidance isn't asked about it.
             }
             "recovery" => self.saved.mode = Mode::Recovery,
+            "releases" => self.debug_releases(),
+            "dfu" => self.set_method(Method::Dfu, cx),
+            // "Firmware:get=<tag>" downloads that release for real.
+            get if get.starts_with("get=") => self.download(get[4..].into(), cx),
             // Any other word is a file to pick.
             file if !file.is_empty() => {
                 self.saved.file = Some(file.into());
@@ -934,6 +1398,22 @@ impl FirmwareView {
 #[cfg(test)]
 mod tests {
     use super::{Method, Mode, SavedFirmware};
+    use libretune_core::firmware_releases::FirmwareFiles;
+
+    #[test]
+    fn each_method_takes_its_own_file_of_a_release() {
+        let files = FirmwareFiles {
+            definition: "a.ini".into(),
+            openblt: Some("fome_update.srec".into()),
+            dfu: None,
+        };
+        assert_eq!(
+            Method::Openblt.file_of(&files).as_deref(),
+            Some("fome_update.srec")
+        );
+        assert_eq!(Method::Dfu.file_of(&files), None);
+        assert!(Method::Dfu.no_file().contains("Use OpenBLT"));
+    }
 
     #[test]
     fn the_tab_keeps_its_picks_and_the_last_write() {

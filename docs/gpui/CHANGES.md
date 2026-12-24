@@ -195,7 +195,11 @@ installer with `scripts/package.sh`.
 - **OpenBLT updates built in** — LibreTune updates rusEFI, FOME and epicEFI boards through their own bootloader over the USB cable, with nothing to install; main needed BootCommander and objcopy, and then refused. It takes the release's `_update.srec`, leaves the bootloader alone, checks the file first, and finds an ECU that a stopped update left in its bootloader. Test (a board you can re-flash): connect, Tools › Update ECU Firmware…, choose `fome_update.srec` or rusEFI's `…_update.srec`, Write firmware; then again, pulling the cable halfway, plugging it in and writing once more without connecting. Look for: the progress in the log; the ECU back on its new firmware and connected on its own. *(waiting for the hand test)*
 - **A `.bin` goes where it belongs** — the flash address is read from the file, and asked for only when the file doesn't say; main put every `.bin` at 0x08008000, where a file that holds the bootloader too (FOME's `fome.bin`, rusEFI's `rusefi.bin`) doesn't start. Recovery takes such a file alone. Test: choose `fome.bin` or `rusefi.bin` from a release. Look for: the note saying what's in the file and its address.
 
+- **Firmware releases for your board** — for FOME and rusEFI, the tab lists the project's releases that have a build for the connected ECU's board, marks the one it runs, and Download picks the right file and its definition. Builds for other boards are never shown, and a download for another board isn't written. epicEFI and Speeduino: choose a file, as before. Test: open a FOME or rusEFI project, Tools › Update ECU Firmware…, Download a release, switch between OpenBLT and DFU. Look for: the board's name under the list; "On your ECU" on the right release; the file changing with the method. *(waiting for the hand test)*
+
 ![The firmware tab after a write](screenshots/firmware.png)
+
+![Releases for the ECU's board](screenshots/firmware-releases.png)
 
 ### Translations
 

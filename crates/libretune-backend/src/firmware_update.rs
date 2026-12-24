@@ -568,7 +568,7 @@ pub struct FirmwareUpdateGuidance {
     pub suggested_file_hint: String,
     pub openblt_available: bool,
     pub dfu_available: bool,
-    /// Why this file can't be written with this method.
+    /// Why this file can't be written to this ECU with this method.
     pub problem: Option<String>,
 }
 
@@ -848,7 +848,8 @@ impl Backend {
 
         let mut guidance = if let Some(path) = firmware_path.filter(|p| !p.is_empty()) {
             let mut guidance = classify_firmware_file(Path::new(&path), &method);
-            if method == "openblt" {
+            guidance.problem = self.wrong_board(Path::new(&path)).await;
+            if method == "openblt" && guidance.problem.is_none() {
                 let read = blocking_flash_step(move || load_image(Path::new(&path))).await;
                 guidance.problem = read.err();
             }
@@ -891,6 +892,9 @@ impl Backend {
     ) -> BackendResult<FirmwareUpdateResult> {
         let path = PathBuf::from(&firmware_path);
         validate_firmware_file(&path, &method)?;
+        if let Some(why) = self.wrong_board(&path).await {
+            return Err(why.into());
+        }
         let _mark = UpdateMark::set(self)?;
         if method == "openblt" {
             return self.update_over_openblt(path, Arc::new(SystemPorts)).await;
@@ -992,6 +996,9 @@ impl Backend {
         let bootloader = PathBuf::from(&bootloader_path);
         let app_firmware = PathBuf::from(&app_firmware_path);
         validate_recovery_image(&app_firmware, "Application")?;
+        if let Some(why) = self.wrong_board(&app_firmware).await {
+            return Err(why.into());
+        }
         let app_address = (firmware_extension(&app_firmware) == "bin")
             .then(|| resolve_bin_address(&app_firmware, app_flash_address.as_deref()))
             .transpose()?;
@@ -1111,6 +1118,9 @@ pub fn update_blocker(
     let Some(file) = file else {
         return Some("Choose a firmware file.".into());
     };
+    if guidance.problem.is_some() {
+        return Some("Choose another file: this one can't be written to this ECU.".into());
+    }
     if tools.is_some_and(|t| t.stm32_programmer_cli.is_none() && t.dfu_util.is_none()) {
         return Some("Install STM32CubeProgrammer or dfu-util first.".into());
     }

@@ -281,6 +281,8 @@ pub struct Backend {
     /// Set while firmware is being written: the ECU's port belongs to that,
     /// and connecting is refused.
     pub firmware_update_running: AtomicBool,
+    /// The firmware releases read last (`firmware_releases`).
+    pub firmware_release_cache: Mutex<crate::firmware_releases::ReleaseCache>,
     pub definition: Mutex<Option<EcuDefinition>>,
     pub autotune_state: Mutex<AutoTuneState>,
     pub autotune_secondary_state: Mutex<AutoTuneState>,
@@ -437,6 +439,7 @@ impl Backend {
             connection_transition: Mutex::new(()),
             connection_generation: AtomicU64::new(0),
             firmware_update_running: AtomicBool::new(false),
+            firmware_release_cache: Mutex::new(None),
             definition: Mutex::new(None),
             autotune_state: Mutex::new(AutoTuneState::new()),
             autotune_secondary_state: Mutex::new(AutoTuneState::new()),
