@@ -46,6 +46,7 @@ installer with `scripts/package.sh`.
 
 - **One table editor** — React's two editors become one, also used inside dialogs. Test: open the VE table as a tab and in its dialog. Look for: the same tools in both.
 - **Grid reading** — axis bins stay put while scrolling; cells size to the view. Test: scroll a large table in a small pane. Look for: headers following the values.
+- **Whole tables on screen** — rows and columns get smaller when that lets the whole table show, and short panels over a table share a row. Test: open a 32×32 VE table in a big window, in its page and as a tab. Look for: every row and column without scrolling; the usual size in a small window.
 - **Table colours** — Calm (the theme's own soft colours) or Vivid (blue to red, toned down so the numbers stay readable); two choices in place of main's six schemes, used by tables, the 3D view, curves and logs. Test: Settings › Appearance › Table colours, with the VE table open. Look for: readable numbers and a visible live trail, night and day.
 
   | Calm | Vivid |

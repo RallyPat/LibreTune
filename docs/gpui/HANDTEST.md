@@ -169,6 +169,10 @@ ECU unless they say otherwise.
   the settings beside their table on one screen; columns of about one height;
   a small page staying together in the middle; one column when it's narrow;
   a search (⌘K) for a setting still scrolling to it and lighting it.
+- [ ] **Whole tables on screen** — open the VE table in a big window, in its
+  page and as a tab, then make the window small. Look for: all rows at once
+  when they fit; the usual size and scrolling when they don't; typing, the
+  selection and the live cell still in the right place.
 - [ ] **Table colours** — Settings › Appearance › Table colours: switch between
   Calm and Vivid with the VE table open, in Grid and 3D, night and day. Look
   for: Calm exactly as before; Vivid's numbers, selection and live trail easy
