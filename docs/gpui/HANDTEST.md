@@ -96,6 +96,9 @@ ECU unless they say otherwise.
 
 ## Workspace (M9, from 2026-12-21)
 
+- [x] **⌘P finds anything too** — press ⌘P, and again; then ⌘P while typing in
+  a table and in the Lua editor. Look for: the same search as ⌘K, opening and
+  closing; the title bar and View menu still showing ⌘K.
 - [x] **Find anything (⌘K)** — press ⌘K (or click the title bar's search),
   type "idle tar", move with ↑↓, Enter on a field; again with ⌘Enter on a
   table; Tab to narrow to one group; ">" then a command's name; Enter on a
