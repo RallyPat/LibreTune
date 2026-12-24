@@ -96,7 +96,7 @@ ECU unless they say otherwise.
 
 ## Workspace (M9, from 2026-12-21)
 
-- [ ] **⌘P finds anything too** — press ⌘P, and again; then ⌘P while typing in
+- [x] **⌘P finds anything too** — press ⌘P, and again; then ⌘P while typing in
   a table and in the Lua editor. Look for: the same search as ⌘K, opening and
   closing; the title bar and View menu still showing ⌘K.
 - [x] **Find anything (⌘K)** — press ⌘K (or click the title bar's search),
