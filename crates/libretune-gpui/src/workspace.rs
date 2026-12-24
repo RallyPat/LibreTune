@@ -768,6 +768,10 @@ impl Workspace {
                 self.assistant.update(cx, |a, cx| a.read_setup(cx));
                 return;
             }
+            UiEvent::Backend(libretune_backend::Event::LuaProposed) => {
+                self.lua_proposed(cx);
+                return;
+            }
             UiEvent::Backend(libretune_backend::Event::ToothLogRecords(records)) => {
                 if let Some(trigger) = &self.views.trigger {
                     trigger.update(cx, |t, _| t.add_records(records));
@@ -4257,8 +4261,31 @@ impl Workspace {
         }
         // Opening the tab makes its view at once.
         if let Some(v) = &self.views.lua {
-            v.update(cx, |v, cx| v.propose(script, reason, cx));
+            v.update(cx, |v, cx| v.propose(script, reason, false, cx));
         }
+    }
+
+    /// Another app proposed a script over MCP. An open Lua tab takes it; when
+    /// that isn't in front, a toast says so rather than taking the view away
+    /// from someone who is driving. The tab takes a waiting one as it opens.
+    fn lua_proposed(&mut self, cx: &mut Context<Self>) {
+        if let Some(v) = &self.views.lua {
+            v.update(cx, |v, cx| v.take_proposal(cx));
+        }
+        if self.lua_shown() {
+            return;
+        }
+        let me = cx.entity().downgrade();
+        notify::toast_with_action(
+            self.window,
+            Toast::Info,
+            "Another app proposed a Lua script",
+            "Review",
+            move |cx| {
+                let _ = me.update(cx, |w, cx| w.open_tool(views::LUA_TAB, cx));
+            },
+            cx,
+        );
     }
 
     /// Tell the assistant which project's chats to keep (none in the demo).

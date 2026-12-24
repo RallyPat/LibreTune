@@ -7,6 +7,8 @@
 //!   width they need.
 //! - Panels in a row get equal columns, or the short ones are stacked beside
 //!   the long one, whichever makes the page shorter.
+//! - Short panels over a table share a row, so the table gets more of the
+//!   height.
 //! - A long list of settings runs on in more columns where they fit.
 //! - An output's pin and its test button share one row.
 
@@ -301,6 +303,40 @@ pub fn blocks(panel: &Panel, width: f32) -> Vec<Block<'_>> {
         }
     }
     flush(&mut rows, &mut out, width);
+    share_over_tables(out, width)
+}
+
+fn has_table(block: &Block) -> bool {
+    match block {
+        Block::Wide(_) => true,
+        Block::Panel(p) => p.items.iter().any(wide),
+        Block::Columns(columns) => columns
+            .iter()
+            .any(|c| c.panels.iter().any(|p| p.items.iter().any(wide))),
+        _ => false,
+    }
+}
+
+/// Short panels stacked over a table share a row where they fit, for the
+/// table to have their height.
+fn share_over_tables(blocks: Vec<Block<'_>>, width: f32) -> Vec<Block<'_>> {
+    let mut out: Vec<Block> = Vec::new();
+    for block in blocks {
+        if has_table(&block) {
+            let mut over: Vec<&Panel> = Vec::new();
+            while let Some(Block::Panel(p)) = out.last() {
+                if p.items.iter().any(wide) {
+                    break;
+                }
+                over.insert(0, p);
+                out.pop();
+            }
+            if !over.is_empty() {
+                out.extend(beside(over, width));
+            }
+        }
+        out.push(block);
+    }
     out
 }
 
@@ -518,7 +554,7 @@ pub fn around_tables(panel: &Panel, width: f32) -> f32 {
                 title + GAP + around_tables(p, width)
             }
             // What stands beside a table takes none of its height.
-            Block::Columns(columns) => columns
+            Block::Columns(columns) if has_table(block) => columns
                 .iter()
                 .filter(|c| c.panels.iter().any(|p| p.items.iter().any(wide)))
                 .flat_map(|c| c.panels.iter().map(move |p| (p, c.width)))
@@ -676,6 +712,41 @@ mod tests {
             blocks(&pwm, 900.)[..],
             [Block::Panel(_), Block::Panel(_)]
         ));
+    }
+
+    #[test]
+    fn short_panels_over_a_table_share_a_row() {
+        let notes = || panel("notes", false, vec![text("Stop the engine."); 3]);
+        let ve = page(vec![
+            notes(),
+            panel("settings", false, fields(2)),
+            panel("table", false, vec![table()]),
+            panel("after", false, fields(1)),
+            panel("last", false, fields(1)),
+        ]);
+        let wide = blocks(&ve, 1600.);
+        assert_eq!(
+            columns(&wide[..1]),
+            [
+                (792., vec!["notes".to_string()]),
+                (792., vec!["settings".to_string()])
+            ]
+        );
+        // What comes after the table stays as it was.
+        assert_eq!(wide.len(), 4);
+        // The row counts once, by its tallest panel.
+        let one = super::around_tables(
+            &page(vec![notes(), panel("t", false, vec![table()])]),
+            1600.,
+        );
+        let two = page(vec![
+            notes(),
+            panel("s", false, fields(2)),
+            panel("t", false, vec![table()]),
+        ]);
+        assert_eq!(super::around_tables(&two, 1600.), one + super::GAP);
+        // Too narrow to share: one under the other.
+        assert_eq!(blocks(&ve, 700.).len(), 5);
     }
 
     #[test]

@@ -105,9 +105,10 @@ pub fn lua_reference_json(ecu: libretune_core::ini::EcuType, names: Option<&[Str
     }
 }
 
-/// `check_lua_script`'s answer: the editor's checks, by line.
-pub fn lua_check_json(script: &str, ecu: libretune_core::ini::EcuType) -> String {
-    let problems: Vec<_> = libretune_core::lua_assist::lua_check(script, ecu)
+/// `check_lua_script`'s answer: the editor's checks, by line, and its size
+/// against the most the ECU keeps (`max_len`, 0 when not known).
+pub fn lua_check_json(script: &str, ecu: libretune_core::ini::EcuType, max_len: usize) -> String {
+    let mut problems: Vec<_> = libretune_core::lua_assist::lua_check(script, ecu)
         .into_iter()
         .map(|issue| {
             let line = script[..issue.range.start.min(script.len())]
@@ -121,7 +122,19 @@ pub fn lua_check_json(script: &str, ecu: libretune_core::ini::EcuType) -> String
             })
         })
         .collect();
-    serde_json::json!({ "ok": problems.is_empty(), "problems": problems }).to_string()
+    if max_len > 0 && script.len() > max_len {
+        problems.push(serde_json::json!({
+            "severity": "error",
+            "message": format!("The script is {} bytes; the ECU keeps at most {max_len}.", script.len()),
+        }));
+    }
+    serde_json::json!({
+        "ok": problems.is_empty(),
+        "problems": problems,
+        "bytes": script.len(),
+        "max_bytes": (max_len > 0).then_some(max_len),
+    })
+    .to_string()
 }
 
 /// The display units the read tools convert to: the app's own choice.
@@ -189,6 +202,10 @@ pub fn reading_words(
         tool_names::TUNE_HEALTH => pair("Checking", "Checked", "the tune for problems".into()),
         tool_names::REALTIME_SNAPSHOT => pair("Reading", "Read", "the live data".into()),
         tool_names::QUERY_DATALOG => pair("Looking at", "Looked at", "the log".into()),
+        tool_names::READ_LUA_SCRIPT => pair("Reading", "Read", "the ECU's Lua script".into()),
+        tool_names::READ_LUA_CONTEXT => {
+            pair("Reading", "Read", "what the ECU offers a script".into())
+        }
         tool_names::READ_LUA_REFERENCE => {
             let names: Vec<String> = serde_json::from_str::<serde_json::Value>(arguments)
                 .ok()
@@ -675,16 +692,23 @@ mod tests {
         let good: serde_json::Value = serde_json::from_str(&lua_check_json(
             "function onTick()\n  local rpm = getSensor(\"Rpm\")\nend\n",
             EcuType::FOME,
+            0,
         ))
         .unwrap();
         assert_eq!(good["ok"], true, "{good}");
         let bad: serde_json::Value = serde_json::from_str(&lua_check_json(
             "function onTick()\n  local x = (\nend\n",
             EcuType::FOME,
+            0,
         ))
         .unwrap();
         assert_eq!(bad["ok"], false);
         assert_eq!(bad["problems"][0]["severity"], "error");
+        let long: serde_json::Value =
+            serde_json::from_str(&lua_check_json("function onTick() end", EcuType::FOME, 8))
+                .unwrap();
+        assert_eq!(long["ok"], false, "{long}");
+        assert_eq!(long["max_bytes"], 8);
     }
 
     #[test]

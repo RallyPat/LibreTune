@@ -129,8 +129,10 @@ App modules are in `crates/libretune-gpui/src/`, backend ones in
   OS keychain (`keychain.rs`); tests use one in memory.
 
 ### MCP server
-- Local and read-only: it exposes the assistant's read tools through the same
-  `LiveReadExecutor`. `propose_*` are withheld from the list AND refused by name.
+- Local, and it changes nothing: it exposes the assistant's read tools, the Lua
+  ones too, through the same `LiveReadExecutor`. `propose_*` are withheld from the
+  list AND refused by name, but for `propose_lua_script` at the config tier: the
+  script waits (`lua_agent.rs`) for the Lua tab, where the user accepts it.
 - Binds 127.0.0.1 only, with a bearer token in a 0600 file (never in
   `settings.json`) and Host and Origin allow-lists. rmcp's default Origin list is
   empty, which means no check at all.

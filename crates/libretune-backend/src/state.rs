@@ -288,6 +288,10 @@ pub struct Backend {
     pub autotune_config: Mutex<Option<AutoTuneConfig>>,
     /// The AFR delay test's measurements, kept with the open project.
     pub(crate) delay_measurements: Mutex<crate::afr_delay_test::Measurements>,
+    /// A delay test runs, and it was asked to stop.
+    pub(crate) delay_test: crate::afr_delay_test::RunFlags,
+    /// A tooth or composite capture runs; cleared to ask it to stop.
+    pub(crate) tooth_capture_running: AtomicBool,
     pub streaming_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     #[allow(dead_code)]
     pub autotune_send_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -322,6 +326,8 @@ pub struct Backend {
     /// JoinHandle for the currently-running AI assistant turn (if any).
     /// Aborted by `agent_stop` to cancel an in-flight LLM request.
     pub agent_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// The last Lua script another app proposed over MCP.
+    pub(crate) lua_proposal: Mutex<Option<crate::lua_agent::LuaProposal>>,
     /// The local MCP server, while it runs.
     pub mcp_server: crate::mcp::server::McpServerState,
     /// The Discord Rich Presence task, while it runs, and the snapshot of
@@ -436,6 +442,8 @@ impl Backend {
             autotune_secondary_state: Mutex::new(AutoTuneState::new()),
             autotune_config: Mutex::new(None),
             delay_measurements: Mutex::new(Default::default()),
+            delay_test: Default::default(),
+            tooth_capture_running: AtomicBool::new(false),
             streaming_task: Mutex::new(None),
             autotune_send_task: Mutex::new(None),
             metrics_task: Mutex::new(None),
@@ -462,6 +470,7 @@ impl Backend {
             math_channels: Mutex::new(Vec::new()),
             stream_stats: Mutex::new(StreamStats::default()),
             agent_task: Mutex::new(None),
+            lua_proposal: Mutex::new(None),
             mcp_server: Default::default(),
             discord_presence: Default::default(),
             app_start_epoch: Self::process_start_epoch(),

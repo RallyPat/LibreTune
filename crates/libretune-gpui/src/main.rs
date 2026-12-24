@@ -124,6 +124,14 @@ fn main() {
             eprintln!("[discord] Rich Presence did not start: {e}");
         }
     });
+    // The MCP server, if it was left on (Settings › AI Assistant); its page
+    // shows it as off when its port is taken.
+    #[allow(clippy::let_underscore_future)]
+    let _ = backend.run(|b| async move {
+        if let Err(e) = b.mcp_start_on_boot().await {
+            eprintln!("[mcp] The server did not start: {e}");
+        }
+    });
 
     // The language chosen in Settings › Appearance (none: the system's).
     // LIBRETUNE_LANG=<code> overrides it for this run (screenshots).

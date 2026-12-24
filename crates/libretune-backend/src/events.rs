@@ -27,6 +27,9 @@ pub enum Event {
     FirmwareUpdateLog(String),
     /// How far the AI assistant's turn has got.
     AgentProgress(crate::agent::AgentProgress),
+    /// Another app proposed a Lua script over MCP: it waits for the Lua tab
+    /// ([`crate::Backend::take_lua_proposal`]).
+    LuaProposed,
     /// A project finished loading; how many problems its audit found.
     LoadAudit(LoadAuditSummary),
     /// A new ECU definition is fully loaded.
@@ -154,6 +157,7 @@ impl Event {
             Event::SettingsChanged(_) => "settings:changed",
             Event::FirmwareUpdateLog(_) => "firmware-update:log",
             Event::AgentProgress(_) => "agent:progress",
+            Event::LuaProposed => "lua:proposed",
             Event::LoadAudit(_) => "project:load_audit",
             Event::DefinitionLoaded(_) => "definition:loaded",
             Event::TuneLoaded(_) => "tune:loaded",
@@ -184,6 +188,7 @@ impl Event {
             Event::SettingsChanged(key) => Value::from(key.as_str()),
             Event::FirmwareUpdateLog(line) => serde_json::json!({ "line": line }),
             Event::AgentProgress(progress) => serde_json::to_value(progress).unwrap_or_default(),
+            Event::LuaProposed => Value::Null,
             Event::LoadAudit(summary) => to_value(summary),
             Event::DefinitionLoaded(summary) => to_value(summary),
             Event::TuneLoaded(source) => Value::from(source.as_str()),
@@ -241,6 +246,7 @@ mod tests {
                 "settings:hotkeys_changed",
                 json!(null),
             ),
+            (Event::LuaProposed, "lua:proposed", json!(null)),
             (
                 Event::LoadAudit(LoadAuditSummary {
                     errors: 2,

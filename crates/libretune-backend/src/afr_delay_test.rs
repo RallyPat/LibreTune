@@ -37,7 +37,6 @@ use crate::events::Event;
 use crate::{Backend, BackendResult};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use libretune_core::autotune::delay_measure::{
@@ -91,11 +90,6 @@ pub fn test_length_ms(hold_ms: u64, settle_ms: u64) -> u64 {
     PRE_ROLL_MS
         + hold_ms.clamp(MIN_HOLD_MS, MAX_HOLD_MS)
         + settle_ms.clamp(MIN_HOLD_MS, MAX_SETTLE_MS)
-}
-
-/// Whether a delay test is running now.
-pub fn delay_test_running() -> bool {
-    RUNNING.load(Ordering::SeqCst)
 }
 
 /// The fuel lever: the LAST slot of the warmup-enrichment curve.
@@ -195,36 +189,48 @@ fn emit(session: &Backend, p: DelayTestProgress) {
     session.host.emit(Event::AfrDelayTestProgress(p));
 }
 
-/// Set while a run owns the WUE slot, so a second run cannot start.
-///
-/// The baseline is read from the tune cache, which the running test itself
-/// updates when it applies the enriched value. A second invocation starting
-/// mid-step therefore reads the ENRICHED value as its baseline, and every
-/// "restore" it performs writes that value back — leaving the engine
-/// permanently rich in RAM while reporting "WUE slot restored". The abort flag
-/// and the sample buffer are process-wide statics too, so concurrent runs
-/// would also abort each other and interleave their measurements.
-///
-/// The dialog disables its own button, but the command is reachable from a
-/// second window, a retry after a perceived hang, or a script.
-static RUNNING: AtomicBool = AtomicBool::new(false);
+/// The delay test's state on the session ([`Backend::delay_test`]).
+#[derive(Debug, Default)]
+pub(crate) struct RunFlags {
+    /// Set while a run owns the WUE slot, so a second run cannot start.
+    ///
+    /// The baseline is read from the tune cache, which the running test
+    /// itself updates when it applies the enriched value. A second run
+    /// starting mid-step would read the ENRICHED value as its baseline, and
+    /// every "restore" it performs would write that value back — leaving the
+    /// engine permanently rich in RAM while reporting "WUE slot restored".
+    ///
+    /// The page disables its own button, but the test can also be started
+    /// from a second window, by a retry after a perceived hang, or by a
+    /// script.
+    running: AtomicBool,
+    /// Set by [`Backend::abort_afr_delay_test`] to stop a run in progress.
+    abort: AtomicBool,
+}
 
-/// Clears [`RUNNING`] however the run ends, including on an early `?` return.
-struct RunGuard;
+impl RunFlags {
+    pub(crate) fn running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
 
-impl Drop for RunGuard {
-    fn drop(&mut self) {
-        RUNNING.store(false, Ordering::SeqCst);
+    fn aborted(&self) -> bool {
+        self.abort.load(Ordering::SeqCst)
+    }
+
+    /// Take the test for one run; `None` when one runs already.
+    fn claim(&self) -> Option<RunGuard<'_>> {
+        (!self.running.swap(true, Ordering::SeqCst)).then_some(RunGuard(self))
     }
 }
 
-/// Shared abort flag so [`abort_afr_delay_test`] can stop a run in progress.
-static ABORT: std::sync::OnceLock<Arc<AtomicBool>> = std::sync::OnceLock::new();
+/// Clears [`RunFlags::running`] however the run ends, including on an early
+/// `?` return.
+struct RunGuard<'a>(&'a RunFlags);
 
-fn abort_flag() -> Arc<AtomicBool> {
-    ABORT
-        .get_or_init(|| Arc::new(AtomicBool::new(false)))
-        .clone()
+impl Drop for RunGuard<'_> {
+    fn drop(&mut self) {
+        self.0.running.store(false, Ordering::SeqCst);
+    }
 }
 
 /// Sleep for `total_ms`, waking every ~50 ms to check the abort flag, so an
@@ -236,18 +242,18 @@ fn abort_flag() -> Arc<AtomicBool> {
 /// Used for the settle window when there is no AFR channel to sample: with
 /// channels present the settle is sampled instead, and `sample_window` runs
 /// the same per-tick abort check.
-async fn sleep_abortable(total_ms: u64) -> bool {
+async fn sleep_abortable(flags: &RunFlags, total_ms: u64) -> bool {
     const TICK_MS: u64 = 50;
     let mut remaining = total_ms;
     while remaining > 0 {
-        if abort_flag().load(Ordering::SeqCst) {
+        if flags.aborted() {
             return true;
         }
         let tick = remaining.min(TICK_MS);
         tokio::time::sleep(Duration::from_millis(tick)).await;
         remaining -= tick;
     }
-    abort_flag().load(Ordering::SeqCst)
+    flags.aborted()
 }
 
 /// The delay test's measurements, `(rpm, load, delay_ms)`, as kept on the
@@ -437,12 +443,12 @@ async fn sample_window(
     const TICK_MS: u64 = 30;
     let end = epoch.elapsed().as_millis() as u64 + total_ms;
     loop {
-        if abort_flag().load(Ordering::SeqCst) {
+        if state.delay_test.aborted() {
             return true;
         }
         let now = epoch.elapsed().as_millis() as u64;
         if now >= end {
-            return abort_flag().load(Ordering::SeqCst);
+            return state.delay_test.aborted();
         }
         if let Some(ch) = channels {
             if let Ok(snap) = state.get_realtime_data().await {
@@ -495,7 +501,7 @@ impl Backend {
     /// Request that a running test stop. The current step is restored before the
     /// run ends.
     pub async fn abort_afr_delay_test(&self) -> BackendResult<()> {
-        abort_flag().store(true, Ordering::SeqCst);
+        self.delay_test.abort.store(true, Ordering::SeqCst);
         Ok(())
     }
 
@@ -517,15 +523,15 @@ impl Backend {
         settle_ms: u64,
         repeats: u32,
     ) -> BackendResult<String> {
-        // Refuse to start a second run: see RUNNING for why a concurrent one can
-        // leave the engine rich. Claim the slot before anything else touches the
-        // ECU, and release it on every exit path via the guard.
-        if RUNNING.swap(true, Ordering::SeqCst) {
+        // Refuse to start a second run: see RunFlags::running for why a
+        // concurrent one can leave the engine rich. Claim the slot before
+        // anything else touches the ECU, and release it on every exit path via
+        // the guard.
+        let Some(_run_guard) = self.delay_test.claim() else {
             return Err(
                 "An AFR delay test is already running. Stop it before starting another.".into(),
             );
-        }
-        let _run_guard = RunGuard;
+        };
 
         // Enrichment only: take the magnitude, then clamp. A negative input cannot
         // survive this, so no combination of arguments leans the engine out.
@@ -573,7 +579,7 @@ impl Backend {
         let baseline = baseline as f64;
         let enriched = enriched_u8 as f64;
 
-        abort_flag().store(false, Ordering::SeqCst);
+        self.delay_test.abort.store(false, Ordering::SeqCst);
 
         // One clock for the whole run: sample timestamps and step anchors must be
         // comparable for the delay extraction.
@@ -647,7 +653,7 @@ impl Backend {
 
         let mut completed = 0u32;
         for step in 1..=repeats {
-            if abort_flag().load(Ordering::SeqCst) {
+            if self.delay_test.aborted() {
                 break;
             }
 
@@ -828,7 +834,7 @@ impl Backend {
             if step < repeats && channels.is_none() {
                 // Nothing to sample without an AFR channel, so just wait — still
                 // abortable within a tick.
-                if sleep_abortable(settle_ms).await {
+                if sleep_abortable(&self.delay_test, settle_ms).await {
                     break;
                 }
             } else if step < repeats {
@@ -879,7 +885,7 @@ impl Backend {
             )
         })?;
 
-        let aborted = abort_flag().load(Ordering::SeqCst);
+        let aborted = self.delay_test.aborted();
         let summary = format!(
             "{} after {completed}/{repeats} steps. WUE slot restored to {baseline:.0}%. \
              Nothing was burned.",
@@ -1003,7 +1009,7 @@ impl Backend {
             tests: list.len(),
             fit: fit_flow_delay(&list),
             saved: self.saved_delay_model().await,
-            running: delay_test_running(),
+            running: self.delay_test.running(),
         })
     }
 
@@ -1195,27 +1201,36 @@ mod tests {
 
     /// Abort must interrupt a wait within a tick or two, not after the full
     /// duration — this is the "Abort button appears dead for 15 s over a rich
-    /// engine" regression. Single test (not two) because the abort flag is a
-    /// process-wide static shared with any parallel test.
+    /// engine" regression.
     #[tokio::test]
     async fn abort_interrupts_a_long_wait_quickly() {
-        // The flag is shared with the runs in `session` below.
-        let _symbols = crate::test_fixtures::INI_SYMBOLS.lock().await;
+        let flags = super::RunFlags::default();
         // Phase 1: no abort — the full (short) wait elapses, returns false.
-        abort_flag().store(false, Ordering::SeqCst);
-        assert!(!sleep_abortable(120).await);
+        assert!(!sleep_abortable(&flags, 120).await);
 
         // Phase 2: abort pre-set — a 5 s wait must return true immediately.
-        abort_flag().store(true, Ordering::SeqCst);
+        flags.abort.store(true, Ordering::SeqCst);
         let started = std::time::Instant::now();
-        assert!(sleep_abortable(5_000).await);
+        assert!(sleep_abortable(&flags, 5_000).await);
         assert!(
             started.elapsed() < Duration::from_millis(1_000),
             "abort took {:?} to interrupt the wait",
             started.elapsed()
         );
+    }
 
-        abort_flag().store(false, Ordering::SeqCst);
+    /// Each session has its own test: one running or stopped in one says
+    /// nothing about another's.
+    #[test]
+    fn a_run_is_claimed_once_per_session_and_released() {
+        let (one, other) = (super::RunFlags::default(), super::RunFlags::default());
+        let run = one.claim().expect("free");
+        assert!(one.running() && one.claim().is_none());
+        assert!(!other.running() && other.claim().is_some());
+        one.abort.store(true, Ordering::SeqCst);
+        assert!(one.aborted() && !other.aborted());
+        drop(run);
+        assert!(!one.running());
     }
 
     /// The enriched value must round to the constant's 0.1 resolution and be
@@ -1236,8 +1251,7 @@ mod tests {
 
     /// Runs against a simulated ECU whose warm-up curve ends on 100%, so a
     /// step writes 108 into `wueRates[9]` (page offset 49) and must put 100
-    /// back. These tests share the process-wide run flags, so each holds
-    /// `INI_SYMBOLS` for its whole run.
+    /// back. Each holds `INI_SYMBOLS` for its whole run (see there).
     mod session {
         use super::super::DelayTestProgress;
         use crate::events::Event;
