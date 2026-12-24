@@ -285,8 +285,6 @@ pub struct Backend {
     pub autotune_config: Mutex<Option<AutoTuneConfig>>,
     /// The AFR delay test's measurements, kept with the open project.
     pub(crate) delay_measurements: Mutex<crate::afr_delay_test::Measurements>,
-    /// The last Lua script another app proposed over MCP.
-    pub(crate) lua_proposal: Mutex<Option<crate::lua_agent::LuaProposal>>,
     pub streaming_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     #[allow(dead_code)]
     pub autotune_send_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -321,6 +319,8 @@ pub struct Backend {
     /// JoinHandle for the currently-running AI assistant turn (if any).
     /// Aborted by `agent_stop` to cancel an in-flight LLM request.
     pub agent_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// The last Lua script another app proposed over MCP.
+    pub(crate) lua_proposal: Mutex<Option<crate::lua_agent::LuaProposal>>,
     /// The local MCP server, while it runs.
     pub mcp_server: crate::mcp::server::McpServerState,
     /// The Discord Rich Presence task, while it runs, and the snapshot of
