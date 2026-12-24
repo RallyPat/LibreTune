@@ -7,6 +7,7 @@
 //! connects to hardware.
 
 mod bootloader;
+pub mod dfu;
 mod ecu;
 mod engine;
 pub mod firmware_file;
@@ -16,5 +17,6 @@ mod trigger;
 mod ve_model;
 
 pub use bootloader::{BootloaderChannel, BootloaderSimulator};
+pub use dfu::DfuSimulator;
 pub use ecu::{EcuSimulator, SimulatorChannel};
 pub use engine::EngineMode;

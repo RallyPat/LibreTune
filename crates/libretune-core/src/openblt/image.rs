@@ -46,35 +46,7 @@ pub struct FirmwareImage {
 impl FirmwareImage {
     /// Read Motorola S-records (`.srec`, `.s19`).
     pub fn from_srec(text: &str) -> Result<Self, ImageError> {
-        let mut records = Vec::new();
-        let mut ended = false;
-        for (i, line) in text.lines().enumerate() {
-            let line = line.trim();
-            if line.is_empty() {
-                continue;
-            }
-            match read_record(line).ok_or(ImageError::BadRecord(i + 1))? {
-                Record::Data(segment) => records.push(segment),
-                Record::End => ended = true,
-                Record::Other => {}
-            }
-        }
-        // Without its last line the file was cut off, and so was the firmware.
-        if !ended && !records.is_empty() {
-            return Err(ImageError::BadRecord(text.lines().count() + 1));
-        }
-        records.sort_by_key(|s| s.address);
-        let mut segments: Vec<Segment> = Vec::new();
-        for record in records {
-            match segments.last_mut() {
-                Some(last) if record.address < last.end() => {
-                    return Err(ImageError::Overlap(record.address))
-                }
-                Some(last) if record.address == last.end() => last.data.extend(record.data),
-                _ => segments.push(record),
-            }
-        }
-        Self::checked(segments)
+        Self::checked(srec_segments(text)?)
     }
 
     /// Read a raw `.bin`: it belongs where its own vector table says.
@@ -117,6 +89,44 @@ impl FirmwareImage {
     pub fn size(&self) -> usize {
         self.segments.iter().map(|s| s.data.len()).sum()
     }
+}
+
+/// The runs of bytes in Motorola S-records.
+pub(crate) fn srec_segments(text: &str) -> Result<Vec<Segment>, ImageError> {
+    let mut records = Vec::new();
+    let mut ended = false;
+    for (i, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        match read_record(line).ok_or(ImageError::BadRecord(i + 1))? {
+            Record::Data(segment) => records.push(segment),
+            Record::End => ended = true,
+            Record::Other => {}
+        }
+    }
+    // Without its last line the file was cut off, and so was the firmware.
+    if !ended && !records.is_empty() {
+        return Err(ImageError::BadRecord(text.lines().count() + 1));
+    }
+    joined(records)
+}
+
+/// Put runs in order, and those that meet together.
+pub(crate) fn joined(mut records: Vec<Segment>) -> Result<Vec<Segment>, ImageError> {
+    records.sort_by_key(|s| s.address);
+    let mut segments: Vec<Segment> = Vec::new();
+    for record in records {
+        match segments.last_mut() {
+            Some(last) if record.address < last.end() => {
+                return Err(ImageError::Overlap(record.address))
+            }
+            Some(last) if record.address == last.end() => last.data.extend(record.data),
+            _ => segments.push(record),
+        }
+    }
+    Ok(segments)
 }
 
 enum Record {

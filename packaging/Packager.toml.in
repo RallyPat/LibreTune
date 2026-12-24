@@ -37,6 +37,10 @@ section = "electronics"
 desktop-template = "@ROOT@/packaging/libretune.desktop"
 depends = ["libudev1", "libfontconfig1", "libfreetype6", "libxcb1", "libxkbcommon0", "libxkbcommon-x11-0", "libvulkan1"]
 
+# Lets the user write to a board in DFU mode.
+[deb.files]
+"@ROOT@/packaging/70-libretune-dfu.rules" = "/usr/lib/udev/rules.d/70-libretune-dfu.rules"
+
 [nsis]
 installer-mode = "currentUser"
 installer-icon = "@ROOT@/crates/libretune-gpui/app-icon/icon.ico"

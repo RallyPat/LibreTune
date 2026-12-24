@@ -2,10 +2,9 @@
 //! dialog, laid out like the "Firmware" board. Two modes:
 //!
 //! - **Update**: LibreTune asks the ECU to restart into its bootloader, then
-//!   writes the file. Through OpenBLT, the usual way, it does that itself
-//!   over the ECU's USB serial port, and also when the ECU is already in its
-//!   bootloader; over DFU it uses STM32CubeProgrammer or dfu-util. The
-//!   backend's guidance (`get_firmware_update_guidance`) says what the file
+//!   writes the file itself: through OpenBLT, the usual way, or over DFU, the
+//!   chip's own USB loader. Either also works when the ECU is already in its
+//!   bootloader. The backend's guidance (`get_firmware_update_guidance`) says what the file
 //!   is and whether it fits the method.
 //!   Above the file, the releases with a build for this board (backend
 //!   `firmware_releases`; FOME and rusEFI): Download fetches one and picks
@@ -13,8 +12,8 @@
 //! - **Recovery**: the ECU no longer starts; the board is put in DFU mode by
 //!   hand and the bootloader and the application are written back.
 //!
-//! On the right, the flash tools the method needs: none for OpenBLT; for DFU
-//! those found on this computer, with links to get the missing ones. The tool's output streams into the log as it comes
+//! On the right, how the file is written: by LibreTune, and for DFU with
+//! another program when the system doesn't let LibreTune open the board. The progress streams into the log as it comes
 //! (`Event::FirmwareUpdateLog`); after a successful update the workspace
 //! connects again (when Settings says so). Writing always asks first.
 
@@ -496,11 +495,9 @@ impl FirmwareView {
                     return Some("Reading the ECU's definition…".into());
                 };
                 update_blocker(
-                    self.connected,
                     self.saved.file.as_deref(),
                     self.method().name(),
                     Some(guidance),
-                    self.tools.as_ref(),
                     self.flash_address(),
                 )
             }
@@ -508,7 +505,6 @@ impl FirmwareView {
                 self.saved.bootloader.as_deref(),
                 self.saved.file.as_deref(),
                 self.flash_address(),
-                self.tools.as_ref(),
             ),
         }
     }
@@ -732,7 +728,8 @@ impl FirmwareView {
                     match self.method() {
                         Method::Openblt => "The usual way. The ECU's bootloader stays.",
                         Method::Dfu => {
-                            "The chip's own USB loader, reached with a tool from the list."
+                            "The chip's own USB loader. It works on any board, also with a \
+                             broken bootloader."
                         }
                     }
                     .into(),
@@ -768,10 +765,19 @@ impl FirmwareView {
             };
             form = form.child(warn_note(format!("{label}: {}", g.warnings.join(" ")), lt));
         }
-        if self.method() == Method::Openblt && !self.connected && !self.demo {
+        if !self.connected && !self.demo {
             form = form.child(note(
-                "Not connected. LibreTune looks for an ECU already in its OpenBLT bootloader, \
-                 where an update that stopped halfway leaves it. If the ECU runs, connect first.",
+                match self.method() {
+                    Method::Openblt => {
+                        "Not connected. LibreTune looks for an ECU already in its OpenBLT \
+                         bootloader, where an update that stopped halfway leaves it. If the ECU \
+                         runs, connect first."
+                    }
+                    Method::Dfu => {
+                        "Not connected. LibreTune looks for a board already in DFU mode. If the \
+                         ECU runs, connect first; if it doesn't, hold PROG while powering it."
+                    }
+                },
                 lt,
             ));
         }
@@ -984,8 +990,8 @@ impl FirmwareView {
         let mut form = v_flex()
             .gap(px(16.))
             .child(note(
-                "Recovery writes the OpenBLT bootloader and the application. A .bin that holds \
-                 both, such as FOME's fome.bin, needs no bootloader file.",
+                "Recovery writes the bootloader and the application. A file that holds both, \
+                 such as FOME's fome.bin, needs no bootloader file.",
                 lt,
             ))
             .child(Self::field(
@@ -1006,7 +1012,7 @@ impl FirmwareView {
         form.children(self.address_field(lt)).child(
             Checkbox::new("fw-erase")
                 .checked(self.saved.full_erase)
-                .label("Erase the whole chip first (recommended on STM32F7; needed after a failed write)")
+                .label("Erase the whole chip first (the tune on the ECU goes too)")
                 .disabled(self.writing)
                 .on_click(cx.listener(|this, checked: &bool, _, cx| {
                     this.saved.full_erase = *checked;
@@ -1018,24 +1024,25 @@ impl FirmwareView {
     fn tools_box(&self, lt: &Lt, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = lt.colors;
         let t = self.tools.as_ref();
-        let list: Vec<(&str, Option<String>, &str)> = match (self.saved.mode, self.method()) {
-            (Mode::Recovery, _) => vec![(
-                "STM32CubeProgrammer",
-                t.and_then(|t| t.stm32_programmer_cli.clone()),
-                STM32_URL,
-            )],
-            (Mode::Update, Method::Dfu) => vec![
-                (
-                    "STM32CubeProgrammer",
-                    t.and_then(|t| t.stm32_programmer_cli.clone()),
-                    STM32_URL,
-                ),
-                ("dfu-util", t.and_then(|t| t.dfu_util.clone()), DFU_UTIL_URL),
-            ],
-            (Mode::Update, Method::Openblt) => {
-                vec![("OpenBLT", Some("Built into LibreTune".into()), "")]
+        let openblt = self.saved.mode == Mode::Update && self.method() == Method::Openblt;
+        let name = if openblt { "OpenBLT" } else { "DFU" };
+        let mut list = vec![(name, Some("Built into LibreTune".to_string()), "")];
+        if !openblt {
+            let cube = t.and_then(|t| t.stm32_programmer_cli.clone());
+            // Its driver is what Windows needs to open a board in DFU mode.
+            if cube.is_some() || cfg!(windows) {
+                list.push(("STM32CubeProgrammer", cube, STM32_URL));
             }
-        };
+            if let Some(found) = t.and_then(|t| t.dfu_util.clone()) {
+                list.push(("dfu-util", Some(found), ""));
+            }
+        }
+        let more = (list.len() > 1).then_some(if cfg!(windows) {
+            "Windows may need the driver that STM32CubeProgrammer installs. The program itself \
+             is used only if LibreTune can't open the board."
+        } else {
+            "The other programs are used only if LibreTune can't open the board."
+        });
         let rows = list.into_iter().enumerate().map(|(i, (name, found, url))| {
             let ok = found.is_some();
             h_flex()
@@ -1098,6 +1105,16 @@ impl FirmwareView {
                 )),
             )
             .children(rows)
+            .children(more.map(|m| {
+                div()
+                    .px(px(16.))
+                    .py(px(10.))
+                    .border_t_1()
+                    .border_color(colors.border)
+                    .text_size(lt.text(text::SMALL))
+                    .text_color(colors.muted)
+                    .child(m)
+            }))
     }
 
     fn log_box(&self, lt: &Lt) -> Option<impl IntoElement> {
@@ -1125,7 +1142,7 @@ impl FirmwareView {
                         .size(px(15.))
                         .text_color(if ok { colors.ok } else { colors.danger }),
                 )
-                .child(div().flex_1().child(message))
+                .child(div().flex_1().min_w_0().child(message))
         });
         Some(
             section_box(lt)
@@ -1169,8 +1186,10 @@ fn about(r: &FirmwareRelease) -> String {
     format!("{} · {mb:.0} MB", r.date.format("%-d %b %Y"))
 }
 
+/// What a finished DFU update says, for the screenshots' made-up one.
+const DFU_DONE: &str = "Firmware update complete. Power-cycle the ECU, then reconnect and verify \
+                        the new firmware version.";
 const STM32_URL: &str = "https://www.st.com/en/development-tools/stm32cubeprog.html";
-const DFU_UTIL_URL: &str = "https://dfu-util.sourceforge.net/";
 
 impl Render for FirmwareView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1261,7 +1280,8 @@ impl Render for FirmwareView {
                      stops halfway, the ECU stays in its bootloader: write it again."
                 } else {
                     "Keep the ECU plugged in and powered until the write has finished. If it \
-                     stops halfway, the board stays in DFU mode: Recovery writes it again."
+                     stops halfway, write it again; if the board lost its power, hold PROG \
+                     while powering it first."
                 },
                 &lt,
             ));
@@ -1381,6 +1401,25 @@ impl FirmwareView {
             "recovery" => self.saved.mode = Mode::Recovery,
             "releases" => self.debug_releases(),
             "dfu" => self.set_method(Method::Dfu, cx),
+            // "Firmware:dfulog" with a made-up finished DFU write.
+            "dfulog" => {
+                self.saved.method = Method::Dfu;
+                self.saved.file = Some("/Users/me/Downloads/fome.hex".into());
+                self.read_guidance(cx);
+                self.saved.log = [
+                    "Preparing firmware update…",
+                    "Sending cmd_dfu to ECU…",
+                    "Waiting for the board in DFU mode…",
+                    "Found the board. Writing 728 kB at 0x08000000…",
+                    "Erasing: 100%",
+                    "Writing: 100%",
+                    "Checking: 100%",
+                    DFU_DONE,
+                ]
+                .map(String::from)
+                .to_vec();
+                self.saved.result = Some((true, DFU_DONE.into()));
+            }
             // "Firmware:get=<tag>" downloads that release for real.
             get if get.starts_with("get=") => self.download(get[4..].into(), cx),
             // Any other word is a file to pick.

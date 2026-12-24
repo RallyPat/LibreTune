@@ -1,0 +1,4 @@
+# Lets the user at the computer write firmware to an STM32 board in DFU mode.
+# The .deb installs this in /usr/lib/udev/rules.d; for the AppImage, copy it
+# to /etc/udev/rules.d. It must sort before 73-seat-late.rules.
+SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="df11", TAG+="uaccess"

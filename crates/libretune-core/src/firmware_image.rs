@@ -37,10 +37,7 @@ pub fn bin_start_address(header: &[u8]) -> Option<u32> {
         let bytes = header.get(i * 4..i * 4 + 4)?;
         Some(u32::from_le_bytes(bytes.try_into().ok()?))
     };
-    let stack = word(0)?;
-    let in_ram =
-        (0x1000_0000..0x1008_0000).contains(&stack) || (0x2000_0000..0x3900_0000).contains(&stack);
-    if !in_ram || !stack.is_multiple_of(4) {
+    if !is_stack(word(0)?) {
         return None;
     }
     let start = in_flash(word(1)?)? / SECTOR * SECTOR;
@@ -49,6 +46,24 @@ pub fn bin_start_address(header: &[u8]) -> Option<u32> {
     }
     // The other two handlers live in the same image.
     (in_flash(word(2)?)? >= start && in_flash(word(3)?)? >= start).then_some(start)
+}
+
+/// Where a program starts running, from its first bytes: its reset handler's
+/// address. `None` when they aren't a program's. [`bin_start_address`] asks
+/// for more, as it has to find where the program itself belongs.
+pub fn reset_handler(data: &[u8]) -> Option<u32> {
+    let word = |i: usize| {
+        let bytes = data.get(i * 4..i * 4 + 4)?;
+        Some(u32::from_le_bytes(bytes.try_into().ok()?))
+    };
+    word(0).filter(|w| is_stack(*w))?;
+    in_flash(word(1)?)
+}
+
+/// The first word of a program: the top of its stack, in one of the RAMs.
+pub(crate) fn is_stack(word: u32) -> bool {
+    let ram = [0x1000_0000..0x1008_0000, 0x2000_0000..0x3900_0000];
+    word.is_multiple_of(4) && ram.iter().any(|r| r.contains(&word))
 }
 
 /// A handler's address in the flash's usual range. Handlers are odd: the low

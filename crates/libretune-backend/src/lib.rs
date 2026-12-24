@@ -43,6 +43,8 @@ pub mod data_logging;
 pub mod debug_realtime;
 pub mod definition_change;
 pub mod demo;
+pub(crate) mod dfu_update;
+pub(crate) mod dfu_usb;
 pub mod dialog_page;
 pub mod discord;
 pub mod dyno;

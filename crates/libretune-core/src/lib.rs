@@ -48,6 +48,7 @@ pub mod curve_plot;
 pub mod dash;
 pub mod datalog;
 pub mod demo;
+pub mod dfu;
 pub mod diagnostics;
 pub mod display_units;
 pub mod dynamic_table;

@@ -25,6 +25,8 @@ chrono = { workspace = true }
 tracing = { workspace = true }
 dirs = "5"
 serialport = { workspace = true }
+# Firmware updates over DFU: talks to the USB loader in the STM32's ROM.
+nusb = "0.2.10"
 # OS keychain storage for the AI assistant API key (graceful fallback to the
 # settings file when no keychain backend is available, e.g. headless Linux).
 keyring = { version = "3", features = [
