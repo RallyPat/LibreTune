@@ -67,6 +67,14 @@ ECU unless they say otherwise.
   try Recovery with the board in DFU mode; Tools › Enter DFU Mode…. Look
   for: the write button saying what's missing until it's ready; the log
   streaming; the reconnect afterwards (8 s, up to 10 tries).
+- [ ] **OpenBLT update** (same board, over its USB cable) — connect, Tools ›
+  Update ECU Firmware…, choose the release's `…_update.srec`, Write
+  firmware. Then write again and pull the cable halfway; plug it in, and
+  write once more without connecting. Then try a `fome.bin` or a `.hex`.
+  Look for: no flash tool needed; the log counting up; the ECU back and
+  connected on its own; after the pulled cable, a message that the ECU
+  stays in its bootloader, and the second write working; the wrong files
+  refused with the reason. On Windows, an F7 and an H7 too, if there is one.
 - [ ] **A raw `.bin` over USB (DFU)** (same board) — choose the release's
   `fome.bin` or `rusefi.bin`, Write firmware. Look for: the note that it
   holds the bootloader and the application; 0x08000000 in the log; the

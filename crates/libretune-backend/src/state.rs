@@ -278,6 +278,9 @@ pub struct Backend {
     /// disconnect that gave up waiting on `connection_transition` (Issue #71)
     /// cannot be undone by the connect it raced.
     pub connection_generation: AtomicU64,
+    /// Set while firmware is being written: the ECU's port belongs to that,
+    /// and connecting is refused.
+    pub firmware_update_running: AtomicBool,
     pub definition: Mutex<Option<EcuDefinition>>,
     pub autotune_state: Mutex<AutoTuneState>,
     pub autotune_secondary_state: Mutex<AutoTuneState>,
@@ -427,6 +430,7 @@ impl Backend {
             connection: Mutex::new(None),
             connection_transition: Mutex::new(()),
             connection_generation: AtomicU64::new(0),
+            firmware_update_running: AtomicBool::new(false),
             definition: Mutex::new(None),
             autotune_state: Mutex::new(AutoTuneState::new()),
             autotune_secondary_state: Mutex::new(AutoTuneState::new()),

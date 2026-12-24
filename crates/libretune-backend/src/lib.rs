@@ -77,6 +77,7 @@ pub mod mcp;
 pub mod menu;
 pub mod metrics;
 pub mod online_ini;
+pub(crate) mod openblt_update;
 pub mod pin_conflicts;
 pub mod port_editor;
 pub mod project_lifecycle;

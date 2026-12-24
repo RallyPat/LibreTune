@@ -1888,6 +1888,26 @@ impl Workspace {
         self.refresh_status(cx);
     }
 
+    /// A firmware update failed. If the ECU was already told to restart, the
+    /// link is gone, and what answers on its port is the bootloader: leave
+    /// it alone until it is unplugged.
+    fn firmware_stopped(&mut self, cx: &mut Context<Self>) {
+        let status = self
+            .backend
+            .run(|b| async move { b.get_connection_status().await });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(status)) = status.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.status = Some(status);
+                if !this.ecu_connected() {
+                    this.watch.disarm();
+                    this.link_closed(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     /// The project auto-connects, over serial, to a port it knows.
     fn auto_connects(&self) -> Option<String> {
         let project = self.project.as_ref()?;
@@ -2244,6 +2264,13 @@ impl Workspace {
 
     fn port_seen(&mut self, present: bool, cx: &mut Context<Self>) {
         use crate::auto_connect::{Seen, Step};
+        // While firmware is written the port comes and goes, and it is the
+        // bootloader's.
+        if let Some((f, _)) = &self.views.firmware {
+            if f.read(cx).is_writing() {
+                return;
+            }
+        }
         let seen = Seen {
             enabled: self.auto_connects().is_some(),
             present,
