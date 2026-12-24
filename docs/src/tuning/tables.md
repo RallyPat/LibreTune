@@ -40,7 +40,7 @@ Double-click a bin on an axis to change it. Bins have to stay in order.
 
 ## Other views
 
-- **3D** draws the table as a surface. Drag to turn it, scroll to zoom; arrows and typing work as in the grid.
+- **3D** draws the table as a surface, with the lowest bins in front. Drag to turn it, scroll to zoom; arrows and typing work as in the grid.
 - **Slice** draws the row and column of the selected cell as lines, against what they were when you opened the table. Good for spotting bumps.
 
 ## The ⋯ menu

@@ -193,8 +193,6 @@ struct PlotKey {
     z: Vec<Vec<f64>>,
     /// Stands for the theme.
     ground: gpui_kit::Hsla,
-    /// The grid's first row is at the bottom: on the surface, nearest.
-    first_row_near: bool,
 }
 
 /// The operations that work cells out from others, by their shortcuts.
@@ -563,7 +561,6 @@ impl TableView {
             y_bins: data.y_bins.clone(),
             z: data.z_values.clone(),
             ground: lt.colors.bg,
-            first_row_near: self.zero_at_bottom,
         };
         let (surface, look) = match &self.plot_drawn {
             Some((drawn, surface, look)) if *drawn == key => (surface.clone(), look.clone()),
@@ -573,7 +570,6 @@ impl TableView {
                     &data.y_bins,
                     &data.z_values,
                     self.camera,
-                    self.zero_at_bottom,
                 ));
                 let (lo, hi) = table_grid::value_range(&data.z_values);
                 let selected = key
@@ -2272,8 +2268,16 @@ impl TableView {
             }
         }
         let extend = keys.modifiers.shift;
-        // "Up" is towards the top of the screen, whichever way Y runs.
-        let up = if self.zero_at_bottom { 1 } else { -1 };
+        // "Up" is towards the top of the screen, whichever way Y runs; on a
+        // surface, away from the viewer.
+        let first_at_bottom = match self.mode {
+            Mode::Grid => self.zero_at_bottom,
+            Mode::Surface => self
+                .data
+                .as_ref()
+                .is_none_or(|data| table_surface::first_row_near(&data.y_bins)),
+        };
+        let up = if first_at_bottom { 1 } else { -1 };
         let arrow = matches!(keys.key.as_str(), "left" | "right" | "up" | "down");
         if keys.key == "escape" {
             // Nothing selected; the next arrow brings the selection back.
