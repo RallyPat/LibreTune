@@ -3,6 +3,7 @@
 //! without synthetic clicks. A release build has none of this.
 
 use super::*;
+use libretune_core::ini::EcuType;
 
 impl Workspace {
     /// New Project without an ECU: the definition first. (Debug hooks; the
@@ -261,7 +262,8 @@ impl Workspace {
                 continue;
             }
             // "Lua": the Lua tab with a made-up FOME script that stopped;
-            // "Lua:help" one with problems underlined and completions open.
+            // "Lua:help" one with problems underlined and completions open;
+            // "Lua:rusEFI" (or "epicEFI") the reference of that firmware.
             // "Plugins": the plugins tab with a made-up plugin run once;
             // "Plugins:consent" with its consent step open.
             if let Some(rest) = label.strip_prefix("Plugins") {
@@ -504,11 +506,19 @@ impl Workspace {
                 }
                 continue;
             }
-            if label == "Lua" || label == "Lua:help" {
+            if let Some(which) = label
+                .strip_prefix("Lua")
+                .filter(|w| matches!(*w, "" | ":help" | ":rusEFI" | ":epicEFI"))
+            {
                 self.open_tool(views::LUA_TAB, cx);
-                let help = label == "Lua:help";
+                let help = which == ":help";
+                let ecu = match which {
+                    ":rusEFI" => EcuType::RusEFI,
+                    ":epicEFI" => EcuType::EpicEFI,
+                    _ => EcuType::FOME,
+                };
                 if let Some(v) = &self.views.lua {
-                    v.update(cx, |v, cx| v.debug_seed(help, cx));
+                    v.update(cx, |v, cx| v.debug_seed(help, ecu, cx));
                 }
                 continue;
             }

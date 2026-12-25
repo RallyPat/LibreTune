@@ -213,7 +213,8 @@ pub fn lua_catalogue() -> Vec<ToolDef> {
             description: "List the Lua functions this ECU's firmware offers. Without \
                           'names' gives every function's signature by group; with \
                           'names' gives those functions in full (what they do, an \
-                          example). Only these functions exist on the ECU."
+                          example). Use no others; 'source' says how surely the \
+                          list fits this firmware version."
                 .into(),
             parameters: json!({
                 "type": "object",
