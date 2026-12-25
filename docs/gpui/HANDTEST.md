@@ -68,10 +68,36 @@ ECU unless they say otherwise.
   "On this page" following the scroll; web links opening the browser; the
   same page and place after a restart.
 - [ ] **Firmware** (the page was tried, a real write not yet; a board you're happy to re-flash) — Tools › Update
-  ECU Firmware…: choose a `.hex`, check the tools list, Write firmware;
+  ECU Firmware…: choose a `.hex`, Write firmware;
   try Recovery with the board in DFU mode; Tools › Enter DFU Mode…. Look
   for: the write button saying what's missing until it's ready; the log
   streaming; the reconnect afterwards (8 s, up to 10 tries).
+- [ ] **OpenBLT update** (same board, over its USB cable) — connect, Tools ›
+  Update ECU Firmware…, choose the release's `…_update.srec`, Write
+  firmware. Then write again and pull the cable halfway; plug it in, and
+  write once more without connecting. Then try a `fome.bin` or a `.hex`.
+  Look for: no flash tool needed; the log counting up; the ECU back and
+  connected on its own; after the pulled cable, a message that the ECU
+  stays in its bootloader, and the second write working; the wrong files
+  refused with the reason. On Windows, an F7 and an H7 too, if there is one.
+- [ ] **Firmware releases** (no ECU needed; better with one) — in a FOME or
+  rusEFI project, Tools › Update ECU Firmware…: Download a release, switch
+  to DFU and back, press Use on one downloaded before, open the release
+  notes; restart the app; try once without internet. In the demo, look at
+  the note instead of the list. Look for: only your board named under the
+  list; the bar while it downloads; "On your ECU" when connected; the file
+  changing with the method; the same file after the restart; a plain
+  message and Try again offline.
+- [ ] **DFU without other programs** (same board, over its USB cable) —
+  choose DFU and the release's `.hex`, Write firmware. Then write again and
+  pull the cable halfway; plug it in holding PROG, and write once more
+  without connecting. Then Recovery, with and without "Erase the whole chip
+  first". Look for: no program needed; Erasing, Writing and Checking
+  counting up; the ECU starting afterwards; after the pulled cable, a
+  message that says how to go on, and the second write working; the tune
+  kept without the full erase. On Windows, whether the board opens before
+  and after installing STM32CubeProgrammer; on Linux, the `.deb`, and the
+  AppImage with the manual's rule. An F7 and an H7 too, if there is one.
 - [ ] **A raw `.bin` over USB (DFU)** (same board) — choose the release's
   `fome.bin` or `rusefi.bin`, Write firmware. Look for: the note that it
   holds the bootloader and the application; 0x08000000 in the log; the

@@ -390,16 +390,28 @@ TCP stands in for an ECU.
      content: Update (the file, the backend's guidance and risk, the
      companion file it notices, the flash address for a raw `.bin`, the high
      risk tick) and Recovery (bootloader and application files, address,
-     full erase); the flash tools found, with links to get the missing ones;
-     the tool's output streaming into the log; the result; then the
+     full erase); what writes the file;
+     the progress streaming into the log; the result; then the
      workspace connects again (8 s, up to 10 tries) with the last connect's
      settings. The write button says what it still needs (backend
      `update_blocker` / `recovery_blocker`), refuses the demo, and always
      asks first. Main's guidance recommended OpenBLT, which its own update
-     refuses; it now recommends DFU when the INI has it. Tools › Enter DFU
+     refused; since 2026-12-24 LibreTune writes through OpenBLT itself
+     (core `openblt`, backend `openblt_update`), with no BootCommander or
+     objcopy, and recommends it where the INI has it. Tools › Enter DFU
      Mode… asks, then sends the INI's DFU command (20 s limit). The board's
-     downloads from the firmware projects' releases, release notes and
-     "go back to the old version" aren't on main: left for later, as upstream #444 (list and download per board) and #445 (flash without outside tools).
+     downloads from the firmware projects' releases weren't on main (upstream
+     #444): built 2026-12-24 for FOME and rusEFI (core `firmware_releases`
+     reads the board from the signature, picks its bundles and unpacks them;
+     backend `firmware_releases` lists, caches, downloads and checks them,
+     and refuses to write a download to another board). epicEFI and
+     Speeduino have no list yet; "go back to the old version" is an older
+     release in the list. DFU is written by LibreTune too (upstream #445,
+     built 2026-12-24, not on a board yet): core `dfu` speaks ST's protocol
+     and is tested against a simulated chip, backend `dfu_usb` opens the
+     board through `nusb`, `dfu_update` runs the update and the recovery;
+     STM32CubeProgrammer and dfu-util stay for boards the system won't let
+     it open. Speeduino's own loaders are what is left of #445.
   9. Translations at parity. *Built 2026-12-21, hand-tested
      2026-12-22.* Settings › Language, as the "Language" board draws it (English,
      Português (Brasil), Magyar, each with how much of the app it covers;

@@ -64,6 +64,9 @@ libc = "0.2.178"
 # HTTP client for online INI repository (using rustls to avoid OpenSSL dependency)
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 
+# Unpacking the firmware projects' release bundles
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
 # Git integration for tune versioning (using vendored libgit2 + bundled SSL)
 git2 = { version = "0.20", default-features = false, features = ["vendored-libgit2"] }
 
