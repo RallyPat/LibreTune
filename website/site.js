@@ -131,14 +131,6 @@ function drawTable(g, w, h, v, { side, top, size, cellAt, version, corner }) {
   g.restore();
 }
 const plainCell = (j, i) => ({ v: tune[j][i], fill: col['h' + heat(tune[j][i])] });
-let snapshot = null;
-const freeze = $('freeze');
-freeze.addEventListener('click', () => {
-  snapshot = snapshot ? null : log.slice();
-  freeze.classList.toggle('paused', !!snapshot);
-  freeze.title = snapshot ? 'Resume fuel map' : 'Pause fuel map';
-  freeze.setAttribute('aria-label', freeze.title);
-});
 
 // Each trace covers the same 30 seconds. Use fixed ranges so the scale
 // doesn't jump when an extreme reading leaves the chart.
@@ -148,13 +140,12 @@ for (const [id, channel, min, max, colour] of [
   ['afrTrace', 'afr', 11, 20, 's2']
 ]) {
   view($(id), (g, w, h) => {
-    const samples = snapshot || log;
     g.clearRect(0, 0, w, h);
     g.strokeStyle = col[colour]; g.lineWidth = 1.5; g.lineJoin = 'round';
     g.beginPath();
-    for (let i = 0; i < samples.length; i += 3) {
-      const t = clamp((samples[i][channel] - min) / (max - min), 0, 1);
-      g.lineTo(w * i / (samples.length - 1), h - 2 - t * (h - 4));
+    for (let i = 0; i < log.length; i += 3) {
+      const t = clamp((log[i][channel] - min) / (max - min), 0, 1);
+      g.lineTo(w * i / (log.length - 1), h - 2 - t * (h - 4));
     }
     g.stroke();
   });
@@ -172,7 +163,6 @@ mapCanvas.addEventListener('pointerleave', () => { probe = null; });
 const dayHues = [214, 189, 115, 66, 44, 35, 30, 27];
 view($('hero'), (g, w, h, v) => {
   const dark = isDark();
-  const sample = snapshot?.at(-1) || e;
   const project = (u, t, z) => [w * (.065 + .53 * u + .35 * t), h * (.62 + .275 * u - .185 * t - .48 * z)];
   const point = (u, t) => {
     const z = (lookup(tune, u * (N - 1), t * (N - 1)) - 37) / 54;
@@ -231,11 +221,11 @@ view($('hero'), (g, w, h, v) => {
     })));
   }
   g.clearRect(0, 0, w, h); g.drawImage(v.mesh, 0, 0, w, h);
-  const [x,y] = point(sample.x / (N-1), sample.y / (N-1));
+  const [x,y] = point(e.x / (N-1), e.y / (N-1));
   g.save();
   g.strokeStyle = col.ring; g.fillStyle = dark ? col.ring : col.accent; g.lineWidth = 2;
   g.shadowColor = dark ? '#000' : '#fff'; g.shadowBlur = 5;
-  const trail = (snapshot || log).slice(-75);
+  const trail = log.slice(-75);
   for (let i = 1; i < trail.length; i++) {
     const a = trail[i-1], b = trail[i];
     g.globalAlpha = i / trail.length;
@@ -254,7 +244,7 @@ view($('hero'), (g, w, h, v) => {
     const d = (probe[0] - vertex.x) ** 2 + (probe[1] - vertex.y) ** 2;
     if (d < distance) { distance = d; selected = vertex; }
   }
-  const u = selected?.u ?? sample.x, t = selected?.t ?? sample.y;
+  const u = selected?.u ?? e.x, t = selected?.t ?? e.y;
   const px = selected?.x ?? x, py = selected?.y ?? y;
   const interpolate = (axis, k) => {
     const i = Math.floor(k);
@@ -396,8 +386,7 @@ let told = 0;
 function tell() {
   set('tps', Math.round(e.tps) + ' %'); if (self) { slider.value = e.tps; slider.style.setProperty('--v', e.tps + '%'); }
   if (told++ % 3) return;
-  const sample = snapshot?.at(-1) || e;
-  set('rev', String(Math.round(sample.rpm))); set('load', String(Math.round(sample.map))); set('mix', sample.afr.toFixed(1));
+  set('rev', String(Math.round(e.rpm))); set('load', String(Math.round(e.map))); set('mix', e.afr.toFixed(1));
   set('grpm', String(Math.round(e.rpm))); set('gmap', String(Math.round(e.map)));
   set('fnow', e.afr.toFixed(1)); set('ftgt', e.target.toFixed(1)); set('fused', String(at.used)); set('fmov', String(at.moving)); set('fcut', String(at.cut));
   const ready = at.hits.flat().filter(n => n >= ENOUGH).length;

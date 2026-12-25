@@ -111,14 +111,13 @@ h1 span {color:var(--accent)}
 .map figcaption span+span {border-left:1px solid var(--strong)}
 .map b {min-width:4ch;text-align:right;color:var(--text);font-size:clamp(16px,1.45vw,21px)}
 .map figcaption canvas {width:clamp(42px,4.8vw,72px);height:26px;align-self:center;margin-left:6px}
-#freeze,.stepper button {
+.stepper button {
   display:grid;place-items:center;
   width:36px;height:36px;
   background:transparent;border:1px solid var(--strong);
   border-radius:50%;cursor:pointer;color:var(--muted);
 }
-#freeze:not(.paused) svg+svg,#freeze.paused svg:first-child {display:none}
-#freeze:hover,.stepper button:hover {background:var(--tint);color:var(--accent);border-color:var(--accent)}
+.stepper button:hover {background:var(--tint);color:var(--accent);border-color:var(--accent)}
 .switcher,.views,.stepper,.views button {display:flex;align-items:center}
 .switcher {justify-content:space-between;border-bottom:1px solid var(--strong);margin-bottom:20px}
 .stepper {gap:8px;padding-bottom:12px}
@@ -361,10 +360,12 @@ dialog::backdrop{background:#0008}
 .shot {touch-action:pan-y pinch-zoom}
 .shot,.pic {position:relative}
 .shot::after,.pic::after {
-  content:"+";position:absolute;bottom:14px;right:14px;
+  content:"";position:absolute;bottom:14px;right:14px;
   width:40px;height:40px;border-radius:50%;
-  font:500 24px/40px var(--mono);
-  color:var(--on);background:var(--accent);
+  background:
+    linear-gradient(var(--on) 0 0) center / 14px 2px no-repeat,
+    linear-gradient(var(--on) 0 0) center / 2px 14px no-repeat,
+    var(--accent);
   opacity:0;pointer-events:none;
 }
 :is(.shot,.pic):is(:hover,:focus-visible)::after {opacity:1}
@@ -403,10 +404,10 @@ dialog::backdrop{background:#0008}
   }
   dialog[open],#photo img {animation:open-map .24s var(--ease)}
   .menu[aria-expanded=true]+nav {animation:lift .22s var(--ease)}
-  .btn,.find,.stepper button,#freeze,.bar nav a,.open li a,.more a {
+  .btn,.find,.stepper button,.bar nav a,.more a {
     transition:background-color .2s,border-color .2s,color .2s,box-shadow .3s,transform .28s var(--ease);
   }
-  .btn:active,.stepper button:active,#freeze:active {transform:scale(.96)}
+  .btn:active,.stepper button:active {transform:scale(.96)}
   .brand img,#theme .i,.four .i,.stepper svg {transition:transform .4s var(--ease)}
   .brand:hover img {transform:rotate(-18deg)}
   #theme:hover .i {transform:rotate(32deg)}
@@ -416,7 +417,7 @@ dialog::backdrop{background:#0008}
   :is(.pic,.shot):is(:hover,:focus-visible)::after {transform:none}
   #go:hover {transform:translateY(-2px);box-shadow:0 4px 14px var(--tint)}
   #go:hover svg,.bar .primary:hover svg {animation:needle .35s var(--ease)}
-  .open li a:hover,.more a:hover {transform:translateX(5px)}
+  .more a:hover {transform:translateX(5px)}
   .four li:hover .i {transform:translateY(-4px)}
   @supports (animation-timeline:scroll()) {
     .bar::after {
