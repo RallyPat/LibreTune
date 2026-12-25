@@ -131,12 +131,49 @@ function drawTable(g, w, h, v, { side, top, size, cellAt, version, corner }) {
   g.restore();
 }
 const plainCell = (j, i) => ({ v: tune[j][i], fill: col['h' + heat(tune[j][i])] });
+let snapshot = null;
+const freeze = $('freeze');
+freeze.addEventListener('click', () => {
+  snapshot = snapshot ? null : log.slice();
+  freeze.classList.toggle('paused', !!snapshot);
+  freeze.title = snapshot ? 'Resume fuel map' : 'Pause fuel map';
+  freeze.setAttribute('aria-label', freeze.title);
+});
+
+// Each trace covers the same 30 seconds. Use fixed ranges so the scale
+// doesn't jump when an extreme reading leaves the chart.
+for (const [id, channel, min, max, colour] of [
+  ['rpmTrace', 'rpm', 700, 7100, 'accent'],
+  ['mapTrace', 'map', 20, 105, 's6'],
+  ['afrTrace', 'afr', 11, 20, 's2']
+]) {
+  view($(id), (g, w, h) => {
+    const samples = snapshot || log;
+    g.clearRect(0, 0, w, h);
+    g.strokeStyle = col[colour]; g.lineWidth = 1.5; g.lineJoin = 'round';
+    g.beginPath();
+    for (let i = 0; i < samples.length; i += 3) {
+      const t = clamp((samples[i][channel] - min) / (max - min), 0, 1);
+      g.lineTo(w * i / (samples.length - 1), h - 2 - t * (h - 4));
+    }
+    g.stroke();
+  });
+}
+
+let probe = null;
+const mapCanvas = $('hero');
+mapCanvas.addEventListener('pointermove', ev => {
+  if (ev.pointerType === 'mouse') probe = [ev.offsetX, ev.offsetY];
+});
+mapCanvas.addEventListener('pointerleave', () => { probe = null; });
+
 // Project the demo tune onto an isometric mesh. Cache the surface between edits.
 // Hues from GRAPHITE_DAY. The app's surface uses 62% saturation between stops.
 const dayHues = [214, 189, 115, 66, 44, 35, 30, 27];
 view($('hero'), (g, w, h, v) => {
   const dark = isDark();
-  const project = (u, t, z) => [w * (.065 + .53 * u + .35 * t), h * (.61 + .29 * u - .22 * t - .47 * z)];
+  const sample = snapshot?.at(-1) || e;
+  const project = (u, t, z) => [w * (.065 + .53 * u + .35 * t), h * (.62 + .275 * u - .185 * t - .48 * z)];
   const point = (u, t) => {
     const z = (lookup(tune, u * (N - 1), t * (N - 1)) - 37) / 54;
     return [...project(u, t, z), z];
@@ -163,7 +200,7 @@ view($('hero'), (g, w, h, v) => {
     }
     s.fillText('RPM', ...project(.45, -.15, -.075));
     s.fillText('kPa', ...project(1.12, .5, -.06));
-    const steps = 44;
+    const steps = w < 450 ? 33 : 44;
     const grid = Array.from({length: steps + 1}, (_, j) =>
       Array.from({length: steps + 1}, (_, i) => point(i / steps, j / steps)));
     for (let j = steps; j > 0; j--) for (let i = 0; i < steps; i++) {
@@ -173,9 +210,9 @@ view($('hero'), (g, w, h, v) => {
       for (const [x, y] of corners) s.lineTo(x, y);
       s.closePath();
       if (dark) {
-        const hue = clamp(235 - z * 275, 9, 229);
-        s.fillStyle = `hsl(${hue} 72% ${12 + 23 * z}%)`;
-        s.strokeStyle = `hsl(${hue} 96% ${54 + 10 * z}%)`;
+        const hue = clamp(235 - z * 246, 12, 228);
+        s.fillStyle = `hsl(${hue} 80% ${16 + 20 * z}%)`;
+        s.strokeStyle = `hsl(${hue} 96% ${62 + 6 * z}%)`;
       } else {
         const at = clamp(z, 0, 1) * (dayHues.length - 1);
         const k = Math.floor(at);
@@ -187,13 +224,18 @@ view($('hero'), (g, w, h, v) => {
       s.fill();
       s.lineWidth = w < 450 ? .48 : .8; s.stroke();
     }
+    // Keep the vertex positions for picking, so inspecting the map costs
+    // no extra projection work and the chart stays aligned at any size.
+    v.vertices = grid.flatMap((row, j) => row.map(([x, y], i) => ({
+      x, y, u: i / steps * (N - 1), t: j / steps * (N - 1)
+    })));
   }
   g.clearRect(0, 0, w, h); g.drawImage(v.mesh, 0, 0, w, h);
-  const [x,y] = point(e.x / (N-1), e.y / (N-1));
+  const [x,y] = point(sample.x / (N-1), sample.y / (N-1));
   g.save();
   g.strokeStyle = col.ring; g.fillStyle = dark ? col.ring : col.accent; g.lineWidth = 2;
   g.shadowColor = dark ? '#000' : '#fff'; g.shadowBlur = 5;
-  const trail = log.slice(-75);
+  const trail = (snapshot || log).slice(-75);
   for (let i = 1; i < trail.length; i++) {
     const a = trail[i-1], b = trail[i];
     g.globalAlpha = i / trail.length;
@@ -205,6 +247,38 @@ view($('hero'), (g, w, h, v) => {
   g.globalAlpha = 1;
   g.beginPath(); g.arc(x, y, 9, 0, Math.PI * 2); g.stroke();
   g.beginPath(); g.arc(x, y, 4, 0, Math.PI * 2); g.fill();
+  g.restore();
+  // Label the current VE sample, or the nearest vertex under the pointer.
+  let selected, distance = 16 ** 2;
+  if (probe) for (const vertex of v.vertices) {
+    const d = (probe[0] - vertex.x) ** 2 + (probe[1] - vertex.y) ** 2;
+    if (d < distance) { distance = d; selected = vertex; }
+  }
+  const u = selected?.u ?? sample.x, t = selected?.t ?? sample.y;
+  const px = selected?.x ?? x, py = selected?.y ?? y;
+  const interpolate = (axis, k) => {
+    const i = Math.floor(k);
+    return Math.round(axis[i] + (axis[Math.ceil(k)] - axis[i]) * (k - i));
+  };
+  const label = lookup(tune, u, t).toFixed(1) + '% VE';
+  const detail = selected ? interpolate(RPM, u) + ' RPM · ' + interpolate(KPA, t) + ' kPa' : '';
+  const small = w < 460;
+  const bw = selected ? 150 : small ? 76 : 90, bh = selected ? 46 : small ? 23 : 28;
+  const bx = clamp(px + 18, 1, w - bw - 1);
+  const by = Math.max(2, py - bh - (small ? 20 : 37));
+  g.save();
+  g.strokeStyle = col.ring; g.lineWidth = 1.25;
+  g.beginPath(); g.moveTo(px, py); g.lineTo(px, by + bh / 2);
+  g.lineTo(bx + bw / 2, by + bh / 2); g.stroke();
+  if (selected) {
+    g.beginPath(); g.arc(px, py, 5, 0, 7); g.fillStyle = col.panel; g.fill(); g.stroke();
+  }
+  g.beginPath(); g.roundRect(bx, by, bw, bh, 5);
+  g.fillStyle = col.ring; g.fill();
+  g.fillStyle = col.bg; g.font = font(small ? 11 : 13, 600);
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(label, bx + bw / 2, by + (selected ? 14 : bh / 2));
+  if (detail) { g.font = font(11); g.fillText(detail, bx + bw / 2, by + 32); }
   g.restore();
 });
 
@@ -218,20 +292,27 @@ view($('auto'), (g, w, h, v) => drawTable(g, w, h, v, { side: w < 560 ? 38 : 52,
 // ---------- The surface ----------
 const RAMP = [[79, 134, 207], [92, 198, 214], [96, 205, 110], [205, 205, 84], [222, 146, 72]];
 const ramp = t => { const p = clamp(t, 0, .999) * 4, k = Math.floor(p), f = p - k; return RAMP[k].map((c, n) => c + (RAMP[k + 1][n] - c) * f); };
-let yaw = -.62, pitch = .62, flat = false;
+let yaw = Math.PI - .62, pitch = .62, flat = false;
 const FINE = 34;
 const surf = view($('surf'), (g, w, h, v) => {
   if (flat) return drawTable(g, w, h, v, { side: w < 560 ? 38 : 52, top: 32, size: w < 560 ? 11 : 13.5, cellAt: plainCell, version: 'g' + tuneVersion, corner: w >= 560 });
   v.key = '';
   g.clearRect(0, 0, w, h);
-  const S = Math.min(w * .58, h * .9), cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  let S = 1, mid = 0;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
   const spot = (x, y, z) => { // x and y in cells, z in percent
     const a = x / (N - 1) - .5, b = .5 - y / (N - 1), c = (z - 40) / 50 * .46 - .13, X = a * cy - b * sy, Y = a * sy + b * cy;
     const depth = Y * cp - c * sp, k = 2.9 / (2.9 + depth); return [w / 2 + X * S * k, mid - (c * cp + Y * sp) * S * k, depth];
   };
-  // keep the floor and the highest corner the same distance from the edges, whichever way it is turned
-  let mid = 0; const ends = [0, N - 1].flatMap(x => [0, N - 1].flatMap(y => [spot(x, y, 40)[1], spot(x, y, lookup(tune, x && x - 1e-6, y && y - 1e-6))[1]]));
-  mid = h / 2 - (Math.min(...ends) + Math.max(...ends)) / 2 + 8;
+  // Fit the full surface and the live marker. The highest point can be
+  // inside the table, so the four corners alone can clip the far ridge.
+  let top = Infinity, bottom = -Infinity;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    top = Math.min(top, spot(i, j, tune[j][i] + 13)[1]);
+    bottom = Math.max(bottom, spot(i, j, Math.min(40, tune[j][i]))[1]);
+  }
+  S = Math.min(w * .58, (h - 52) / (bottom - top));
+  mid = (h - S * (top + bottom)) / 2;
   const line = (pts, c, lw = 1) => { g.strokeStyle = c; g.lineWidth = lw; g.beginPath(); pts.forEach((p, k) => k ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke(); };
   const floor = 40, M = N - 1;
   for (let k = 0; k <= M; k += M / 6) { line([spot(k, 0, floor), spot(k, M, floor)], col.border); line([spot(0, k, floor), spot(M, k, floor)], col.border); }
@@ -251,8 +332,9 @@ const surf = view($('surf'), (g, w, h, v) => {
   g.globalAlpha = 1;
   const z = lookup(tune, Math.min(e.x, M - 1e-6), Math.min(e.y, M - 1e-6)), p = on(e), up = spot(e.x, e.y, z + 13);
   line([p, up], col.ring, 2); g.fillStyle = col.ring; g.beginPath(); g.arc(up[0], up[1], 8, 0, 7); g.fill(); g.fillStyle = col.accent; g.beginPath(); g.arc(up[0], up[1], 5, 0, 7); g.fill();
+  const labelX = up[0] + 70 > w ? up[0] - 66 : up[0] + 14;
   g.font = font(14, 600); g.textAlign = 'left'; g.textBaseline = 'middle';
-  g.fillStyle = col.panel; g.strokeStyle = col.strong; g.lineWidth = 1; g.beginPath(); g.roundRect(up[0] + 14, up[1] - 14, 52, 27, 5); g.fill(); g.stroke(); g.fillStyle = col.text; g.fillText(z.toFixed(1), up[0] + 22, up[1] + 1);
+  g.fillStyle = col.panel; g.strokeStyle = col.strong; g.lineWidth = 1; g.beginPath(); g.roundRect(labelX, up[1] - 14, 52, 27, 5); g.fill(); g.stroke(); g.fillStyle = col.text; g.fillText(z.toFixed(1), labelX + 8, up[1] + 1);
   // the axes, on the edges nearest to the viewer
   g.font = font(13); g.fillStyle = col.muted; g.textAlign = 'center';
   const near = (a, b) => a[2] < b[2] ? a : b, row = near(spot(5.5, -.9, floor), spot(5.5, M + .9, floor)), sideP = near(spot(-.9, 5.5, floor), spot(M + .9, 5.5, floor));
@@ -314,7 +396,8 @@ let told = 0;
 function tell() {
   set('tps', Math.round(e.tps) + ' %'); if (self) { slider.value = e.tps; slider.style.setProperty('--v', e.tps + '%'); }
   if (told++ % 3) return;
-  set('rev', String(Math.round(e.rpm))); set('load', String(Math.round(e.map))); set('mix', e.afr.toFixed(1));
+  const sample = snapshot?.at(-1) || e;
+  set('rev', String(Math.round(sample.rpm))); set('load', String(Math.round(sample.map))); set('mix', sample.afr.toFixed(1));
   set('grpm', String(Math.round(e.rpm))); set('gmap', String(Math.round(e.map)));
   set('fnow', e.afr.toFixed(1)); set('ftgt', e.target.toFixed(1)); set('fused', String(at.used)); set('fmov', String(at.moving)); set('fcut', String(at.cut));
   const ready = at.hits.flat().filter(n => n >= ENOUGH).length;
@@ -430,22 +513,94 @@ if (mac) $('findkey').textContent = '⌘K';
 // ---------- A closer look at a screenshot ----------
 const shot = document.querySelector('.shot');
 const overview = [...shot.children];
-const tabs = document.querySelectorAll('.views button');
-for (const tab of tabs) tab.addEventListener('click', () => {
-  for (const other of tabs) other.setAttribute('aria-pressed', other === tab);
-  const name = tab.dataset.image;
+const strip = document.querySelector('.views');
+const tabs = [...strip.querySelectorAll('button')];
+let current = 0;
+function positionIndicator() {
+  const tab = tabs[current];
+  strip.style.setProperty('--active-width', tab.offsetWidth + 'px');
+  strip.style.setProperty('--active-x', tab.offsetLeft + 'px');
+}
+const tabSizes = new ResizeObserver(positionIndicator);
+tabs.forEach(tab => tabSizes.observe(tab));
+async function showScreenshot(index, direction) {
+  if (index === current) return;
+  current = index;
+  for (const tab of tabs) tab.setAttribute('aria-pressed', tab === tabs[index]);
+  positionIndicator();
+  const name = tabs[index].dataset.image;
   const source = name ? document.querySelector(`.gal img[src$="/${name}-night.webp"]`).parentElement.children : overview;
-  shot.replaceChildren(...Array.from(source, img => {
+  const images = Array.from(source, img => {
     const copy = img.cloneNode();
     copy.loading = 'eager';
     return copy;
-  }));
+  });
+  // Leave the previous screenshot in place until the requested one is ready.
+  const active = images[isDark() ? 0 : 1];
+  await active.decode().catch(() => {});
+  if (current !== index) return;
+  shot.replaceChildren(...images);
+  shot.setAttribute('aria-label', 'Enlarge screenshot: ' + tabs[index].textContent);
+  if (!calm.matches) active.animate([
+    { opacity: .35, transform: `translateX(${direction * 20}px)` },
+    { opacity: 1, transform: 'none' }
+  ], { duration: 320, easing: 'cubic-bezier(.2,.8,.2,1)' });
+}
+tabs.forEach((tab, i) => tab.addEventListener('click', () => showScreenshot(i, Math.sign(i - current))));
+function advance(direction) {
+  showScreenshot((current + direction + tabs.length) % tabs.length, direction);
+}
+document.querySelectorAll('.stepper button').forEach((button, i) => {
+  button.addEventListener('click', () => advance(i ? 1 : -1));
 });
+strip.addEventListener('keydown', ev => {
+  if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+  ev.preventDefault();
+  advance(ev.key === 'ArrowLeft' ? -1 : 1);
+  tabs[current].focus();
+});
+let swipe;
+shot.addEventListener('touchstart', ev => {
+  swipe = ev.touches.length === 1 ? ev.touches[0] : null;
+}, { passive: true });
+shot.addEventListener('touchend', ev => {
+  if (!swipe) return;
+  const dx = ev.changedTouches[0].clientX - swipe.clientX;
+  const dy = ev.changedTouches[0].clientY - swipe.clientY;
+  if (Math.abs(dx) > Math.max(45, 2 * Math.abs(dy))) advance(dx < 0 ? 1 : -1);
+  swipe = null;
+}, { passive: true });
 const big = $('big');
-for (const b of document.querySelectorAll('.pic, .shot')) b.addEventListener('click', () => {
-  const shown = [...b.querySelectorAll('img')].find(i => getComputedStyle(i).display !== 'none').cloneNode(); shown.className = ''; shown.loading = 'eager'; big.replaceChildren(shown); big.showModal();
+const gallery = [overview, ...Array.from(document.querySelectorAll('.gal .pic'), b => [...b.children])];
+let picture = 0;
+function enlarge(index) {
+  picture = (index + gallery.length) % gallery.length;
+  const source = gallery[picture][isDark() ? 0 : 1];
+  const image = source.cloneNode();
+  image.className = '';
+  image.loading = 'eager';
+  $('photo').replaceChildren(image);
+  const title = picture ? source.closest('li').querySelector('h3').textContent : 'Overview';
+  $('photoTitle').textContent = title;
+  $('photoCount').textContent = String(picture + 1).padStart(2, '0') + ' / ' + gallery.length;
+}
+for (const button of document.querySelectorAll('.pic, .shot')) {
+  button.addEventListener('click', () => {
+    enlarge(gallery.findIndex(pair => pair[0].src === button.querySelector('img').src));
+    big.showModal();
+  });
+}
+big.addEventListener('click', ev => {
+  if (ev.target === big || ev.target.closest('#photo,#closePhoto')) big.close();
 });
-big.addEventListener('click', () => big.close());
+big.addEventListener('keydown', ev => {
+  if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
+    ev.preventDefault();
+    enlarge(picture + (ev.key === 'ArrowLeft' ? -1 : 1));
+  }
+});
+$('prevPhoto').addEventListener('click', () => enlarge(picture - 1));
+$('nextPhoto').addEventListener('click', () => enlarge(picture + 1));
 
 // ---------- Search: this page and the manual ----------
 const HERE = [['AI assistant', '#ai', 'sparkles'], ['MCP server and Lua scripts', '#mcp', 'plug'], ['AutoTune', '#autotune', 'wand-sparkles'], ['Speed and performance', '#speed', 'zap'], ['Firmware updates: OpenBLT and USB DFU', '#firmware', 'cpu'], ['Features', '#features', 'layers'], ['Tables', '#tables', 'move-3d'], ['Log', '#log', 'activity'], ['Supported ECUs', '#ecus', 'circuit-board'], ['Download', '#download', 'download'], ['Common questions', '#questions', 'circle-question-mark']]
@@ -496,3 +651,26 @@ document.addEventListener('keydown', event => {
     menu.focus();
   }
 });
+
+// Animate once on entry. Content remains visible if observers or JS are unavailable.
+const entrance = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    const element = entry.target;
+    if (!calm.matches) element.classList.add('arrived');
+    entrance.unobserve(element);
+  }
+}, { rootMargin: '0px 0px 96px 0px' });
+document.querySelectorAll('section .label,.gal li,.metrics,.rows .os,.wide,.split .text,.four li')
+  .forEach(element => entrance.observe(element));
+
+const navLinks = [...document.querySelectorAll('#nav a[href^="#"]')];
+const sectionIndex = new Map(navLinks.map(a => [document.querySelector(a.hash), a]));
+const sectionObserver = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    const link = sectionIndex.get(entry.target);
+    if (entry.isIntersecting) link.setAttribute('aria-current', 'location');
+    else link.removeAttribute('aria-current');
+  }
+}, { rootMargin: '-15% 0px -55% 0px' });
+sectionIndex.forEach((_, section) => sectionObserver.observe(section));

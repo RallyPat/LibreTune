@@ -99,16 +99,30 @@
 </div>
 <figure class="map">
 <canvas id="hero" role="img" aria-label="Volumetric efficiency map with a moving marker for the simulated engine"></canvas>
-<figcaption><b id="rev"></b> RPM <b id="load"></b> kPa <b id="mix"></b> AFR</figcaption>
+<figcaption>
+<span><b id="rev"></b> RPM<canvas id="rpmTrace" aria-hidden="true"></canvas></span>
+<span><b id="load"></b> kPa<canvas id="mapTrace" aria-hidden="true"></canvas></span>
+<span><b id="mix"></b> AFR<canvas id="afrTrace" aria-hidden="true"></canvas></span>
+<button id="freeze" type="button" aria-label="Pause fuel map" title="Pause fuel map">
+<svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></svg>
+<svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 4v16l13-8Z" fill="currentColor"/></svg>
+</button>
+</figcaption>
 </figure>
 </div>
 <div class="wrap showcase">
+<div class="switcher">
 <div class="views" role="group" aria-label="App screenshots">
-<button type="button" aria-pressed="true">Overview</button>
-<button type="button" aria-pressed="false" data-image="dash">Dashboard</button>
-<button type="button" aria-pressed="false" data-image="ai">AI assistant</button>
-<button type="button" aria-pressed="false" data-image="lua">Lua editor</button>
-<button type="button" aria-pressed="false" data-image="dyno">Dyno</button>
+<button type="button" aria-pressed="true"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-layers"/></svg>Overview</button>
+<button type="button" aria-pressed="false" data-image="dash"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-gauge"/></svg>Dashboard</button>
+<button type="button" aria-pressed="false" data-image="ai"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-sparkles"/></svg>AI assistant</button>
+<button type="button" aria-pressed="false" data-image="lua"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-file-code"/></svg>Lua editor</button>
+<button type="button" aria-pressed="false" data-image="dyno"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-activity"/></svg>Dyno</button>
+</div>
+<div class="stepper">
+<button type="button" aria-label="Previous screenshot"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
+<button type="button" aria-label="Next screenshot"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+</div>
 </div>
 <button type="button" class="shot" aria-label="Enlarge app screenshot"><img class="night" src="img/app-night.webp" width="2400" height="1502" alt="LibreTune: a live dashboard beside the VE table, with the engine's trail across the cells"><img class="day" src="img/app-day.webp" width="2400" height="1502" alt="LibreTune: a live dashboard beside the VE table, with the engine's trail across the cells"></button>
 <p class="cap">Select <b>Demo ECU</b> on the welcome screen to simulate an engine without connecting hardware.</p>
@@ -300,6 +314,14 @@
 
 <footer class="foot"><span>LibreTune, GPL-3.0</span><a href="https://github.com/RallyPat/LibreTune">Source code</a><a href="https://github.com/RallyPat/LibreTune/blob/main/CHANGELOG.md">Changelog</a><a href="#top">Back to top</a></footer>
 
-<dialog id="big" aria-label="Screenshot"></dialog>
+<dialog id="big" aria-label="Screenshot gallery">
+<div id="photo"></div>
+<div class="photoBar">
+<span id="photoCount"></span><b id="photoTitle" aria-live="polite"></b>
+<button class="btn icon" type="button" id="prevPhoto" aria-label="Previous image">←</button>
+<button class="btn icon" type="button" id="nextPhoto" aria-label="Next image">→</button>
+<button class="btn icon" type="button" id="closePhoto" aria-label="Close gallery" autofocus><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-x"/></svg></button>
+</div>
+</dialog>
 <dialog id="palette" aria-label="Search the site"><div class="pf"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-search"/></svg><input id="q" type="text" placeholder="Search the site and the manual" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="hits" aria-label="Search the site and the manual"><kbd>Esc</kbd></div><ul id="hits" role="listbox"></ul></dialog>
 </body></html>

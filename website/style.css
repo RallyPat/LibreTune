@@ -24,7 +24,7 @@
 html{scroll-behavior:smooth;scroll-padding-top:calc(var(--bar) + 24px)}
 body{margin:0;background:var(--bg);color:var(--text);font:17px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
 h1,h2,h3,p,ul,dl,dd{margin:0}ul{padding:0;list-style:none}
-h2{font-size:clamp(28px,3.1vw,42px);line-height:1.12;letter-spacing:-.022em;font-weight:700;text-wrap:balance}
+h2{font-size:clamp(32px,3.7vw,54px);line-height:1.04;letter-spacing:-.05em;font-weight:700;text-wrap:balance}
 h3{font-size:18px;line-height:1.35;font-weight:600}
 p{max-width:62ch}
 a{color:var(--accent)}
@@ -33,7 +33,7 @@ button,input{font:inherit;color:inherit}
 img,canvas{display:block;max-width:100%}img{height:auto}
 .i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 kbd{font:500 13px var(--mono);color:var(--muted)}
-.sr{position:absolute;overflow:hidden;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.sr{position:absolute;overflow:hidden;width:1px;height:1px;clip-path:inset(50%)}
 .skip{position:fixed;left:12px;top:-60px;z-index:30;background:var(--panel);padding:10px 14px;border-radius:6px}.skip:focus{top:8px}
 .wrap{width:100%;max-width:1360px;margin-inline:auto;padding-inline:var(--gap)}
 section.wrap,.get,#questions{padding-top:clamp(80px,9vw,136px);scroll-margin-top:calc(12px - clamp(80px,9vw,136px))}
@@ -64,20 +64,18 @@ section.wrap,.get,#questions{padding-top:clamp(80px,9vw,136px);scroll-margin-top
 .find:hover{border-color:var(--muted)}.find kbd{margin-left:6px}
 
 /* Engine map and screenshot viewer */
-.hero {
-  overflow:clip;
-  background:radial-gradient(ellipse 52% 32% at 75% 19%,light-dark(#dce5ec,#192129),transparent);
-}
+.hero {overflow:clip}
 .intro {
+  position:relative;
   display:grid;
   grid-template-columns:46% 54%;
   align-items:center;
-  padding-block:clamp(44px,5.4vw,86px);
+  padding-block:clamp(54px,5.6vw,84px) clamp(44px,4.7vw,72px);
 }
 .label,.map figcaption {
   font:600 12px var(--mono);
   text-transform:uppercase;
-  letter-spacing:.09em;
+  letter-spacing:.11em;
   color:var(--accent);
   display:flex;
   align-items:center;
@@ -86,42 +84,63 @@ section.wrap,.get,#questions{padding-top:clamp(80px,9vw,136px);scroll-margin-top
 .label {margin-bottom:20px}
 .label::before {
   content:"";
-  width:28px;
-  height:12px;
+  width:29px;
+  height:13px;
   transform:skew(-24deg);
   background:repeating-linear-gradient(90deg,currentColor 0 6px,transparent 6px 10px);
 }
-h1 {font-size:clamp(64px,6.75vw,94px);line-height:.98;letter-spacing:-.058em;word-spacing:.04em}
-h1 span {color:var(--accent)}
-.say p {font-size:clamp(17px,1.4vw,20px);margin-top:24px;max-width:42ch;color:var(--muted)}
-.say .big {margin-top:30px;font-size:16px;padding:0 18px;gap:9px}
-.say .alt {font-size:13px;margin-top:14px;max-width:none}
-.alt a,.foot a {color:inherit;text-underline-offset:4px}
-.map {margin:0;position:relative}
-.map::before {
-  content:"";
-  position:absolute;
-  inset:-12% -6%;
-  background:radial-gradient(var(--strong) .9px,transparent 1px) center/18px 18px;
-  mask-image:radial-gradient(ellipse,#000 25%,transparent 73%);
+section .label::after {
+  content:"";height:1px;flex:1;
+  background:linear-gradient(90deg,var(--strong),transparent);
 }
-#hero {width:100%;aspect-ratio:1.75;position:relative}
-.map figcaption {justify-content:center;letter-spacing:.03em;color:var(--muted);gap:6px;margin-top:18px;text-transform:none}
-.map b:first-child {margin-left:0}
-.map b {min-width:4ch;text-align:right;color:var(--text);margin-left:14px;font-size:15px}
-.views {display:flex;gap:clamp(14px,2.4vw,36px);border-bottom:1px solid var(--border);margin-bottom:20px}
+h1 {
+  font-size:clamp(64px,6.75vw,94px);
+  line-height:.98;
+  letter-spacing:-.058em;
+  word-spacing:.04em;
+}
+h1 span {color:var(--accent)}
+.say p {font-size:clamp(17px,1.42vw,20px);line-height:1.55;margin-top:25px;max-width:42ch;color:var(--muted)}
+.say .big {margin-top:30px;font-size:17px;padding:0 23px;gap:12px;min-height:56px}
+.say .alt {font-size:13px;margin-top:15px;max-width:none}
+.alt a,.foot a {color:inherit;text-underline-offset:4px}
+.map {margin:0}
+#hero {width:100%;aspect-ratio:1.75;cursor:crosshair}
+.map figcaption {justify-content:center;letter-spacing:.03em;color:var(--muted);gap:0;margin-top:22px;text-transform:none}
+.map figcaption span {display:flex;align-items:baseline;gap:6px;position:relative;padding-inline:clamp(8px,1.2vw,20px)}
+.map figcaption span+span {border-left:1px solid var(--strong)}
+.map b {min-width:4ch;text-align:right;color:var(--text);font-size:clamp(16px,1.45vw,21px)}
+.map figcaption canvas {width:clamp(42px,4.8vw,72px);height:26px;align-self:center;margin-left:6px}
+#freeze,.stepper button {
+  display:grid;place-items:center;
+  width:36px;height:36px;
+  background:transparent;border:1px solid var(--strong);
+  border-radius:50%;cursor:pointer;color:var(--muted);
+}
+#freeze:not(.paused) svg+svg,#freeze.paused svg:first-child {display:none}
+#freeze:hover,.stepper button:hover {background:var(--tint);color:var(--accent);border-color:var(--accent)}
+.switcher,.views,.stepper,.views button {display:flex;align-items:center}
+.switcher {justify-content:space-between;border-bottom:1px solid var(--strong);margin-bottom:20px}
+.stepper {gap:8px;padding-bottom:12px}
+.views {gap:clamp(14px,2.4vw,36px);position:relative;align-self:stretch}
 .views button {
   cursor:pointer;
   background:none;
-  padding:0 0 14px;
+  padding:0 0 12px;
+  gap:8px;
+  height:100%;
   border:0;
-  border-bottom:2px solid transparent;
   color:var(--muted);
   font-size:15px;
   font-weight:600;
 }
-.views button[aria-pressed=true] {border-color:var(--accent);color:var(--text)}
-.views button:hover,.bar nav a:hover,.alt a:hover {color:var(--accent)}
+.views button[aria-pressed=true] {color:var(--text)}
+.views button[aria-pressed=true] .i,.views button:hover,.bar nav a:hover,.alt a:hover {color:var(--accent)}
+.views::after {
+  content:"";position:absolute;bottom:-1px;left:0;height:3px;
+  width:var(--active-width,0px);transform:translateX(var(--active-x,0px));
+  background:var(--accent);box-shadow:0 -4px 20px var(--tint);
+}
 .shot {display:block;width:100%;padding:0;cursor:zoom-in;background:var(--panel)}
 .shot img {width:100%}
 .showcase .cap {text-align:center}
@@ -131,7 +150,6 @@ h1 span {color:var(--accent)}
   .wide p {margin:0}
 }
 .text p,.lead,.open p {color:var(--muted)}
-.gal li {border-top:1px solid var(--border);padding-top:20px}
 .pic img {transition:transform .3s}
 @media(hover:hover) and (prefers-reduced-motion:no-preference){
   .pic:hover img {transform:scale(1.025)}
@@ -144,17 +162,34 @@ h1 span {color:var(--accent)}
   .say p,.map {margin-inline:auto}
   .map {width:min(100%,580px)}
   .say .label,.views {justify-content:center}
+  .map figcaption canvas{width:50px}
+  .views {gap:16px}
+  .views button{font-size:14px}
   .say p {max-width:52ch}
   h1 {font-size:clamp(50px,11vw,82px)}
 }
 @media(max-width:640px){
   .bar .primary span {display:none}
   .bar .primary {width:36px;padding:0}
-  .views {justify-content:space-between;gap:4px;margin-bottom:12px}
+  .intro {padding-block:40px 32px}
+  .bar {height:60px}
+  :root {--bar:60px}
+  .stepper,.views button .i {display:none}
+  .switcher {margin-bottom:12px}
+  .views {width:100%;justify-content:space-between;gap:4px;height:44px}
+  .views button {padding:0}
+  .map figcaption span {flex-direction:column;align-items:center;padding:0 4px;gap:2px;flex:1}
+  .map figcaption canvas {margin:0;width:54px;height:16px}
+  .map b {text-align:center}
+  .say .alt {margin-top:10px}
+  .say p {margin-top:18px;font-size:16px}
+  .say .label {font-size:11px;margin-bottom:16px}
+  .say .big {margin-top:20px}
+
   .views button {font-size:clamp(10px,2.95vw,14px)}
   .map figcaption {font-size:10px;gap:3px;margin-top:10px}
-  .map b {font-size:12px;margin-left:4px}
-  .say .big {font-size:14px;min-height:46px;padding:0 12px}
+  .map b {font-size:15px}
+  .say .big {font-size:16px;min-height:50px;padding:0 18px}
   .prop {font-size:12px;gap:4px;padding:8px 4px;grid-template-columns:auto 1fr auto 44px}
 }
 
@@ -210,7 +245,15 @@ input[type=range]::-moz-range-thumb{width:20px;height:20px;border:0;border-radiu
 .gal{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:52px clamp(24px,3.4vw,52px);margin-top:44px}
 .pic{display:block;width:100%;padding:0;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--panel);cursor:zoom-in}.pic:hover{border-color:var(--accent)}
 .gal h3{margin-top:18px;font-size:20px}.gal p{margin-top:6px;color:var(--muted)}
-#big{width:min(1500px,94vw,144vh);max-height:none;margin:auto;overflow:hidden;cursor:zoom-out}#big img{display:block;width:100%;height:auto}
+#big{width:min(1500px,94vw,calc(148dvh - 106px));max-height:none;margin:auto;overflow:hidden}
+#big::backdrop{background:#05080ee6;backdrop-filter:blur(8px)}
+#photo{cursor:zoom-out;aspect-ratio:1.6}
+.photoBar{display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid var(--border)}
+.photoBar b{font-size:14px;line-height:1.25;margin-right:auto}
+.photoBar button{flex:none;font-size:19px}
+#photoCount{font:500 13px var(--mono);color:var(--accent);margin-right:8px}
+@media(max-width:500px){#photoCount{display:none}.photoBar{gap:5px;padding:8px}}
+#big img{display:block;width:100%;height:auto}
 
 .shot{border-radius:12px;border:1px solid var(--strong);overflow:hidden;box-shadow:var(--shadow)}
 .cap{font-size:15px;margin-top:16px;color:var(--muted)}
@@ -307,3 +350,78 @@ dialog::backdrop{background:#0008}
  .facts{gap:6px 20px}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+
+/* Motion and interaction */
+:root {--ease:cubic-bezier(.18,.8,.22,1)}
+.bar {
+  background:color-mix(in srgb,var(--chrome) 88%,transparent);
+  backdrop-filter:blur(20px);
+}
+.bar nav a[aria-current] {color:var(--accent);background:var(--tint)}
+.shot {touch-action:pan-y pinch-zoom}
+.shot,.pic {position:relative}
+.shot::after,.pic::after {
+  content:"+";position:absolute;bottom:14px;right:14px;
+  width:40px;height:40px;border-radius:50%;
+  font:500 24px/40px var(--mono);
+  color:var(--on);background:var(--accent);
+  opacity:0;pointer-events:none;
+}
+:is(.shot,.pic):is(:hover,:focus-visible)::after {opacity:1}
+.win,.shot,.pic {box-shadow:0 12px 40px light-dark(#182d500d,#0003)}
+.scroll tbody tr:hover {background:var(--raised)}
+.gal h3 {font-size:clamp(21px,2vw,28px);letter-spacing:-.035em}
+#features h2,#download h2,#questions h2,#ecus h2 {
+  font-size:clamp(36px,5vw,68px);
+}
+#download {
+  background:radial-gradient(ellipse 66% 52% at 20% 50%,var(--tint),transparent);
+}
+#download h2 {margin-bottom:40px}
+.os.you {background:linear-gradient(105deg,var(--tint),transparent 80%),var(--panel)}
+@media(prefers-reduced-motion:no-preference) {
+  @keyframes lift {
+    from {opacity:0;transform:translateY(18px)}
+    to {opacity:1;transform:none}
+  }
+  @keyframes open-map {
+    from {opacity:0;transform:translateY(12px) scale(.96)}
+    to {opacity:1;transform:none}
+  }
+  @keyframes draw-line {from {transform:scaleX(0)}}
+  @keyframes needle {from{transform:translateY(-5px)}to{transform:none}}
+  @keyframes progress {from{transform:scaleX(0)}to{transform:scaleX(1)}}
+  .intro,.switcher {animation:settle .42s var(--ease)}
+  .views::after {transition:transform .35s var(--ease),width .35s var(--ease)}
+  @keyframes settle {
+    from {opacity:.78;translate:0 12px}
+    to {opacity:1;translate:0}
+  }
+  .arrived:not(.label) {animation:settle .45s var(--ease)}
+  .label.arrived::after {
+    transform-origin:left;animation:draw-line .85s var(--ease) backwards;
+  }
+  dialog[open],#photo img {animation:open-map .24s var(--ease)}
+  .menu[aria-expanded=true]+nav {animation:lift .22s var(--ease)}
+  .btn,.find,.stepper button,#freeze,.bar nav a,.open li a,.more a {
+    transition:background-color .2s,border-color .2s,color .2s,box-shadow .3s,transform .28s var(--ease);
+  }
+  .btn:active,.stepper button:active,#freeze:active {transform:scale(.96)}
+  .brand img,#theme .i,.four .i,.stepper svg {transition:transform .4s var(--ease)}
+  .brand:hover img {transform:rotate(-18deg)}
+  #theme:hover .i {transform:rotate(32deg)}
+  .stepper button:first-child:hover svg {transform:translateX(-3px)}
+  .stepper button:last-child:hover svg {transform:translateX(3px)}
+  .pic::after,.shot::after {transform:scale(.7) rotate(-45deg);transition:opacity .2s,transform .35s var(--ease)}
+  :is(.pic,.shot):is(:hover,:focus-visible)::after {transform:none}
+  #go:hover {transform:translateY(-2px);box-shadow:0 4px 14px var(--tint)}
+  #go:hover svg,.bar .primary:hover svg {animation:needle .35s var(--ease)}
+  .open li a:hover,.more a:hover {transform:translateX(5px)}
+  .four li:hover .i {transform:translateY(-4px)}
+  @supports (animation-timeline:scroll()) {
+    .bar::after {
+      content:"";position:absolute;inset:auto 0 -1px;height:2px;background:var(--accent);
+      transform-origin:left;animation:progress linear both;animation-timeline:scroll(root);
+    }
+  }
+}
