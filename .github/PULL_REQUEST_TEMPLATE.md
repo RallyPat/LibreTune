@@ -25,7 +25,7 @@ Closes #(issue number)
 - [ ] Code compiles without errors
 - [ ] No new clippy warnings (`cargo clippy`)
 - [ ] Code is formatted (`cargo fmt`)
-- [ ] Documentation updated if needed
+- [ ] The manual (`docs/src/`) and `CHANGELOG.md` updated, if users can notice the change
 - [ ] Commit messages follow conventional format
 
 ## Screenshots (if applicable)
