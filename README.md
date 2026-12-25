@@ -8,7 +8,6 @@
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPL_v3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![CI](https://github.com/RallyPat/LibreTune/actions/workflows/ci.yml/badge.svg)](https://github.com/RallyPat/LibreTune/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/RallyPat/LibreTune?label=stable)](https://github.com/RallyPat/LibreTune/releases/latest)
 [![Nightly](https://img.shields.io/github/v/release/RallyPat/LibreTune?include_prereleases&label=nightly)](https://github.com/RallyPat/LibreTune/releases/tag/nightly)
 
 [![](https://dcbadge.limes.pink/api/server/5X7tFUfqCr)](https://discord.gg/5X7tFUfqCr)
@@ -26,15 +25,18 @@ LibreTune tunes Speeduino, rusEFI, epicEFI, and other INI-compatible aftermarket
 
 ## Get LibreTune
 
-<!-- No stable release yet. When one ships, add it here and re-add a Stable column to the table below. -->
+<!-- No stable release yet. When one ships, add it here and re-add a Stable column to the table below, and the stable badge at the top. -->
 
-Download the latest **[nightly build](https://github.com/RallyPat/LibreTune/releases/tag/nightly)** — no compilation required:
+These links always get the newest [nightly build](https://github.com/RallyPat/LibreTune/releases/tag/nightly):
 
-| Platform | Download | How to run |
+| Your computer | Download | How to run |
 |----------|----------|------------|
-| **Linux** | `AppImage` (recommended; `.deb` also available) | `chmod +x LibreTune-nightly-*.AppImage`, then run it — no install needed |
-| **Windows** | Portable `EXE` | Download and run — no installer needed |
-| **macOS** | `aarch64` DMG for Apple Silicon (M1+), `x64` DMG for Intel — not universal | Drag **LibreTune** to `Applications`, then see the first-run note below |
+| **Windows** | **[LibreTune for Windows](https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-windows-x86_64.exe)** | Open it — no installer needed |
+| **Mac with Apple Silicon** (M1 or newer) | **[LibreTune for Apple Silicon](https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-macos-apple-silicon.dmg)** | Drag **LibreTune** to `Applications`, then see the first-run note below |
+| **Mac with Intel** | **[LibreTune for Intel Macs](https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-macos-intel.dmg)** | The same |
+| **Linux** | **[AppImage](https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-linux-x86_64.AppImage)** (any distribution) or [.deb](https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-linux-x86_64.deb) (Debian, Ubuntu) | `chmod +x LibreTune-nightly-linux-x86_64.AppImage`, then run it — no install needed |
+
+No ECU at hand? Pick **Demo ECU** on the welcome screen.
 
 <details>
 <summary><strong>First-run notes</strong></summary>
