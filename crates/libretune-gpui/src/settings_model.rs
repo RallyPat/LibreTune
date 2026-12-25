@@ -114,6 +114,7 @@ pub enum Setting {
     PacketMode,
     IniTemperature,
     OpenLast,
+    AutoUpdate,
     Demo,
     Discord,
     DiscordDetail,
@@ -214,6 +215,13 @@ pub const TOPICS: &[Topic] = &[
         "Which LibreTune this is, and whether a newer one is out.",
         "about version update check new release build licence license github",
         T::About,
+    ),
+    topic(
+        S::About,
+        crate::about::AUTO_TITLE,
+        crate::about::AUTO_HINT,
+        "auto-update automatic update background upgrade new version",
+        T::AutoUpdate,
     ),
     topic(
         S::Language,

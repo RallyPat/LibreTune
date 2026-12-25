@@ -15,7 +15,7 @@
 | Keyboard | Every shortcut, and your own |
 | Language | The language of the menus, the title bar and the status bar |
 | ECU definitions | The INI files LibreTune knows about |
-| About | The version, and whether there is a newer one |
+| About | The version, whether there is a newer one, and installing updates automatically |
 
 Some settings belong to the project and not to the app: the connection, the temperatures in the definition, and the channels to log.
 

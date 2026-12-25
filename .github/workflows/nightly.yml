@@ -24,6 +24,7 @@ jobs:
     outputs:
       has_changes: ${{ steps.check.outputs.has_changes }}
       date_stamp: ${{ steps.date.outputs.date }}
+      version: ${{ steps.date.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,7 +32,12 @@ jobs:
 
       - name: Get date stamp
         id: date
-        run: echo "date=$(date +%Y%m%d)" >> "$GITHUB_OUTPUT"
+        run: |
+          date="$(date +%Y%m%d)"
+          version="$(scripts/nightly-version.sh)-nightly.$date"
+          echo "date=$date" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "$version"
 
       - name: Check for commits in last 24 hours
         id: check
@@ -91,7 +97,12 @@ jobs:
 
       - name: Build and package (Linux)
         shell: bash
-        run: scripts/package.sh --version '0.2.0-nightly.${{ needs.check-changes.outputs.date_stamp }}' --target x86_64-unknown-linux-gnu
+        env:
+          # So that a nightly can update itself to the next one. Without the
+          # key (a fork) the builds are the same, only unsigned.
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: scripts/package.sh --version '${{ needs.check-changes.outputs.version }}' --target x86_64-unknown-linux-gnu
 
       - name: Check AppImage glibc baseline
         run: scripts/check-appimage-glibc.sh 2.35 dist/*.AppImage
@@ -120,7 +131,12 @@ jobs:
 
       - name: Build (Windows, portable)
         shell: bash
-        run: scripts/package.sh --version '0.2.0-nightly.${{ needs.check-changes.outputs.date_stamp }}' --target x86_64-pc-windows-msvc --portable
+        env:
+          # So that a nightly can update itself to the next one. Without the
+          # key (a fork) the builds are the same, only unsigned.
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: scripts/package.sh --version '${{ needs.check-changes.outputs.version }}' --target x86_64-pc-windows-msvc --portable
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -151,11 +167,21 @@ jobs:
 
       - name: Build and package (Apple Silicon)
         shell: bash
-        run: scripts/package.sh --version '0.2.0-nightly.${{ needs.check-changes.outputs.date_stamp }}' --target aarch64-apple-darwin
+        env:
+          # So that a nightly can update itself to the next one. Without the
+          # key (a fork) the builds are the same, only unsigned.
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: scripts/package.sh --version '${{ needs.check-changes.outputs.version }}' --target aarch64-apple-darwin
 
       - name: Build and package (Intel)
         shell: bash
-        run: scripts/package.sh --version '0.2.0-nightly.${{ needs.check-changes.outputs.date_stamp }}' --target x86_64-apple-darwin
+        env:
+          # So that a nightly can update itself to the next one. Without the
+          # key (a fork) the builds are the same, only unsigned.
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: scripts/package.sh --version '${{ needs.check-changes.outputs.version }}' --target x86_64-apple-darwin
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -171,6 +197,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # All of it: what is new is read from the history.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
       - name: Download all artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -200,12 +231,64 @@ jobs:
             [ -f "$f" ] && cp "$f" "release/$(basename "$f" .zip)-nightly-${DATE_STAMP}.zip"
           done
 
+          for f in artifacts/macos-aarch64-x86_64-*/*.app.tar.gz; do
+            [ -f "$f" ] && cp "$f" "release/$(basename "$f" .app.tar.gz)-nightly-${DATE_STAMP}.app.tar.gz"
+          done
+
           echo "=== Release files ==="
           ls -lh release/
           if [ -z "$(ls -A release)" ]; then
             echo "ERROR: no release files prepared"
             exit 1
           fi
+
+          # The same builds under names without a date, so that one link always
+          # gets the newest. The release notes, the README and the manual use
+          # these names. A missing build stops here (cp fails).
+          mkdir -p newest
+          cp release/*-linux-x86_64.AppImage newest/LibreTune-nightly-linux-x86_64.AppImage
+          cp release/*-linux-x86_64.deb newest/LibreTune-nightly-linux-x86_64.deb
+          cp release/*-windows-x86_64-portable.exe newest/LibreTune-nightly-windows-x86_64.exe
+          cp release/*_aarch64-nightly-*.dmg newest/LibreTune-nightly-macos-apple-silicon.dmg
+          cp release/*_x64-nightly-*.dmg newest/LibreTune-nightly-macos-intel.dmg
+          ls -lh newest/
+
+      # What a nightly reads to find the next one: which of tonight's dated
+      # files updates it, and their signatures.
+      - name: Build and verify updater manifest
+        env:
+          DATE_STAMP: ${{ needs.check-changes.outputs.date_stamp }}
+          VERSION: ${{ needs.check-changes.outputs.version }}
+        run: |
+          set -euo pipefail
+          if ! ls artifacts/*/*.sig >/dev/null 2>&1; then
+            echo "::warning::The builds aren't signed, so nightlies won't be offered this one"
+            exit 0
+          fi
+          sudo apt-get update -q && sudo apt-get install -y -q minisign
+          feed=()
+          add() { # add <key> <built file> <its dated name>
+            local built
+            built="$(compgen -G "$2")" || { echo "::error::no file for $2" >&2; exit 1; }
+            [ -f "release/$3" ] || { echo "::error::$3 is not in the release" >&2; exit 1; }
+            mkdir -p signed
+            cp "$built" "signed/$3"
+            cp "$built.sig" "signed/$3.sig"
+            feed+=("$1=signed/$3")
+          }
+          linux="LibreTune-nightly-$DATE_STAMP-linux-x86_64"
+          add linux-x86_64-appimage "artifacts/linux-x86_64-*/*.AppImage" "$linux.AppImage"
+          add linux-x86_64-deb "artifacts/linux-x86_64-*/*.deb" "$linux.deb"
+          add windows-x86_64-portable "artifacts/windows-x86_64-*/*-portable.exe" \
+            "LibreTune-nightly-$DATE_STAMP-windows-x86_64-portable.exe"
+          for arch in aarch64 x86_64; do
+            add "darwin-$arch" "artifacts/macos-aarch64-x86_64-*/*_$arch-apple-darwin.app.tar.gz" \
+              "LibreTune_$arch-apple-darwin-nightly-$DATE_STAMP.app.tar.gz"
+          done
+          scripts/nightly-notes.sh > notes.md
+          scripts/update-feed.sh --version "$VERSION" --notes notes.md \
+            --url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/nightly" \
+            --out newest/latest.json "${feed[@]}"
 
       - name: Create/Update Nightly Release
         uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
@@ -214,19 +297,21 @@ jobs:
           name: Nightly Build
           prerelease: true
           body: |
-            ## Nightly Build - ${{ needs.check-changes.outputs.date_stamp }}
+            ## Download the newest build
+
+            | Your computer | Download |
+            |---|---|
+            | **Windows** | [LibreTune for Windows](https://github.com/${{ github.repository }}/releases/download/nightly/LibreTune-nightly-windows-x86_64.exe) (runs without installing) |
+            | **Mac with Apple Silicon** (M1 or newer) | [LibreTune for Apple Silicon](https://github.com/${{ github.repository }}/releases/download/nightly/LibreTune-nightly-macos-apple-silicon.dmg) |
+            | **Mac with Intel** | [LibreTune for Intel Macs](https://github.com/${{ github.repository }}/releases/download/nightly/LibreTune-nightly-macos-intel.dmg) |
+            | **Linux** | [AppImage](https://github.com/${{ github.repository }}/releases/download/nightly/LibreTune-nightly-linux-x86_64.AppImage) (any distribution) or [.deb](https://github.com/${{ github.repository }}/releases/download/nightly/LibreTune-nightly-linux-x86_64.deb) (Debian, Ubuntu) |
+
+            These links always get the newest build. The files with a date under **Assets** are the same builds, night by night.
 
             ⚠️ **This is an automated nightly build. Use at your own risk.**
 
             Built from commit: ${{ github.sha }}
             Build date: ${{ needs.check-changes.outputs.date_stamp }}
-
-            ### Downloads
-            - **Linux**: AppImage (portable), DEB
-            - **Windows**: Portable EXE (no installation required)
-            - **macOS**: separate DMGs per architecture — use `aarch64` for
-              Apple Silicon (M1 and newer) and `x64` for Intel Macs. These are
-              not universal binaries.
 
             ### macOS first launch
             These builds are ad-hoc signed but not notarized, so macOS will
@@ -244,6 +329,11 @@ jobs:
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Point the download links at this build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload nightly newest/* --clobber --repo "$GITHUB_REPOSITORY"
 
   # A red cron run notifies nobody by itself; file (at most) one open issue
   # pointing at the failed run.

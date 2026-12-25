@@ -333,6 +333,13 @@ impl Workspace {
         Self::autosave(backend.clone(), cx);
         crate::table_prefs::load(&backend, cx);
         crate::log_prefs::load(&backend, cx);
+        // "Install updates automatically": fetch a newer version once both
+        // it and the setting are known, whichever comes last.
+        cx.observe_global::<crate::about::Updates>(Self::update_by_itself)
+            .detach();
+        cx.observe_global::<crate::about::Auto>(Self::update_by_itself)
+            .detach();
+        crate::about::load_auto(&backend, cx);
         Self::start(backend.clone(), layout.demo, cx);
         // The assistant comes back in its own window if it was left there.
         if layout.assistant_popped {
@@ -2819,7 +2826,7 @@ impl Workspace {
         if id == "check_updates" {
             // As main: About, checking right away.
             self.open_settings_at(Some(Section::About), cx);
-            crate::about::check(self.backend.clone(), None, cx);
+            crate::about::check(self.backend.clone(), cx);
             return;
         }
         if id == "enter_dfu" {
@@ -3805,21 +3812,42 @@ impl Workspace {
         self.leave(None, cx);
     }
 
-    /// "Install and restart" (Settings › About): fetch the newer version and
-    /// check its signature, then leave as Quit does, questions included, and
-    /// come back as that version.
+    /// "Update and restart": fetch the newer version and check its signature,
+    /// then leave as Quit does, questions included, and come back as that
+    /// version. One that is already here only needs the restart.
     fn install_update(&mut self, cx: &mut Context<Self>) {
+        match crate::about::staged(cx) {
+            Some(ready) => {
+                crate::about::set_install(crate::about::Install::Restarting, cx);
+                self.leave(Some(ready), cx);
+            }
+            None => self.fetch_update(false, cx),
+        }
+    }
+
+    /// With "Install updates automatically" on, fetch a newer version as soon
+    /// as it is known. It waits for a restart or for quitting.
+    fn update_by_itself(&mut self, cx: &mut Context<Self>) {
+        use crate::about::{auto, available, install_state, Install};
+        let can = available(cx).is_some_and(|r| libretune_backend::update_install::can_install(&r));
+        if auto(cx) && can && install_state(cx) == Install::No {
+            self.fetch_update(true, cx);
+        }
+    }
+
+    fn fetch_update(&mut self, background: bool, cx: &mut Context<Self>) {
         use crate::about::{install_state, set_install, Install};
         let Some(release) = crate::about::available(cx) else {
             return;
         };
         if matches!(
             install_state(cx),
-            Install::Downloading(_) | Install::Restarting
+            Install::Downloading { .. } | Install::Restarting
         ) {
             return;
         }
-        set_install(Install::Downloading(0.), cx);
+        let state = move |done| Install::Downloading { done, background };
+        set_install(state(0.), cx);
         let (heard, mut news) = futures::channel::mpsc::unbounded::<f32>();
         let run = self.backend.run(move |b| async move {
             let current = env!("LIBRETUNE_VERSION").to_string();
@@ -3831,10 +3859,16 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             // Ends when the download does: it owns the sender.
             while let Some(f) = futures::StreamExt::next(&mut news).await {
-                cx.update(|cx| set_install(Install::Downloading(f), cx));
+                cx.update(|cx| set_install(state(f), cx));
             }
             let ready = run.await.and_then(|r| r.map_err(String::from));
             let _ = this.update(cx, |this, cx| match ready {
+                Ok(ready) if background => crate::about::stage(Arc::new(ready), cx),
+                // The bar offers it as if it hadn't been tried.
+                Err(e) if background => {
+                    eprintln!("[update] {e}");
+                    set_install(Install::No, cx);
+                }
                 Ok(ready) => {
                     set_install(Install::Restarting, cx);
                     this.leave(Some(Arc::new(ready)), cx);
@@ -3935,11 +3969,18 @@ impl Workspace {
                     this.save_view_states(cx);
                     match update {
                         Some(update) => this.restart_into(update, cx),
-                        None => cx.quit(),
+                        None => {
+                            // "Install updates automatically".
+                            let ready = crate::about::staged(cx).filter(|_| crate::about::auto(cx));
+                            if let Some(Err(e)) = ready.map(ReadyUpdate::install_quietly) {
+                                eprintln!("[update] {e}");
+                            }
+                            cx.quit()
+                        }
                     }
                 } else if update.is_some() {
                     // Kept open: the update can be installed later.
-                    crate::about::set_install(crate::about::Install::No, cx);
+                    crate::about::stand_by(cx);
                 }
             });
         })
@@ -5572,6 +5613,28 @@ impl Workspace {
                     .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                     .on_click(cx.listener(|this, _, _, cx| this.open_log(cx)))
             })
+            .children(crate::about::put_off(cx).map(|release| {
+                let tip = format!("{} is available", release.title());
+                h_flex()
+                    .id("status-update")
+                    .flex_none()
+                    .h(px(20.))
+                    .px(px(9.))
+                    .gap(px(6.))
+                    .rounded_full()
+                    .bg(colors.accent_tint)
+                    .text_color(colors.text)
+                    .cursor_pointer()
+                    .child(
+                        Icon::empty()
+                            .path(icon::DOWNLOAD)
+                            .size(px(12.))
+                            .text_color(colors.accent),
+                    )
+                    .child("Update available")
+                    .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    .on_click(|_, _, cx| crate::about::ask_again(cx))
+            }))
             .children(self.guide_chip().map(|(step, number, of)| {
                 let next = crate::guide_view::next_label(step);
                 h_flex()
@@ -5766,6 +5829,7 @@ impl Render for Workspace {
             .text_color(lt.colors.text)
             .relative()
             .child(title_bar)
+            .children(crate::about::banner(&lt, cx))
             .child(body)
             .children(status_bar)
             .children(self.hints_overlay(window, cx))
@@ -6900,6 +6964,7 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
     }
     // One main window, so Close Window quits, with the same check (#425).
     on::<InstallUpdate>(&workspace, cx, |w, cx| w.install_update(cx));
+    on::<crate::app_menus::LaterUpdate>(&workspace, cx, |_, cx| crate::about::later(cx));
     on::<Quit>(&workspace, cx, |w, cx| w.request_leave(cx));
     on::<CloseWindow>(&workspace, cx, |w, cx| w.request_leave(cx));
     // Deferred: the window may be mid-update while an action dispatches.

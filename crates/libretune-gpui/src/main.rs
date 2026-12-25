@@ -219,13 +219,15 @@ fn main() {
                     );
                 }
                 // As main does: a quiet look for a newer release at every
-                // start, a toast if there is one. Not in screenshot runs.
+                // start, offered in a bar if there is one. Not in screenshot
+                // runs.
                 #[cfg(debug_assertions)]
                 let look = !screenshot_run();
                 #[cfg(not(debug_assertions))]
                 let look = true;
                 if look {
-                    about::check(backend.clone(), Some(window.window_handle()), cx);
+                    about::check(backend.clone(), cx);
+                    libretune_backend::update_install::clear_replaced();
                 }
                 let workspace = cx.new(|cx| Workspace::new(backend, events, layout, window, cx));
                 workspace::install_actions(workspace.downgrade(), cx);
