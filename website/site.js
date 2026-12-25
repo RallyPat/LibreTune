@@ -282,7 +282,7 @@ view($('auto'), (g, w, h, v) => drawTable(g, w, h, v, { side: w < 560 ? 38 : 52,
 // ---------- The surface ----------
 const RAMP = [[79, 134, 207], [92, 198, 214], [96, 205, 110], [205, 205, 84], [222, 146, 72]];
 const ramp = t => { const p = clamp(t, 0, .999) * 4, k = Math.floor(p), f = p - k; return RAMP[k].map((c, n) => c + (RAMP[k + 1][n] - c) * f); };
-let yaw = Math.PI - .62, pitch = .62, flat = false;
+let yaw = Math.PI - .644, pitch = .12, flat = false;
 const FINE = 34;
 const surf = view($('surf'), (g, w, h, v) => {
   if (flat) return drawTable(g, w, h, v, { side: w < 560 ? 38 : 52, top: 32, size: w < 560 ? 11 : 13.5, cellAt: plainCell, version: 'g' + tuneVersion, corner: w >= 560 });
