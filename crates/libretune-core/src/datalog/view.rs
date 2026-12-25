@@ -211,7 +211,7 @@ pub fn spread(time: &[f64], values: &[f32], t0: f64, t1: f64) -> Option<Spread> 
         sum += v;
         count += 1;
     }
-    (count > 0).then(|| Spread {
+    (count > 0).then_some(Spread {
         min,
         mean: sum / count as f64,
         max,

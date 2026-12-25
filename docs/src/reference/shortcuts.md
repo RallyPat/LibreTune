@@ -24,7 +24,7 @@ Change any of these in **Settings › Keyboard**. In LibreTune, this page shows 
 
 | Windows and Linux | macOS | Does |
 |------|------|------|
-| Ctrl+K | ⌘K | Find anything (fields, tables, channels, commands) |
+| Ctrl+K or Ctrl+P | ⌘K or ⌘P | Find anything (fields, tables, channels, commands) |
 | / | / | Search the sidebar |
 | Ctrl+\\ | ⌘\\ or ⌃⌘S | Show or hide the sidebar |
 | Ctrl+I | ⌘I | Show or hide the AI assistant |
