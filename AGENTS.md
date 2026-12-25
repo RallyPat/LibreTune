@@ -151,6 +151,17 @@ App modules are in `crates/libretune-gpui/src/`, backend ones in
   build time. Tests check every link, heading, picture, and that the menu items
   and settings it names exist. Pages for developers are in `docs/technical/`.
 
+### The website
+- `website/` is the homepage; `python3 website/build.py` builds it into
+  `target/site` with the manual from `docs/src/` under `/manual/`
+  (`--serve` shows it on this computer; needs mdBook).
+- Keep it up to date: when a change makes something on the homepage wrong or
+  out of date (features, supported ECUs, downloads, the common questions,
+  screenshots, measured numbers), update `website/` in the same pull request.
+  A new feature goes there only if it helps someone choose LibreTune.
+- Numbers are measured, never estimated. Screenshots come in pairs, day and
+  night, in the default theme.
+
 ## Development Commands
 
 ```bash
