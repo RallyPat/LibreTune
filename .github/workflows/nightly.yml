@@ -236,7 +236,7 @@ jobs:
 
             These links always get the newest build. The files with a date under **Assets** are the same builds, night by night.
 
-            ⚠️ **This is an automated nightly build. Use at your own risk**, and keep a copy of your tune.
+            ⚠️ **This is an automated nightly build. Use at your own risk.**
 
             Built from commit: ${{ github.sha }}
             Build date: ${{ needs.check-changes.outputs.date_stamp }}
