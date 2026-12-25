@@ -7,6 +7,7 @@ use crate::openblt_update::{load_image, SystemPorts};
 use crate::tune_io::{resolve_controller_command, send_controller_command_bytes};
 use crate::{Backend, BackendResult};
 use libretune_core::firmware_image::{bin_start_address, FLASH_START, HEADER_LEN};
+use libretune_core::firmware_releases::build_beside;
 use serde::Serialize;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -745,6 +746,12 @@ fn flash_recovery_with_stm32_programmer(
     }
 }
 
+/// Whether `file` is from a project whose bundles have nothing for OpenBLT:
+/// then there is no use in recommending it.
+fn made_for_dfu_only(file: &Path) -> bool {
+    build_beside(file).is_some_and(|b| !b.project.has_openblt_files())
+}
+
 impl Backend {
     /// Detect available external flash tools on the system.
     pub async fn get_firmware_flasher_info(&self) -> BackendResult<FirmwareFlasherInfo> {
@@ -784,6 +791,7 @@ impl Backend {
                 ),
                 None => String::new(),
             },
+            "hex" if made_for_dfu_only(&path) => String::new(),
             "hex" => {
                 "A .hex carries its flash addresses: good for DFU with STM32CubeProgrammer. For a \
                  routine update, use OpenBLT with the release's _update.srec."
@@ -846,7 +854,11 @@ impl Backend {
         let dfu_available = ini_has_command(def, "cmd_dfu");
         drop(def_guard);
 
-        let mut guidance = if let Some(path) = firmware_path.filter(|p| !p.is_empty()) {
+        let firmware_path = firmware_path.filter(|p| !p.is_empty());
+        let dfu_only = firmware_path
+            .as_ref()
+            .is_some_and(|p| made_for_dfu_only(Path::new(p)));
+        let mut guidance = if let Some(path) = firmware_path {
             let mut guidance = classify_firmware_file(Path::new(&path), &method);
             guidance.problem = self.wrong_board(Path::new(&path)).await;
             if method == "openblt" && guidance.problem.is_none() {
@@ -872,7 +884,7 @@ impl Backend {
         guidance.recommended_method = if openblt_available { "openblt" } else { "dfu" }.into();
         guidance.openblt_available = openblt_available;
         guidance.dfu_available = dfu_available;
-        if method == "dfu" && openblt_available && guidance.file_kind != "none" {
+        if method == "dfu" && openblt_available && guidance.file_kind != "none" && !dfu_only {
             guidance.warnings.push(
                 "OpenBLT is the usual way to update this ECU: it leaves the bootloader alone, \
                  so an update that stops halfway can be run again."
@@ -1124,6 +1136,11 @@ pub fn update_blocker(
     if tools.is_some_and(|t| t.stm32_programmer_cli.is_none() && t.dfu_util.is_none()) {
         return Some("Install STM32CubeProgrammer or dfu-util first.".into());
     }
+    if file.to_ascii_lowercase().ends_with(".hex")
+        && tools.is_some_and(|t| t.stm32_programmer_cli.is_none())
+    {
+        return Some(HEX_NEEDS_STM32.into());
+    }
     if file.to_ascii_lowercase().ends_with(".bin") {
         if let Err(e) =
             parse_flash_address(Some(address)).and_then(|a| a.ok_or_else(|| NO_ADDRESS.to_string()))
@@ -1133,6 +1150,11 @@ pub fn update_blocker(
     }
     None
 }
+
+/// dfu-util reads neither a `.hex` nor its addresses, and would only say so
+/// with the ECU in DFU mode already.
+const HEX_NEEDS_STM32: &str = "dfu-util can't write a .hex file. Choose the release's .bin \
+                               file, or install STM32CubeProgrammer.";
 
 /// The hint for a `.bin` with no address, read or typed.
 const NO_ADDRESS: &str = "Give the flash address for a .bin file.";
@@ -1587,6 +1609,15 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
         let g = ask("rusefi.hex", "dfu").await.unwrap();
         assert!(g.warnings[0].starts_with("OpenBLT is the usual way"));
         assert_eq!(g.problem, None);
+
+        // epicEFI has no file for OpenBLT, so nothing sends the user there.
+        let epic = tempfile::tempdir().unwrap();
+        let ini = "signature = \"epicEFI master.2026.12.25.uaefi.1\"\n";
+        fs::write(epic.path().join("epicefi_uaefi.ini"), ini).unwrap();
+        let hex = write(epic.path(), "epicefi.hex").display().to_string();
+        assert!(ask(&hex, "dfu").await.unwrap().warnings.is_empty());
+        let said = session.suggest_firmware_companion(hex).await.unwrap();
+        assert!(!said.message.contains("OpenBLT"), "{}", said.message);
 
         // A file OpenBLT can't take says why.
         let files = tempfile::tempdir().unwrap();
@@ -2058,7 +2089,25 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
             .unwrap()
             .starts_with("Connect"));
         assert!(check(true, None, "dfu", "").unwrap().contains("Choose"));
-        assert_eq!(check(true, Some("a.hex"), "dfu", ""), None);
+        assert_eq!(
+            check(true, Some("a.HEX"), "dfu", "").as_deref(),
+            Some(super::HEX_NEEDS_STM32)
+        );
+        let stm32 = FirmwareFlasherInfo {
+            stm32_programmer_cli: Some("/opt/st/STM32_Programmer_CLI".into()),
+            dfu_util: None,
+        };
+        assert_eq!(
+            update_blocker(
+                true,
+                Some("a.hex"),
+                "dfu",
+                Some(&guidance),
+                Some(&stm32),
+                ""
+            ),
+            None
+        );
         assert!(check(true, Some("a.BIN"), "dfu", "")
             .unwrap()
             .contains("address"));

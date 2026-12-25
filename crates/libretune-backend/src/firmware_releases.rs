@@ -1,13 +1,13 @@
 //! The firmware released for the ECU's board: the list from the project's
-//! GitHub releases, and the download of one of them (core
+//! GitHub releases or epicEFI's firmware page, and the download of one of them (core
 //! `firmware_releases` picks and unpacks). Downloads are kept in
 //! `firmware/<project>/<release>/<board>` in the app's data folder, with the
 //! definition that goes with them.
 
 use crate::{Backend, BackendResult};
 use libretune_core::firmware_releases::{
-    build_beside, files_in, releases_for, unpack, BoardReleases, Bundle, FirmwareBuild,
-    FirmwareFiles, FirmwareProject, GitHubRelease,
+    build_beside, epicefi_releases, files_in, releases_for, unpack, BoardReleases, Bundle,
+    FirmwareBuild, FirmwareFiles, FirmwareProject, PublishedRelease,
 };
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -19,22 +19,43 @@ const FRESH: Duration = Duration::from_secs(30 * 60);
 /// How many releases to ask for. rusEFI has one a night.
 const RELEASES: usize = 12;
 
-/// The largest bundle to download; rusEFI's full ones are about 125 MB.
+/// The largest bundle to download; rusEFI's full ones are about 125 MB, and
+/// epicEFI's 115 MB.
 const BUNDLE_MAX: u64 = 300 * 1024 * 1024;
 
 /// A project's releases and when they were read.
-pub type ReleaseCache = Option<(FirmwareProject, Instant, Vec<GitHubRelease>)>;
+pub type ReleaseCache = Option<(FirmwareProject, Instant, Vec<PublishedRelease>)>;
 
 /// Where releases are listed and downloaded from; tests serve their own.
 struct Site<'a> {
     api: &'a str,
     downloads: &'a str,
+    epicefi: &'a str,
 }
 
-const GITHUB: Site = Site {
+const SITE: Site = Site {
     api: "https://api.github.com",
     downloads: "https://github.com",
+    epicefi: "https://www.epicefi.com/firmware",
 };
+
+impl Site<'_> {
+    /// What the addresses of `project`'s bundles start with.
+    fn bundles(&self, project: FirmwareProject) -> String {
+        match project.repository() {
+            Some(repository) => format!("{}/{repository}/releases/download/", self.downloads),
+            None => format!("{}/", self.epicefi),
+        }
+    }
+}
+
+/// Who `project`'s releases are asked from, for the user.
+fn host(project: FirmwareProject) -> &'static str {
+    match project.repository() {
+        Some(_) => "GitHub",
+        None => "epicEFI's website",
+    }
+}
 
 /// What there is for the ECU.
 #[derive(Debug, Clone)]
@@ -63,70 +84,83 @@ fn client() -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
-async fn ask(client: &reqwest::Client, url: String) -> Result<reqwest::Response, String> {
+async fn ask(
+    client: &reqwest::Client,
+    host: &str,
+    url: String,
+) -> Result<reqwest::Response, String> {
     let answer = client
         .get(url)
         .send()
         .await
-        .map_err(|e| format!("Couldn't reach GitHub: {e}"))?;
+        .map_err(|e| format!("Couldn't reach {host}: {e}"))?;
     if matches!(answer.status().as_u16(), 403 | 429) {
-        return Err(
-            "GitHub has answered too many questions from this network. Try again in \
-                    an hour, or download the file yourself."
-                .into(),
-        );
+        return Err(format!(
+            "{host} has answered too many questions from this network. Try again in an hour, \
+             or download the file yourself."
+        ));
     }
     answer
         .error_for_status()
-        .map_err(|e| format!("GitHub didn't have it: {e}"))
+        .map_err(|e| format!("{host} didn't have it: {e}"))
 }
 
 async fn published(
     site: &Site<'_>,
     project: FirmwareProject,
-) -> Result<Vec<GitHubRelease>, String> {
+) -> Result<Vec<PublishedRelease>, String> {
     let client = client()?;
-    let base = format!("{}/repos/{}/releases", site.api, project.repository());
+    let host = host(project);
     let unread = |e: reqwest::Error| format!("Couldn't read the releases: {e}");
-    let mut all: Vec<GitHubRelease> = ask(&client, format!("{base}?per_page={RELEASES}"))
+    let Some(repository) = project.repository() else {
+        let answer = ask(&client, host, format!("{}/list.php", site.epicefi)).await?;
+        let files: Vec<String> = answer.json().await.map_err(unread)?;
+        return Ok(epicefi_releases(&files, site.epicefi));
+    };
+    let base = format!("{}/repos/{repository}/releases", site.api);
+    let mut all: Vec<PublishedRelease> = ask(&client, host, format!("{base}?per_page={RELEASES}"))
         .await?
         .json()
         .await
         .map_err(unread)?;
     if project == FirmwareProject::RusEfi {
         // The newest stable one is further back than the nightlies.
-        let latest = ask(&client, format!("{base}/latest")).await?;
+        let latest = ask(&client, host, format!("{base}/latest")).await?;
         all.push(latest.json().await.map_err(unread)?);
     }
     Ok(all)
 }
 
-/// Download `bundle`, and check it is what GitHub says it is.
+/// Download `bundle`, and check it is what GitHub says it is. epicEFI's has
+/// no checksum: its files are checked by the archive's own as they are
+/// unpacked.
 async fn fetch(
     site: &Site<'_>,
     project: FirmwareProject,
     bundle: &Bundle,
     progress: &(impl Fn(f32) + Send + Sync),
 ) -> Result<Vec<u8>, String> {
-    let ours = format!(
-        "{}/{}/releases/download/",
-        site.downloads,
-        project.repository()
-    );
-    if !bundle.url.starts_with(&ours) || bundle.size > BUNDLE_MAX {
-        return Err("That release's file isn't one LibreTune downloads.".into());
+    let refused = || Err("That release's file isn't one LibreTune downloads.".to_string());
+    if !bundle.url.starts_with(&site.bundles(project)) {
+        return refused();
     }
     let broke = |e: &dyn std::fmt::Display| format!("The download stopped: {e}");
-    let mut answer = ask(&client()?, bundle.url.clone()).await?;
-    let mut bytes = Vec::with_capacity(bundle.size as usize);
+    let mut answer = ask(&client()?, host(project), bundle.url.clone()).await?;
+    let Some(size) = bundle.size.or(answer.content_length()) else {
+        return Err(broke(&"the server doesn't say how large the file is"));
+    };
+    if size > BUNDLE_MAX {
+        return refused();
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
     while let Some(chunk) = answer.chunk().await.map_err(|e| broke(&e))? {
-        if (bytes.len() + chunk.len()) as u64 > bundle.size {
+        if (bytes.len() + chunk.len()) as u64 > size {
             return Err(broke(&"the file is larger than it should be"));
         }
         bytes.extend_from_slice(&chunk);
-        progress(bytes.len() as f32 / bundle.size.max(1) as f32);
+        progress(bytes.len() as f32 / size.max(1) as f32);
     }
-    if bytes.len() as u64 != bundle.size {
+    if bytes.len() as u64 != size {
         return Err(broke(&"the file isn't complete"));
     }
     if let Some(expected) = &bundle.sha256 {
@@ -171,10 +205,10 @@ impl Backend {
         (definition.as_ref().map(|d| d.signature.clone()), false)
     }
 
-    /// The releases with a build for the ECU's board. `again` asks GitHub
+    /// The releases with a build for the ECU's board. `again` asks
     /// even if the last answer is fresh.
     pub async fn firmware_releases(&self, again: bool) -> BackendResult<FirmwareChoice> {
-        Ok(self.releases_at(&GITHUB, again).await?)
+        Ok(self.releases_at(&SITE, again).await?)
     }
 
     async fn releases_at(&self, site: &Site<'_>, again: bool) -> Result<FirmwareChoice, String> {
@@ -206,7 +240,7 @@ impl Backend {
             from_ecu,
             found,
             downloaded,
-            page: format!("https://github.com/{}/releases", build.project.repository()),
+            page: build.project.page(),
             build,
         })
     }
@@ -219,7 +253,7 @@ impl Backend {
         tag: String,
         progress: impl Fn(f32) + Send + Sync,
     ) -> BackendResult<FirmwareFiles> {
-        Ok(self.download_at(&GITHUB, &tag, progress).await?)
+        Ok(self.download_at(&SITE, &tag, progress).await?)
     }
 
     async fn download_at(
@@ -237,7 +271,7 @@ impl Backend {
             .releases
             .iter()
             .find(|r| r.tag == tag)
-            .ok_or_else(|| format!("{tag} has no build for a {}.", build.board_name()))?;
+            .ok_or_else(|| format!("{tag} has no build for {}.", build.a_board()))?;
         let folder = self.release_folder(&build, tag);
         if let Some(files) = files_in(&folder) {
             return Ok(files);
@@ -282,14 +316,14 @@ impl Backend {
         match FirmwareBuild::read(&ecu) {
             Ok(ecu) if ecu.same_board(&firmware) => None,
             Ok(ecu) => Some(format!(
-                "This firmware is for a {}, and the ECU is a {}. Written to it, the ECU might \
-                 not start.",
-                firmware.board_name(),
-                ecu.board_name()
+                "This firmware is for {}, and the ECU is {}. Written to it, the ECU might not \
+                 start.",
+                firmware.a_board(),
+                ecu.a_board()
             )),
             Err(_) => Some(format!(
-                "This firmware is for a {}, and the ECU isn't one.",
-                firmware.board_name()
+                "This firmware is for {}, and the ECU isn't one.",
+                firmware.a_board()
             )),
         }
     }
@@ -349,6 +383,7 @@ mod tests {
             Site {
                 api: &self.url,
                 downloads: &self.url,
+                epicefi: &self.url,
             }
         }
 
@@ -530,6 +565,7 @@ mod tests {
         let elsewhere = Site {
             api: &hub.url,
             downloads: "https://github.com",
+            epicefi: &hub.url,
         };
         let error = session
             .download_at(&elsewhere, "r1", |_| ())
@@ -539,21 +575,63 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn epicefi_and_speeduino_are_told_why_there_is_no_list() {
+    async fn epicefis_builds_come_from_its_own_page() {
+        let session = Backend::new(RecordingHost::new());
+        load(&session, "epicEFI master.2026.12.24.uaefi.1").await;
+        let hub = Hub::open();
+        hub.put(
+            "/list.php",
+            br#"["2026-12-25/epicefi_bundle_uaefi.zip", "2026-12-24/epicefi_bundle_uaefi.zip"]"#
+                .to_vec(),
+        );
+        let bundle = zip(&[
+            (
+                "k/epicefi_uaefi.ini",
+                "signature = \"epicEFI master.2026.12.25.uaefi.1\"\n",
+            ),
+            ("k/epicefi.hex", ":00"),
+        ]);
+        hub.put("/2026-12-25/epicefi_bundle_uaefi.zip", bundle);
+        let heard = Mutex::new(0.0f32);
+        let files = session
+            .download_at(&hub.site(), "2026-12-25", |f| *heard.lock().unwrap() = f)
+            .await
+            .unwrap();
+        assert_eq!(*heard.lock().unwrap(), 1.0, "the size came with the file");
+        assert_eq!(files.openblt, None);
+        let kept = session
+            .app_data_dir()
+            .join("firmware/epicefi/2026-12-25/uaefi");
+        assert_eq!(files.dfu, Some(kept.join("epicefi.hex")));
+        assert_eq!(session.wrong_board(&kept.join("epicefi.hex")).await, None);
+
+        // The day before isn't there: said by its own name, not GitHub's.
+        let error = session
+            .download_at(&hub.site(), "2026-12-24", |_| ())
+            .await
+            .unwrap_err();
+        assert!(
+            error.starts_with("epicEFI's website didn't have it"),
+            "{error}"
+        );
+
+        // A rusEFI on the same board is another firmware.
+        load(&session, "rusEFI master.2026.12.24.uaefi.1").await;
+        let why = session
+            .wrong_board(&kept.join("epicefi.hex"))
+            .await
+            .unwrap();
+        assert!(why.contains("the ECU is a rusEFI uaefi"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn speeduino_is_told_why_there_is_no_list() {
         let session = Backend::new(RecordingHost::new());
         let hub = Hub::open();
-        for (signature, why) in [
-            (
-                "epicEFI dev.2026.09.12.alphax-8chan_f7.134812558",
-                "epicEFI's firmware",
-            ),
-            ("speeduino 202501.6", "FOME and rusEFI"),
-        ] {
-            load(&session, signature).await;
-            match session.releases_at(&hub.site(), false).await.unwrap() {
-                FirmwareChoice::NoList(said) => assert!(said.contains(why), "{said}"),
-                other => panic!("{other:?}"),
-            }
+        load(&session, "speeduino 202501.6").await;
+        match session.releases_at(&hub.site(), false).await.unwrap() {
+            FirmwareChoice::NoList(said) => assert!(said.contains("FOME, rusEFI"), "{said}"),
+            other => panic!("{other:?}"),
         }
         assert!(hub.asked.lock().unwrap().is_empty());
         // And GitHub failing is an error, to try again.

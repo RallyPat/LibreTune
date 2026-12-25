@@ -1,7 +1,7 @@
 //! The firmware a project publishes for one board: read the project and the
 //! board from an ECU's signature, pick that board's builds out of the
-//! project's GitHub releases, and take the needed files out of a downloaded
-//! bundle.
+//! project's releases (on GitHub, or epicEFI's on its firmware page), and take
+//! the needed files out of a downloaded bundle.
 //!
 //! Firmware for another board can leave an ECU unable to start, so the board
 //! is checked twice: a release is listed only if it has a bundle named for
@@ -12,6 +12,7 @@
 use crate::ini::EcuType;
 use chrono::NaiveDate;
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
@@ -20,13 +21,18 @@ use std::path::{Path, PathBuf};
 pub enum FirmwareProject {
     Fome,
     RusEfi,
+    EpicEfi,
 }
+
+/// epicEFI's firmware page.
+const EPICEFI_PAGE: &str = "https://www.epicefi.com/firmware/";
 
 impl FirmwareProject {
     pub fn name(self) -> &'static str {
         match self {
             Self::Fome => "FOME",
             Self::RusEfi => "rusEFI",
+            Self::EpicEfi => "epicEFI",
         }
     }
 
@@ -35,15 +41,30 @@ impl FirmwareProject {
         match self {
             Self::Fome => "fome",
             Self::RusEfi => "rusefi",
+            Self::EpicEfi => "epicefi",
         }
     }
 
-    /// Its repository on GitHub.
-    pub fn repository(self) -> &'static str {
+    /// Its repository on GitHub, when its releases are there.
+    pub fn repository(self) -> Option<&'static str> {
         match self {
-            Self::Fome => "FOME-Tech/fome-fw",
-            Self::RusEfi => "rusefi/rusefi",
+            Self::Fome => Some("FOME-Tech/fome-fw"),
+            Self::RusEfi => Some("rusefi/rusefi"),
+            Self::EpicEfi => None,
         }
+    }
+
+    /// The page with all its releases, for the browser.
+    pub fn page(self) -> String {
+        match self.repository() {
+            Some(repository) => format!("https://github.com/{repository}/releases"),
+            None => EPICEFI_PAGE.into(),
+        }
+    }
+
+    /// Its bundles have a file for OpenBLT, for most boards.
+    pub fn has_openblt_files(self) -> bool {
+        self != Self::EpicEfi
     }
 }
 
@@ -74,17 +95,11 @@ impl FirmwareBuild {
         let project = match EcuType::detect(signature, None) {
             EcuType::FOME => FirmwareProject::Fome,
             EcuType::RusEFI => FirmwareProject::RusEfi,
-            EcuType::EpicEFI => {
-                return Err(
-                    "LibreTune can't list epicEFI's firmware yet. Get the file for \
-                            your board from epicEFI and choose it here."
-                        .into(),
-                )
-            }
+            EcuType::EpicEFI => FirmwareProject::EpicEfi,
             _ => {
                 return Err(
-                    "LibreTune can list the firmware for FOME and rusEFI ECUs only. Choose a \
-                     file instead."
+                    "LibreTune can list the firmware for FOME, rusEFI and epicEFI ECUs only. \
+                     Choose a file instead."
                         .into(),
                 )
             }
@@ -124,6 +139,15 @@ impl FirmwareBuild {
         format!("{} {}", self.project.name(), self.board)
     }
 
+    /// "a FOME proteus_f4", "an epicEFI uaefi".
+    pub fn a_board(&self) -> String {
+        let article = match self.project {
+            FirmwareProject::EpicEfi => "an",
+            FirmwareProject::Fome | FirmwareProject::RusEfi => "a",
+        };
+        format!("{article} {}", self.board_name())
+    }
+
     pub fn same_board(&self, other: &Self) -> bool {
         (self.project, &self.board) == (other.project, &other.board)
     }
@@ -136,13 +160,16 @@ pub enum ReleaseKind {
     PreRelease,
     /// Built every night, from work in progress.
     Nightly,
+    /// epicEFI's: it publishes a build most days, and calls none stable.
+    Daily,
 }
 
 /// The bundle of one release for one board.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bundle {
     pub url: String,
-    pub size: u64,
+    /// epicEFI's list doesn't say.
+    pub size: Option<u64>,
     /// GitHub's SHA-256 of it, in hex; releases before mid-2025 have none.
     pub sha256: Option<String>,
 }
@@ -174,15 +201,15 @@ pub struct BoardReleases {
 #[derive(Debug, Clone, Deserialize)]
 struct GitHubAsset {
     name: String,
-    size: u64,
+    size: Option<u64>,
     browser_download_url: String,
     #[serde(default)]
     digest: Option<String>,
 }
 
-/// A release as GitHub's API gives it.
+/// A release as GitHub's API gives it, and epicEFI's days made to match.
 #[derive(Debug, Clone, Deserialize)]
-pub struct GitHubRelease {
+pub struct PublishedRelease {
     tag_name: String,
     #[serde(default)]
     name: Option<String>,
@@ -203,29 +230,74 @@ fn sha256(digest: &str) -> Option<String> {
         .then(|| hex.to_ascii_lowercase())
 }
 
+/// How many of epicEFI's days to list; the latest is the one to have.
+const EPICEFI_DAYS: usize = 8;
+
+/// epicEFI's newest builds, from the list of files on its firmware page
+/// ("2026-12-25/epicefi_bundle_uaefi.zip"), which is served under `base`.
+pub fn epicefi_releases(files: &[String], base: &str) -> Vec<PublishedRelease> {
+    let mut days: BTreeMap<NaiveDate, Vec<GitHubAsset>> = BTreeMap::new();
+    for path in files {
+        let Some((folder, name)) = path.split_once('/') else {
+            continue;
+        };
+        // "latest" has the newest of these again.
+        let Ok(day) = NaiveDate::parse_from_str(folder, "%Y-%m-%d") else {
+            continue;
+        };
+        let bundle = name.starts_with("epicefi_bundle_") && name.ends_with(".zip");
+        if bundle && plain(name) {
+            days.entry(day).or_default().push(GitHubAsset {
+                name: name.to_string(),
+                size: None,
+                browser_download_url: format!("{base}/{}/{name}", day.format("%Y-%m-%d")),
+                digest: None,
+            });
+        }
+    }
+    days.into_iter()
+        .rev()
+        .take(EPICEFI_DAYS)
+        .map(|(day, assets)| PublishedRelease {
+            tag_name: day.format("%Y-%m-%d").to_string(),
+            name: Some(format!("epicEFI, {}", day.format("%-d %B %Y"))),
+            html_url: EPICEFI_PAGE.into(),
+            draft: false,
+            prerelease: false,
+            published_at: Some(day.and_time(chrono::NaiveTime::MIN).and_utc()),
+            assets,
+        })
+        .collect()
+}
+
 /// The builds for `build`'s board among a project's `published` releases.
-pub fn releases_for(build: &FirmwareBuild, published: &[GitHubRelease]) -> BoardReleases {
-    let bundle = |release: &GitHubRelease| {
+pub fn releases_for(build: &FirmwareBuild, published: &[PublishedRelease]) -> BoardReleases {
+    // epicEFI's "uaefi-tcu" bundle is for the board that says "uaefi_tcu".
+    let same_name = |a: &str, b: &str| match build.project {
+        FirmwareProject::EpicEfi => a.replace('-', "_") == b.replace('-', "_"),
+        _ => a == b,
+    };
+    let bundle = |release: &PublishedRelease| {
         // rusEFI's "autoupdate" bundle has the same firmware in a quarter of
         // the size: it leaves out the drivers.
         let name = format!("{}_bundle_{}", build.project.slug(), build.board);
         [format!("{name}_autoupdate.zip"), format!("{name}.zip")]
             .iter()
-            .find_map(|n| release.assets.iter().find(|a| a.name == *n))
+            .find_map(|n| release.assets.iter().find(|a| same_name(&a.name, n)))
             .map(|a| Bundle {
                 url: a.browser_download_url.clone(),
                 size: a.size,
                 sha256: a.digest.as_deref().and_then(sha256),
             })
     };
-    let mut all: Vec<(NaiveDate, &GitHubRelease)> = published
+    let mut all: Vec<(NaiveDate, &PublishedRelease)> = published
         .iter()
         .filter(|r| !r.draft && plain(&r.tag_name) && !r.assets.is_empty())
         .filter_map(|r| Some((r.published_at?.date_naive(), r)))
         .collect();
     all.sort_by_key(|(_, r)| std::cmp::Reverse(r.published_at));
     all.dedup_by(|a, b| a.1.tag_name == b.1.tag_name);
-    let title = |r: &GitHubRelease| {
+    let title = |r: &PublishedRelease| {
         r.name
             .as_deref()
             .map(str::trim)
@@ -241,16 +313,18 @@ pub fn releases_for(build: &FirmwareBuild, published: &[GitHubRelease]) -> Board
         .iter()
         .filter_map(|(date, r)| {
             let night = NaiveDate::parse_from_str(&r.tag_name, "%Y-%m-%d").ok();
-            let kind = match (night, r.prerelease) {
-                (Some(_), _) => ReleaseKind::Nightly,
-                (None, true) => ReleaseKind::PreRelease,
-                (None, false) => ReleaseKind::Stable,
+            let kind = match (build.project, night, r.prerelease) {
+                (FirmwareProject::EpicEfi, ..) => ReleaseKind::Daily,
+                (_, Some(_), _) => ReleaseKind::Nightly,
+                (_, None, true) => ReleaseKind::PreRelease,
+                (_, None, false) => ReleaseKind::Stable,
             };
             // rusEFI's stable builds sign themselves "master" too, so the
             // day tells. FOME publishes the day it builds, or the day after.
             let current = match (build.project, night) {
-                (FirmwareProject::RusEfi, Some(night)) => build.date == night,
-                (FirmwareProject::RusEfi, None) => build.date == *date,
+                (FirmwareProject::RusEfi | FirmwareProject::EpicEfi, night) => {
+                    build.date == night.unwrap_or(*date)
+                }
                 (FirmwareProject::Fome, _) => (0..=1).contains(&(*date - build.date).num_days()),
             };
             Some(FirmwareRelease {
@@ -314,6 +388,18 @@ fn part(path: &str) -> Option<Part> {
     }
 }
 
+/// Whether an update could need the file at `path` in `project`'s bundle.
+fn wanted(project: FirmwareProject, path: &str) -> bool {
+    if project != FirmwareProject::EpicEfi {
+        return true;
+    }
+    // epicEFI's bundles hold its source and tools too, in folders of their
+    // own, and the definition twice: once more with rusEFI's name in it.
+    let mut parts = path.split(['/', '\\']);
+    let name = parts.next_back().unwrap_or_default();
+    parts.count() <= 1 && !(name.starts_with("rusefi_") && name.ends_with(".ini"))
+}
+
 /// The largest file taken from a bundle; the real ones are under 4 MB.
 const FILE_MAX: u64 = 32 * 1024 * 1024;
 
@@ -369,7 +455,7 @@ pub fn unpack(zip: &[u8], into: &Path, board: &FirmwareBuild) -> Result<Firmware
             continue;
         }
         let path = entry.name().map_err(|e| broken(&e))?.into_owned();
-        let Some(part) = part(&path) else {
+        let Some(part) = part(&path).filter(|_| wanted(board.project, &path)) else {
             continue;
         };
         // Only the name: a path in the archive never decides where it goes.
@@ -396,9 +482,9 @@ pub fn unpack(zip: &[u8], into: &Path, board: &FirmwareBuild) -> Result<Firmware
         .ok_or("The download doesn't say which board it is for, so it wasn't kept.")?;
     if !inside.same_board(board) {
         return Err(format!(
-            "The download is for a {}, not a {}, so it wasn't kept.",
-            inside.board_name(),
-            board.board_name()
+            "The download is for {}, not {}, so it wasn't kept.",
+            inside.a_board(),
+            board.a_board()
         ));
     }
     if taken.iter().all(|(p, ..)| *p == Part::Definition) {
@@ -413,8 +499,8 @@ pub fn unpack(zip: &[u8], into: &Path, board: &FirmwareBuild) -> Result<Firmware
 #[cfg(test)]
 mod tests {
     use super::{
-        build_beside, files_in, releases_for, unpack, FirmwareBuild, FirmwareProject,
-        GitHubRelease, ReleaseKind,
+        build_beside, epicefi_releases, files_in, releases_for, unpack, FirmwareBuild,
+        FirmwareProject, PublishedRelease, ReleaseKind,
     };
     use chrono::NaiveDate;
     use std::io::Write as _;
@@ -434,7 +520,7 @@ mod tests {
         })
     }
 
-    fn release(tag: &str, pre: bool, at: &str, assets: &[&str]) -> GitHubRelease {
+    fn release(tag: &str, pre: bool, at: &str, assets: &[&str]) -> PublishedRelease {
         serde_json::from_value(serde_json::json!({
             "tag_name": tag,
             "name": format!("Release {tag}"),
@@ -464,21 +550,12 @@ mod tests {
         assert_eq!(b.board, "alphax-4chan_f7");
     }
 
-    /// epicEFI's boards have rusEFI's names: it must never get rusEFI's list.
     #[test]
     fn other_firmware_gets_no_list_whatever_its_board_is_called() {
         for (signature, says) in [
-            (
-                "epicEFI dev.2026.09.12.alphax-8chan_f7.134812558",
-                "epicEFI's",
-            ),
-            (
-                "rusEFI 2025062409.2025.06.26.epicECU.2089451084",
-                "epicEFI's",
-            ),
-            ("speeduino 202501.6", "FOME and rusEFI ECUs only"),
-            ("MS3 Format 0523.15P", "FOME and rusEFI ECUs only"),
-            ("", "FOME and rusEFI ECUs only"),
+            ("speeduino 202501.6", "and epicEFI ECUs only"),
+            ("MS3 Format 0523.15P", "and epicEFI ECUs only"),
+            ("", "and epicEFI ECUs only"),
             ("rusEFI something else", "which rusEFI board"),
             ("rusEFI master.2026.13.40.mre_f4.1", "which rusEFI board"),
             ("rusEFI master.2026.12.24.../x.1", "which rusEFI board"),
@@ -593,6 +670,97 @@ mod tests {
             .releases
             .iter()
             .all(|r| !r.current));
+    }
+
+    /// epicEFI's boards have rusEFI's names: neither may get the other's.
+    #[test]
+    fn epicefi_gets_its_own_builds_and_rusefi_none_of_them() {
+        let files = [
+            "latest/2026-12-25-epicefi_bundle_uaefi.zip",
+            "2026-12-25/BUILD-INFO.txt",
+            "2026-12-25/epicefi_bundle_uaefi.zip",
+            "2026-12-25/epicefi_bundle_uaefiBIGFUEL.zip",
+            "2026-12-25/epicefi_bundle_../../x.zip",
+            "2026-12-24/epicefi_bundle_uaefi.zip",
+            "2026-12-24/epicefi_bundle_E220.zip",
+            "2026-12-24/epicefi_bundle_uaefi-tcu.zip",
+            "2026-08-03/rusefi_bundle_uaefi.zip",
+            "index.html.bak",
+        ]
+        .map(str::to_string);
+        let published = epicefi_releases(&files, "https://e/firmware");
+        let of = |s: &str| releases_for(&FirmwareBuild::read(s).unwrap(), &published);
+        let list = of("epicEFI master.2026.12.24.uaefi.1");
+        let said: Vec<_> = list
+            .releases
+            .iter()
+            .map(|r| (r.name.as_str(), r.bundle.url.as_str(), r.current))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                (
+                    "epicEFI, 25 December 2026",
+                    "https://e/firmware/2026-12-25/epicefi_bundle_uaefi.zip",
+                    false
+                ),
+                (
+                    "epicEFI, 24 December 2026",
+                    "https://e/firmware/2026-12-24/epicefi_bundle_uaefi.zip",
+                    true
+                ),
+            ]
+        );
+        assert!(list.releases.iter().all(|r| r.kind == ReleaseKind::Daily));
+        let dropped = of("epicEFI master.2026.12.20.E220.1");
+        assert_eq!(dropped.releases.len(), 1);
+        assert_eq!(
+            dropped.newest_without.as_deref(),
+            Some("epicEFI, 25 December 2026")
+        );
+        let spelled = of("epicEFI master.2026.12.24.uaefi_tcu.1");
+        assert!(spelled.releases[0].bundle.url.ends_with("_uaefi-tcu.zip"));
+        assert!(of("rusEFI master.2026.12.25.uaefi.1").releases.is_empty());
+
+        let many: Vec<String> = (1..=20)
+            .map(|d| format!("2026-11-{d:02}/epicefi_bundle_uaefi.zip"))
+            .collect();
+        let newest = epicefi_releases(&many, "");
+        assert_eq!(newest.len(), 8);
+        assert_eq!(newest[0].tag_name, "2026-11-20");
+    }
+
+    #[test]
+    fn epicefis_bundle_gives_its_firmware_and_not_its_source() {
+        let board = FirmwareBuild::read("epicEFI master.2026.12.25.uaefi.1").unwrap();
+        assert_eq!(board.project, FirmwareProject::EpicEfi);
+        let ini = "signature = \"epicEFI master.2026.12.25.uaefi.2\"";
+        let as_rusefi = "signature = \"rusEFI master.2026.12.25.uaefi.2\"";
+        let files = |first: &'static str| {
+            zip(&[
+                ("k/rusefi_uaefi.ini", as_rusefi),
+                ("k/epicefi_uaefi.ini", first),
+                ("k/epicefi.hex", ":00"),
+                ("k/epicefi.bin", "all"),
+                (
+                    "k/firmware/firmware/tunerstudio/tunerstudio.template.ini",
+                    "x",
+                ),
+                ("k/firmware/tools/other.bin", "x"),
+            ])
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let taken = unpack(&files(ini), dir.path(), &board).unwrap();
+        assert_eq!(taken.definition, dir.path().join("epicefi_uaefi.ini"));
+        assert_eq!(taken.dfu, Some(dir.path().join("epicefi.hex")));
+        assert_eq!(taken.openblt, None);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 3);
+
+        let other = "signature = \"epicEFI master.2026.12.25.uaefiBIGFUEL.2\"";
+        let dir = tempfile::tempdir().unwrap();
+        let why = unpack(&files(other), dir.path(), &board).unwrap_err();
+        assert!(why.contains("for an epicEFI uaefiBIGFUEL"), "{why}");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     fn zip(files: &[(&str, &str)]) -> Vec<u8> {

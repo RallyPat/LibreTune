@@ -404,9 +404,10 @@ TCP stands in for an ECU.
      #444): built 2026-12-24 for FOME and rusEFI (core `firmware_releases`
      reads the board from the signature, picks its bundles and unpacks them;
      backend `firmware_releases` lists, caches, downloads and checks them,
-     and refuses to write a download to another board). epicEFI and
-     Speeduino have no list yet; "go back to the old version" is an older
-     release in the list. Flashing over DFU without outside tools: #445.
+     and refuses to write a download to another board), and 2026-12-25 for
+     epicEFI, from its firmware page. Speeduino has no list yet; "go back
+     to the old version" is an older release in the list. Flashing over DFU
+     without outside tools: #445.
   9. Translations at parity. *Built 2026-12-21, hand-tested
      2026-12-22.* Settings › Language, as the "Language" board draws it (English,
      Português (Brasil), Magyar, each with how much of the app it covers;

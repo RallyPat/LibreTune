@@ -88,6 +88,9 @@ ECU unless they say otherwise.
   list; the bar while it downloads; "On your ECU" when connected; the file
   changing with the method; the same file after the restart; a plain
   message and Try again offline.
+- [ ] **epicEFI firmware** (no ECU needed; better with one) — the same in an
+  epicEFI project. Look for: "Daily build" on each; the note about DFU while
+  the method is OpenBLT; the download (about 115 MB) picking `epicefi.hex`.
 - [ ] **A raw `.bin` over USB (DFU)** (same board) — choose the release's
   `fome.bin` or `rusefi.bin`, Write firmware. Look for: the note that it
   holds the bootloader and the application; 0x08000000 in the log; the

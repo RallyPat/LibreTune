@@ -7,7 +7,7 @@
 ## Before you start
 
 1. **File › Export Tune…**, so you have the tune as a file.
-2. For FOME and rusEFI, LibreTune finds the firmware for your board. For other firmware, get the file for **exactly your board** from its publisher, and its definition file.
+2. For FOME, rusEFI and epicEFI, LibreTune finds the firmware for your board. For other firmware, get the file for **exactly your board** from its publisher, and its definition file.
 
 ## Updating
 
@@ -17,7 +17,7 @@
    - **DFU** uses the chip's own USB loader and a program from others; **Flash tools** has a link if it is missing.
 3. Under **Releases**, press **Download** beside the one you want (see below), or choose a firmware file you have:
    - For OpenBLT, the one whose name ends in `_update.srec`, such as `fome_update.srec`.
-   - For DFU, a `.hex` or a `.bin`. LibreTune reads from a `.bin` where it belongs on the chip, and asks only if the file doesn't say.
+   - For DFU, a `.hex` or a `.bin`. dfu-util takes only the `.bin`. LibreTune reads from a `.bin` where it belongs on the chip, and asks only if the file doesn't say.
 4. Press **Write firmware** and confirm. The ECU restarts into its bootloader and the connection drops.
 5. Leave it plugged in and powered until the write is done. After an OpenBLT update LibreTune connects again on its own; after DFU, unplug the ECU and plug it back in.
 
@@ -27,16 +27,14 @@ The new firmware needs its new definition. LibreTune notices that they don't mat
 
 ## Releases
 
-For FOME and rusEFI, the page lists the project's releases from GitHub that have a build for your board, and nothing for other boards. The board comes from the connected ECU, or from your project's definition when it isn't connected; its name is under the list. **On your ECU** marks the release the ECU runs now.
+For FOME, rusEFI and epicEFI, the page lists the project's releases that have a build for your board, and nothing for other boards. FOME's and rusEFI's come from GitHub, epicEFI's from its [firmware page](https://www.epicefi.com/firmware/). The board comes from the connected ECU, or from your project's definition when it isn't connected; its name is under the list. **On your ECU** marks the release the ECU runs now.
 
-- A release with no mark is a stable one. **Pre-release** means the project is still trying it out. rusEFI's **Nightly** builds are made every night from work in progress.
+- A release with no mark is a stable one. **Pre-release** means the project is still trying it out. rusEFI's **Nightly** builds are made every night from work in progress. epicEFI has no stable releases, only a **Daily build** on most days; LibreTune lists the newest eight.
 - **Download** fetches the release, checks it and picks its file for the method in use. The definition comes with it and goes into your project after the update. Downloads are kept, so you can go back to one with **Use**, also from an older release.
-- The arrow opens the release notes. Read them first: an update can change settings.
+- The arrow opens the release notes; epicEFI's builds have none of their own. Read them first: an update can change settings.
 - If the project no longer builds for your board, the page says so and shows the last releases that did.
 
-A few boards have no OpenBLT update file; LibreTune says so, and DFU works for them.
-
-epicEFI has no list yet. Get the file from epicEFI and use **Choose…**.
+A few boards have no OpenBLT update file; LibreTune says so, and DFU works for them. epicEFI's builds are all for DFU, and each is a download of about 115 MB.
 
 ## Recovery
 

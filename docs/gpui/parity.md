@@ -598,7 +598,7 @@ dropped.
 
 ### Firmware — `components/dialogs/FirmwareUpdateDialog.tsx`
 - [ ] Normal update: firmware Browse…, suggested file, companion note, guidance with risk level, switch to recommended method, flash address (.bin), high-risk ack, detected tools with install links (STM32CubeProgrammer, dfu-util, BootCommander, objcopy), connect-first and do-not-unplug warnings *(GPUI: a tab, Tools › Update ECU Firmware…; OpenBLT updates are written by LibreTune itself, so BootCommander and objcopy are gone, and OpenBLT is the recommended method; the write button says what it still needs; built 2026-12-21, waiting for the hand test)*
-- [ ] *(new, #444)* Releases for the ECU's board, downloaded in the app (FOME, rusEFI) *(GPUI: built 2026-12-24, waiting for the hand test)*
+- [ ] *(new, #444)* Releases for the ECU's board, downloaded in the app (FOME, rusEFI, epicEFI) *(GPUI: built 2026-12-24, waiting for the hand test)*
 - [ ] DFU recovery: OpenBLT bootloader + application files, address, full chip erase *(GPUI: the tab's Recovery mode; built 2026-12-21, waiting for the hand test)*
 - [ ] Explicit method choice DFU / OpenBLT *(React: implicit)* *(GPUI: an OpenBLT / DFU switch when the INI has both; built 2026-12-21, waiting for the hand test)*
 - [ ] Streaming log, result, automatic reconnect; Close / Reconnect / Update Firmware / Recover ECU *(GPUI: the log streams under the form, the result above it, and both stay with the tab; it connects again on its own; built 2026-12-21, waiting for the hand test)*

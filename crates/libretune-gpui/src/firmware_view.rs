@@ -335,7 +335,7 @@ impl FirmwareView {
         cx.notify();
     }
 
-    /// Read the releases for the ECU's board; `again` asks GitHub anew.
+    /// Read the releases for the ECU's board; `again` asks for them anew.
     fn find_releases(&mut self, again: bool, cx: &mut Context<Self>) {
         self.releases = None;
         let read = self
@@ -521,8 +521,9 @@ impl FirmwareView {
         let (title, detail, yes) = match self.saved.mode {
             Mode::Update => (
                 "Write the new firmware to the ECU?",
-                "Switch the engine off first. The ECU restarts into its bootloader and the \
-                 connection drops. Keep it plugged in and powered until it has reconnected.",
+                "Export your tune first: new firmware can reset it. Switch the engine off. The \
+                 ECU restarts into its bootloader and the connection drops. Keep it plugged in \
+                 and powered until it has reconnected.",
                 "Write firmware",
             ),
             Mode::Recovery => (
@@ -892,6 +893,9 @@ impl FirmwareView {
                                             ReleaseKind::Nightly => {
                                                 Some(tag("Nightly", Tone::Neutral, lt))
                                             }
+                                            ReleaseKind::Daily => {
+                                                Some(tag("Daily build", Tone::Neutral, lt))
+                                            }
                                         })
                                         .when(r.current, |d| {
                                             let says = if from_ecu {
@@ -902,18 +906,20 @@ impl FirmwareView {
                                             d.child(tag(says, Tone::Accent, lt))
                                         }),
                                 )
-                                .child(
+                                // A daily build's name is its date.
+                                .children((r.kind != ReleaseKind::Daily).then(|| {
                                     div()
                                         .font_family(text::NUM_FONT)
                                         .text_size(lt.text(text::SMALL))
                                         .text_color(colors.faint)
-                                        .child(about(r)),
-                                ),
+                                        .child(about(r))
+                                })),
                         )
-                        .child(
+                        // And it has no page of its own.
+                        .children((r.kind != ReleaseKind::Daily).then(|| {
                             icon_path_button(("fw-notes", i), icon::EXTERNAL, "Release notes")
-                                .on_click(move |_, _, cx| cx.open_url(&notes)),
-                        )
+                                .on_click(move |_, _, cx| cx.open_url(&notes))
+                        }))
                         // One width, so the rows line up.
                         .child(h_flex().w(px(116.)).justify_end().child(action)),
                 )
@@ -933,8 +939,8 @@ impl FirmwareView {
             .children(found.newest_without.as_ref().map(|newest| {
                 note(
                     format!(
-                        "{newest}, the newest, has no build for a {}.",
-                        build.board_name()
+                        "{newest}, the newest, has no build for {}.",
+                        build.a_board()
                     ),
                     lt,
                 )
@@ -953,6 +959,21 @@ impl FirmwareView {
                     b.child(list)
                 }
             })
+            .when(
+                !build.project.has_openblt_files()
+                    && self.method() == Method::Openblt
+                    && self.release_problem.is_none(),
+                |b| {
+                    b.child(note(
+                        format!(
+                            "{}'s builds have no file for OpenBLT. Switch the method to DFU to \
+                             write one.",
+                            build.project.name()
+                        ),
+                        lt,
+                    ))
+                },
+            )
             .children(self.release_problem.clone().map(|p| warn_note(p, lt)))
             .child(
                 h_flex().gap(px(8.)).child(again("Check again", cx)).child(
@@ -1163,10 +1184,14 @@ impl FirmwareView {
     }
 }
 
-/// A release's date and the size of its download: "20 Dec 2026 · 19 MB".
+/// A release's date and the size of its download, where it's known:
+/// "20 Dec 2026 · 19 MB".
 fn about(r: &FirmwareRelease) -> String {
-    let mb = (r.bundle.size as f64 / 1e6).max(1.);
-    format!("{} · {mb:.0} MB", r.date.format("%-d %b %Y"))
+    let date = r.date.format("%-d %b %Y");
+    match r.bundle.size {
+        Some(size) => format!("{date} · {:.0} MB", (size as f64 / 1e6).max(1.)),
+        None => date.to_string(),
+    }
 }
 
 const STM32_URL: &str = "https://www.st.com/en/development-tools/stm32cubeprog.html";
@@ -1300,7 +1325,7 @@ impl FirmwareView {
                 page: "https://example.invalid".into(),
                 bundle: Bundle {
                     url: String::new(),
-                    size: 19_200_000,
+                    size: Some(19_200_000),
                     sha256: None,
                 },
                 current,
