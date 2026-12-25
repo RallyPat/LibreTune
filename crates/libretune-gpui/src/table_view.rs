@@ -193,8 +193,6 @@ struct PlotKey {
     z: Vec<Vec<f64>>,
     /// Stands for the theme.
     ground: gpui_kit::Hsla,
-    /// The grid's first row is at the bottom: on the surface, nearest.
-    first_row_near: bool,
 }
 
 /// The operations that work cells out from others, by their shortcuts.
@@ -539,6 +537,18 @@ impl TableView {
         );
     }
 
+    /// Turn the grid the other way up: every table's, as in Settings.
+    fn flip_y(&mut self, cx: &mut Context<Self>) {
+        let bottom = !self.zero_at_bottom;
+        crate::table_prefs::change(
+            &self.backend,
+            "table_y_axis_bottom",
+            bottom.to_string(),
+            cx,
+            |p| p.zero_at_bottom = bottom,
+        );
+    }
+
     pub fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
         if self.mode != mode {
             self.mode = mode;
@@ -563,7 +573,6 @@ impl TableView {
             y_bins: data.y_bins.clone(),
             z: data.z_values.clone(),
             ground: lt.colors.bg,
-            first_row_near: self.zero_at_bottom,
         };
         let (surface, look) = match &self.plot_drawn {
             Some((drawn, surface, look)) if *drawn == key => (surface.clone(), look.clone()),
@@ -573,7 +582,6 @@ impl TableView {
                     &data.y_bins,
                     &data.z_values,
                     self.camera,
-                    self.zero_at_bottom,
                 ));
                 let (lo, hi) = table_grid::value_range(&data.z_values);
                 let selected = key
@@ -2272,8 +2280,16 @@ impl TableView {
             }
         }
         let extend = keys.modifiers.shift;
-        // "Up" is towards the top of the screen, whichever way Y runs.
-        let up = if self.zero_at_bottom { 1 } else { -1 };
+        // "Up" is towards the top of the screen, whichever way Y runs; on a
+        // surface, away from the viewer.
+        let first_at_bottom = match self.mode {
+            Mode::Grid => self.zero_at_bottom,
+            Mode::Surface => self
+                .data
+                .as_ref()
+                .is_none_or(|data| table_surface::first_row_near(&data.y_bins)),
+        };
+        let up = if first_at_bottom { 1 } else { -1 };
         let arrow = matches!(keys.key.as_str(), "left" | "right" | "up" | "down");
         if keys.key == "escape" {
             // Nothing selected; the next arrow brings the selection back.
@@ -2710,6 +2726,13 @@ impl TableView {
                 let lt = lt.clone();
                 let can_generate = self.generator.is_some();
                 let can_resize = data.size_info.as_ref().is_some_and(|i| i.resizable);
+                // The surface is seen from the low end either way.
+                let grid = self.mode == Mode::Grid;
+                let flip = if self.zero_at_bottom {
+                    "Put the First Bin at the Top"
+                } else {
+                    "Put the First Bin at the Bottom"
+                };
                 crate::ui::icon_button(
                     "table-more",
                     gpui_kit::component::IconName::Ellipsis,
@@ -2730,6 +2753,7 @@ impl TableView {
                         }))
                         .item(item("Save Table to File…", |v, cx| v.save_to_file(cx)))
                         .separator()
+                        .when(grid, |popup| popup.item(item(flip, |v, cx| v.flip_y(cx))))
                         .item({
                             let this = this.clone();
                             menu_row_keyed("Re-bin…", None, &lt).on_click(move |_, window, cx| {
@@ -2890,6 +2914,7 @@ impl Render for TableView {
                             "paste" => this.paste(window, cx),
                             "lock" => this.toggle_lock(cx),
                             "reset" => this.reset_to_opened(cx),
+                            "flip" => this.flip_y(cx),
                             "fillright" => this.fill(false, cx),
                             "filldown" => this.fill(true, cx),
                             "rebin" => this.open_rebin(window, cx),

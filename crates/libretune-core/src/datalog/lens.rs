@@ -357,7 +357,7 @@ pub struct Binning<'a> {
 /// that can't be divided by.
 pub fn corrected_ve(ve: f64, error: f64, target: f64) -> Option<f64> {
     (target.is_finite() && target > 0.0 && error.is_finite())
-        .then(|| ve * (target + error) / target)
+        .then_some(ve * (target + error) / target)
 }
 
 impl Binning<'_> {
