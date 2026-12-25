@@ -219,6 +219,15 @@ notify redraws the view's whole pane, so notify only when something shown change
 6. **Legal Distinction**: All code must be original, never copied from proprietary software
 7. **Git Workflow**: Commit changes but **NEVER push to remote** unless explicitly instructed by the user
 
+## Keep the Docs Up to Date
+A change that users can notice isn't finished until the same pull request has:
+- **The manual** (`docs/src/`) saying how it works now. List a new page in
+  `docs/src/SUMMARY.md`, and take out what no longer applies.
+- **An entry in `CHANGELOG.md`** under Unreleased, in plain words: what changed
+  for the user.
+
+Changes users can't notice, such as refactoring, tests and CI, need neither.
+
 ## Recent Changes
 
 See [CHANGELOG.md](CHANGELOG.md), and [docs/gpui/CHANGES.md](docs/gpui/CHANGES.md)
