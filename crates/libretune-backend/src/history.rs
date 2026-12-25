@@ -407,11 +407,42 @@ impl Backend {
         self.walk(|log| log.back_to(id)).await
     }
 
-    async fn walk(
-        &self,
-        step: impl FnOnce(&mut History) -> Option<Vec<Write>>,
-    ) -> BackendResult<bool> {
+    /// Whether `writes` change the size of a resizable table.
+    async fn resizes_a_table(&self, writes: &[Write]) -> bool {
+        let def_guard = self.definition.lock().await;
+        let Some(def) = def_guard.as_ref() else {
+            return false;
+        };
+        let mut sizes = def
+            .constants
+            .values()
+            .filter_map(|c| c.dynamic_size.as_ref())
+            .flat_map(|d| [Some(&d.rows_const), d.cols_const.as_ref()])
+            .flatten()
+            .filter_map(|name| def.constants.get(name));
+        let hit = sizes.any(|c| {
+            let (from, to) = (c.offset as usize, c.offset as usize + c.size_bytes());
+            writes.iter().any(|w| {
+                let start = w.offset as usize;
+                w.page == c.page && start < to && from < start + w.bytes.len()
+            })
+        });
+        hit
+    }
+
+    async fn walk(&self, step: impl Fn(&mut History) -> Option<Vec<Write>>) -> BackendResult<bool> {
         self.record_history(Source::You).await;
+        // Try it on a copy first: a step that would resize a table is
+        // refused while the engine turns, and must then leave no trace.
+        let planned = {
+            let kept = self.history.lock().await;
+            kept.as_ref().and_then(|k| step(&mut k.log.clone()))
+        };
+        if let Some(writes) = planned {
+            if self.resizes_a_table(&final_writes(&writes)).await {
+                crate::signature::assert_engine_stopped_for_resize(self).await?;
+            }
+        }
         let writes = {
             let mut kept = self.history.lock().await;
             let Some(k) = kept.as_mut() else {

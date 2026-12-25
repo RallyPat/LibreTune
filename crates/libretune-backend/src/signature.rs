@@ -145,14 +145,28 @@ pub async fn connected_signature_is_mismatch(state: &Backend) -> bool {
         == SignatureMatchType::Mismatch
 }
 
-/// Block dangerous table-size changes when ECU/INI signatures disagree.
+/// Block dangerous table-size changes: when ECU/INI signatures disagree, and
+/// while the engine turns.
 pub async fn assert_resize_allowed(state: &Backend) -> Result<(), String> {
     if connected_signature_is_mismatch(state).await {
         return Err(
             "Cannot resize tables while the ECU signature does not match the loaded INI".into(),
         );
     }
-    Ok(())
+    assert_engine_stopped_for_resize(state).await
+}
+
+/// The ECU finds a cell by the table's size, and the cells, the axes and the
+/// size reach it one write at a time. In between, a running engine would be
+/// fuelled from the wrong cells.
+pub async fn assert_engine_stopped_for_resize(state: &Backend) -> Result<(), String> {
+    match state.turning_rpm().await {
+        Some(rpm) => Err(format!(
+            "The engine is running ({rpm:.0} rpm). Stop it to change a table's size: until all \
+             of the table has arrived, the ECU would read the wrong cells. Ignition on is fine."
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Build a shallow SignatureMismatchInfo (without resolving matching INIs) for testing

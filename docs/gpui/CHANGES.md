@@ -70,6 +70,7 @@ installer with `scripts/package.sh`.
 - **Flip a table from its ⋯ menu** — Put the First Bin at the Bottom / Top; the same as Settings › Tables › Y axis. Test: open two tables, flip one. Look for: both turned; the setting changed too.
 - **3D view can edit** — it starts from the low-load side, whichever way up the grid is; drag turns, scroll zooms, arrows and typing edit the marked value. Test: edit a cell in 3D, switch to Grid. Look for: the low bins in front; the same value. (Pan, picking, wireframe and trail not built yet.)
 - **Table `.table` files** — Load / Save Table in the ⋯ menu; a load is one undo step. Test: save, change, load back. Look for: a size mismatch refused.
+- **Set Table Size… needs the engine off** — with an ECU connected and the engine turning, a resize is refused, and so is an undo or redo that would change the size; the ECU would read the wrong cells until all of the table has arrived. Test: on the bench, resize with the ignition on, then with an engine speed.
 
 ### Dialogs
 
