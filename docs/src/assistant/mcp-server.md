@@ -2,7 +2,7 @@
 
 LibreTune can let AI programs on this computer, such as Claude Code or Claude Desktop, read the open tune through the [Model Context Protocol](https://modelcontextprotocol.io).
 
-**They can only read.** There is no tool to change the tune, burn, or propose a change. The server is off until you turn it on, and other computers can't reach it.
+**They can't change the tune or burn.** They read, and if you allow it they can propose a Lua script for you to review. The server is off until you turn it on, and other computers can't reach it.
 
 ## Turning it on
 
@@ -49,6 +49,21 @@ It can't send the token by itself, so it goes through `mcp-remote`, which needs 
 | `query_datalog` | A log's channels, summed up or its last rows |
 
 Values are in the ECU's own units, whatever units you chose to see.
+
+## Lua scripts
+
+For ECUs that run Lua, the other app can also read what it needs to write a script for yours:
+
+| Tool | Gives |
+|------|-------|
+| `read_lua_script` | The script, its size and the most the ECU keeps |
+| `read_lua_context` | The sensor and channel names, script settings, CAN settings, and the pins in use |
+| `read_lua_reference` | The Lua functions the firmware has (FOME only for now) |
+| `check_lua_script` | Mistakes in a script, by line; nothing runs |
+
+With **Propose configuration changes** chosen in **Settings › AI Assistant**, it gets one more, `propose_lua_script`. The script appears in the [Lua editor](../tools/lua.md) with its lines marked green, for you to accept or reject. Accepting only keeps it in the editor: **Send to ECU** stays yours to press. After changing this setting, reconnect the other app so it sees the new tool.
+
+Read a script before you send it. It can drive outputs and change fuel and spark.
 
 ## When it doesn't work
 

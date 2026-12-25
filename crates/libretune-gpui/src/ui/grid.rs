@@ -15,6 +15,9 @@ use crate::theme::text;
 
 /// Narrowest a value cell gets before the grid scrolls sideways.
 pub const CELL_MIN_W: f32 = 52.0;
+/// The shortest a row gets, at the usual text size, so that a whole table
+/// fits its place.
+pub const CELL_MIN_H: f32 = 20.0;
 /// Widest a value cell grows to fill the page.
 pub const CELL_MAX_W: f32 = 88.0;
 /// The Y axis' label column.
@@ -60,6 +63,29 @@ pub fn grid_frame(lt: &Lt) -> Div {
         .overflow_hidden()
 }
 
+/// A cell's length along one side of a grid of `count` cells in `room`:
+/// the room shared out, up to `most`. Below `usual` only when that shows the
+/// whole table, and never below `least`; otherwise the grid scrolls.
+pub fn fit_cells(count: usize, room: f32, least: f32, usual: f32, most: f32) -> f32 {
+    if count == 0 || room <= 0. {
+        return usual;
+    }
+    let share = room / count as f32;
+    if share >= usual {
+        share.min(most.max(usual))
+    } else if share >= least {
+        share
+    } else {
+        usual
+    }
+}
+
+/// The narrowest a cell shows `chars` digits in: the number font's are 0.6
+/// of its size.
+pub fn cell_w_for(chars: usize, lt: &Lt) -> f32 {
+    chars as f32 * f32::from(lt.text(text::CELL)) * 0.6 + 7.
+}
+
 /// One row of the grid.
 pub fn grid_row(lt: &Lt) -> Div {
     div().flex().flex_row().h(px(lt.metrics.row))
@@ -74,7 +100,7 @@ pub fn grid_head(label: impl Into<SharedString>, edit: bool, lt: &Lt) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .px(px(8.))
+        .px(px(4.))
         .bg(colors.raised)
         .border_r_1()
         .border_b_1()
@@ -365,7 +391,21 @@ pub fn keep_cell_in_view(
 
 #[cfg(test)]
 mod tests {
-    use super::scroll_to_show;
+    use super::{fit_cells, scroll_to_show};
+
+    #[test]
+    fn cells_shrink_only_to_show_the_whole_table() {
+        // Room to spare: they grow, up to the most.
+        assert_eq!(fit_cells(10, 600., 20., 30., 52.), 52.);
+        assert_eq!(fit_cells(10, 400., 20., 30., 52.), 40.);
+        // A little short: smaller, and all of it shows.
+        assert_eq!(fit_cells(32, 704., 20., 30., 52.), 22.);
+        // Far too short: the usual size, and it scrolls.
+        assert_eq!(fit_cells(32, 400., 20., 30., 52.), 30.);
+        // Not drawn yet, or an empty table.
+        assert_eq!(fit_cells(32, 0., 20., 30., 52.), 30.);
+        assert_eq!(fit_cells(0, 400., 20., 30., 52.), 30.);
+    }
 
     #[test]
     fn a_cell_is_scrolled_to_as_little_as_needed() {

@@ -6,7 +6,7 @@
 
 use crate::ini::{Constant, DataType, EcuDefinition};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 /// One physical pin claimed by multiple constants.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -137,14 +137,14 @@ pub fn pin_label_for_index(constant: &Constant, index: usize) -> Option<&str> {
     constant.bit_options.get(index).map(|s| s.as_str())
 }
 
-/// Scan pin-assignment constants for duplicate non-empty pin labels.
+/// Every assigned pin, with the constants assigned to it.
 ///
 /// `value_index` returns the current bits option index for a constant name.
-pub fn detect_pin_conflicts(
+pub fn pins_in_use(
     def: &EcuDefinition,
     mut value_index: impl FnMut(&str, &Constant) -> Option<usize>,
-) -> PinConflictReport {
-    let mut by_pin: HashMap<String, Vec<String>> = HashMap::new();
+) -> BTreeMap<String, Vec<String>> {
+    let mut by_pin: BTreeMap<String, Vec<String>> = BTreeMap::new();
 
     for (name, constant) in &def.constants {
         if !is_pin_assignment_constant(constant) {
@@ -164,19 +164,27 @@ pub fn detect_pin_conflicts(
             .or_default()
             .push(name.clone());
     }
+    for constants in by_pin.values_mut() {
+        constants.sort();
+    }
+    by_pin
+}
 
-    let mut conflicts: Vec<PinConflict> = by_pin
+/// Scan pin-assignment constants for duplicate non-empty pin labels.
+///
+/// `value_index` returns the current bits option index for a constant name.
+pub fn detect_pin_conflicts(
+    def: &EcuDefinition,
+    value_index: impl FnMut(&str, &Constant) -> Option<usize>,
+) -> PinConflictReport {
+    let conflicts = pins_in_use(def, value_index)
         .into_iter()
         .filter(|(_, names)| names.len() > 1)
-        .map(|(pin_label, mut constants)| {
-            constants.sort();
-            PinConflict {
-                pin_label,
-                constants,
-            }
+        .map(|(pin_label, constants)| PinConflict {
+            pin_label,
+            constants,
         })
         .collect();
-    conflicts.sort_by(|a, b| a.pin_label.cmp(&b.pin_label));
 
     PinConflictReport { conflicts }
 }
@@ -226,6 +234,8 @@ pub fn conflict_if_assigning(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
     use crate::ini::{Constant, DataType, EcuDefinition, Shape};
 

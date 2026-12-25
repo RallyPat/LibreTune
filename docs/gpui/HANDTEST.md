@@ -22,6 +22,11 @@ ECU unless they say otherwise.
 - [x] **Lua editor help** — type a misspelt function and `tostring(` .
   Look for: completion (Tab), hover cards, the underline, the signature.
 - [x] **Lua reference panel** — search "Timer"; hide and resize the panel.
+- [ ] **Another app writes Lua** (MCP, FOME or the demo, Config tier) — connect
+  Claude Code with the copied command, open another tab, and ask it to read the
+  ECU's Lua context and propose a small script. Look for: a "Review" note that
+  doesn't take the view away; the script in green in the Lua tab; Reject puts
+  the old text back; on "Read only" it says it isn't allowed.
 - [x] **The assistant writes Lua** (FOME, Config tier) — with the Lua tab in
   front, ask for a script. Look for: Accept / Reject in the editor; nothing
   runs until Send to ECU.
@@ -99,6 +104,9 @@ ECU unless they say otherwise.
 
 ## Workspace (M9, from 2026-12-21)
 
+- [x] **⌘P finds anything too** — press ⌘P, and again; then ⌘P while typing in
+  a table and in the Lua editor. Look for: the same search as ⌘K, opening and
+  closing; the title bar and View menu still showing ⌘K.
 - [x] **Find anything (⌘K)** — press ⌘K (or click the title bar's search),
   type "idle tar", move with ↑↓, Enter on a field; again with ⌘Enter on a
   table; Tab to narrow to one group; ">" then a command's name; Enter on a
@@ -181,6 +189,13 @@ ECU unless they say otherwise.
   the settings beside their table on one screen; columns of about one height;
   a small page staying together in the middle; one column when it's narrow;
   a search (⌘K) for a setting still scrolling to it and lighting it.
+- [ ] **Whole tables on screen** — open the VE table in a big window, in its
+  page and as a tab, then make the window small. Look for: all rows at once
+  when they fit; the usual size and scrolling when they don't; typing, the
+  selection and the live cell still in the right place.
+- [ ] **Flip a table** — VE table, ⋯ › Put the First Bin at the Bottom, then
+  back. Look for: low load at the bottom, the arrows still going the way they
+  point; other tables flipped too; no such row in 3D.
 - [ ] **Table colours** — Settings › Appearance › Table colours: switch between
   Calm and Vivid with the VE table open, in Grid and 3D, night and day. Look
   for: Calm exactly as before; Vivid's numbers, selection and live trail easy

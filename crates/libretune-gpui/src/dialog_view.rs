@@ -1371,11 +1371,19 @@ impl DialogView {
                     .get(&name)
                     .filter(|_| kind == Kind::Table)
                     .map(|(v, _)| crate::table_view::mode_switch(v, lt, cx));
-                // A table is as tall as its rows want, within the pane.
+                // A table is as tall as its rows want, within what the rest
+                // of the page leaves. Where that is too little for the whole
+                // table but the pane is not, it gets its whole height and the
+                // page scrolls.
                 let height = match self.tables.get(&name) {
                     Some((v, _)) if kind == Kind::Table => {
                         let room = f32::from(self.room.height) - AROUND_TABLE - self.around_tables;
-                        v.read(cx).wanted_height(lt).min(room).max(460.)
+                        let whole = v.read(cx).whole_height(lt);
+                        if whole > room && whole <= f32::from(self.room.height) - TABLE_TITLE {
+                            whole
+                        } else {
+                            v.read(cx).wanted_height(lt).min(room).max(460.)
+                        }
                     }
                     _ => 440.,
                 };
@@ -1420,7 +1428,7 @@ impl DialogView {
                             d.on_children_prepainted(move |bounds, _, cx| {
                                 if let Some(b) = bounds.first() {
                                     let h = f32::from(b.size.height);
-                                    let _ = table.update(cx, |t, cx| t.set_dialog_height(h, cx));
+                                    let _ = table.update(cx, |t, cx| t.set_height(h, cx));
                                 }
                             })
                         })
@@ -1741,9 +1749,11 @@ fn on_own_range(past: &VecDeque<f64>) -> Vec<f32> {
         .collect()
 }
 
-/// The narrowest a light, a live value or a gauge still reads well in.
 /// The heading, the card's edges and the title row over a table.
 const AROUND_TABLE: f32 = 176.;
+/// The title row alone.
+const TABLE_TITLE: f32 = 60.;
+/// The narrowest a light, a live value or a gauge still reads well in.
 const LIGHT_MIN_W: f32 = 132.;
 const READOUT_MIN_W: f32 = 132.;
 const GAUGE_MIN_W: f32 = 200.;

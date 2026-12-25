@@ -46,6 +46,7 @@ installer with `scripts/package.sh`.
 
 - **One table editor** — React's two editors become one, also used inside dialogs. Test: open the VE table as a tab and in its dialog. Look for: the same tools in both.
 - **Grid reading** — axis bins stay put while scrolling; cells size to the view. Test: scroll a large table in a small pane. Look for: headers following the values.
+- **Whole tables on screen** — rows and columns get smaller when that lets the whole table show, and short panels over a table share a row. Test: open a 32×32 VE table in a big window, in its page and as a tab. Look for: every row and column without scrolling; the usual size in a small window.
 - **Table colours** — Calm (the theme's own soft colours) or Vivid (blue to red, toned down so the numbers stay readable); two choices in place of main's six schemes, used by tables, the 3D view, curves and logs. Test: Settings › Appearance › Table colours, with the VE table open. Look for: readable numbers and a visible live trail, night and day.
 
   | Calm | Vivid |
@@ -66,7 +67,8 @@ installer with `scripts/package.sh`.
 - **Burn without a dialog** — Burn (⌘B) burns at once and is filled while changes aren't burned; pins used twice ask first. Test: change a table, burn on the demo and a real ECU. Look for: Burn going plain after.
 - **Live position** — the live cell, trail and 3D point follow the table's axis channels; F turns them off. Test: run the demo with a table open. Look for: the trail fading, the value readable through it.
 - **Curves** — editable X bins, keyboard selection, working undo. Test: drag a point, edit an X bin, undo. Look for: values within the INI range.
-- **3D view can edit** — drag turns, scroll zooms, arrows and typing edit the marked value. Test: edit a cell in 3D, switch to Grid. Look for: the same value. (Pan, picking, wireframe and trail not built yet.)
+- **Flip a table from its ⋯ menu** — Put the First Bin at the Bottom / Top; the same as Settings › Tables › Y axis. Test: open two tables, flip one. Look for: both turned; the setting changed too.
+- **3D view can edit** — it starts from the low-load side, whichever way up the grid is; drag turns, scroll zooms, arrows and typing edit the marked value. Test: edit a cell in 3D, switch to Grid. Look for: the low bins in front; the same value. (Pan, picking, wireframe and trail not built yet.)
 - **Table `.table` files** — Load / Save Table in the ⋯ menu; a load is one undo step. Test: save, change, load back. Look for: a size mismatch refused.
 
 ### Dialogs
@@ -169,7 +171,7 @@ installer with `scripts/package.sh`.
 - **Ask from a table** — an Ask button opens the panel with the table as context. Test: Ask on the ignition table, then on another.
 - **Assistant in its own window, same chat** — the header's ↗; React's pop-out started an empty, separate chat. Dock puts it back; it reopens where it was. Test: chat, pop out, keep chatting, restart, Dock.
 - **AI settings** — one list of providers; the key in the keychain. Test: set up a local Ollama and a cloud key. Look for: the key never shown in full.
-- **MCP server settings** — switch, port, token and a command to copy. Test: connect an MCP client with the copied command.
+- **MCP server settings** — switch, port, token and a command to copy. Test: connect an MCP client with the copied command. Restart the app: the client still connects.
 
 ### Plugins
 
@@ -250,7 +252,7 @@ installer with `scripts/package.sh`.
 
 - **Text size, density, accent** — Test: Settings › Appearance with a table open beside it.
 
-- **Find anything (⌘K)** — one search over every dialog, table and field in the INI, the live channels, the app's commands and Settings, grouped, with the best group first and recent picks on top. Enter on a field opens its dialog scrolled to it and lit; ⌘Enter opens it beside; a switched-off field says which condition it needs. Test: ⌘K, "idle tar", Enter on a field; Tab to narrow; ">" for commands. Look for: the right field, lit; commands running where you were.
+- **Find anything (⌘K or ⌘P)** — one search over every dialog, table and field in the INI, the live channels, the app's commands and Settings, grouped, with the best group first and recent picks on top. Enter on a field opens its dialog scrolled to it and lit; ⌘Enter opens it beside; a switched-off field says which condition it needs. Test: ⌘K, "idle tar", Enter on a field; Tab to narrow; ">" for commands. Look for: the right field, lit; commands running where you were.
 
 ![Find anything: fields, tables and live channels for "idle tar", the picked one described on the right.](screenshots/palette.png)
 
@@ -304,6 +306,7 @@ installer with `scripts/package.sh`.
 
 - **Editor help** — completion, hover cards, and underlines for syntax errors, functions FOME lacks and misspellings. Test: type a misspelt function and `tostring(x)`. Look for: both underlined.
 - **The assistant writes Lua** — it puts a checked script in the editor with Accept / Reject (Config tier; nothing runs until Send to ECU). Test: on a FOME board, ask for a small script, accept, send; then ask it to fix an ECU error. Look for: only real FOME functions.
+- **Other AI apps write Lua too** — over MCP they read the script, the ECU's sensors, channels, CAN settings and pins, check a script, and (Config tier) propose one into the editor with Accept / Reject; nothing runs until Send to ECU. Test: connect Claude Code (Settings › AI Assistant), choose "Propose configuration changes", ask it for a small script with another tab in front. Look for: a "Review" note, then the green lines; after Accept or Reject, the app knows which.
 - **Lua reference panel** — FOME's Lua functions, searchable, beside the editor. Test: search "Timer".
 
 ### Math channels

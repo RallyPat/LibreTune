@@ -197,13 +197,17 @@ impl ReadToolExecutor for LiveReadExecutor {
                 | tools::tool_names::TUNE_HEALTH
                 | tools::tool_names::REALTIME_SNAPSHOT
                 | tools::tool_names::QUERY_DATALOG
-                | tools::tool_names::READ_LUA_REFERENCE
-                | tools::tool_names::CHECK_LUA_SCRIPT
-        )
+        ) || tools::is_lua_read_tool(tool_name)
     }
 
     async fn execute(&self, tool_name: &str, arguments: &str) -> String {
         match tool_name {
+            tools::tool_names::READ_LUA_SCRIPT => self.session.lua_script_json().await,
+            tools::tool_names::READ_LUA_CONTEXT => {
+                let find = json_str_field(arguments, "find");
+                let find = find.as_deref().map(str::trim).filter(|f| !f.is_empty());
+                self.session.lua_context_json(find).await
+            }
             tools::tool_names::READ_LUA_REFERENCE => {
                 let ecu = self.session.lua_info().await.kind;
                 let names: Option<Vec<String>> =
@@ -214,9 +218,11 @@ impl ReadToolExecutor for LiveReadExecutor {
                 crate::agent_review::lua_reference_json(ecu, names.as_deref())
             }
             tools::tool_names::CHECK_LUA_SCRIPT => {
-                let ecu = self.session.lua_info().await.kind;
+                let info = self.session.lua_info().await;
                 match json_str_field(arguments, "script") {
-                    Some(script) => crate::agent_review::lua_check_json(&script, ecu),
+                    Some(script) => {
+                        crate::agent_review::lua_check_json(&script, info.kind, info.max_len)
+                    }
                     None => r#"{"error":"check_lua_script needs 'script'"}"#.to_string(),
                 }
             }
