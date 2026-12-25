@@ -113,6 +113,14 @@ impl Backend {
             config.timeout_ms
         );
 
+        if self.firmware_update_running.load(Ordering::SeqCst) {
+            return Err(
+                "New firmware is being written to the ECU. Connect when that is done."
+                    .to_string()
+                    .into(),
+            );
+        }
+
         // Held until the new connection is installed, so a demo-mode
         // transition cannot slip its simulator in between the handshake and
         // the store, or tear this connection down having already decided

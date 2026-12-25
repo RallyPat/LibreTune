@@ -15,7 +15,7 @@
 pub const FLASH_START: u32 = 0x0800_0000;
 
 /// The largest flash of the chips these ECUs use (2 MB).
-const FLASH_LEN: u32 = 0x0020_0000;
+pub const FLASH_LEN: u32 = 0x0020_0000;
 
 /// The F7 also shows its flash here, and its firmware is built to run there.
 const F7_FLASH_ALIAS: u32 = 0x0020_0000;

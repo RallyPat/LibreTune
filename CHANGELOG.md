@@ -13,6 +13,17 @@ relevant.
 
 ## [Unreleased]
 
+### 2026-12-25 — Firmware releases for your board
+
+#### Added
+
+- **Firmware for your board, listed and downloaded in the app** (Tools ›
+  Update ECU Firmware…), for FOME, rusEFI and epicEFI. Only builds for the
+  connected ECU's own board are shown, and a download for another board is
+  refused.
+- **OpenBLT updates without other programs.** LibreTune talks to the ECU's
+  bootloader itself.
+
 ### 2026-12-22 — A native app
 
 #### Changed

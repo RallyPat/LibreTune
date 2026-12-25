@@ -456,7 +456,8 @@ impl Workspace {
                 continue;
             }
             // "Firmware" opens the firmware tab; "Firmware:log" with a made-up
-            // finished write, "Firmware:recovery" in recovery. Nothing is written.
+            // finished write, "Firmware:recovery" in recovery,
+            // "Firmware:releases" with made-up releases. Nothing is written.
             if let Some(rest) = label.strip_prefix("Firmware") {
                 self.open_tool(views::FIRMWARE_TAB, cx);
                 if let (Some((v, _)), Some(what)) = (&self.views.firmware, rest.strip_prefix(':')) {

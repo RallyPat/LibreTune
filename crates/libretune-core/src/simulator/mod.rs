@@ -6,12 +6,15 @@
 //! channels from an engine model. Client code connects to it exactly as it
 //! connects to hardware.
 
+mod bootloader;
 mod ecu;
 mod engine;
+pub mod firmware_file;
 mod och_codec;
 mod starting_tune;
 mod trigger;
 mod ve_model;
 
+pub use bootloader::{BootloaderChannel, BootloaderSimulator};
 pub use ecu::{EcuSimulator, SimulatorChannel};
 pub use engine::EngineMode;

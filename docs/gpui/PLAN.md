@@ -396,10 +396,18 @@ TCP stands in for an ECU.
      settings. The write button says what it still needs (backend
      `update_blocker` / `recovery_blocker`), refuses the demo, and always
      asks first. Main's guidance recommended OpenBLT, which its own update
-     refuses; it now recommends DFU when the INI has it. Tools › Enter DFU
+     refused; since 2026-12-24 LibreTune writes through OpenBLT itself
+     (core `openblt`, backend `openblt_update`), with no BootCommander or
+     objcopy, and recommends it where the INI has it. Tools › Enter DFU
      Mode… asks, then sends the INI's DFU command (20 s limit). The board's
-     downloads from the firmware projects' releases, release notes and
-     "go back to the old version" aren't on main: left for later, as upstream #444 (list and download per board) and #445 (flash without outside tools).
+     downloads from the firmware projects' releases weren't on main (upstream
+     #444): built 2026-12-24 for FOME and rusEFI (core `firmware_releases`
+     reads the board from the signature, picks its bundles and unpacks them;
+     backend `firmware_releases` lists, caches, downloads and checks them,
+     and refuses to write a download to another board), and 2026-12-25 for
+     epicEFI, from its firmware page. Speeduino has no list yet; "go back
+     to the old version" is an older release in the list. Flashing over DFU
+     without outside tools: #445.
   9. Translations at parity. *Built 2026-12-21, hand-tested
      2026-12-22.* Settings › Language, as the "Language" board draws it (English,
      Português (Brasil), Magyar, each with how much of the app it covers;
