@@ -1208,11 +1208,12 @@ mod tests {
     }
 
     #[test]
-    fn a_guide_offers_names_but_calls_none_wrong() {
+    fn epicefi_knows_its_own_names_and_not_rusefis() {
         let api = LuaApi::bundled(EcuType::EpicEFI);
-        let src = "function onTick()\n  onlyEpicHasThis(getSensor(\"OnlyEpicToo\"))\nend\n";
-        assert_eq!(lua_check(src, &api), []);
-        assert_eq!(lua_check("function (", &api).len(), 1);
+        let src = "function onTick()\n  setEtb(getSensor(\"BrakePressure\"))\n  vin(1)\nend\n";
+        let wrong = lua_check(src, &api);
+        assert_eq!(wrong.len(), 1, "{wrong:?}");
+        assert_eq!(lua_check(src, &LuaApi::bundled(EcuType::RusEFI)).len(), 2);
         let offered = lua_completions("getSe", 5, &api);
         assert_eq!(offered.items[0].label, "getSensor");
         assert!(lua_hover(src, src.find("getSensor").unwrap(), &api).is_some());

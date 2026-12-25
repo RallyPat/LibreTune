@@ -701,11 +701,11 @@ mod tests {
         assert!(some["functions"][0]["about"].as_str().is_some());
         assert_eq!(some["functions"][1]["error"], "no such function");
         assert!(lua_reference_json(&LuaApi::bundled(EcuType::Speeduino), None).contains("error"));
-        let guide = lua_reference_json(
+        let epic = lua_reference_json(
             &LuaApi::bundled(EcuType::EpicEFI),
-            Some(&["nope".to_string()]),
+            Some(&["setEtb".to_string()]),
         );
-        assert!(guide.contains("may differ"), "{guide}");
+        assert!(epic.contains("outright"), "{epic}");
 
         let good: serde_json::Value = serde_json::from_str(&lua_check_json(
             "function onTick()\n  local rpm = getSensor(\"Rpm\")\nend\n",

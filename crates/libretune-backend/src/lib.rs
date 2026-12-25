@@ -88,6 +88,7 @@ pub mod project_misc;
 pub mod project_tune_sync;
 pub mod realtime_get;
 pub mod realtime_stream;
+mod remote_file;
 pub mod restore_points;
 pub mod save_tune;
 pub mod search_index;

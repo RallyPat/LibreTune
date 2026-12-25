@@ -13,6 +13,15 @@ relevant.
 
 ## [Unreleased]
 
+### 2026-12-25 — Lua functions of your firmware
+
+#### Changed
+
+- **The Lua function list matches the ECU's firmware.** For FOME, rusEFI and
+  epicEFI it is read from the source of the day the firmware was built, so
+  completion, the underlines, the reference and the assistant fit that version.
+  Offline, LibreTune's own list for that firmware is used.
+
 ### 2026-12-22 — A native app
 
 #### Changed

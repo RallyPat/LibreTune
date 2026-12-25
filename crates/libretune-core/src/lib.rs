@@ -62,6 +62,7 @@ pub mod llm;
 pub mod load_audit;
 pub mod lua;
 pub mod lua_assist;
+pub mod lua_bundle;
 pub mod lua_reference;
 pub mod lua_source;
 pub mod manual;

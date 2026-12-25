@@ -16,8 +16,10 @@ use serde::Serialize;
 use crate::ini::EcuType;
 use crate::lua_source::LuaNames;
 
+mod epicefi;
 mod rusefi;
 
+pub use epicefi::{epicefi_lua, EPICEFI_SENSORS};
 pub use rusefi::{rusefi_lua, RUSEFI_SENSORS};
 
 /// One function, or a method of one of the firmware's classes.
@@ -712,9 +714,6 @@ pub enum LuaBasis {
     /// The list in LibreTune, of [`LISTS_CHECKED`]. The ECU's version may
     /// have more or less.
     Bundled,
-    /// Another firmware's, as a guide: this one's isn't public. What isn't
-    /// in it may still exist, so nothing is called wrong for that.
-    Guide(EcuType),
 }
 
 /// What an ECU's scripts can use.
@@ -737,12 +736,7 @@ impl LuaApi {
         let (basis, functions, sensors) = match ecu {
             EcuType::FOME => (LuaBasis::Bundled, FOME_LUA.to_vec(), owned(FOME_SENSORS)),
             EcuType::RusEFI => (LuaBasis::Bundled, rusefi_lua(), owned(RUSEFI_SENSORS)),
-            // It began as rusEFI, and its source isn't public.
-            EcuType::EpicEFI => (
-                LuaBasis::Guide(EcuType::RusEFI),
-                rusefi_lua(),
-                owned(RUSEFI_SENSORS),
-            ),
+            EcuType::EpicEFI => (LuaBasis::Bundled, epicefi_lua(), owned(EPICEFI_SENSORS)),
             _ => (LuaBasis::None, Vec::new(), Vec::new()),
         };
         Self {
@@ -835,17 +829,13 @@ impl LuaApi {
                 "LibreTune's list for {ecu}, of {}. Your version may differ.",
                 LISTS_CHECKED.format("%-d %b %Y")
             )),
-            LuaBasis::Guide(from) => Some(format!(
-                "{}'s functions, as a guide: {ecu}'s own list isn't public, so some may differ.",
-                from.display_name()
-            )),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{lua_group_note, rusefi_lua, LuaApi, LuaBasis, FOME_LUA, LUA_GROUPS};
+    use super::{epicefi_lua, lua_group_note, rusefi_lua, LuaApi, LuaBasis, FOME_LUA, LUA_GROUPS};
     use crate::ini::EcuType;
     use crate::lua_source::LuaNames;
     use chrono::NaiveDate;
@@ -853,7 +843,7 @@ mod tests {
 
     #[test]
     fn every_function_is_in_a_known_group_once() {
-        for list in [FOME_LUA.to_vec(), rusefi_lua()] {
+        for list in [FOME_LUA.to_vec(), rusefi_lua(), epicefi_lua()] {
             let mut names = HashSet::new();
             for f in &list {
                 assert!(LUA_GROUPS.contains(&f.group), "{} in {}", f.name, f.group);
@@ -953,11 +943,17 @@ mod tests {
     }
 
     #[test]
-    fn epicefi_gets_rusefis_list_as_a_guide_and_speeduino_none() {
+    fn epicefi_has_its_own_list_and_speeduino_none() {
         let epic = LuaApi::bundled(EcuType::EpicEFI);
-        assert_eq!(epic.basis, LuaBasis::Guide(EcuType::RusEFI));
-        assert!(!epic.is_whole() && !epic.is_empty());
-        assert!(epic.basis_text().unwrap().contains("may differ"));
+        let rusefi = LuaApi::bundled(EcuType::RusEFI);
+        assert_eq!(epic.basis, LuaBasis::Bundled);
+        assert!(epic.is_whole());
+        assert!(epic.find("setEtb").is_some() && rusefi.find("setEtb").is_none());
+        assert!(epic.find("vin").is_none() && rusefi.find("vin").is_some());
+        assert_eq!(epic.functions.len(), rusefi.functions.len() - 13 + 6);
+        let has = |api: &LuaApi, s: &str| api.sensors.iter().any(|n| n == s);
+        assert!(has(&epic, "BrakePressure") && !has(&rusefi, "BrakePressure"));
+        assert!(!epic.takes_sensor("hasSensor"), "a number, as on rusEFI");
         let none = LuaApi::bundled(EcuType::Speeduino);
         assert!(none.is_empty() && none.basis_text().is_none());
     }

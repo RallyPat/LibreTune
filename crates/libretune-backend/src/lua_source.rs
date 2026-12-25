@@ -1,8 +1,8 @@
 //! The Lua functions of the ECU's own firmware version: the source of the
-//! day it was built, fetched from the project's GitHub once and kept in
-//! `lua` in the app's data folder (core `lua_source` reads it). Without it,
-//! as offline or for a firmware whose source isn't public, LibreTune's own
-//! list is used.
+//! day it was built, fetched once from the project's GitHub, or for epicEFI
+//! from its firmware page, and kept in `lua` in the app's data folder (core
+//! `lua_source` reads it). Without it, as offline, LibreTune's own list is
+//! used.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -10,21 +10,30 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use libretune_core::ini::EcuType;
+use libretune_core::lua_bundle::{bundle_of, read_bundle};
 use libretune_core::lua_reference::{LuaApi, LuaBasis};
 use libretune_core::lua_source::{
-    read_lua_names, source_repository, LuaNames, SourceDay, LUA_FILES, LUA_FILES_NEEDED,
+    read_lua_names, source_home, LuaNames, SourceDay, SourceHome, LUA_FILES, LUA_FILES_NEEDED,
     SENSOR_FILE,
 };
 
+use crate::remote_file::RemoteFile;
 use crate::Backend;
 
 /// How long to wait before asking again for a version that couldn't be read.
 const AGAIN: Duration = Duration::from_secs(10 * 60);
 
-/// The longest the whole fetch may take.
-const LONGEST: Duration = Duration::from_secs(20);
+/// The longest the whole fetch may take. epicEFI's server first gets a bundle
+/// ready that nobody asked for lately, which takes it 10 to 15 seconds.
+fn longest(home: SourceHome) -> Duration {
+    Duration::from_secs(match home {
+        SourceHome::GitHub(_) => 20,
+        SourceHome::EpicEfiBundles => 60,
+    })
+}
 
-/// The largest source file to read; they are under 50 KB.
+/// The largest file to read: a source file is under 50 KB, epicEFI's list of
+/// bundles under 300 KB.
 const FILE_MAX: usize = 2 * 1024 * 1024;
 
 /// The lists read so far, and when a version was last asked for.
@@ -38,25 +47,27 @@ pub struct LuaApis {
 struct Site<'a> {
     api: &'a str,
     files: &'a str,
+    epicefi: &'a str,
 }
 
-const GITHUB: Site = Site {
+const SITE: Site = Site {
     api: "https://api.github.com",
     files: "https://raw.githubusercontent.com",
+    epicefi: "https://www.epicefi.com/firmware",
 };
 
 /// Whose list to look for, and what it's kept under.
 struct Version {
     ecu: EcuType,
-    /// `None` when the source can't be found: not public, or the signature
-    /// doesn't say the day.
-    source: Option<(&'static str, SourceDay)>,
+    /// `None` when the source can't be found: there is none to read, or the
+    /// signature doesn't say the day.
+    source: Option<(SourceHome, SourceDay)>,
     key: String,
 }
 
 impl Version {
     fn of(ecu: EcuType, signature: &str) -> Self {
-        let source = source_repository(ecu).zip(SourceDay::read(signature));
+        let source = source_home(ecu).zip(SourceDay::read(signature));
         let name = ecu.display_name().to_ascii_lowercase();
         let key = match &source {
             Some((_, day)) => format!("{name}-{}-{}", day.branch, day.date),
@@ -73,7 +84,7 @@ async fn get(client: &reqwest::Client, url: String) -> Result<Option<String>, St
         return Ok(None);
     }
     if !answer.status().is_success() {
-        return Err(format!("GitHub answered {}", answer.status()));
+        return Err(format!("the server answered {}", answer.status()));
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = answer.chunk().await.map_err(failed)? {
@@ -124,17 +135,51 @@ async fn branch_on(
     }
 }
 
-/// Read the names from the source as it was at the end of `day`.
+/// Read the names from the source as it was on `day`.
 async fn read_source(
     site: &Site<'_>,
-    repository: &str,
+    home: SourceHome,
     day: &SourceDay,
 ) -> Result<LuaNames, String> {
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
+        .timeout(longest(home))
         .user_agent(concat!("LibreTune/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| e.to_string())?;
+    let (lua, sensors) = match home {
+        SourceHome::GitHub(repository) => from_github(client, site, repository, day).await?,
+        SourceHome::EpicEfiBundles => from_bundle(client, site, day).await?,
+    };
+    read_lua_names(&lua, &sensors).ok_or_else(|| "the source reads differently now".into())
+}
+
+/// The sources in epicEFI's bundle of `day`.
+async fn from_bundle(
+    client: reqwest::Client,
+    site: &Site<'_>,
+    day: &SourceDay,
+) -> Result<(Vec<String>, String), String> {
+    let list = get(&client, format!("{}/list.php", site.epicefi))
+        .await?
+        .ok_or("the list of bundles isn't where it was")?;
+    let list: Vec<String> = serde_json::from_str(&list).map_err(|e| e.to_string())?;
+    let bundle = bundle_of(&list, day).ok_or("no bundle from that day")?;
+    let url = format!("{}/{bundle}", site.epicefi);
+    tokio::task::spawn_blocking(move || {
+        read_bundle(RemoteFile::open(client, url).map_err(|e| e.to_string())?)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The sources as they were in `repository` at the end of `day`.
+async fn from_github(
+    client: reqwest::Client,
+    site: &Site<'_>,
+    repository: &str,
+    day: &SourceDay,
+) -> Result<(Vec<String>, String), String> {
     let branch = branch_on(&client, site, repository, &day.branch).await?;
 
     #[derive(serde::Deserialize)]
@@ -170,9 +215,8 @@ async fn read_source(
     if files[..LUA_FILES_NEEDED].iter().any(Option::is_none) {
         return Err("a source file isn't where it was".into());
     }
-    let lua: Vec<String> = files.into_iter().flatten().collect();
-    read_lua_names(&lua, &sensors.unwrap_or_default())
-        .ok_or_else(|| "the source reads differently now".into())
+    let lua = files.into_iter().flatten().collect();
+    Ok((lua, sensors.unwrap_or_default()))
 }
 
 impl Backend {
@@ -225,7 +269,7 @@ impl Backend {
     /// known. Whether [`Backend::lua_api`] now says something else. When it
     /// can't be read LibreTune's own list stays, and says it is that.
     pub async fn fetch_lua_api(&self) -> bool {
-        self.fetch_lua_api_at(&GITHUB).await
+        self.fetch_lua_api_at(&SITE).await
     }
 
     async fn fetch_lua_api_at(&self, site: &Site<'_>) -> bool {
@@ -233,7 +277,7 @@ impl Backend {
             return false;
         }
         let version = self.lua_version().await;
-        let Some((repository, day)) = &version.source else {
+        let Some((home, day)) = &version.source else {
             return false;
         };
         {
@@ -247,13 +291,13 @@ impl Backend {
             }
             apis.asked.insert(version.key.clone(), Instant::now());
         }
-        let read = tokio::time::timeout(LONGEST, read_source(site, repository, day))
+        let read = tokio::time::timeout(longest(*home), read_source(site, *home, day))
             .await
             .unwrap_or_else(|_| Err("it took too long".into()));
         let names = match read {
             Ok(names) => names,
             Err(why) => {
-                tracing::info!("No Lua list from {repository} for {}: {why}", version.key);
+                tracing::info!("No Lua list for {} from its source: {why}", version.key);
                 return false;
             }
         };
@@ -280,12 +324,15 @@ impl Backend {
 #[cfg(test)]
 mod tests {
     use super::{Site, Version};
+    use crate::remote_file::serve_range;
     use crate::test_fixtures::{session_with_project, INI_SYMBOLS};
     use crate::Backend;
     use axum::extract::{Request, State};
     use axum::http::StatusCode;
+    use axum::response::IntoResponse;
     use libretune_core::ini::EcuType;
     use libretune_core::lua_reference::LuaBasis;
+    use std::io::{Cursor, Write};
     use std::sync::{Arc, Mutex};
 
     const FOME: &str = "rusEFI (FOME) release_2612.2026.12.20.proteus_f4.3302999433";
@@ -352,6 +399,7 @@ mod tests {
         let site = Site {
             api: &url,
             files: &url,
+            epicefi: &url,
         };
         let (session, _dir) = session(EcuType::FOME, FOME).await;
         assert_eq!(session.lua_api().await.basis, LuaBasis::Bundled);
@@ -381,6 +429,74 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn epicefis_list_is_read_from_the_bundle_of_the_day() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let functions: String = ["getSensor", "print", "setTickRate", "onlyInThisOne"]
+            .into_iter()
+            .map(str::to_string)
+            .chain((0..40).map(|i| format!("new{i}")))
+            .map(|name| format!("lua_register(l, \"{name}\", x);\n"))
+            .collect();
+        let sensors: String = (0..20).map(|i| format!("S{i}, ")).collect();
+        let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, text) in [
+            // As in a real one, most of it is something else.
+            ("k/firmware/big.bin", "x".repeat(300_000)),
+            ("k/firmware/firmware/controllers/lua/lua.cpp", functions),
+            (
+                "k/firmware/firmware/controllers/lua/lua_hooks.cpp",
+                "LuaClass<Timer> t(l, \"Timer\");\nt.ctor().fun(\"reset\", x);".into(),
+            ),
+            (
+                "k/firmware/firmware/controllers/lua/lua_hooks_util.cpp",
+                String::new(),
+            ),
+            (
+                "k/firmware/firmware/controllers/sensors/sensor_type.h",
+                format!("enum class SensorType {{ Invalid, Rpm, {sensors} }};"),
+            ),
+        ] {
+            let stored = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            out.start_file(name, stored).unwrap();
+            out.write_all(text.as_bytes()).unwrap();
+        }
+        let bundle = Arc::new(out.finish().unwrap().into_inner());
+        let router = axum::Router::new().fallback(move |request: Request| {
+            let bundle = bundle.clone();
+            async move {
+                let range = request.headers().get("range");
+                let range = range.and_then(|v| v.to_str().ok());
+                match request.uri().path() {
+                    "/list.php" => r#"["2026-12-25/epicefi_bundle_uaefi.zip"]"#.into_response(),
+                    "/2026-12-25/epicefi_bundle_uaefi.zip" => serve_range(&bundle, range),
+                    _ => StatusCode::NOT_FOUND.into_response(),
+                }
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let site = Site {
+            api: &url,
+            files: &url,
+            epicefi: &url,
+        };
+
+        let (session_24, _dir) =
+            session(EcuType::EpicEFI, "epicEFI master.2026.12.24.uaefi.1").await;
+        assert!(!session_24.fetch_lua_api_at(&site).await, "none that day");
+        assert_eq!(session_24.lua_api().await.basis, LuaBasis::Bundled);
+
+        let (session, _dir) = session(EcuType::EpicEFI, "epicEFI master.2026.12.25.uaefi.1").await;
+        assert!(session.fetch_lua_api_at(&site).await);
+        let api = session.lua_api().await;
+        assert!(matches!(api.basis, LuaBasis::Source(day) if day.to_string() == "2026-12-25"));
+        assert!(api.find("onlyInThisOne").is_some() && api.find("setEtb").is_none());
+        assert!(api.basis_text().unwrap().contains("epicEFI's source"));
+    }
+
+    #[tokio::test]
     async fn without_the_source_the_bundled_list_stays() {
         let _symbols = INI_SYMBOLS.lock().await;
         // Two branches could be meant: not a guess to make.
@@ -390,6 +506,7 @@ mod tests {
         let site = Site {
             api: &url,
             files: &url,
+            epicefi: &url,
         };
         let (session, _dir) = session(EcuType::FOME, FOME).await;
         assert!(!session.fetch_lua_api_at(&site).await);
@@ -405,13 +522,10 @@ mod tests {
         let site = Site {
             api: &url,
             files: &url,
+            epicefi: &url,
         };
         for (ecu, signature, basis) in [
-            (
-                EcuType::EpicEFI,
-                "rusEFI master.2026.12.20.epicECU.1",
-                LuaBasis::Guide(EcuType::RusEFI),
-            ),
+            (EcuType::EpicEFI, "epicEFI lua test 1", LuaBasis::Bundled),
             (EcuType::FOME, "FOME lua test 1", LuaBasis::Bundled),
             (EcuType::Speeduino, "speeduino 202501", LuaBasis::None),
         ] {

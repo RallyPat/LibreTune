@@ -282,8 +282,8 @@ TCP stands in for an ECU.
      proposed in FOME-Tech/fome-fw#888 (which may move to FOME's wiki) and
      the names the firmware registers. *Since 2026-12-24* also rusEFI's, and
      both read from the source of the day the ECU's firmware was built (core
-     `lua_source`, backend `lua_source`); epicEFI gets rusEFI's as a guide,
-     its source isn't public. The
+     `lua_source`, backend `lua_source`); epicEFI's
+     comes from the source in its firmware bundles (2026-12-25). The
      editor's text, the ECU's copy, the output and the picked function are
      kept with the tab. The assistant's column comes with step 3.
   2b. Editor help, asked 2026-12-20 ("like in VS Code"). *Built

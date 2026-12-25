@@ -29,7 +29,7 @@ end
 They differ between firmwares and versions. The note under the reference says where its list comes from:
 
 - **FOME and rusEFI:** the firmware's own source, of the day yours was built. LibreTune downloads it from GitHub once and keeps it. Without internet you get the list that comes with LibreTune, which may be newer or older than your firmware.
-- **epicEFI:** rusEFI's functions, as a guide. epicEFI's source isn't public, so the editor doesn't underline names it doesn't know.
+- **epicEFI:** the same, read from the firmware bundle of that day on epicEFI's firmware page. LibreTune takes only the few files it needs, not the whole bundle. Bundles from before the middle of September 2026 have no source in them, so older firmware gets the list that comes with LibreTune.
 
 A function listed under **Not described yet** is in your firmware, but LibreTune can't explain it yet. Some boards leave functions out to save space.
 

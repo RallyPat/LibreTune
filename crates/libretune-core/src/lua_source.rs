@@ -1,7 +1,7 @@
 //! Which Lua functions and sensors a firmware has, read from its own source.
 //!
-//! What a script can call changes between versions, so for FOME and rusEFI
-//! the names come from the source of the day the ECU's firmware was built
+//! What a script can call changes between versions, so for FOME, rusEFI
+//! and epicEFI the names come from the source of the day the ECU's firmware was built
 //! (its signature says which day). Only the names are read: what each does
 //! is LibreTune's text, in [`crate::lua_reference`]. Fetching the files is
 //! the backend's; this reads them, and works without the network.
@@ -29,11 +29,21 @@ pub const LUA_FILES_NEEDED: usize = 3;
 /// The file that lists the sensors.
 pub const SENSOR_FILE: &str = "firmware/controllers/sensors/sensor_type.h";
 
-/// The project's repository on GitHub, when its source is public.
-pub fn source_repository(ecu: EcuType) -> Option<&'static str> {
+/// Where a project's source is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceHome {
+    /// This repository on GitHub.
+    GitHub(&'static str),
+    /// In the bundles on epicEFI's firmware page ([`crate::lua_bundle`]).
+    EpicEfiBundles,
+}
+
+/// Where the project's source is, when it can be read.
+pub fn source_home(ecu: EcuType) -> Option<SourceHome> {
     match ecu {
-        EcuType::FOME => Some("FOME-Tech/fome-fw"),
-        EcuType::RusEFI => Some("rusefi/rusefi"),
+        EcuType::FOME => Some(SourceHome::GitHub("FOME-Tech/fome-fw")),
+        EcuType::RusEFI => Some(SourceHome::GitHub("rusefi/rusefi")),
+        EcuType::EpicEFI => Some(SourceHome::EpicEfiBundles),
         _ => None,
     }
 }
@@ -44,6 +54,8 @@ pub struct SourceDay {
     /// "master", "release_2612".
     pub branch: String,
     pub date: NaiveDate,
+    /// "proteus_f4".
+    pub board: String,
 }
 
 impl SourceDay {
@@ -53,7 +65,7 @@ impl SourceDay {
             .trim_matches(|c: char| c.is_control() || c.is_whitespace())
             .rsplitn(6, '.')
             .collect();
-        let [_, _, day, month, year, before] = parts[..] else {
+        let [_, board, day, month, year, before] = parts[..] else {
             return None;
         };
         let date =
@@ -64,6 +76,7 @@ impl SourceDay {
         (!branch.is_empty() && branch.bytes().all(plain)).then(|| Self {
             branch: branch.to_string(),
             date,
+            board: board.to_string(),
         })
     }
 }
@@ -190,7 +203,7 @@ pub fn read_lua_names(lua: &[String], sensors: &str) -> Option<LuaNames> {
 
 #[cfg(test)]
 mod tests {
-    use super::{compiled, read_lua_names, source_repository, SourceDay};
+    use super::{compiled, read_lua_names, source_home, SourceDay, SourceHome};
     use crate::ini::EcuType;
     use chrono::NaiveDate;
 
@@ -300,7 +313,16 @@ mod tests {
                 .date,
             NaiveDate::from_ymd_opt(2026, 12, 24).unwrap()
         );
-        assert!(source_repository(EcuType::FOME).is_some());
-        assert!(source_repository(EcuType::EpicEFI).is_none());
+        assert_eq!(
+            SourceDay::read("epicEFI master.2026.12.25.epicECUv1.1422238121")
+                .unwrap()
+                .board,
+            "epicECUv1"
+        );
+        assert_eq!(
+            source_home(EcuType::EpicEFI),
+            Some(SourceHome::EpicEfiBundles)
+        );
+        assert!(source_home(EcuType::Speeduino).is_none());
     }
 }
