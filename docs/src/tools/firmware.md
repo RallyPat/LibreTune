@@ -8,13 +8,20 @@
 
 1. **File › Export Tune…**, so you have the tune as a file.
 2. Get the firmware for **exactly your board** from the firmware's publisher, and its definition file.
-3. Check **Flash tools** on the page. LibreTune uses programs from others to write; a missing one has a link.
 
 ## Updating
 
-1. Choose the firmware file: a `.hex`, or a `.bin`. LibreTune reads from a `.bin` where it belongs on the chip, and asks only if the file doesn't say.
-2. Press **Write firmware** and confirm. The ECU restarts into its bootloader and the connection drops.
-3. Leave it plugged in and powered until it has connected again.
+1. Connect to the ECU with its USB cable and switch the engine off.
+2. Choose the method, if the page offers one:
+   - **OpenBLT** is the usual way. LibreTune talks to the bootloader on the board itself, so there is nothing to install.
+   - **DFU** uses the chip's own USB loader and a program from others; **Flash tools** has a link if it is missing.
+3. Choose the firmware file from the release:
+   - For OpenBLT, the one whose name ends in `_update.srec`, such as `fome_update.srec`.
+   - For DFU, a `.hex` or a `.bin`. LibreTune reads from a `.bin` where it belongs on the chip, and asks only if the file doesn't say.
+4. Press **Write firmware** and confirm. The ECU restarts into its bootloader and the connection drops.
+5. Leave it plugged in and powered until the write is done. After an OpenBLT update LibreTune connects again on its own; after DFU, unplug the ECU and plug it back in.
+
+**If an OpenBLT update stops halfway**, the ECU stays in its bootloader. Plug it in and press **Write firmware** again; you don't need to connect first.
 
 The new firmware needs its new definition. LibreTune notices that they don't match and helps you find it.
 

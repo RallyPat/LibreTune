@@ -2582,6 +2582,11 @@ impl Connection {
         Ok(())
     }
 
+    /// What this connection was opened with.
+    pub fn config(&self) -> &ConnectionConfig {
+        &self.config
+    }
+
     /// Send raw bytes to ECU (for controller commands)
     /// This is used by commandButton widgets to send arbitrary commands
     /// WARNING: These commands bypass normal memory synchronization

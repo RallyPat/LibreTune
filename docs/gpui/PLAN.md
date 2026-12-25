@@ -396,7 +396,9 @@ TCP stands in for an ECU.
      settings. The write button says what it still needs (backend
      `update_blocker` / `recovery_blocker`), refuses the demo, and always
      asks first. Main's guidance recommended OpenBLT, which its own update
-     refuses; it now recommends DFU when the INI has it. Tools › Enter DFU
+     refused; since 2026-12-24 LibreTune writes through OpenBLT itself
+     (core `openblt`, backend `openblt_update`), with no BootCommander or
+     objcopy, and recommends it where the INI has it. Tools › Enter DFU
      Mode… asks, then sends the INI's DFU command (20 s limit). The board's
      downloads from the firmware projects' releases, release notes and
      "go back to the old version" aren't on main: left for later, as upstream #444 (list and download per board) and #445 (flash without outside tools).
