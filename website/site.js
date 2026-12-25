@@ -60,7 +60,7 @@ function step() {
     const i = Math.round(e.x), j = Math.round(e.y);
     at.hits[j][i]++; at.sum[j][i] += mix / e.target; at.used++; at.version++;
   }
-  log.push({ n: count++, tps: e.tps, rpm: e.rpm, map: e.map, afr: e.afr, target: e.target, x: e.x, y: e.y });
+  log.push({ n: count++, tps: e.tps, rpm: e.rpm, map: e.map, afr: e.afr, target: e.target, x: e.x, y: e.y, cut: e.cut, moving: !!e.moving });
   if (log.length > KEEP) log.shift();
   while (marks.length && marks[0].n < log[0].n) marks.shift();
 }
@@ -70,7 +70,7 @@ const proposed = (j, i) => at.hits[j][i] ? tune[j][i] * at.sum[j][i] / at.hits[j
 const col = {}, rgb = {};
 function readColours() {
   const probe = document.createElement('i'); document.body.append(probe);
-  for (const k of ['bg', 'chrome', 'panel', 'raised', 'border', 'strong', 'text', 'muted', 'accent', 'cell', 'line', 'ring', 's1', 's2', 's3', 's6',
+  for (const k of ['bg', 'chrome', 'panel', 'raised', 'border', 'strong', 'text', 'muted', 'accent', 'cell', 'line', 'ring', 's1', 's2', 's3', 's6', 'ok',
     ...[0, 1, 2, 3, 4, 5, 6, 7].flatMap(n => ['h' + n, 'd' + n])]) {
     probe.style.color = `var(--${k})`; col[k] = getComputedStyle(probe).color; rgb[k] = (col[k].match(/[\d.]+/g) || [0, 0, 0]).map(Number);
   }
@@ -131,7 +131,24 @@ function drawTable(g, w, h, v, { side, top, size, cellAt, version, corner }) {
   g.restore();
 }
 const plainCell = (j, i) => ({ v: tune[j][i], fill: col['h' + heat(tune[j][i])] });
-view($('hero'), (g, w, h, v) => drawTable(g, w, h, v, { side: 52, top: 34, size: clamp(w / 58, 12, 16), cellAt: plainCell, version: tuneVersion, corner: true }));
+// Behind the headline: a larger table, faded out by the page towards the text, with the same engine in it.
+view($('hero'), (g, w, h, v) => {
+  const cw = 88, ch = 44, cols = Math.ceil(w / cw), rows = Math.ceil(h / ch);
+  const value = (i, j) => { const x = (i + .5) / cols, y = (j + .5) / rows; return 40 + 46 * Math.exp(-(((x - .74) / .5) ** 2) - (((y - .36) / .6) ** 2)) + 5 * x; };
+  if (v.stale) {
+    v.still ||= document.createElement('canvas'); v.still.width = v.canvas.width; v.still.height = v.canvas.height;
+    const s = v.still.getContext('2d'), d = v.canvas.width / w; s.setTransform(d, 0, 0, d, 0, 0); s.font = font(15); s.textAlign = 'center'; s.textBaseline = 'middle';
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) { const n = value(i, j); s.fillStyle = col['h' + heat(n)]; s.fillRect(i * cw, j * ch, cw - 1, ch - 1); s.globalAlpha = .62; s.fillStyle = col.cell; s.fillText(n.toFixed(1), (i + .5) * cw, (j + .5) * ch + 1); s.globalAlpha = 1; }
+  }
+  g.clearRect(0, 0, w, h); g.drawImage(v.still, 0, 0, w, h);
+  const wide = w > 940, X = p => w * (wide ? .56 + .38 * p.x / (N - 1) : .2 + .7 * p.x / (N - 1)), Y = p => Math.min(h, 640) * (.12 + .74 * p.y / (N - 1)), tail = log.slice(-90);
+  g.strokeStyle = col.accent; g.lineWidth = 3; g.lineCap = 'round';
+  for (let k = 1; k < tail.length; k++) { g.globalAlpha = (k / tail.length) ** 1.5 * .9; g.beginPath(); g.moveTo(X(tail[k - 1]), Y(tail[k - 1])); g.lineTo(X(tail[k]), Y(tail[k])); g.stroke(); }
+  g.globalAlpha = 1; const x = X(e), y = Y(e), i = Math.floor(x / cw), j = Math.floor(y / ch);
+  g.fillStyle = col['h' + heat(value(i, j))]; g.fillRect(i * cw, j * ch, cw - 1, ch - 1); g.strokeStyle = col.ring; g.lineWidth = 2; g.strokeRect(i * cw, j * ch, cw - 1, ch - 1);
+  g.fillStyle = col.cell; g.font = font(15, 600); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(value(i, j).toFixed(1), (i + .5) * cw, (j + .5) * ch + 1);
+  g.fillStyle = alpha('accent', .28); g.beginPath(); g.arc(x, y, 11, 0, 7); g.fill(); g.fillStyle = col.accent; g.beginPath(); g.arc(x, y, 5.5, 0, 7); g.fill();
+});
 
 const changeCell = (j, i) => {
   const n = at.hits[j][i]; if (!n) return { v: tune[j][i], fill: col.panel };
@@ -230,16 +247,6 @@ $('lanes').addEventListener('pointerleave', () => { hover = null; paint(lanes); 
 let marked = 0; $('mark').addEventListener('click', () => { marks.push({ n: log.at(-1).n, k: ++marked }); paint(lanes); });
 
 // ---------- The engine's own controls ----------
-for (const c of document.querySelectorAll('[data-spark]')) {
-  const k = c.dataset.spark, [lo, hi] = { rpm: [0, 7200], map: [10, 105], afr: [11, 20] }[k];
-  view(c, (g, w, h) => {
-    const s = log.slice(-200), X = n => n / 199 * (w - 8) + 2 + (200 - s.length) / 199 * (w - 8), Y = v => h - 5 - (clamp(v, lo, hi) - lo) / (hi - lo) * (h - 10);
-    g.clearRect(0, 0, w, h); g.beginPath(); s.forEach((p, n) => n ? g.lineTo(X(n), Y(p[k])) : g.moveTo(X(n), Y(p[k])));
-    g.strokeStyle = col.accent; g.lineWidth = 1.75; g.lineJoin = 'round'; g.stroke();
-    g.lineTo(X(s.length - 1), h); g.lineTo(X(0), h); const f = g.createLinearGradient(0, 0, 0, h); f.addColorStop(0, alpha('accent', .3)); f.addColorStop(1, alpha('accent', 0)); g.fillStyle = f; g.fill();
-    g.fillStyle = col.accent; g.beginPath(); g.arc(X(s.length - 1), Y(s.at(-1)[k]), 3, 0, 7); g.fill();
-  });
-}
 const slider = $('throttle'), set = (id, t) => { const n = $(id); if (n.textContent !== t) n.textContent = t; };
 function drivesItself(yes) { self = yes; $('drive').setAttribute('aria-pressed', yes); $('drive').lastElementChild.textContent = yes ? 'Drives itself' : 'Drive it for me'; legLeft = ROUTE[leg][1]; }
 slider.addEventListener('input', () => { drivesItself(false); e.want = +slider.value; slider.style.setProperty('--v', slider.value + '%'); });
@@ -249,7 +256,7 @@ let told = 0;
 function tell() {
   set('tps', Math.round(e.tps) + ' %'); if (self) { slider.value = e.tps; slider.style.setProperty('--v', e.tps + '%'); }
   if (told++ % 3) return;
-  set('grpm', String(Math.round(e.rpm))); set('gmap', String(Math.round(e.map))); set('gafr', e.afr.toFixed(1));
+  set('grpm', String(Math.round(e.rpm))); set('gmap', String(Math.round(e.map)));
   set('fnow', e.afr.toFixed(1)); set('ftgt', e.target.toFixed(1)); set('fused', String(at.used)); set('fmov', String(at.moving)); set('fcut', String(at.cut));
   const ready = at.hits.flat().filter(n => n >= ENOUGH).length;
   set('atn', ready ? `Accept ${ready} ${ready === 1 ? 'cell' : 'cells'}` : 'Accept'); $('ataccept').disabled = !ready;
@@ -260,6 +267,65 @@ $('ataccept').addEventListener('click', () => {
   accepted += n; tuneVersion++; clearAutoTune(); set('atstate', `${accepted} ${accepted === 1 ? 'cell' : 'cells'} corrected; the mixture is closer to its target there`); told = 0; tell(); views.forEach(paint);
 });
 $('atreset').addEventListener('click', () => { tune = firstTune(); tuneVersion++; accepted = 0; clearAutoTune(); set('atstate', 'Collecting samples'); told = 0; tell(); views.forEach(paint); });
+
+// ---------- The assistant: answers worked out from the engine above ----------
+const offer = { cells: new Map(), version: 0 };       // "row,column" to { v, on }
+const spotOf = (j, i) => offer.cells.get(j + ',' + i);
+const offered = (j, i) => { const c = spotOf(j, i); return c && c.on ? { v: c.v, fill: alpha('ok', .34), strong: true } : plainCell(j, i); };
+view($('aitable'), (g, w, h, v) => drawTable(g, w, h, v, { side: w < 560 ? 38 : 52, top: 32, size: w < 560 ? 11 : 13.5, cellAt: offered, version: `a${tuneVersion}:${offer.version}`, corner: w >= 560 }));
+
+const sum = (a, f) => a.reduce((n, x) => n + f(x), 0), signed = v => (v > 0 ? '+' : '\u2212') + Math.abs(v).toFixed(1) + ' %';
+const ANSWERS = {
+  fuel() {
+    const cells = new Map();
+    for (const p of log) if (!p.cut && !p.moving && p.afr < 18) { const k = Math.round(p.y) + ',' + Math.round(p.x); (cells.get(k) || cells.set(k, []).get(k)).push(p.afr / p.target); }
+    const off = [...cells].filter(([, a]) => a.length >= 12).map(([k, a]) => { const [j, i] = k.split(',').map(Number); return { j, i, by: (sum(a, x => x) / a.length - 1) * 100 }; }).filter(c => Math.abs(c.by) >= 1).sort((a, b) => Math.abs(b.by) - Math.abs(a.by)).slice(0, 5);
+    const read = ['Read VE Table', 'Read AFR Target Table', 'Looked at the log'];
+    if (!off.length) return { read, say: 'Nowhere that matters. Every cell the engine stayed in was within 1 % of its target over the last 30 seconds. I would not change anything yet; drive somewhere new and ask again.' };
+    const worst = off[0], others = off.length - 1;
+    return { read, say: `Most of all at <b>${RPM[worst.i]} rpm and ${KPA[worst.j]} kPa</b>, where the mixture ran ${Math.abs(worst.by).toFixed(1)} % ${worst.by > 0 ? 'leaner' : 'richer'} than its target.${others ? ` ${others} more ${others === 1 ? 'cell is' : 'cells are'} off by over 1 %.` : ''} I would correct ${off.length === 1 ? 'it' : 'them'} by what the log shows.`, cells: off.map(c => ({ j: c.j, i: c.i, v: +(tune[c.j][c.i] * (1 + c.by / 100)).toFixed(1) })) };
+  },
+  log() {
+    const top = log.reduce((a, b) => b.rpm > a.rpm ? b : a), cuts = log.filter((p, n) => p.cut && !log[n - 1]?.cut).length, load = log.filter(p => p.map > 85 && !p.moving && !p.cut), lean = load.length ? load.reduce((a, b) => b.afr / b.target > a.afr / a.target ? b : a) : null;
+    return { read: ['Looked at the log', 'Read the live values'], say: `The engine reached <b>${Math.round(top.rpm)} rpm</b> at ${Math.round(top.map)} kPa. It spent ${(load.length / HZ).toFixed(0)} seconds above 85 kPa${lean ? `, and was at its leanest there at ${Math.round(lean.rpm)} rpm: AFR ${lean.afr.toFixed(1)} for a target of ${lean.target.toFixed(1)}` : ''}. ${cuts ? `The fuel was cut ${cuts === 1 ? 'once' : cuts + ' times'} as you lifted off, which is normal, so I leave those readings out.` : 'The fuel was never cut.'}` };
+  },
+  load() {
+    const cells = []; for (const j of [10, 11]) for (let i = 4; i < N; i++) cells.push({ j, i, v: +(tune[j][i] * 1.02).toFixed(1) });
+    return { read: ['Read VE Table'], say: 'I can raise the top two rows, <b>95 and 100 kPa</b>, by 2 % from 2800 rpm up. That is a small step to the rich side: a little cooler and safer, and it may cost some power. Check the mixture on the next pull before going further.', cells, bulk: '+2.0 %', note: 'Caution' };
+  }
+};
+const talk = $('talk'), wait = ms => new Promise(r => setTimeout(r, calm.matches ? 0 : ms));
+const add = (tag, cls, inner) => { const n = document.createElement(tag); n.className = cls; n.innerHTML = inner; talk.append(n); talk.scrollTop = talk.scrollHeight; return n; };
+const mark = n => `<svg class="i" aria-hidden="true"><use href="img/icons.svg#i-${n}"/></svg>`;
+let turn = 0;
+async function ask(kind, words) {
+  const mine = ++turn; offer.cells.clear(); offer.version++; talk.replaceChildren(); set('aistate', 'Live');
+  add('p', 'you', words); const a = ANSWERS[kind]();
+  for (const t of a.read) { await wait(420); if (mine !== turn) return; add('p', 'did', mark('check') + t); }
+  await wait(520); if (mine !== turn) return;
+  add('p', 'says', a.say.replace(/(\d) (%|kPa|rpm)/g, '$1\u00a0$2')); if (!a.cells) return;
+  for (const c of a.cells) offer.cells.set(c.j + ',' + c.i, { v: c.v, on: true });
+  offer.version++; set('aistate', `${a.cells.length} proposed`);
+  const box = add('div', 'props', ''), list = a.bulk ? [a.cells] : a.cells.map(c => [c]);
+  for (const cells of list) {
+    const c = cells[0], old = tune[c.j][c.i], row = document.createElement('label'); row.className = 'prop';
+    row.innerHTML = a.bulk ? `<input type="checkbox" checked><span>${cells.length} cells, 95\u2013100 kPa</span><i>${a.bulk}</i><em>${a.note}</em>` : `<input type="checkbox" checked><span>${RPM[c.i]} \u00d7 ${KPA[c.j]}</span><i><s>${old.toFixed(1)}</s> ${c.v.toFixed(1)}</i><em>${signed((c.v / old - 1) * 100)}</em>`;
+    row.firstChild.addEventListener('change', ev => { for (const k of cells) spotOf(k.j, k.i).on = ev.target.checked; offer.version++; row.classList.toggle('no', !ev.target.checked); count(); });
+    box.append(row);
+  }
+  const foot = document.createElement('div'); foot.className = 'pfoot'; foot.innerHTML = `<button class="btn primary" type="button">${mark('check')}<span></span></button><span>It never burns.</span>`; box.append(foot);
+  const apply = foot.firstChild, count = () => { const n = [...offer.cells.values()].filter(c => c.on).length; apply.lastChild.textContent = `Apply ${n} ${n === 1 ? 'cell' : 'cells'}`; apply.disabled = !n; }; count();
+  apply.addEventListener('click', () => {
+    const before = tune, n = [...offer.cells.values()].filter(c => c.on).length; tune = tune.map((r, j) => r.map((v, i) => spotOf(j, i)?.on ? spotOf(j, i).v : v));
+    tuneVersion++; offer.cells.clear(); offer.version++; clearAutoTune(); set('aistate', 'Live');
+    foot.innerHTML = `<span class="done">${mark('check')}Applied ${n} ${n === 1 ? 'cell' : 'cells'}, not burned</span><button class="btn" type="button">${mark('rotate-ccw')}Undo</button>`; for (const i of box.querySelectorAll('input')) i.disabled = true;
+    foot.lastChild.addEventListener('click', ev => { tune = before; tuneVersion++; clearAutoTune(); ev.currentTarget.previousSibling.textContent = 'Taken back'; ev.currentTarget.remove(); });
+  });
+  talk.scrollTop = talk.scrollHeight;
+}
+for (const b of document.querySelectorAll('[data-ask]')) b.addEventListener('click', () => ask(b.dataset.ask, b.textContent));
+// the first question asks itself when the assistant comes into view
+new IntersectionObserver((s, o) => { if (s.some(x => x.isIntersecting)) { o.disconnect(); if (!turn) ask('fuel', document.querySelector('[data-ask=fuel]').textContent); } }, { threshold: .4 }).observe($('talk'));
 
 for (let k = 0; k < 26 * HZ; k++) step(); // start with a drive already behind it
 readColours(); tell();
@@ -302,8 +368,15 @@ else if (mac) { use('arm'); navigator.userAgentData?.getHighEntropyValues?.(['ar
 else if (/Linux/.test(ua)) use('linux');
 if (mac) $('findkey').textContent = '⌘K';
 
+// ---------- A closer look at a screenshot ----------
+const big = $('big');
+for (const b of document.querySelectorAll('.gal .pic')) b.addEventListener('click', () => {
+  const shown = [...b.querySelectorAll('img')].find(i => getComputedStyle(i).display !== 'none').cloneNode(); shown.className = ''; shown.loading = 'eager'; big.replaceChildren(shown); big.showModal();
+});
+big.addEventListener('click', () => big.close());
+
 // ---------- Search: this page and the manual ----------
-const HERE = [['AutoTune', '#autotune', 'wand-sparkles'], ['Tables', '#tables', 'move-3d'], ['Log', '#log', 'activity'], ['Supported ECUs', '#ecus', 'circuit-board'], ['Compared with TunerStudio', '#compare', 'diff'], ['Download', '#download', 'download'], ['Common questions', '#questions', 'circle-question-mark']]
+const HERE = [['AI assistant', '#ai', 'sparkles'], ['AutoTune', '#autotune', 'wand-sparkles'], ['Speed', '#speed', 'zap'], ['Features', '#features', 'layers'], ['Tables', '#tables', 'move-3d'], ['Log', '#log', 'activity'], ['Supported ECUs', '#ecus', 'circuit-board'], ['Compared with TunerStudio', '#compare', 'diff'], ['Download', '#download', 'download'], ['Common questions', '#questions', 'circle-question-mark']]
   .map(([t, u, i]) => ({ t, u, i, s: 'This page' }));
 HERE.push({ t: 'Switch between dark and light', run: switchTheme, i: 'sun', s: 'Command' }, { t: 'Discord', u: 'https://discord.gg/5X7tFUfqCr', i: 'external-link', s: 'Community' }, { t: 'GitHub', u: 'https://github.com/RallyPat/LibreTune', i: 'external-link', s: 'Community' });
 let pages = null, hits = [], sel = 0;
