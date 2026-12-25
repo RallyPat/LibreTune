@@ -113,7 +113,7 @@ function drawTable(g, w, h, v, { side, top, size, cellAt, version, corner }) {
         for (let k = -ch; k < cw; k += 6) { s.moveTo(x + k, y + ch); s.lineTo(x + k + ch, y); } s.stroke(); s.restore();
       }
       s.strokeStyle = col.border; s.lineWidth = 1; s.globalAlpha = .75; s.strokeRect(x + .5, y + .5, cw, ch); s.globalAlpha = 1;
-      if (cw > 30) { s.font = font(size, c.strong ? 600 : 500); s.fillStyle = c.few ? col.muted : col.cell; s.fillText(cw > 46 ? c.v.toFixed(1) : Math.round(c.v), x + cw / 2, y + ch / 2 + 1); }
+      if (cw >= 19) { s.font = font(size, c.strong ? 600 : 500); s.fillStyle = c.few ? col.muted : col.cell; s.fillText(cw > 46 ? c.v.toFixed(1) : Math.round(c.v), x + cw / 2, y + ch / 2 + 1); }
     }
   }
   g.clearRect(0, 0, w, h); g.drawImage(v.still, 0, 0, w, h);
@@ -124,30 +124,88 @@ function drawTable(g, w, h, v, { side, top, size, cellAt, version, corner }) {
   g.globalAlpha = 1;
   const i = Math.round(e.x), j = Math.round(e.y), c = cellAt(j, i);
   g.strokeStyle = col.ring; g.lineWidth = 2.5; g.strokeRect(side + i * cw + 1, top + j * ch + 1, cw - 1, ch - 1);
-  if (cw > 30) { g.font = font(size, 600); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = col.cell; g.lineJoin = 'round'; g.strokeStyle = c.fill; g.lineWidth = 4;
+  if (cw >= 19) { g.font = font(size, 600); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = col.cell; g.lineJoin = 'round'; g.strokeStyle = c.fill; g.lineWidth = 4;
     const t = cw > 46 ? c.v.toFixed(1) : String(Math.round(c.v)), X = side + (i + .5) * cw, Y = top + (j + .5) * ch + 1; g.strokeText(t, X, Y); g.fillText(t, X, Y); }
   g.fillStyle = alpha('accent', .28); g.beginPath(); g.arc(px(e), py(e), 10, 0, 7); g.fill();
   g.fillStyle = col.accent; g.beginPath(); g.arc(px(e), py(e), 5, 0, 7); g.fill();
   g.restore();
 }
 const plainCell = (j, i) => ({ v: tune[j][i], fill: col['h' + heat(tune[j][i])] });
-// Behind the headline: a larger table, faded out by the page towards the text, with the same engine in it.
+// Project the demo tune onto an isometric mesh. Cache the surface between edits.
+// Hues from GRAPHITE_DAY. The app's surface uses 62% saturation between stops.
+const dayHues = [214, 189, 115, 66, 44, 35, 30, 27];
 view($('hero'), (g, w, h, v) => {
-  const cw = 88, ch = 44, cols = Math.ceil(w / cw), rows = Math.ceil(h / ch);
-  const value = (i, j) => { const x = (i + .5) / cols, y = (j + .5) / rows; return 40 + 46 * Math.exp(-(((x - .74) / .5) ** 2) - (((y - .36) / .6) ** 2)) + 5 * x; };
-  if (v.stale) {
-    v.still ||= document.createElement('canvas'); v.still.width = v.canvas.width; v.still.height = v.canvas.height;
-    const s = v.still.getContext('2d'), d = v.canvas.width / w; s.setTransform(d, 0, 0, d, 0, 0); s.font = font(15); s.textAlign = 'center'; s.textBaseline = 'middle';
-    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) { const n = value(i, j); s.fillStyle = col['h' + heat(n)]; s.fillRect(i * cw, j * ch, cw - 1, ch - 1); s.globalAlpha = .62; s.fillStyle = col.cell; s.fillText(n.toFixed(1), (i + .5) * cw, (j + .5) * ch + 1); s.globalAlpha = 1; }
+  const dark = isDark();
+  const project = (u, t, z) => [w * (.065 + .53 * u + .35 * t), h * (.61 + .29 * u - .22 * t - .47 * z)];
+  const point = (u, t) => {
+    const z = (lookup(tune, u * (N - 1), t * (N - 1)) - 37) / 54;
+    return [...project(u, t, z), z];
+  };
+  if (v.stale || v.version !== tuneVersion) {
+    v.version = tuneVersion;
+    v.mesh ||= document.createElement('canvas');
+    v.mesh.width = v.canvas.width; v.mesh.height = v.canvas.height;
+    const s = v.mesh.getContext('2d'), d = v.mesh.width / w;
+    s.scale(d, d);
+    const line = (a, b) => {
+      s.beginPath(); s.moveTo(a[0], a[1]); s.lineTo(b[0], b[1]); s.stroke();
+    };
+    s.font = font(w < 450 ? 9 : 11); s.textAlign = 'center'; s.fillStyle = col.muted;
+    s.strokeStyle = alpha('muted', .23);
+    for (let i = 0; i < N; i++) {
+      const t = i / (N - 1);
+      line(project(t, 0, 0), project(t, 1, 0));
+      line(project(0, t, 0), project(1, t, 0));
+      line(project(t, 0, 0), point(t, 0));
+      line(project(1, t, 0), point(1, t));
+      if (i % 3 === 0) s.fillText(RPM[i], ...project(t, -.065, -.04));
+      if (i % 3 === 2) s.fillText(KPA[i], ...project(1.035, t, -.02));
+    }
+    s.fillText('RPM', ...project(.45, -.15, -.075));
+    s.fillText('kPa', ...project(1.12, .5, -.06));
+    const steps = 44;
+    const grid = Array.from({length: steps + 1}, (_, j) =>
+      Array.from({length: steps + 1}, (_, i) => point(i / steps, j / steps)));
+    for (let j = steps; j > 0; j--) for (let i = 0; i < steps; i++) {
+      const corners = [grid[j][i], grid[j][i+1], grid[j-1][i+1], grid[j-1][i]];
+      const z = corners.reduce((sum, p) => sum + p[2], 0) / 4;
+      s.beginPath();
+      for (const [x, y] of corners) s.lineTo(x, y);
+      s.closePath();
+      if (dark) {
+        const hue = clamp(235 - z * 275, 9, 229);
+        s.fillStyle = `hsl(${hue} 72% ${12 + 23 * z}%)`;
+        s.strokeStyle = `hsl(${hue} 96% ${54 + 10 * z}%)`;
+      } else {
+        const at = clamp(z, 0, 1) * (dayHues.length - 1);
+        const k = Math.floor(at);
+        const hue = dayHues[k] + (dayHues[Math.ceil(at)] - dayHues[k]) * (at - k);
+        const slope = (corners[1][2] - corners[0][2]) - (corners[3][2] - corners[0][2]);
+        s.fillStyle = `hsl(${hue} 62% ${69 + clamp(slope * 150, -8, 8)}%)`;
+        s.strokeStyle = alpha('panel', .8);
+      }
+      s.fill();
+      s.lineWidth = w < 450 ? .48 : .8; s.stroke();
+    }
   }
-  g.clearRect(0, 0, w, h); g.drawImage(v.still, 0, 0, w, h);
-  const wide = w > 940, X = p => w * (wide ? .56 + .38 * p.x / (N - 1) : .2 + .7 * p.x / (N - 1)), Y = p => Math.min(h, 640) * (.12 + .74 * p.y / (N - 1)), tail = log.slice(-90);
-  g.strokeStyle = col.accent; g.lineWidth = 3; g.lineCap = 'round';
-  for (let k = 1; k < tail.length; k++) { g.globalAlpha = (k / tail.length) ** 1.5 * .9; g.beginPath(); g.moveTo(X(tail[k - 1]), Y(tail[k - 1])); g.lineTo(X(tail[k]), Y(tail[k])); g.stroke(); }
-  g.globalAlpha = 1; const x = X(e), y = Y(e), i = Math.floor(x / cw), j = Math.floor(y / ch);
-  g.fillStyle = col['h' + heat(value(i, j))]; g.fillRect(i * cw, j * ch, cw - 1, ch - 1); g.strokeStyle = col.ring; g.lineWidth = 2; g.strokeRect(i * cw, j * ch, cw - 1, ch - 1);
-  g.fillStyle = col.cell; g.font = font(15, 600); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(value(i, j).toFixed(1), (i + .5) * cw, (j + .5) * ch + 1);
-  g.fillStyle = alpha('accent', .28); g.beginPath(); g.arc(x, y, 11, 0, 7); g.fill(); g.fillStyle = col.accent; g.beginPath(); g.arc(x, y, 5.5, 0, 7); g.fill();
+  g.clearRect(0, 0, w, h); g.drawImage(v.mesh, 0, 0, w, h);
+  const [x,y] = point(e.x / (N-1), e.y / (N-1));
+  g.save();
+  g.strokeStyle = col.ring; g.fillStyle = dark ? col.ring : col.accent; g.lineWidth = 2;
+  g.shadowColor = dark ? '#000' : '#fff'; g.shadowBlur = 5;
+  const trail = log.slice(-75);
+  for (let i = 1; i < trail.length; i++) {
+    const a = trail[i-1], b = trail[i];
+    g.globalAlpha = i / trail.length;
+    g.beginPath();
+    g.moveTo(...point(a.x / (N-1), a.y / (N-1)));
+    g.lineTo(...point(b.x / (N-1), b.y / (N-1)));
+    g.stroke();
+  }
+  g.globalAlpha = 1;
+  g.beginPath(); g.arc(x, y, 9, 0, Math.PI * 2); g.stroke();
+  g.beginPath(); g.arc(x, y, 4, 0, Math.PI * 2); g.fill();
+  g.restore();
 });
 
 const changeCell = (j, i) => {
@@ -204,7 +262,7 @@ const surf = view($('surf'), (g, w, h, v) => {
 });
 let drag = null;
 $('surf').addEventListener('pointerdown', ev => { if (flat) return; drag = [ev.clientX, ev.clientY, yaw, pitch]; $('surf').setPointerCapture(ev.pointerId); });
-$('surf').addEventListener('pointermove', ev => { if (!drag) return; yaw = drag[2] - (ev.clientX - drag[0]) * .008; if (ev.pointerType === 'mouse') pitch = clamp(drag[3] + (ev.clientY - drag[1]) * .006, .12, 1.35); paint(surf); });
+$('surf').addEventListener('pointermove', ev => { if (!drag) return; yaw = drag[2] + (ev.clientX - drag[0]) * .008; if (ev.pointerType === 'mouse') pitch = clamp(drag[3] + (ev.clientY - drag[1]) * .006, .12, 1.35); paint(surf); });
 for (const n of ['pointerup', 'pointercancel']) $('surf').addEventListener(n, () => drag = null);
 for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('click', () => {
   flat = b.dataset.view === 'grid'; for (const o of document.querySelectorAll('[data-view]')) o.setAttribute('aria-pressed', o === b);
@@ -256,6 +314,7 @@ let told = 0;
 function tell() {
   set('tps', Math.round(e.tps) + ' %'); if (self) { slider.value = e.tps; slider.style.setProperty('--v', e.tps + '%'); }
   if (told++ % 3) return;
+  set('rev', String(Math.round(e.rpm))); set('load', String(Math.round(e.map))); set('mix', e.afr.toFixed(1));
   set('grpm', String(Math.round(e.rpm))); set('gmap', String(Math.round(e.map)));
   set('fnow', e.afr.toFixed(1)); set('ftgt', e.target.toFixed(1)); set('fused', String(at.used)); set('fmov', String(at.moving)); set('fcut', String(at.cut));
   const ready = at.hits.flat().filter(n => n >= ENOUGH).length;
@@ -264,7 +323,7 @@ function tell() {
 let accepted = 0;
 $('ataccept').addEventListener('click', () => {
   let n = 0; tune = tune.map((r, j) => r.map((v, i) => at.hits[j][i] >= ENOUGH ? (n++, +proposed(j, i).toFixed(1)) : v));
-  accepted += n; tuneVersion++; clearAutoTune(); set('atstate', `${accepted} ${accepted === 1 ? 'cell' : 'cells'} corrected; the mixture is closer to its target there`); told = 0; tell(); views.forEach(paint);
+  accepted += n; tuneVersion++; clearAutoTune(); set('atstate', `${accepted} ${accepted === 1 ? 'cell' : 'cells'} corrected`); told = 0; tell(); views.forEach(paint);
 });
 $('atreset').addEventListener('click', () => { tune = firstTune(); tuneVersion++; accepted = 0; clearAutoTune(); set('atstate', 'Collecting samples'); told = 0; tell(); views.forEach(paint); });
 
@@ -281,9 +340,9 @@ const ANSWERS = {
     for (const p of log) if (!p.cut && !p.moving && p.afr < 18) { const k = Math.round(p.y) + ',' + Math.round(p.x); (cells.get(k) || cells.set(k, []).get(k)).push(p.afr / p.target); }
     const off = [...cells].filter(([, a]) => a.length >= 12).map(([k, a]) => { const [j, i] = k.split(',').map(Number); return { j, i, by: (sum(a, x => x) / a.length - 1) * 100 }; }).filter(c => Math.abs(c.by) >= 1).sort((a, b) => Math.abs(b.by) - Math.abs(a.by)).slice(0, 5);
     const read = ['Read VE Table', 'Read AFR Target Table', 'Looked at the log'];
-    if (!off.length) return { read, say: 'Nowhere that matters. Every cell the engine stayed in was within 1 % of its target over the last 30 seconds. I would not change anything yet; drive somewhere new and ask again.' };
+    if (!off.length) return { read, say: 'No cell with enough samples deviated by 1% or more. Try a different throttle position to collect more samples.' };
     const worst = off[0], others = off.length - 1;
-    return { read, say: `Most of all at <b>${RPM[worst.i]} rpm and ${KPA[worst.j]} kPa</b>, where the mixture ran ${Math.abs(worst.by).toFixed(1)} % ${worst.by > 0 ? 'leaner' : 'richer'} than its target.${others ? ` ${others} more ${others === 1 ? 'cell is' : 'cells are'} off by over 1 %.` : ''} I would correct ${off.length === 1 ? 'it' : 'them'} by what the log shows.`, cells: off.map(c => ({ j: c.j, i: c.i, v: +(tune[c.j][c.i] * (1 + c.by / 100)).toFixed(1) })) };
+    return { read, say: `The largest deviation was at <b>${RPM[worst.i]} rpm and ${KPA[worst.j]} kPa</b>, where the mixture ran ${Math.abs(worst.by).toFixed(1)} % ${worst.by > 0 ? 'leaner' : 'richer'} than its target.${others ? ` ${others} more ${others === 1 ? 'cell is' : 'cells are'} off by over 1 %.` : ''}`, cells: off.map(c => ({ j: c.j, i: c.i, v: +(tune[c.j][c.i] * (1 + c.by / 100)).toFixed(1) })) };
   },
   log() {
     const top = log.reduce((a, b) => b.rpm > a.rpm ? b : a), cuts = log.filter((p, n) => p.cut && !log[n - 1]?.cut).length, load = log.filter(p => p.map > 85 && !p.moving && !p.cut), lean = load.length ? load.reduce((a, b) => b.afr / b.target > a.afr / a.target ? b : a) : null;
@@ -291,7 +350,7 @@ const ANSWERS = {
   },
   load() {
     const cells = []; for (const j of [10, 11]) for (let i = 4; i < N; i++) cells.push({ j, i, v: +(tune[j][i] * 1.02).toFixed(1) });
-    return { read: ['Read VE Table'], say: 'I can raise the top two rows, <b>95 and 100 kPa</b>, by 2 % from 2800 rpm up. That is a small step to the rich side: a little cooler and safer, and it may cost some power. Check the mixture on the next pull before going further.', cells, bulk: '+2.0 %', note: 'Caution' };
+    return { read: ['Read VE Table'], say: 'I can raise the top two rows, <b>95 and 100 kPa</b>, by 2 % from 2800 rpm up. This adds fuel and may reduce power. Check the mixture on the next pull before going further.', cells, bulk: '+2.0 %', note: 'Caution' };
   }
 };
 const talk = $('talk'), wait = ms => new Promise(r => setTimeout(r, calm.matches ? 0 : ms));
@@ -319,7 +378,7 @@ async function ask(kind, words) {
     const before = tune, n = [...offer.cells.values()].filter(c => c.on).length; tune = tune.map((r, j) => r.map((v, i) => spotOf(j, i)?.on ? spotOf(j, i).v : v));
     tuneVersion++; offer.cells.clear(); offer.version++; clearAutoTune(); set('aistate', 'Live');
     foot.innerHTML = `<span class="done">${mark('check')}Applied ${n} ${n === 1 ? 'cell' : 'cells'}, not burned</span><button class="btn" type="button">${mark('rotate-ccw')}Undo</button>`; for (const i of box.querySelectorAll('input')) i.disabled = true;
-    foot.lastChild.addEventListener('click', ev => { tune = before; tuneVersion++; clearAutoTune(); ev.currentTarget.previousSibling.textContent = 'Taken back'; ev.currentTarget.remove(); });
+    foot.lastChild.addEventListener('click', ev => { tune = before; tuneVersion++; clearAutoTune(); ev.currentTarget.previousSibling.textContent = 'Undone'; ev.currentTarget.remove(); });
   });
   talk.scrollTop = talk.scrollHeight;
 }
@@ -355,28 +414,41 @@ const NAMES = {
   win: ['Download for Windows', 'Also for <a href="#download">Mac and Linux</a>'],
   arm: ['Download for Mac', 'For Apple Silicon, M1 or newer. <a href="#download">Intel Mac, Windows or Linux?</a>'],
   intel: ['Download for Mac', 'For Intel Macs. <a href="#download">Apple Silicon, Windows or Linux?</a>'],
-  linux: ['Download for Linux', 'An AppImage, for any distribution. <a href="#download">.deb, Windows or Mac?</a>']
+  linux: ['Download for Linux', 'AppImage · <a href="#download">.deb, Windows or Mac?</a>']
 };
 function use(os) {
   for (const r of document.querySelectorAll('.os')) r.classList.toggle('you', r.dataset.os === os);
   $('go').href = document.querySelector(`[data-os=${os}] .btn`).href; $('gotext').textContent = NAMES[os][0]; $('alt').innerHTML = NAMES[os][1];
 }
 const ua = navigator.userAgent, mac = /Mac/.test(ua), touch = /Android|iPhone|iPad|iPod/.test(ua) || (mac && navigator.maxTouchPoints > 1);
-if (touch) $('alt').innerHTML = 'LibreTune runs on a computer: <a href="#download">Windows, Mac or Linux</a>';
+if (touch) $('alt').innerHTML = 'Available for <a href="#download">Windows, Mac or Linux</a>';
 else if (/Windows/.test(ua)) use('win');
 else if (mac) { use('arm'); navigator.userAgentData?.getHighEntropyValues?.(['architecture']).then(v => v.architecture === 'x86' && use('intel')).catch(() => { }); }
 else if (/Linux/.test(ua)) use('linux');
 if (mac) $('findkey').textContent = '⌘K';
 
 // ---------- A closer look at a screenshot ----------
+const shot = document.querySelector('.shot');
+const overview = [...shot.children];
+const tabs = document.querySelectorAll('.views button');
+for (const tab of tabs) tab.addEventListener('click', () => {
+  for (const other of tabs) other.setAttribute('aria-pressed', other === tab);
+  const name = tab.dataset.image;
+  const source = name ? document.querySelector(`.gal img[src$="/${name}-night.webp"]`).parentElement.children : overview;
+  shot.replaceChildren(...Array.from(source, img => {
+    const copy = img.cloneNode();
+    copy.loading = 'eager';
+    return copy;
+  }));
+});
 const big = $('big');
-for (const b of document.querySelectorAll('.gal .pic')) b.addEventListener('click', () => {
+for (const b of document.querySelectorAll('.pic, .shot')) b.addEventListener('click', () => {
   const shown = [...b.querySelectorAll('img')].find(i => getComputedStyle(i).display !== 'none').cloneNode(); shown.className = ''; shown.loading = 'eager'; big.replaceChildren(shown); big.showModal();
 });
 big.addEventListener('click', () => big.close());
 
 // ---------- Search: this page and the manual ----------
-const HERE = [['AI assistant', '#ai', 'sparkles'], ['AutoTune', '#autotune', 'wand-sparkles'], ['Speed', '#speed', 'zap'], ['Features', '#features', 'layers'], ['Tables', '#tables', 'move-3d'], ['Log', '#log', 'activity'], ['Supported ECUs', '#ecus', 'circuit-board'], ['Compared with TunerStudio', '#compare', 'diff'], ['Download', '#download', 'download'], ['Common questions', '#questions', 'circle-question-mark']]
+const HERE = [['AI assistant', '#ai', 'sparkles'], ['MCP server and Lua scripts', '#mcp', 'plug'], ['AutoTune', '#autotune', 'wand-sparkles'], ['Speed and performance', '#speed', 'zap'], ['Firmware updates: OpenBLT and USB DFU', '#firmware', 'cpu'], ['Features', '#features', 'layers'], ['Tables', '#tables', 'move-3d'], ['Log', '#log', 'activity'], ['Supported ECUs', '#ecus', 'circuit-board'], ['Compared with TunerStudio', '#compare', 'diff'], ['Download', '#download', 'download'], ['Common questions', '#questions', 'circle-question-mark']]
   .map(([t, u, i]) => ({ t, u, i, s: 'This page' }));
 HERE.push({ t: 'Switch between dark and light', run: switchTheme, i: 'sun', s: 'Command' }, { t: 'Discord', u: 'https://discord.gg/5X7tFUfqCr', i: 'external-link', s: 'Community' }, { t: 'GitHub', u: 'https://github.com/RallyPat/LibreTune', i: 'external-link', s: 'Community' });
 let pages = null, hits = [], sel = 0;
@@ -410,3 +482,17 @@ q.addEventListener('keydown', ev => {
 });
 pal.addEventListener('click', ev => { if (ev.target === pal) pal.close(); });
 addEventListener('keydown', ev => { if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && 'kp'.includes(ev.key.toLowerCase())) { ev.preventDefault(); openSearch(); } });
+
+// Compact navigation
+const menu = document.querySelector('.menu');
+const menuOpen = () => menu.getAttribute('aria-expanded') === 'true';
+menu.addEventListener('click', () => menu.setAttribute('aria-expanded', !menuOpen()));
+document.addEventListener('click', event => {
+  if (!menu.contains(event.target)) menu.setAttribute('aria-expanded', 'false');
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && menuOpen()) {
+    menu.setAttribute('aria-expanded', 'false');
+    menu.focus();
+  }
+});
