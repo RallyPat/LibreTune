@@ -16,6 +16,14 @@ pub const FEED: &str = match option_env!("LIBRETUNE_UPDATE_FEED") {
     None => "https://github.com/RallyPat/LibreTune/releases/latest/download/latest.json",
 };
 
+/// The newest nightly build's, for copies that are nightlies themselves
+/// (written by `.github/workflows/nightly.yml`).
+/// (`LIBRETUNE_UPDATE_NIGHTLY_FEED` at build time, as for [`FEED`].)
+pub const NIGHTLY_FEED: &str = match option_env!("LIBRETUNE_UPDATE_NIGHTLY_FEED") {
+    Some(feed) => feed,
+    None => "https://github.com/RallyPat/LibreTune/releases/download/nightly/latest.json",
+};
+
 /// The key the release's files are signed with; nothing else is installed.
 /// (`LIBRETUNE_UPDATE_KEY` at build time, as for [`FEED`].)
 pub const PUBLIC_KEY: &str = match option_env!("LIBRETUNE_UPDATE_KEY") {
@@ -24,7 +32,17 @@ pub const PUBLIC_KEY: &str = match option_env!("LIBRETUNE_UPDATE_KEY") {
 };
 
 /// Where a person downloads the newest release.
-pub const RELEASES: &str = "https://github.com/RallyPat/LibreTune/releases/latest";
+const RELEASES: &str = "https://github.com/RallyPat/LibreTune/releases/latest";
+
+/// Where a person downloads the newest nightly.
+const NIGHTLIES: &str = "https://github.com/RallyPat/LibreTune/releases/tag/nightly";
+
+/// Whether `version` is a nightly build's ("0.2.0-nightly.20261225").
+pub fn is_nightly(version: &str) -> bool {
+    version
+        .split_once('-')
+        .is_some_and(|(_, pre)| pre.starts_with("nightly"))
+}
 
 /// The newest release.
 #[derive(Debug, Clone, PartialEq)]
@@ -47,8 +65,7 @@ pub struct Package {
 }
 
 /// How a copy of LibreTune was installed, where it can be replaced in place.
-/// (A .deb belongs to the package manager and a portable .exe to nobody:
-/// those are downloaded.)
+/// (A .deb belongs to the package manager: that is downloaded.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Installer {
     /// macOS: the app bundle.
@@ -57,6 +74,8 @@ pub enum Installer {
     /// Windows' setup .exe.
     Nsis,
     Msi,
+    /// Windows' .exe that runs without installing.
+    Portable,
 }
 
 impl Installer {
@@ -67,6 +86,7 @@ impl Installer {
             Installer::AppImage => ("appimage", ".AppImage"),
             Installer::Nsis => ("nsis", ".exe"),
             Installer::Msi => ("msi", ".msi"),
+            Installer::Portable => ("portable", ".exe"),
         }
     }
 }
@@ -74,14 +94,41 @@ impl Installer {
 impl Release {
     /// The file that updates a copy installed with `installer` on `system`
     /// ("linux", "darwin", "windows") and `arch` ("x86_64", "aarch64"). The
-    /// general "<system>-<arch>" file counts only when it is of that kind.
+    /// general "<system>-<arch>" file counts only when it is of that kind
+    /// (never for a portable .exe: Windows' general file is the setup .exe,
+    /// which looks the same).
     pub fn package(&self, system: &str, arch: &str, installer: Installer) -> Option<&Package> {
         let (name, ending) = installer.names();
         let general = format!("{system}-{arch}");
         self.packages
             .get(&format!("{general}-{name}"))
-            .or_else(|| self.packages.get(&general))
+            .or_else(|| {
+                let any = installer != Installer::Portable;
+                any.then(|| self.packages.get(&general)).flatten()
+            })
             .filter(|p| p.url.ends_with(ending))
+    }
+
+    /// What to call it: "LibreTune 0.3.0", or a nightly by its day.
+    pub fn title(&self) -> String {
+        let day = self
+            .version
+            .split_once("-nightly.")
+            .map(|(_, day)| day)
+            .filter(|d| d.len() == 8 && d.bytes().all(|b| b.is_ascii_digit()));
+        match day {
+            Some(d) => format!("The nightly build of {}-{}-{}", &d[..4], &d[4..6], &d[6..]),
+            None => format!("LibreTune {}", self.version),
+        }
+    }
+
+    /// The page to download it from.
+    pub fn page(&self) -> &'static str {
+        if is_nightly(&self.version) {
+            NIGHTLIES
+        } else {
+            RELEASES
+        }
     }
 }
 
@@ -133,6 +180,17 @@ pub fn outcome(current: &str, release: Release) -> UpdateCheck {
     }
 }
 
+/// What to offer a copy at version `current`, from the releases' feed and,
+/// for a nightly, the nightlies': whichever is newer. A release counts as
+/// newer than the nightlies before it, so a nightly moves on to it.
+pub fn newest(current: &str, release: Release, nightly: Option<Release>) -> UpdateCheck {
+    let best = match nightly {
+        Some(n) if is_newer(&release.version, &n.version) => n,
+        _ => release,
+    };
+    outcome(current, best)
+}
+
 /// Whether `candidate` is a later version than `current` ("1.2.10" after
 /// "1.2.9"; "1.3.0" after "1.3.0-beta.2"; a leading "v" ignored).
 pub fn is_newer(current: &str, candidate: &str) -> bool {
@@ -166,7 +224,8 @@ pub fn is_newer(current: &str, candidate: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        is_newer, outcome, parse_feed, Installer, Package, Release, UpdateCheck, PUBLIC_KEY,
+        is_newer, is_nightly, newest, outcome, parse_feed, Installer, Package, Release,
+        UpdateCheck, PUBLIC_KEY,
     };
 
     #[test]
@@ -179,6 +238,33 @@ mod tests {
         assert!(!is_newer("1.3.0", "1.3.0-beta.2"));
         assert!(is_newer("1.3.0-beta.1", "1.3.0-beta.2"));
         assert!(is_newer("1.2", "1.2.1"));
+    }
+
+    #[test]
+    fn a_nightly_is_offered_the_next_nightly_until_a_release_passes_it() {
+        let at = |v: &str| parse_feed(&format!(r#"{{"version":"{v}"}}"#)).unwrap();
+        let offered = |current, release, nightly: Option<&str>| match newest(
+            current,
+            at(release),
+            nightly.map(at),
+        ) {
+            UpdateCheck::Available(r) => Some(r.version),
+            UpdateCheck::UpToDate { .. } => None,
+        };
+        let (old, new) = ("0.2.0-nightly.20261225", "0.2.0-nightly.20261226");
+        assert!(is_nightly(old) && !is_nightly("0.2.0") && !is_nightly("0.2.0-beta.1"));
+        assert_eq!(offered(old, "0.1.2", Some(new)).as_deref(), Some(new));
+        assert_eq!(offered(new, "0.1.2", Some(new)), None);
+        // No nightly feed yet: the releases alone.
+        assert_eq!(offered(old, "0.1.2", None), None);
+        assert_eq!(offered(old, "0.2.0", Some(new)).as_deref(), Some("0.2.0"));
+        // The nightlies after a release count up from it.
+        let next = "0.2.1-nightly.20270102";
+        assert_eq!(offered(old, "0.2.0", Some(next)).as_deref(), Some(next));
+        assert!(at(new).page().ends_with("/tag/nightly"));
+        assert!(at("0.2.0").page().ends_with("/latest"));
+        assert_eq!(at(new).title(), "The nightly build of 2026-12-26");
+        assert_eq!(at("0.2.0").title(), "LibreTune 0.2.0");
     }
 
     #[test]
@@ -251,6 +337,8 @@ mod tests {
         );
         // …but an .msi install isn't given the setup .exe.
         assert_eq!(url("windows", "x86_64", Installer::Msi), None);
+        // …nor is a portable .exe, whose name ends the same.
+        assert_eq!(url("windows", "x86_64", Installer::Portable), None);
         assert_eq!(url("darwin", "x86_64", Installer::App), None);
     }
 

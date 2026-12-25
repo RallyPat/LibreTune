@@ -384,6 +384,48 @@ impl Workspace {
                 }
                 continue;
             }
+            // "Quit:<seconds>": quit as the menu does, to see what quitting
+            // does (an update installed by itself).
+            if let Some(after) = label.strip_prefix("Quit:") {
+                let after = Duration::from_secs(after.parse().unwrap_or(10));
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(after).await;
+                    let _ = this.update(cx, |this, cx| this.leave(None, cx));
+                })
+                .detach();
+                continue;
+            }
+            // "Update" shows the bar for a made-up newer version (nothing is
+            // fetched), "Update:nightly" for a nightly, "Update:later" the
+            // reminder after Later; "Update:getting", "Update:failed" those.
+            if let Some(rest) = label.strip_prefix("Update") {
+                use crate::about::{set_install, Install};
+                let nightly = rest == ":nightly";
+                let version = if nightly {
+                    "0.3.0-nightly.20270102"
+                } else {
+                    "0.3.0"
+                };
+                cx.set_global(crate::about::Updates(crate::about::Check::Done(
+                    libretune_core::updates::UpdateCheck::Available(debug_release(version)),
+                )));
+                match rest {
+                    ":later" => crate::about::later(cx),
+                    ":getting" => set_install(
+                        Install::Downloading {
+                            done: 0.43,
+                            background: false,
+                        },
+                        cx,
+                    ),
+                    ":failed" => set_install(
+                        Install::Failed("Couldn't download the update: no network".into()),
+                        cx,
+                    ),
+                    _ => {}
+                }
+                continue;
+            }
             // "About" opens Settings › About; "About:new" with a made-up newer
             // release found (nothing is fetched); "About:install" installs
             // what the feed has, for a copy built with a test feed and key.
@@ -408,28 +450,7 @@ impl Workspace {
                 }
                 if rest == ":new" {
                     cx.set_global(crate::about::Updates(crate::about::Check::Done(
-                        libretune_core::updates::UpdateCheck::Available(
-                            libretune_core::updates::Release {
-                                version: "0.3.0".into(),
-                                notes: Some(
-                                    "- Table Compare and Tune File Diff as tabs\n\
-                                     - The firmware tab\n\
-                                     - Settings › Language"
-                                        .into(),
-                                ),
-                                date: None,
-                                // For a Mac app, to see its button.
-                                packages: ["aarch64", "x86_64"]
-                                    .map(|arch| {
-                                        let package = libretune_core::updates::Package {
-                                            url: "https://example.invalid/a.app.tar.gz".into(),
-                                            signature: String::new(),
-                                        };
-                                        (format!("darwin-{arch}"), package)
-                                    })
-                                    .into(),
-                            },
-                        ),
+                        libretune_core::updates::UpdateCheck::Available(debug_release("0.3.0")),
                     )));
                 }
                 self.open_settings_at(Some(Section::About), cx);
@@ -781,4 +802,26 @@ fn debug_tests() -> Vec<(f64, f64, f64)> {
         }
     }
     out
+}
+
+/// A made-up newer version, for the update bar and Settings › About.
+fn debug_release(version: &str) -> libretune_core::updates::Release {
+    let package = |ending: &str| libretune_core::updates::Package {
+        url: format!("https://example.invalid/a{ending}"),
+        signature: String::new(),
+    };
+    libretune_core::updates::Release {
+        version: version.into(),
+        notes: Some(
+            "### Added\n\n- Table Compare and Tune File Diff as tabs\n\
+             - The firmware tab, with **DFU recovery**\n\n\
+             ### Fixed\n\n- The 3D view starts from the low end ([#455](https://github.com/RallyPat/LibreTune/pull/455))"
+                .into(),
+        ),
+        date: None,
+        // For a Mac app, to see its button.
+        packages: ["aarch64", "x86_64"]
+            .map(|arch| (format!("darwin-{arch}"), package(".app.tar.gz")))
+            .into(),
+    }
 }

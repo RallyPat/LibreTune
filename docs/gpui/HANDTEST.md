@@ -92,7 +92,7 @@ ECU unless they say otherwise.
 - [x] **About** — Help › About LibreTune, then Check now; also Tools ›
   Check for Updates…. Look for: the version and build; GitHub and
   Documentation open the browser; the check answers (or, with Wi-Fi off,
-  says it couldn't). At start, a toast only if a newer version exists.
+  says it couldn't). At start, a bar only if a newer version exists.
 
 ## Workspace (M9, from 2026-12-21)
 
@@ -221,10 +221,20 @@ ECU unless they say otherwise.
   real graphics card too); the app's icon in the taskbar and the installer, the title-bar menus, a changed shortcut or language
   showing in them, the narrowest window, a serial connection, file dialogs. Look for: one LibreTune where the Tauri app
   was installed before.
-- [ ] **Install and restart** — needs a signed release, or a build with a test
-  feed (CONTRIBUTING.md, Release Builds). Change a value first. Look for: the
+- [ ] **Update and restart** — needs a signed newer version, or a build with a
+  test feed (CONTRIBUTING.md, Release Builds). First Later: the bar goes and
+  "Update available" in the status bar brings it back. Then change a value
+  and update. Look for: the
   question about unburned changes; the new version running with everything as
   it was.
+- [ ] **Install updates automatically** — the same, with the setting on
+  (Settings › About). Look for: the bar saying it is downloaded; nothing
+  restarting by itself; after quitting and opening again, the new version.
+- [ ] **Updating on Windows and Linux** (for other testers) — both ways, with
+  the portable `.exe`, the setup `.exe` and the AppImage. Look for: the new
+  version in the same place; after quitting, the setup `.exe` doesn't open the
+  app again; `LibreTune….old` beside the portable `.exe` gone after the next
+  start.
 
 ## Hardware
 

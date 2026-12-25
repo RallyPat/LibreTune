@@ -499,6 +499,7 @@ impl SettingsView {
                     .into_any_element(),
                 None,
             ),
+            Setting::AutoUpdate => (crate::about::auto_control(self.backend(cx), lt, cx), None),
             Setting::StatusBar | Setting::Shortcuts | Setting::Sidebar => {
                 self.layout_control(setting, lt, cx)
             }

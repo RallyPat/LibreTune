@@ -117,6 +117,7 @@ case "$target" in
     ;;
   *-windows-*)
     take "$bin/libretune.exe" LibreTune-portable.exe
+    updatable+=("$out/LibreTune-portable.exe")
     if [ "$portable" -eq 0 ]; then
       formats="${formats:-nsis,wix}"
       package "$formats"

@@ -13,6 +13,25 @@ relevant.
 
 ## [Unreleased]
 
+### 2026-12-25 — Easier updates
+
+#### Added
+
+- **Install updates automatically** (Settings › About, off by default):
+  downloads a newer version in the background and installs it on quitting. It
+  never restarts by itself.
+- **Nightlies update themselves.** The nightly workflow signs its builds and
+  publishes a `latest.json`; a nightly is offered newer nightlies and the next
+  release, a release only releases.
+- The portable Windows `.exe` can update itself.
+
+#### Changed
+
+- A newer version is offered in a bar that stays until it is answered, in place
+  of a toast. After Later, the status bar keeps a reminder.
+- What is new is shown in the app, formatted, instead of a link to the release.
+- Nightly versions count up from the next release (`scripts/nightly-version.sh`).
+
 ### 2026-12-22 — A native app
 
 #### Changed

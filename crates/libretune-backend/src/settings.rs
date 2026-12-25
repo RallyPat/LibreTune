@@ -55,6 +55,10 @@ pub struct Settings {
     /// welcome screen.
     #[serde(default = "default_true")]
     pub open_last_project: bool,
+    /// Download a newer version by itself and install it on quitting. Off:
+    /// it is only offered.
+    #[serde(default)]
+    pub auto_update: bool,
     #[serde(default)]
     pub last_project_path: Option<String>,
     #[serde(default)]
@@ -481,6 +485,7 @@ fn default_settings() -> Settings {
         status_bar_channels: Vec::new(),
         show_all_help_icons: default_true(),
         open_last_project: default_true(),
+        auto_update: false,
         last_project_path: None,
         last_active_tab: None,
         sidebar_visible: default_true(),
@@ -806,6 +811,9 @@ fn apply_setting(settings: &mut Settings, key: &str, value: &str) -> Result<(), 
         // Session persistence
         "open_last_project" => {
             settings.open_last_project = value.parse().map_err(|_| "Invalid boolean value")?
+        }
+        "auto_update" => {
+            settings.auto_update = value.parse().map_err(|_| "Invalid boolean value")?
         }
         "last_project_path" => {
             settings.last_project_path = if value.is_empty() {
@@ -1220,6 +1228,7 @@ mod command_tests {
             ("table_trail_fade_sec", "3.5", json!(3.5)),
             ("controller_commands_allowed", "true", json!(true)),
             ("open_last_project", "false", json!(false)),
+            ("auto_update", "true", json!(true)),
             ("last_project_path", "/p", json!("/p")),
             ("last_active_tab", "ve", json!("ve")),
             ("sidebar_visible", "false", json!(false)),

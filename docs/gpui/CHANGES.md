@@ -216,11 +216,13 @@ installer with `scripts/package.sh`.
 
 ### About and updates
 
-- **About** — a Settings section instead of a dialog: version and build, GitHub and Documentation, the licence, and the update check. Help › About LibreTune and Tools › Check for Updates… open it. A newer release shows its notes. The quiet check at start stays, as a toast. Test: Help › About LibreTune, Check now. Look for: "LibreTune 0.1.0 is the newest" or the newer version's notes; offline, a plain "Couldn't check".
+- **About** — a Settings section instead of a dialog: version and build, GitHub and Documentation, the licence, and the update check. Help › About LibreTune and Tools › Check for Updates… open it. A newer version shows its notes, formatted. Test: Help › About LibreTune, Check now. Look for: "LibreTune 0.1.0 is the newest" or the newer version's notes; offline, a plain "Couldn't check".
 
 ![Settings › About](screenshots/about.png)
 
-- **Install and restart** — as on main, and it asks first when the tune isn't burned or a log is running (main restarted at once), then shows the download's progress. A `.deb` or portable `.exe` gets a link to the download instead of failing. Test: only with a signed release to update to. Look for: the new version in About, everything open as it was. *(waiting for the hand test)*
+- **A newer version is offered in a bar** under the title bar, with What's new, Later and Update and restart. It stays until you answer (main: a toast that went away after 10 s). After Later, the status bar keeps "Update available". It asks first when the tune isn't burned or a log is running (main restarted at once), then shows the download's progress. A `.deb` gets a Download button. Test: only with a signed newer version. Look for: the new version in About, everything open as it was. *(waiting for the hand test)*
+- **Install updates automatically** — new, in Settings › About, off to begin with. Downloads in the background, says so in the bar, and installs on quitting. Test: turn it on with a newer version out, quit, open again. Look for: no restart by itself; the new version after opening. *(waiting for the hand test)*
+- **Nightlies update themselves** — new: a nightly is offered the next nightly, a release only releases. The portable Windows `.exe` can now replace itself too. *(waiting for the first signed nightly)*
 
 ### Installers and building
 
