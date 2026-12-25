@@ -629,7 +629,7 @@ dropped.
 ### 3D table view — `components/tables/TableEditor3D.tsx`, `components/tables/3d/SceneComponents.tsx`
 - [x] Toggle from the table editor; Back to 2D *(GPUI: Grid | 3D switch in the table's heading; built, hand-tested 2026-12-17)*
 - [ ] Surface with heatmap colours, normalized axes; Wireframe and Show Cells toggles; fullscreen *(GPUI: drawn in 2D (core `table_surface` projects, farthest first, shaded by the light), heat hues of the theme; bins spaced by value; no wireframe/cells toggles or fullscreen yet)*
-- [ ] Rotate, zoom, pan (damped); click a face selects the cell (also in 2D) *(GPUI: drag turns and tilts, scroll zooms, double-click resets; it starts facing as the grid reads (the grid's top row at the back, or at the front with "zero at the bottom"); no pan or picking yet)*
+- [ ] Rotate, zoom, pan (damped); click a face selects the cell (also in 2D) *(GPUI: drag turns and tilts, scroll zooms, double-click resets; it starts from the low end of both axes, whichever way up the grid is (since 2026-12-24; before, it followed the grid); no pan or picking yet)*
 - [ ] Selected-cell outline, live-cell marker, 3D trail *(GPUI: selected values as dots; the value being edited marked like TS's, with a value tag and a drop line, and its bins, value and value when opened in the corner; arrows move it, `<` `>` step it, typing sets it; live point with a drop line to the floor (moves at most 10×/s); no trail yet)*
 - [ ] Axis box, floor grid, X/Y/Z labels with units, corner bin values; Y-axis-bottom mirroring
 - [ ] Info bar (range, size, hint); hover tooltip (X, Y, value) *(React: dead)*

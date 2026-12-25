@@ -101,6 +101,9 @@ ECU unless they say otherwise.
 
 ## Workspace (M9, from 2026-12-21)
 
+- [x] **⌘P finds anything too** — press ⌘P, and again; then ⌘P while typing in
+  a table and in the Lua editor. Look for: the same search as ⌘K, opening and
+  closing; the title bar and View menu still showing ⌘K.
 - [x] **Find anything (⌘K)** — press ⌘K (or click the title bar's search),
   type "idle tar", move with ↑↓, Enter on a field; again with ⌘Enter on a
   table; Tab to narrow to one group; ">" then a command's name; Enter on a
@@ -187,6 +190,9 @@ ECU unless they say otherwise.
   page and as a tab, then make the window small. Look for: all rows at once
   when they fit; the usual size and scrolling when they don't; typing, the
   selection and the live cell still in the right place.
+- [ ] **Flip a table** — VE table, ⋯ › Put the First Bin at the Bottom, then
+  back. Look for: low load at the bottom, the arrows still going the way they
+  point; other tables flipped too; no such row in 3D.
 - [ ] **Table colours** — Settings › Appearance › Table colours: switch between
   Calm and Vivid with the VE table open, in Grid and 3D, night and day. Look
   for: Calm exactly as before; Vivid's numbers, selection and live trail easy

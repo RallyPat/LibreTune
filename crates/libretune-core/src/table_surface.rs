@@ -152,26 +152,29 @@ fn spread(bins: &[f64], count: usize) -> Vec<f64> {
         .collect()
 }
 
+/// Whether a surface's first row is the one nearest the viewer from the
+/// default side: it is, unless the bins fall.
+pub fn first_row_near(y_bins: &[f64]) -> bool {
+    match (y_bins.first(), y_bins.last()) {
+        (Some(first), Some(last)) => first <= last,
+        _ => true,
+    }
+}
+
 /// The surface of `z` (`z[row][col]`) over `x_bins` (columns) and
 /// `y_bins` (rows), seen from `camera`.
 ///
-/// `first_row_near` puts the first row nearest the viewer, as a grid with
-/// its first row at the bottom reads; else it is farthest away, as a grid
-/// with it at the top does (seen from the default side).
-pub fn surface(
-    x_bins: &[f64],
-    y_bins: &[f64],
-    z: &[Vec<f64>],
-    camera: Camera,
-    first_row_near: bool,
-) -> Surface {
+/// From the default side the lowest Y bin is nearest the viewer, whichever
+/// way up the grid is: seen from the high end, the hill hides what is
+/// behind it.
+pub fn surface(x_bins: &[f64], y_bins: &[f64], z: &[Vec<f64>], camera: Camera) -> Surface {
     let rows = z.len();
     let cols = z.first().map_or(0, Vec::len);
     let (lo, hi) = crate::table_grid::value_range(z);
     let projector = Projector { camera, lo, hi };
     let xs = spread(x_bins, cols);
     let mut ys = spread(y_bins, rows);
-    if !first_row_near {
+    if !first_row_near(y_bins) {
         for y in &mut ys {
             *y = -*y;
         }
@@ -398,7 +401,6 @@ mod tests {
             &[1.0, 2.0, 3.0],
             &z,
             Camera::default(),
-            true,
         );
         assert_eq!(s.quads.len(), 3 * 2);
         assert!(s.quads.windows(2).all(|w| w[0].depth >= w[1].depth));
@@ -416,7 +418,7 @@ mod tests {
         let bins: Vec<f64> = (0..8).map(|i| i as f64).collect();
         for step in 0..16 {
             let camera = Camera::default().turned(step as f64 * 0.13, step as f64 * 0.05);
-            let s = surface(&bins, &bins, &z, camera, true);
+            let s = surface(&bins, &bins, &z, camera);
             for &(x, y) in s.points.iter().flatten().chain(&s.floor) {
                 assert!(x.abs() <= 1.0 && y.abs() <= 1.0, "{step}: {x}, {y}");
             }
@@ -430,7 +432,7 @@ mod tests {
             yaw: 0.0,
             ..Camera::default()
         };
-        let s = surface(&[0.0, 1.0], &[0.0, 1.0], &z, camera, true);
+        let s = surface(&[0.0, 1.0], &[0.0, 1.0], &z, camera);
         // Screen y grows downwards.
         assert!(s.points[0][1].1 < s.points[0][0].1);
         let (top, floor) = s.point(1.0, 0.0, 100.0);
@@ -441,13 +443,7 @@ mod tests {
     #[test]
     fn a_flat_table_faces_up_and_tilting_stays_in_range() {
         let z = vec![vec![5.0; 3]; 3];
-        let s = surface(
-            &[0.0, 1.0, 2.0],
-            &[0.0, 1.0, 2.0],
-            &z,
-            Camera::default(),
-            true,
-        );
+        let s = surface(&[0.0, 1.0, 2.0], &[0.0, 1.0, 2.0], &z, Camera::default());
         let light = s.quads[0].light;
         assert!(s.quads.iter().all(|q| (q.light - light).abs() < 1e-9));
         assert!(light > 0.5);
@@ -467,11 +463,10 @@ mod tests {
         assert_eq!(spread(&[], 2), vec![-1.0, 1.0]);
     }
 
-    /// Seen from the default side, the surface reads like the grid: the
-    /// first column on the left, and the first row near the viewer or
-    /// away from them as the grid puts it at the bottom or the top.
+    /// Seen from the default side, the first column is on the left and the
+    /// lowest Y bin nearest the viewer, whichever row it is in.
     #[test]
-    fn the_default_view_reads_like_the_grid() {
+    fn the_default_view_is_from_the_low_end() {
         let z = vec![vec![0.0; 3]; 3];
         let bins = [0.0, 1.0, 2.0];
         let depth = |s: &Surface, row: usize| {
@@ -482,8 +477,10 @@ mod tests {
                 .unwrap()
         };
         let x_of = |s: &Surface, col: usize| s.points[1][col].0;
-        for near in [true, false] {
-            let s = surface(&bins, &bins, &z, Camera::default(), near);
+        let falling = [2.0, 1.0, 0.0];
+        for (y_bins, near) in [(bins, true), (falling, false)] {
+            assert_eq!(first_row_near(&y_bins), near);
+            let s = surface(&bins, &y_bins, &z, Camera::default());
             assert!(x_of(&s, 0) < x_of(&s, 2), "first column on the left");
             let first_nearer = depth(&s, 0) < depth(&s, 1);
             assert_eq!(first_nearer, near, "first row near: {near}");
