@@ -88,16 +88,16 @@
 
 <section class="wrap split" id="speed">
 <div class="text"><h2>Fast, because it is built new</h2>
-<p>LibreTune is written in Rust and drawn by the graphics card. There is no Java to install and no web browser hidden inside.</p>
-<p>Gauges and trails move at your screen's own rate, up to 120 times a second. An hour of log is read in a tenth of a second.</p></div>
+<p>LibreTune starts about ten times faster than TunerStudio and takes about a quarter of the memory. It is written in Rust and drawn by the graphics card, with no Java to install and no web browser hidden inside.</p>
+<p>Gauges and trails move at your screen's own rate, up to 120 times a second. An hour of log with 60 channels is read in a tenth of a second.</p></div>
 <div class="win"><table class="bench">
+<thead><tr><th scope="col">On the same Mac</th><th scope="col">LibreTune</th><th scope="col">TunerStudio</th></tr></thead>
 <tbody>
-<tr><th scope="row">From start to window</th><td><b>0.25</b> s</td></tr>
-<tr><th scope="row">Memory with an ECU and a live dashboard</th><td><b>120</b> MB</td></tr>
-<tr><th scope="row">Reading an hour of log, 60 channels at 20 a second</th><td><b>0.1</b> s</td></tr>
-<tr><th scope="row">Download for a Mac</th><td><b>32</b> MB</td></tr>
+<tr><th scope="row">From start to main window</th><td><b>0.3</b> s</td><td><b>3.5</b> s</td></tr>
+<tr><th scope="row">Memory at the start screen</th><td><b>83</b> MB</td><td><b>314</b> MB</td></tr>
+<tr><th scope="row">Download for a Mac</th><td><b>32</b> MB</td><td><b>117</b> MB</td></tr>
 </tbody></table>
-<p class="cap in">Measured on a Mac with an M1 Max, December 2026. A first, cold start took 1.5 s; the memory is with the simulated demo ECU.</p></div>
+<p class="cap in">Measured on 25 December 2026 on an M1 Max, four starts each, the middle value. TunerStudio 3.3.01 ran on a native Java 25, its fastest way here; with the Java it comes with, it took 4.5 s. First starts take longer in both. With an ECU and a live dashboard, LibreTune uses 120 MB.</p></div>
 </section>
 
 <section class="wrap split flip" id="tables">

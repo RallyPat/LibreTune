@@ -100,7 +100,8 @@ input[type=range]::-moz-range-thumb{width:20px;height:20px;border:0;border-radiu
 .four li{display:grid;align-content:start;gap:6px}.four .i{width:22px;height:22px;color:var(--accent);margin-bottom:4px}.four b{font-weight:600;font-size:18px}.four span{color:var(--muted);font-size:16px}
 
 .bench th{font-size:17px;font-weight:500;vertical-align:middle}.bench td{text-align:right;white-space:nowrap;font:500 17px var(--mono)}.bench b{font-size:clamp(28px,3vw,40px);font-weight:600;color:var(--text);letter-spacing:-.02em}
-.bench tr:last-child>*{border-bottom:1px solid var(--border)!important}.cap.in{margin:0;padding:14px 16px}
+.bench thead th{font-size:15px;color:var(--muted)}.bench thead th+th{text-align:right}.bench td+td b{color:var(--muted);font-weight:500}
+.bench tbody tr:last-child>*{border-bottom:1px solid var(--border)!important}.cap.in{margin:0;padding:14px 16px}
 
 /* the features, with their pictures */
 .gal{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:52px clamp(24px,3.4vw,52px);margin-top:44px}
