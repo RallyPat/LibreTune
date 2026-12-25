@@ -60,7 +60,7 @@
     "AutoTune from live readings or recorded logs",
     "Custom dashboards",
     "MLG, MSL and CSV log playback",
-    "TunerStudio project import",
+    "Project import",
     "AI assistant",
     "MCP server and Lua script review"
   ]
@@ -80,7 +80,7 @@
 <a class="brand" href="#top"><img src="img/logo.svg" alt="" width="26" height="26">LibreTune</a>
 <button type="button" class="btn icon menu" aria-label="Navigation" aria-expanded="false" aria-controls="nav"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
 <nav id="nav" aria-label="Main">
-<a href="#ai">AI assistant</a><a href="#mcp">MCP &amp; Lua</a><a href="#autotune">AutoTune</a><a href="#speed">Performance</a><a href="#features">Features</a><a href="#compare">Compare</a><a href="manual/introduction.html">Manual</a>
+<a href="#ai">AI assistant</a><a href="#mcp">MCP &amp; Lua</a><a href="#autotune">AutoTune</a><a href="#speed">Performance</a><a href="#features">Features</a><a href="#ecus">ECUs</a><a href="manual/introduction.html">Manual</a>
 </nav>
 <button class="find" type="button" id="find" aria-label="Search the site and manual"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-search"/></svg><span>Search</span><kbd id="findkey">Ctrl K</kbd></button>
 <button class="btn icon" type="button" id="theme" aria-label="Switch between dark and light"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-sun"/></svg><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-moon"/></svg></button>
@@ -171,24 +171,23 @@
 
 <section class="wrap split" id="speed">
 <div class="text"><div class="label">04 / Benchmarks</div><h2 class="title">Startup and memory</h2>
-<p>On our test Mac, LibreTune opened about ten times faster than TunerStudio and used roughly a quarter of the memory at startup.</p>
-<p>LibreTune runs natively in Rust with GPU rendering. There’s no Java runtime to install or embedded browser to load.</p>
+<p>LibreTune is a native Rust app. It uses the GPU to draw gauges, tables and log traces.</p>
 <p>Gauges and trails follow your display up to 120 Hz. A one-hour log with 60 channels loads in 0.1 seconds.</p></div>
-<div class="win"><table class="bench">
-<thead><tr><th scope="col">On the same Mac</th><th scope="col">LibreTune</th><th scope="col">TunerStudio</th></tr></thead>
-<tbody>
-<tr><th scope="row">From start to main window</th><td><b>0.3</b> s</td><td><b>3.5</b> s</td></tr>
-<tr><th scope="row">Memory at the start screen</th><td><b>83</b> MB</td><td><b>314</b> MB</td></tr>
-<tr><th scope="row">Download for a Mac</th><td><b>32</b> MB</td><td><b>117</b> MB</td></tr>
-</tbody></table>
-<p class="cap in">Median of four launches per app on an M1 Max, 25 December 2026. TunerStudio 3.3.01 started fastest with native Java 25. With bundled Java it took 4.5 s. Both apps take longer on first launch. LibreTune used 120 MB with an ECU connected and a live dashboard.</p></div>
+<div>
+<dl class="metrics" aria-label="LibreTune performance on an M1 Max">
+<div><dt>Time to main window</dt><dd>0.3 <small>s</small></dd></div>
+<div><dt>Memory at startup</dt><dd>83 <small>MB</small></dd></div>
+<div><dt>Mac download</dt><dd>32 <small>MB</small></dd></div>
+</dl>
+<p class="cap">Measured on an M1 Max on 25 December 2026. Startup figures are the median of four launches. The first launch takes longer. With an ECU connected and a live dashboard, LibreTune used 120 MB.</p>
+</div>
 <ul class="four benefits">
 <li><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-activity"/></svg>
 <b>Log playback included</b>
-<span>Open .mlg, .msl and .csv logs alongside the fuel map. Replay a run or use AutoTune on the recording without buying a separate viewer.</span>
+<span>Open .mlg, .msl and .csv logs alongside the fuel map. Replay a run or use the recording to calculate AutoTune corrections.</span>
 <a href="#log">View the log tools</a></li>
 <li><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-folder-input"/></svg>
-<b>Keep your TunerStudio project</b>
+<b>Import an existing project</b>
 <span>Import your tune, restore points and connection settings into a new LibreTune project. The original folder stays intact.</span>
 <a href="manual/tune/importing.html">Import a project</a></li>
 <li id="firmware"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-cpu"/></svg>
@@ -237,7 +236,7 @@
 <ul class="more">
 <li><a href="manual/tune/history.html"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-history"/></svg><b>Automatic tune history</b><span>Restore any previous edit or named checkpoint.</span></a></li>
 <li><a href="manual/tools/firmware.html"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-cpu"/></svg><b>Firmware updates</b><span>Update rusEFI, FOME and epicEFI boards with external flash tools. See the setup and recovery steps.</span></a></li>
-<li><a href="manual/tune/importing.html"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-folder-input"/></svg><b>TunerStudio import</b><span>Import a TunerStudio project with its tune, dashboards and tables.</span></a></li>
+<li><a href="manual/tune/importing.html"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-folder-input"/></svg><b>Project import</b><span>Bring your tune, dashboards and tables into LibreTune.</span></a></li>
 <li><a href="manual/tuning/calibration.html"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-thermometer"/></svg><b>Sensor calibration</b><span>Throttle, wideband, coolant and intake air, step by step.</span></a></li>
 <li><a href="manual/getting-started/finding-your-way.html"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-monitor"/></svg><b>Windows and panes</b><span>Split the window, or move any tab to another display.</span></a></li>
 <li><a href="manual/autotune/from-a-log.html"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-activity"/></svg><b>AutoTune from a log</b><span>Correct the fuel table from a drive you recorded earlier.</span></a></li>
@@ -260,34 +259,8 @@
 </tbody></table></div>
 </section>
 
-<section id="compare"><div class="wrap">
-<div class="label">09 / Comparison</div><h2 class="title">LibreTune vs. TunerStudio</h2>
-<p class="lead">Install LibreTune on any number of computers. AutoTune, custom dashboards, log playback, the AI assistant and the MCP server are all free.</p>
-<div class="vs win" tabindex="0" role="region" aria-label="LibreTune vs. TunerStudio"><table>
-<thead><tr><th scope="col">What you get</th><th scope="col">LibreTune</th><th scope="col">TunerStudio Lite<small>free edition</small></th><th scope="col">TunerStudio MS<small>registered</small></th><th scope="col">TunerStudio MS Ultra</th></tr></thead>
-<tbody>
-<tr><th scope="row">Price</th><td>Free</td><td>Free</td><td>$69.95</td><td>$99.95</td></tr>
-<tr><th scope="row">AI assistant that proposes changes</th><td>Yes</td><td>Not listed</td><td>Not listed</td><td>Not listed</td></tr>
-<tr><th scope="row">License</th><td>Open source, GPL</td><td>Proprietary</td><td>Proprietary</td><td>Proprietary</td></tr>
-<tr><th scope="row">Computers you can use it on</th><td>Any number</td><td>Any number</td><td>Up to 3</td><td>Up to 3</td></tr>
-<tr><th scope="row">Download for Mac, Linux, Windows</th><td>32, 39, 91 MB</td><td>117, 69, 88 MB</td><td>The same download</td><td>The same download</td></tr>
-<tr><th scope="row">Runs on Windows, Mac and Linux</th><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
-<tr><th scope="row">Edit every setting, tables in 3D</th><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
-<tr><th scope="row">Auto-tuning the VE table while you drive</th><td>Yes</td><td>No</td><td>Yes</td><td>Yes</td></tr>
-<tr><th scope="row">Custom dashboards</th><td>Yes</td><td>No</td><td>Yes</td><td>Yes</td></tr>
-<tr><th scope="row">Compare two tunes</th><td>Yes</td><td>No</td><td>Yes</td><td>Yes</td></tr>
-<tr><th scope="row">Search the settings</th><td>Yes</td><td>No</td><td>Yes</td><td>Yes</td></tr>
-<tr><th scope="row">Connect over WiFi</th><td>Yes</td><td>No</td><td>Yes</td><td>Yes</td></tr>
-<tr><th scope="row">Logging speed</th><td>Up to 100 a second</td><td>Up to 15 a second</td><td>Over 15 a second</td><td>Over 15 a second</td></tr>
-<tr><th scope="row">Log viewer and playback inside the app</th><td>Yes</td><td>No</td><td>No, MegaLogViewer costs from $34.95</td><td>Yes</td></tr>
-<tr><th scope="row">Warm-up auto-tuning</th><td>Not yet</td><td>No</td><td>Yes</td><td>Yes</td></tr>
-<tr><th scope="row">Sound alerts</th><td>Not yet</td><td>No</td><td>No</td><td>Yes</td></tr>
-</tbody></table></div>
-<p class="cap mut">From EFI Analytics' <a href="https://www.tunerstudio.com/index.php/products/tuner-studio/tsarticles/119-tunerstudio-30-feature-matrix">edition list</a>, <a href="https://www.efianalytics.com/register/browseProducts.jsp">shop</a> and <a href="https://www.tunerstudio.com/index.php/downloads">downloads</a>, checked on 25 December 2026. TunerStudio and MegaLogViewer are products of EFI Analytics, which has no part in LibreTune.</p>
-</div></section>
-
 <section class="get" id="download"><div class="wrap">
-<div class="label">10 / Nightly builds</div><h2 class="title">Download LibreTune</h2>
+<div class="label">09 / Nightly builds</div><h2 class="title">Download LibreTune</h2>
 <div class="rows" id="rows">
 <div class="os" data-os="win"><h3>Windows</h3><p class="mut">Runs without installing. If Windows warns you, press More info, then Run anyway.</p><div class="btns"><a class="btn" href="https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-windows-x86_64.exe"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-download"/></svg>Download .exe</a></div></div>
 <div class="os" data-os="arm"><h3>Mac with Apple Silicon<small>M1 or newer</small></h3><p class="mut">Drag LibreTune to Applications. If macOS refuses to open it, go to System Settings, Privacy &amp; Security, and press Open Anyway.</p><div class="btns"><a class="btn" href="https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-macos-apple-silicon.dmg"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-download"/></svg>Download .dmg</a></div></div>
@@ -298,11 +271,11 @@
 </div></section>
 
 <section id="questions"><div class="wrap">
-<div class="label">11 / FAQ</div><h2 class="title">Common questions</h2>
+<div class="label">10 / FAQ</div><h2 class="title">Common questions</h2>
 <div class="qa">
 <div><h3>Do I need a license key?</h3><p>No. All features are free on any number of computers. LibreTune doesn’t require an account.</p></div>
-<div><h3>Can I use it instead of TunerStudio?</h3><p>For Speeduino, rusEFI, FOME and epicEFI, it covers settings, tables, dashboards, logging and auto-tuning. Warm-up auto-tuning and sound alerts are not in it yet. <a href="manual/reference/supported-ecus.html">What works on each ECU</a></p></div>
-<div><h3>Can I bring my TunerStudio project?</h3><p>Yes. LibreTune imports the project with its tune, restore points and connection, and opens .dash dashboards and .table files. Your original project is not changed. <a href="manual/tune/importing.html">How to import</a></p></div>
+<div><h3>Which ECUs support AutoTune?</h3><p>AutoTune supports Speeduino, rusEFI, FOME and epicEFI. Support for MegaSquirt MS2 and MS3 is less tested. <a href="manual/reference/supported-ecus.html">What works on each ECU</a></p></div>
+<div><h3>Can I import a TS project?</h3><p>Yes. LibreTune copies the tune, restore points and connection settings into a new project. It also opens .dash dashboards and .table files. <a href="manual/tune/importing.html">How to import</a></p></div>
 <div><h3>Can AI tune my engine?</h3><p>The assistant flags rich or lean areas in your logs and suggests corrections. Review each value before accepting it. The assistant cannot burn changes to the ECU. <a href="manual/assistant/assistant.html">How the assistant works</a></p></div>
 <div><h3>What does the AI cost?</h3><p>LibreTune adds no fee. Your provider bills you directly, or you can run a free model locally.</p></div>
 <div><h3>Can I auto-tune a Speeduino VE table for free?</h3><p>Yes. AutoTune uses a wideband oxygen sensor during a drive or reads a saved log. Review the corrections before applying them. <a href="manual/autotune/autotune.html">How AutoTune works</a></p></div>
@@ -312,7 +285,7 @@
 </div></section>
 
 <section class="wrap open">
-<div><div class="label">12 / Community</div><h2 class="title">Join the LibreTune community</h2>
+<div><div class="label">11 / Community</div><h2 class="title">Join the LibreTune community</h2>
 <p>LibreTune is written in Rust and released under the GPL.</p>
 <p>Share your setup on Discord, report a bug on GitHub or help test a nightly build with your ECU.</p></div>
 <ul>

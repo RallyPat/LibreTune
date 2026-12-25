@@ -448,7 +448,7 @@ for (const b of document.querySelectorAll('.pic, .shot')) b.addEventListener('cl
 big.addEventListener('click', () => big.close());
 
 // ---------- Search: this page and the manual ----------
-const HERE = [['AI assistant', '#ai', 'sparkles'], ['MCP server and Lua scripts', '#mcp', 'plug'], ['AutoTune', '#autotune', 'wand-sparkles'], ['Speed and performance', '#speed', 'zap'], ['Firmware updates: OpenBLT and USB DFU', '#firmware', 'cpu'], ['Features', '#features', 'layers'], ['Tables', '#tables', 'move-3d'], ['Log', '#log', 'activity'], ['Supported ECUs', '#ecus', 'circuit-board'], ['Compared with TunerStudio', '#compare', 'diff'], ['Download', '#download', 'download'], ['Common questions', '#questions', 'circle-question-mark']]
+const HERE = [['AI assistant', '#ai', 'sparkles'], ['MCP server and Lua scripts', '#mcp', 'plug'], ['AutoTune', '#autotune', 'wand-sparkles'], ['Speed and performance', '#speed', 'zap'], ['Firmware updates: OpenBLT and USB DFU', '#firmware', 'cpu'], ['Features', '#features', 'layers'], ['Tables', '#tables', 'move-3d'], ['Log', '#log', 'activity'], ['Supported ECUs', '#ecus', 'circuit-board'], ['Download', '#download', 'download'], ['Common questions', '#questions', 'circle-question-mark']]
   .map(([t, u, i]) => ({ t, u, i, s: 'This page' }));
 HERE.push({ t: 'Switch between dark and light', run: switchTheme, i: 'sun', s: 'Command' }, { t: 'Discord', u: 'https://discord.gg/5X7tFUfqCr', i: 'external-link', s: 'Community' }, { t: 'GitHub', u: 'https://github.com/RallyPat/LibreTune', i: 'external-link', s: 'Community' });
 let pages = null, hits = [], sel = 0;
