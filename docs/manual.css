@@ -1,0 +1,39 @@
+/* The web manual in the app's own colours: mdBook's "Light" is the day palette, "Navy" the night one. */
+@font-face{font-family:Inter;font-weight:400;font-display:swap;src:url(../fonts/Inter-Regular.woff2) format("woff2")}
+@font-face{font-family:Inter;font-weight:500;font-display:swap;src:url(../fonts/Inter-Medium.woff2) format("woff2")}
+@font-face{font-family:Inter;font-weight:600;font-display:swap;src:url(../fonts/Inter-SemiBold.woff2) format("woff2")}
+@font-face{font-family:Inter;font-weight:700;font-display:swap;src:url(../fonts/Inter-Bold.woff2) format("woff2")}
+@font-face{font-family:"IBM Plex Mono";font-weight:500;font-display:swap;src:url(../fonts/IBMPlexMono-Medium.woff2) format("woff2")}
+
+:root{--mono-font:"IBM Plex Mono",ui-monospace,Menlo,monospace;--content-max-width:760px;--menu-bar-height:56px}
+html.navy{
+--bg:#0e1012;--fg:#e7e9ec;--sidebar-bg:#131518;--sidebar-fg:#c9ced5;--sidebar-non-existant:#717a85;--sidebar-active:#7aafff;--sidebar-spacer:#272c32;
+--icons:#9ba2ac;--icons-hover:#e7e9ec;--links:#7aafff;--inline-code-color:#e7e9ec;--theme-popup-bg:#20252a;--theme-popup-border:#3a414a;--theme-hover:#1d2125;
+--quote-bg:#16191c;--quote-border:#5b9cff;--table-border-color:#272c32;--table-header-bg:#131518;--table-alternate-bg:transparent;
+--searchbar-border-color:#3a414a;--searchbar-bg:#16191c;--searchbar-fg:#e7e9ec;--searchbar-shadow-color:transparent;--searchresults-header-fg:#9ba2ac;--searchresults-border-color:#272c32;--searchresults-li-bg:#1d2125;--search-mark-bg:#5b9cff55;
+--code:#1d2125;--edge:#272c32;--accent:#5b9cff;--tint:#5b9cff29}
+html.light{
+--bg:#fbfcfd;--fg:#15181c;--sidebar-bg:#f1f3f6;--sidebar-fg:#3c454f;--sidebar-non-existant:#6f7984;--sidebar-active:#2459bd;--sidebar-spacer:#dde1e6;
+--icons:#56606c;--icons-hover:#15181c;--links:#2459bd;--inline-code-color:#15181c;--theme-popup-bg:#fff;--theme-popup-border:#c5ccd4;--theme-hover:#f2f4f6;
+--quote-bg:#f2f4f6;--quote-border:#2f6fe4;--table-border-color:#dde1e6;--table-header-bg:#f2f4f6;--table-alternate-bg:transparent;
+--searchbar-border-color:#c5ccd4;--searchbar-bg:#fff;--searchbar-fg:#15181c;--searchbar-shadow-color:transparent;--searchresults-header-fg:#56606c;--searchresults-border-color:#dde1e6;--searchresults-li-bg:#f2f4f6;--search-mark-bg:#2f6fe433;
+--code:#eef0f3;--edge:#dde1e6;--accent:#2f6fe4;--tint:#2f6fe41f}
+
+body{font-family:Inter,system-ui,sans-serif;font-size:1.65rem;line-height:1.6}
+.content h1,.content h2,.content h3{font-weight:700;letter-spacing:-.015em;line-height:1.2}
+.content h1{font-size:3.6rem;margin-block:1.2em .5em}.content h2{font-size:2.4rem;margin-block:1.7em .5em}.content h3{font-size:1.9rem;font-weight:600}
+.content img{display:block;border:1px solid var(--edge);border-radius:10px;margin-block:24px}
+.content a{text-decoration:underline;text-underline-offset:2px}.content .header{text-decoration:none}
+:not(pre)>.hljs{background:var(--code);padding:.12em .4em;border-radius:4px}
+pre>.hljs{background:var(--code);border:1px solid var(--edge);border-radius:8px;padding:14px 16px;color:var(--fg)}
+.content table{width:100%;margin-block:20px}table thead th{font-weight:600}.content table :is(td,th){padding:9px 14px;text-align:left}
+blockquote{border-block:0;border-left:3px solid var(--quote-border);border-radius:0 6px 6px 0}
+
+/* the title bar and the sidebar, as in the app */
+#mdbook-menu-bar,.menu-bar{background:var(--sidebar-bg);border-bottom:1px solid var(--edge)}
+.menu-title{flex:1;margin:0;font-size:1.7rem;font-weight:700;line-height:var(--menu-bar-height);text-align:left;padding-left:10px}
+.menu-title a{display:inline-flex;align-items:center;gap:10px;color:var(--fg);text-decoration:none}
+.sidebar{border-right:1px solid var(--edge);font-size:1.5rem}
+.sidebar ol.chapter li.part-title,.chapter .part-title{font-weight:600;color:var(--fg);margin-top:18px}
+.chapter li a.active{background:var(--tint);border-radius:6px;margin-left:-10px;padding-left:10px;font-weight:500}
+[id^=mdbook-theme-] #mdbook-theme-rust,#mdbook-theme-rust,#mdbook-theme-coal,#mdbook-theme-ayu{display:none}
