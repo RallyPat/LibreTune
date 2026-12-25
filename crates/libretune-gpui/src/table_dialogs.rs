@@ -688,7 +688,8 @@ impl Render for SizeForm {
                     .text_size(lt.text(text::SMALL))
                     .text_color(colors.muted)
                     .child(format!(
-                        "At most {} cells in all. Tables that share this size change with it.",
+                        "At most {} cells in all. Tables that share this size change with it. \
+                         With an ECU connected, the engine has to be off.",
                         i.max_elements
                     )),
             )

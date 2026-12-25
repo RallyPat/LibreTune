@@ -230,3 +230,8 @@ ECU unless they say otherwise.
 
 - [ ] **CAN bus on a real SLCAN adapter** (from about 2026-12-31) — the CAN
   bus tab with an adapter plugged in: connect, see frames, filter.
+- [ ] **Set Table Size… with the engine off** — firmware with a resizable
+  table, on the bench: change the size with the ignition on, then again with a
+  simulated engine speed. Look for: the first going through and the table
+  reading back right; the second refused with the engine speed in the message,
+  and Undo refused too, until the engine stops.

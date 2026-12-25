@@ -326,9 +326,12 @@ impl Backend {
 mod tests {
     use crate::table_internals::get_table_data_internal;
     use crate::table_internals::table_tests::{table_image, table_session};
-    use crate::test_fixtures::{parse, INI_SYMBOLS};
+    use crate::test_fixtures::{connect_simulator, parse, session_with_project, INI_SYMBOLS};
     use crate::Backend;
+    use libretune_core::tune::history::Source;
     use libretune_core::tune::{TuneCache, TuneFile};
+    use std::sync::Arc;
+    use std::time::Duration;
 
     /// The table as [`table_image`] fills it: 50.0 rising by 0.5 per column
     /// and 2.0 per row.
@@ -635,6 +638,76 @@ table = veTable1, veTableMap, "VE Table", 1
         drop(cache);
         let again = get_table_data_internal(&session, "veTable1").await.unwrap();
         assert_eq!(again.z_values, t.z_values);
+    }
+
+    /// The sizes in the tune: rows, columns.
+    async fn sizes(session: &Backend) -> Vec<u8> {
+        let cache = session.tune_cache.lock().await;
+        cache
+            .as_ref()
+            .unwrap()
+            .read_bytes(0, 0, 2)
+            .unwrap()
+            .to_vec()
+    }
+
+    #[tokio::test]
+    async fn a_running_engine_keeps_its_table_sizes() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        // The engine speed under the name rusEFI, FOME and epicEFI give it.
+        let ini = format!(
+            "{RESIZE_INI}\n[OutputChannels]\nochBlockSize = 16\n\
+             RPMValue = scalar, U16, 4, \"RPM\", 1, 0\n"
+        );
+        let (session, _host, _dir) = session_with_project(&ini).await;
+        let session = Arc::new(session);
+        let simulator = connect_simulator(&session).await;
+        let mut page = vec![0u8; 32];
+        page[..2].copy_from_slice(&[4, 4]);
+        page[18..22].copy_from_slice(&[20, 40, 60, 80]);
+        page[22..26].copy_from_slice(&[10, 20, 30, 40]);
+        let mut tune = TuneFile::new("resize test 1");
+        tune.pages.insert(0, page.clone());
+        *session.current_tune.lock().await = Some(tune);
+        let mut cache = TuneCache::from_definition(&parse(&ini));
+        cache.load_page(0, page);
+        *session.tune_cache.lock().await = Some(cache);
+        session.start_history().await;
+
+        // Connected, ignition on, engine off.
+        session
+            .resize_table_size("veTable1".into(), 2, 3)
+            .await
+            .unwrap();
+        assert!(session.record_history(Source::You).await);
+        assert_eq!(sizes(&session).await, [3, 2]);
+
+        simulator.tick_engine(Duration::from_secs(2));
+        let refused = |e: crate::BackendError| {
+            let e = e.to_string();
+            assert!(e.starts_with("The engine is running ("), "{e}");
+        };
+        refused(
+            session
+                .resize_table_size("veTable1".into(), 4, 4)
+                .await
+                .err()
+                .expect("must fail"),
+        );
+        // Undo would change the size too. It stays there for later.
+        refused(session.undo_tune().await.unwrap_err());
+        assert_eq!(sizes(&session).await, [3, 2]);
+        assert!(session.tune_history().await.can_undo);
+        // Other changes are taken back as ever.
+        session
+            .update_constant("reqFuel".into(), 5.0)
+            .await
+            .unwrap();
+        assert!(session.undo_tune().await.unwrap());
+
+        session.disconnect_ecu().await.unwrap();
+        assert!(session.undo_tune().await.unwrap());
+        assert_eq!(sizes(&session).await, [4, 4]);
     }
 
     #[tokio::test]

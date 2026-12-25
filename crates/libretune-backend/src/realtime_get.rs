@@ -75,6 +75,17 @@ impl Backend {
 
         Ok(data)
     }
+
+    /// The engine speed if the connected ECU says it is turning. `None` with
+    /// the engine stopped, and without an ECU or live data to ask.
+    pub(crate) async fn turning_rpm(&self) -> Option<f64> {
+        let snapshot = self.get_realtime_data().await.ok()?;
+        snapshot
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("rpm"))
+            .map(|(_, v)| *v)
+            .filter(|rpm| *rpm > 0.0)
+    }
 }
 
 #[cfg(test)]

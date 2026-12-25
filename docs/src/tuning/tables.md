@@ -48,6 +48,6 @@ Double-click a bin on an axis to change it. Bins have to stay in order.
 - **Load Table from File…** and **Save Table to File…** use `.table` files, which registered TS can read too. The size has to match.
 - **Put the First Bin at the Bottom** (or **Top**) turns the grid the other way up. It goes for every table, and is also in **Settings › Tables**.
 - **Generate…** makes a starting table from a few things about the engine. For the whole tune, see [Base Map](./base-map.md).
-- **Set Table Size…** appears when the firmware lets you change it.
+- **Set Table Size…** appears when the firmware lets you change it. With an ECU connected, do it with the engine off; LibreTune refuses it while the engine runs, and so does Undo if it would change the size back.
 
 **Back to When Opened** puts back the values the table had when you opened it.
