@@ -151,6 +151,11 @@ ECU unless they say otherwise.
   rail moving on through matching and reading; a held port says so and its
   help opens; Bluetooth ports are only asked when pressed; nothing connects
   by itself behind the dialog.
+- [ ] **Linux: a refused port** (for testers on Linux) — as a user outside
+  the port's group (`ls -l /dev/ttyACM0` shows it), use Find My ECU…, then
+  Connect. Run the command it shows, try again, then log out and in and try
+  once more. Look for: the group and the command fit your system; before the
+  new login it says to log in again; after it, it connects.
 - [x] **The manual's own pages** — Help › User Manual: read Your First
   Project, Tables and Reviewing the Changes with the app beside them;
   rebind a key, then Help › Keyboard Shortcuts. Look for: anything the

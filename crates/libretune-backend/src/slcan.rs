@@ -7,7 +7,9 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex, OnceLock,
 };
-use std::time::{Duration, Instant};
+use std::time::Instant;
+
+use libretune_core::protocol::open_port;
 
 use crate::events::Event;
 use crate::{Backend, BackendResult};
@@ -157,10 +159,7 @@ impl Backend {
             return Err("SLCAN capture is already running".into());
         }
         *slot = None;
-        let mut serial = serialport::new(&port, baud_rate)
-            .timeout(Duration::from_millis(100))
-            .open()
-            .map_err(|e| e.to_string())?;
+        let mut serial = open_port(&port, Some(baud_rate)).map_err(|e| e.to_string())?;
         serial
             .write_all(format!("{speed}\rO\r").as_bytes())
             .map_err(|e| e.to_string())?;

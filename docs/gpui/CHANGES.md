@@ -279,6 +279,7 @@ installer with `scripts/package.sh`.
 
 ![Find my ECU: the ports, the one that answered, and the help for when none does.](screenshots/find-ecu.png)
 
+- **Linux: help with a refused port** — the message names the group that may use it (`dialout`, `uucp`) and the command to join it, or says to log in again when that is all that is left. Test: on Linux, as a user outside that group, use Find My ECU and Connect. Look for: the right group and command; after joining and before a new login, the message about logging in.
 - **Sensor check** — in Start Here: coolant, air, manifold pressure, throttle, battery and engine speed beside what each should be with the engine off, and what's wrong when one isn't, with a way to its settings. Test: ECU connected, ignition on, engine off; press the throttle once. Look for: a sensible verdict on each; none given while the engine runs.
 - **Open the last project at startup** — Settings › General. Test: turn it off, restart.
 - **Open another project while one is open** — no Close Project first.

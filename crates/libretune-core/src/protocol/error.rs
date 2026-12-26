@@ -8,6 +8,11 @@ pub enum ProtocolError {
     #[error("Serial port error: {0}")]
     SerialError(String),
 
+    /// Linux refused to open the port: the user isn't in the group that may
+    /// use it. `help` says what to do about it.
+    #[error("Permission denied: your user isn't allowed to use {port}.\n\n{help}")]
+    PortNotAllowed { port: String, help: String },
+
     #[error("Connection timeout")]
     Timeout,
 

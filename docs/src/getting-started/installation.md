@@ -16,6 +16,8 @@ sudo usermod -a -G dialout $USER
 
 On Arch the group is `uucp`. Log out and in again afterwards.
 
+If you skip this, LibreTune tells you when it connects, with the command for your system.
+
 ## USB drivers
 
 Most boards need none. The ones that do are usually Arduino-style boards with a CH340 chip, on Windows and older versions of macOS: if no port shows up when you plug the ECU in, install the CH340 driver.

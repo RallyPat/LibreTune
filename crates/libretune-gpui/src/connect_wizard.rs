@@ -123,17 +123,29 @@ fn speeds(project: u32) -> (Vec<u32>, Vec<u32>) {
     (first, rest)
 }
 
-/// The [`HELP`] entry for ports none of which answered as an ECU.
-fn help_for<'a>(asked: impl Iterator<Item = &'a Asked>) -> usize {
+/// The [`HELP`] entry for ports none of which answered as an ECU; `None`
+/// when one may not be used, which the page says by itself.
+fn help_for<'a>(asked: impl Iterator<Item = &'a Asked> + Clone) -> Option<usize> {
+    if not_allowed(asked.clone()).is_some() {
+        return None;
+    }
     let mut entry = 0;
     for a in asked {
         match a {
-            Asked::Said(Probe::Busy) => return 1,
+            Asked::Said(Probe::Busy) => return Some(1),
             Asked::Said(Probe::Garbled) => entry = 3,
             _ => {}
         }
     }
-    entry
+    Some(entry)
+}
+
+/// What to do about the first port the user isn't allowed to use.
+fn not_allowed<'a>(mut asked: impl Iterator<Item = &'a Asked>) -> Option<&'a str> {
+    asked.find_map(|a| match a {
+        Asked::Said(Probe::NotAllowed(why)) => Some(why.as_str()),
+        _ => None,
+    })
 }
 
 /// "115 200", as speeds are read.
@@ -195,7 +207,7 @@ impl ConnectWizard {
         this
     }
 
-    /// Debug: `LIBRETUNE_DEBUG_PORTS=plug|asking|found|other|silent` shows
+    /// Debug: `LIBRETUNE_DEBUG_PORTS=plug|asking|found|other|silent|refused` shows
     /// that state with made-up ports; no real one is listed or opened.
     #[cfg(debug_assertions)]
     fn pretend(&mut self) -> bool {
@@ -221,6 +233,15 @@ impl ConnectWizard {
         let (first, second) = match what.as_str() {
             "asking" => (Asked::Asking, Asked::Asking),
             "silent" => (Asked::Said(Probe::Busy), Asked::Said(Probe::Silent)),
+            "refused" => (
+                Asked::Said(Probe::NotAllowed(
+                    "Permission denied: your user isn't allowed to use /dev/ttyACM0.\n\nOnly the \
+                     \"dialout\" group may. Add yourself to it in a terminal:\n\nsudo usermod -aG \
+                     dialout $USER\n\nThen log out and in again."
+                        .into(),
+                )),
+                Asked::Said(Probe::Silent),
+            ),
             _ => (
                 Asked::Said(Probe::Answered {
                     signature: "speeduino 202501".into(),
@@ -240,7 +261,7 @@ impl ConnectWizard {
             .map(|(a, p)| (p.name.clone(), a))
             .collect();
         self.pick_answer();
-        if what == "silent" {
+        if matches!(what.as_str(), "silent" | "refused") {
             self.suggest();
         }
         true
@@ -378,7 +399,7 @@ impl ConnectWizard {
     /// Nobody answered: open the help that fits what the ports said.
     fn suggest(&mut self) {
         if self.help.is_none() {
-            self.help = Some(help_for(self.asked.values()));
+            self.help = help_for(self.asked.values());
         }
     }
 
@@ -520,6 +541,7 @@ impl ConnectWizard {
             Asked::Said(Probe::Silent) => quiet("No answer", colors.faint),
             Asked::Said(Probe::Garbled) => quiet("Answers, but not as an ECU", colors.warn),
             Asked::Said(Probe::Busy) => quiet("Another program has it", colors.warn),
+            Asked::Said(Probe::NotAllowed(_)) => quiet("Not allowed", colors.warn),
             Asked::Said(Probe::Failed(_)) => quiet("Couldn't be opened", colors.warn),
             Asked::Said(Probe::Answered {
                 signature, fits, ..
@@ -629,6 +651,10 @@ impl ConnectWizard {
                     },
                 ))
         });
+        // Another port answered: the refused one isn't the ECU's.
+        let refused = not_allowed(self.asked.values())
+            .filter(|_| self.answer().is_none())
+            .map(str::to_string);
         let differs = self.answer().and_then(|(signature, _, fits)| {
             (fits == Some(&SignatureMatchType::Mismatch)).then(|| {
                 format!(
@@ -643,6 +669,7 @@ impl ConnectWizard {
                 c.child(section_box(lt).children(rows))
             })
             .children(differs.map(|d| warn_note(d, lt)))
+            .children(refused.map(|why| warn_note(why, lt)))
             .child(
                 h_flex()
                     .flex_wrap()
@@ -894,7 +921,7 @@ pub fn open(
 
 #[cfg(test)]
 mod tests {
-    use super::{help_for, is_usb, short, speed, speeds, Asked, HELP};
+    use super::{help_for, is_usb, not_allowed, short, speed, speeds, Asked, HELP};
     use libretune_backend::identify::Probe;
     use libretune_backend::system::SerialPortEntry;
     use libretune_core::protocol::serial::PortKind;
@@ -915,10 +942,14 @@ mod tests {
     #[test]
     fn the_help_fits_what_the_ports_said() {
         let said = |p: Probe| Asked::Said(p);
-        let title = |asked: &[Asked]| HELP[help_for(asked.iter())].0;
+        let title = |asked: &[Asked]| HELP[help_for(asked.iter()).unwrap()].0;
         assert!(title(&[said(Probe::Silent), Asked::No]).contains("powered"));
         assert!(title(&[said(Probe::Garbled), said(Probe::Silent)]).contains("not as an ECU"));
         assert!(title(&[said(Probe::Garbled), said(Probe::Busy)]).contains("Another program"));
+        // The page says what to do about a port that may not be used.
+        let refused = [said(Probe::Silent), said(Probe::NotAllowed("Join".into()))];
+        assert_eq!(help_for(refused.iter()), None);
+        assert_eq!(not_allowed(refused.iter()), Some("Join"));
     }
 
     #[test]

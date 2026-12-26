@@ -7,7 +7,7 @@ Try **Find My ECU…** in **ECU › Connect…** first. It says what is wrong wi
 - **No port at all**: another cable (many only charge), another USB socket, then the driver. See [Installation](../getting-started/installation.md#usb-drivers).
 - **No answer**: turn the ignition on, wait a few seconds, and look again.
 - **Another program has the port**: close other tuning software and serial monitors.
-- **On Linux, "permission denied"**: add yourself to the `dialout` group. See [Installation](../getting-started/installation.md#linux).
+- **On Linux, "permission denied"**: your user may not use serial ports yet. The message names the group to join and the command for it. Log out and in again afterwards. See [Installation](../getting-started/installation.md#linux).
 
 ## It connects, then drops
 
