@@ -274,6 +274,8 @@ installer with `scripts/package.sh`.
 - **Reset Dashboards to Defaults** — ⋯ menu, with a confirm. Test: change a built-in dashboard, reset.
 - **Sound alerts** *(waiting for the hand test)* — a sound when a value passes a gauge's limit while the engine runs, with a bar showing it and Mute (M); off until turned on in Settings › Sound alerts. Test: Settings › Sound alerts, both Test buttons at each volume. Look for: a clear difference between the two, no sound with the engine stopped, one marker per alert in a recording.
 
+![Settings › Sound alerts, with the alert bar above the status bar.](screenshots/sound-alerts-settings.png)
+
 ### Projects and connecting
 
 - **Find my ECU** — a four-step wizard asks every USB port who's there, finds the speed, says when another program holds a port or the board isn't an ECU, warns when the firmware isn't the project's, then connects and reads the tune. From Start Here or Connect…'s Find My ECU. Test: start it with the ECU unplugged, plug it in. Look for: it's found without picking a port or speed; with another program on the port, the help for that opens.

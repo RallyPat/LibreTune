@@ -70,9 +70,10 @@ pub fn alert_bar(
                         div()
                             .font_family(text::NUM_FONT)
                             .text_size(lt.text(text::BODY) * 1.35)
+                            .line_height(relative(1.))
                             .child(now),
                     )
-                    .child(units),
+                    .child(div().line_height(relative(1.)).child(units)),
             )
             .child(div().text_color(colors.muted).child(limit_text(a, prefs)))
     });
