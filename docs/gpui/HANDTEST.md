@@ -22,6 +22,11 @@ ECU unless they say otherwise.
 - [x] **Lua editor help** — type a misspelt function and `tostring(` .
   Look for: completion (Tab), hover cards, the underline, the signature.
 - [x] **Lua reference panel** — search "Timer"; hide and resize the panel.
+- [ ] **Lua functions of your version** — open the Lua tab with a FOME project
+  whose definition names a build (the note under the reference should say "Read
+  from FOME's source of …"), then with a rusEFI and an epicEFI one (epicEFI's
+  may take 15 seconds). Type `hasS` in each. Look for: FOME's takes a name,
+  the others an index; no underline on a function the ECU has.
 - [ ] **Another app writes Lua** (MCP, FOME or the demo, Config tier) — connect
   Claude Code with the copied command, open another tab, and ask it to read the
   ECU's Lua context and propose a small script. Look for: a "Review" note that
