@@ -152,6 +152,7 @@ installer with `scripts/package.sh`.
 - **Live status in plain words** — samples used and left out, with why; the grid coloured by the change. Test: watch on the demo.
 - **Set-up kept per table** — Test: change the set-up, restart.
 - **AutoTune from a log** — replaces Analyse, with the same filters and review. Test: run it on a recorded log, apply. Look for: one undo step.
+- **Warm-up AutoTune** — Tools › Warm-Up AutoTune corrects the warm-up enrichment curve from a log or live, with the same review before anything is written. Test: a log of a cold start, take the changes, undo. Look for: only the points the engine was near changing.
 - **AFR delay test as a tab** — step tests, a fit, and "Use in AutoTune". Test: on a running engine whose definition has warm-up rates. Look for: the step restored after Stop (only checked from screenshots so far).
 - **Demo ECU supports AutoTune** — the simulator fills the AFR and VE load channels. Test: AutoTune on the demo.
 

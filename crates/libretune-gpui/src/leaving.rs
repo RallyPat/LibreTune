@@ -71,6 +71,8 @@ pub enum Busy {
     Listening,
     /// The AFR delay test stepping the fuel.
     DelayTest,
+    /// Warm-up AutoTune watching the engine.
+    Warmup,
 }
 
 impl Busy {
@@ -83,6 +85,7 @@ impl Busy {
             Busy::Capturing => "A trigger capture is running",
             Busy::Listening => "Listening on the CAN bus",
             Busy::DelayTest => "The AFR delay test is running",
+            Busy::Warmup => "Warm-up AutoTune is watching the engine",
         }
     }
 
@@ -95,6 +98,7 @@ impl Busy {
             Busy::Capturing => "Capturing",
             Busy::Listening => "Listening on the CAN bus",
             Busy::DelayTest => "Stepping the fuel",
+            Busy::Warmup => "Watching the engine warm up",
         }
     }
 
@@ -103,7 +107,7 @@ impl Busy {
     pub fn ends_with_tab(self) -> bool {
         matches!(
             self,
-            Busy::AutoTune | Busy::Capturing | Busy::Listening | Busy::DelayTest
+            Busy::AutoTune | Busy::Capturing | Busy::Listening | Busy::DelayTest | Busy::Warmup
         )
     }
 
@@ -119,6 +123,7 @@ impl Busy {
             Busy::Capturing => "The capture is cut short and not saved.",
             Busy::Listening => "The frames heard aren't saved.",
             Busy::DelayTest => "The step under way is put back; the tests so far are kept.",
+            Busy::Warmup => "What it learnt so far is lost.",
         }
     }
 }

@@ -2075,8 +2075,11 @@ fn parse_curve_editor_entry(
                 }
                 "ybins" => {
                     // Format: yBins = valueVariable[, outputChannel]
+                    // Repeated lines overlay others on the curve (the
+                    // warm-up analyzer's recommended values): the first is
+                    // the curve itself.
                     let parts = split_ini_line(value);
-                    if !parts.is_empty() {
+                    if !parts.is_empty() && curve.y_bins.is_empty() {
                         curve.y_bins = parts[0].trim().to_string();
                     }
                 }

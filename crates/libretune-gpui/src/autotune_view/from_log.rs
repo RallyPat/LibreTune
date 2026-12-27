@@ -17,7 +17,6 @@ use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon};
 use gpui_kit::*;
 use libretune_backend::autotune_log::{LogRun, NO_READING};
-use libretune_backend::data_logging::LogFile;
 use libretune_core::autotune::replay::CellScore;
 use libretune_core::autotune::AutoTuneState;
 use libretune_core::datalog::view::{clock as log_clock, sample_at, time_ticks};
@@ -26,6 +25,7 @@ use libretune_core::table_grid;
 use super::reviewing::{pct_text, Review};
 use super::{count, AutoTuneView, Lens};
 use crate::assets::icon;
+use crate::log_picker::{log_popover, not_a_log};
 use crate::look::Lt;
 use crate::table_view::Shown;
 use crate::theme::text;
@@ -256,14 +256,10 @@ impl AutoTuneView {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let _ = this.update(cx, |this, cx| {
-                if libretune_core::datalog::LogFormat::from_extension(&path).is_some() {
-                    this.run_log(path, cx);
-                } else {
-                    this.problem = Some(format!(
-                        "{} isn't a log LibreTune reads (.ltlog, .csv, .mlg, .msl or .log).",
-                        path.display()
-                    ));
+            let _ = this.update(cx, |this, cx| match not_a_log(&path) {
+                None => this.run_log(path, cx),
+                problem => {
+                    this.problem = problem;
                     cx.notify();
                 }
             });
@@ -274,85 +270,25 @@ impl AutoTuneView {
     /// The heading's "From a Log…": the folder's logs, newest first, and
     /// any file.
     pub(super) fn log_picker(&self, lt: &Lt, cx: &mut Context<Self>) -> Popover {
-        let logs = self.logs.clone();
         let this = cx.entity().downgrade();
-        let lt = lt.clone();
+        let file = this.clone();
         let enabled = self.table.is_some() && !self.running() && !self.starting;
-        Popover::new("autotune-from-log")
-            .anchor(Anchor::TopRight)
-            .trigger(
-                button("autotune-from-log-button", "From a Log…")
-                    .icon(Icon::empty().path(icon::LOG))
-                    .disabled(!enabled)
-                    .tooltip("Run AutoTune on a recorded drive, with the same settings"),
-            )
-            .content(move |_, _, cx| {
-                let colors = lt.colors;
-                let popover = cx.entity();
-                let row = |id: ElementId| {
-                    h_flex()
-                        .id(id)
-                        .h(px(32.))
-                        .px(px(8.))
-                        .gap(px(8.))
-                        .rounded(px(6.))
-                        .cursor_pointer()
-                        .hover(|r| r.bg(colors.raised))
-                        .text_size(lt.text(text::CONTROL))
-                };
-                let list = logs.iter().enumerate().map(|(i, log): (usize, &LogFile)| {
-                    let (this, popover) = (this.clone(), popover.clone());
-                    let path = log.path.clone();
-                    row(("autotune-log-row", i).into())
-                        .child(div().flex_1().min_w_0().truncate().child(log.name.clone()))
-                        .children(log.length.map(|d| {
-                            div()
-                                .font_family(text::NUM_FONT)
-                                .text_color(colors.muted)
-                                .child(log_clock(d.as_secs_f64(), false))
-                        }))
-                        .on_click(move |_, window, cx| {
-                            let path = path.clone();
-                            let _ = this.update(cx, |t, cx| t.run_log(path, cx));
-                            popover.update(cx, |p, cx| p.dismiss(window, cx));
-                        })
-                });
-                let pick = {
-                    let (this, popover) = (this.clone(), popover.clone());
-                    row("autotune-log-file".into())
-                        .text_color(colors.muted)
-                        .child(Icon::empty().path(icon::OPEN).size(px(14.)))
-                        .child("Choose a File…")
-                        .on_click(move |_, window, cx| {
-                            let _ = this.update(cx, |t, cx| t.pick_log_file(cx));
-                            popover.update(cx, |p, cx| p.dismiss(window, cx));
-                        })
-                };
-                v_flex()
-                    .w(px(340.))
-                    .max_h(px(420.))
-                    .p(px(6.))
-                    .child(
-                        div()
-                            .px(px(8.))
-                            .py(px(6.))
-                            .text_size(lt.text(text::SMALL))
-                            .text_color(colors.faint)
-                            .child(if logs.is_empty() {
-                                "No logs in the project's folder yet"
-                            } else {
-                                "Run AutoTune on"
-                            }),
-                    )
-                    .child(
-                        v_flex()
-                            .id("autotune-log-list")
-                            .overflow_y_scroll()
-                            .children(list),
-                    )
-                    .child(div().my(px(4.)).h(px(1.)).bg(colors.border))
-                    .child(pick)
-            })
+        log_popover(
+            "autotune-from-log",
+            button("autotune-from-log-button", "From a Log…")
+                .icon(Icon::empty().path(icon::LOG))
+                .disabled(!enabled)
+                .tooltip("Run AutoTune on a recorded drive, with the same settings"),
+            self.logs.clone(),
+            "Run AutoTune on",
+            lt,
+            move |path, cx| {
+                let _ = this.update(cx, |t, cx| t.run_log(path, cx));
+            },
+            move |cx| {
+                let _ = file.update(cx, |t, cx| t.pick_log_file(cx));
+            },
+        )
     }
 
     /// The log's page heading: what ran on what, and what to do next.

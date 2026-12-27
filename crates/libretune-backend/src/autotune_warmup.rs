@@ -745,7 +745,7 @@ mod tests {
                  entry = warmupEnrich, \"Gwarm\", int, \"%d\"",
             )
             + "\n[CurveEditor]\n\
-               curve = warmup_curve, \"Warm-up\"\n  xBins = wueBins, coolant\n  yBins = wueRates\n\
+               curve = warmup_curve, \"Warm-up\"\n  xBins = wueBins, coolant\n  yBins = wueRates\n  yBins = recommended\n\
                [WueAnalyze]\n\
                wueAnalyzeMap = warmup_curve, none, afrTable1Tbl, afr, coolant, warmupEnrich, ego\n\
                filter = maxTPS, \"Max TPS\", tps, >, 15, true\n"

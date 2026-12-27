@@ -44,6 +44,13 @@ pub fn entries(ctx: Context) -> Vec<Entry> {
     let mut out = Vec::new();
 
     add(&mut out, tool("autotune", "AutoTune"), project);
+    if caps.has_wue_analyze {
+        add(
+            &mut out,
+            tool("warmup_autotune", "Warm-Up AutoTune"),
+            project,
+        );
+    }
     add(&mut out, tool("slcan", "CAN Traffic Monitor (SLCAN)"), true);
     if caps.has_datalog_entries || caps.has_output_channels {
         add(&mut out, tool("datalog", "Data Logging"), project);
@@ -107,6 +114,7 @@ pub fn all() -> Vec<Tool> {
     let caps = IniCapabilities {
         has_datalog_entries: true,
         has_logger_definitions: true,
+        has_wue_analyze: true,
         supports_console: true,
         lua_script_constant: Some(String::new()),
         dfu_command_name: Some(String::new()),
@@ -160,6 +168,7 @@ mod tests {
             "console",
             "lua_editor",
             "enter_dfu",
+            "warmup_autotune",
         ] {
             assert!(!ids.contains(&gone), "{gone}");
         }

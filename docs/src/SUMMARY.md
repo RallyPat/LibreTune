@@ -25,6 +25,7 @@
   - [Set-up and Filters](./autotune/setup.md)
   - [Reviewing the Changes](./autotune/review.md)
   - [AutoTune from a Log](./autotune/from-a-log.md)
+  - [Warm-Up AutoTune](./autotune/warm-up.md)
   - [AFR Delay Test](./autotune/delay-test.md)
 
 # Watching and Logging

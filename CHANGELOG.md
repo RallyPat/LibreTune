@@ -13,6 +13,24 @@ relevant.
 
 ## [Unreleased]
 
+### 2026-12-27 — Warm-up AutoTune
+
+#### Added
+
+- **Tools › Warm-Up AutoTune** corrects the warm-up enrichment curve from a
+  recorded cold start or by watching the engine heat up. It shows the curve
+  now, the suggested one and what the engine wanted, says why time was left
+  out, warns when the fuel table is still off, and writes only the points you
+  take, as one undoable step. For definitions that name the curve
+  (`[WueAnalyze]`).
+- The demo ECU has a warm-up curve.
+
+#### Fixed
+
+- A curve with two lines of values in the definition, such as the warm-up
+  analyzer's, showed the last one, or didn't open. It is the first now, the
+  ECU's own.
+
 ### 2026-12-25 — Lua functions of your firmware
 
 #### Changed

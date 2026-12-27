@@ -231,6 +231,16 @@ ECU unless they say otherwise.
   question about unburned changes; the new version running with everything as
   it was.
 
+## Warm-up AutoTune (from 2026-12-27)
+
+- [ ] **From a log** — Tools › Warm-Up AutoTune, From a Log…, a recording of a
+  real cold start with the tune it was made with. Look for: the suggested
+  curve following the dots; the seconds and reasons making sense; a point
+  unticked staying as it is; Undo putting the curve back.
+- [ ] **On the engine** — Watch the Engine at a cold start, until it is warm,
+  then Stop and Review. Look for: the first 30 s left out, the dots filling in
+  as it heats up, the next cold start closer to the target.
+
 ## Hardware
 
 - [ ] **CAN bus on a real SLCAN adapter** (from about 2026-12-31) — the CAN
