@@ -7,6 +7,8 @@ There is no stable release of this version yet, so download the newest nightly b
 - **Mac with Intel:** [LibreTune for Intel Macs](https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-macos-intel.dmg)
 - **Linux:** [AppImage](https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-linux-x86_64.AppImage) for any distribution, or [.deb](https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-linux-x86_64.deb) for Debian and Ubuntu
 
+To go back to an older build, look on [the page of its month](https://github.com/RallyPat/LibreTune/releases?q=%22Nightly+builds%22). The date is in the file's name.
+
 ## Windows
 
 The program isn't signed yet, so Windows may warn the first time you open it. Press **More info**, then **Run anyway**.
@@ -30,6 +32,8 @@ sudo usermod -a -G dialout $USER
 ```
 
 On Arch the group is `uucp`. Log out and in again afterwards.
+
+If you skip this, LibreTune tells you when it connects, with the command for your system.
 
 ## USB drivers
 

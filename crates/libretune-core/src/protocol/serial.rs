@@ -190,10 +190,100 @@ pub fn open_port(name: &str, baud_rate: Option<u32>) -> Result<Box<dyn SerialPor
 
     // Use short timeout (100ms) for responsive non-blocking reads
     // This matches the behavior that works in standalone test
-    serialport::new(name, baud)
-        .timeout(Duration::from_millis(100))
-        .open()
-        .map_err(|e| ProtocolError::SerialError(e.to_string()))
+    let open = || {
+        serialport::new(name, baud)
+            .timeout(Duration::from_millis(100))
+            .open()
+    };
+    let mut port = open();
+    if cfg!(target_os = "linux") && port.as_ref().is_err_and(is_refused) {
+        // A port that was just plugged in belongs to root until udev has
+        // handed it to its group.
+        std::thread::sleep(UDEV_WAIT);
+        port = open();
+        if port.as_ref().is_err_and(is_refused) {
+            return Err(ProtocolError::PortNotAllowed {
+                port: name.to_string(),
+                help: not_allowed_help(port_group(name)),
+            });
+        }
+    }
+    port.map_err(|e| ProtocolError::SerialError(e.to_string()))
+}
+
+/// How long udev gets to set a new port's permissions.
+const UDEV_WAIT: Duration = Duration::from_millis(300);
+
+fn is_refused(e: &serialport::Error) -> bool {
+    e.kind() == serialport::ErrorKind::Io(std::io::ErrorKind::PermissionDenied)
+}
+
+/// The group that may use a port, and whether the user is listed in it.
+#[derive(Debug, PartialEq)]
+struct PortGroup {
+    name: String,
+    joined: bool,
+}
+
+/// The group that may read and write `port`; `None` when there is none to
+/// join.
+fn port_group(port: &str) -> Option<PortGroup> {
+    let (gid, mode) = group_and_mode(port)?;
+    let user = std::env::var("USER")
+        .or_else(|_| std::env::var("LOGNAME"))
+        .unwrap_or_default();
+    let groups = std::fs::read_to_string("/etc/group").ok()?;
+    find_group(&groups, gid, mode, &user)
+}
+
+#[cfg(unix)]
+fn group_and_mode(port: &str) -> Option<(u32, u32)> {
+    use std::os::unix::fs::MetadataExt;
+    let port = std::fs::metadata(port).ok()?;
+    Some((port.gid(), port.mode()))
+}
+
+#[cfg(not(unix))]
+fn group_and_mode(_: &str) -> Option<(u32, u32)> {
+    None
+}
+
+/// Look `gid` up in the text of `/etc/group` (`name:password:gid:users`).
+/// Nobody is told to join root's group, or one that may not use the port.
+fn find_group(groups: &str, gid: u32, mode: u32, user: &str) -> Option<PortGroup> {
+    if gid == 0 || mode & 0o060 != 0o060 {
+        return None;
+    }
+    groups.lines().find_map(|line| {
+        let mut fields = line.split(':');
+        let name = fields.next().filter(|n| !n.is_empty())?;
+        if fields.nth(1)?.parse() != Ok(gid) {
+            return None;
+        }
+        let users = fields.next().unwrap_or_default();
+        Some(PortGroup {
+            name: name.to_string(),
+            joined: !user.is_empty() && users.split(',').any(|u| u.trim() == user),
+        })
+    })
+}
+
+/// What to do about a port the user may not open.
+fn not_allowed_help(group: Option<PortGroup>) -> String {
+    match group {
+        Some(PortGroup { name, joined: true }) => format!(
+            "You are in the \"{name}\" group, which may use it, but that only counts from your \
+             next login. Log out and in again. If that doesn't help, restart the computer."
+        ),
+        Some(PortGroup { name, .. }) => format!(
+            "Only the \"{name}\" group may. Add yourself to it in a terminal:\n\n\
+             sudo usermod -aG {name} $USER\n\n\
+             Then log out and in again."
+        ),
+        None => "Add yourself to the group that may use serial ports (\"dialout\" on most \
+                 systems, \"uucp\" on Arch), then log out and in again."
+            .into(),
+    }
 }
 
 /// Configure a serial port for ECU communication
@@ -241,6 +331,50 @@ mod tests {
     fn test_list_ports() {
         let _ = list_ports();
         let _ = list_ports_unprobed();
+    }
+
+    #[test]
+    fn only_a_refusal_counts_as_one() {
+        let error = |kind| serialport::Error::new(kind, "");
+        use serialport::ErrorKind;
+        use std::io::ErrorKind as Io;
+        assert!(is_refused(&error(ErrorKind::Io(Io::PermissionDenied))));
+        assert!(!is_refused(&error(ErrorKind::Io(Io::NotFound))));
+        assert!(!is_refused(&error(ErrorKind::NoDevice)));
+    }
+
+    #[test]
+    fn the_ports_group_is_the_one_to_join() {
+        let groups = "root:x:0:\ntty:x:5:\ndialout:x:20:ann,bob\nuucp:x:986:\n";
+        let found = |gid, mode, user| find_group(groups, gid, mode, user);
+        let group = |name: &str, joined| {
+            Some(PortGroup {
+                name: name.into(),
+                joined,
+            })
+        };
+        assert_eq!(found(20, 0o20660, "cat"), group("dialout", false));
+        assert_eq!(found(20, 0o20660, "bob"), group("dialout", true));
+        assert_eq!(found(986, 0o20660, ""), group("uucp", false));
+        // Not listed, root's, and one that may not use the port.
+        assert_eq!(found(77, 0o20660, "bob"), None);
+        assert_eq!(found(0, 0o20660, "bob"), None);
+        assert_eq!(found(20, 0o20600, "bob"), None);
+    }
+
+    #[test]
+    fn a_refused_port_says_what_to_do() {
+        let help = |name: &str, joined| {
+            not_allowed_help(Some(PortGroup {
+                name: name.into(),
+                joined,
+            }))
+        };
+        assert!(help("uucp", false).contains("sudo usermod -aG uucp $USER"));
+        // Joined already: the command would change nothing.
+        let joined = help("dialout", true);
+        assert!(joined.contains("Log out and in again") && !joined.contains("sudo"));
+        assert!(not_allowed_help(None).contains("dialout"));
     }
 
     #[test]

@@ -286,9 +286,24 @@ jobs:
               "LibreTune_$arch-apple-darwin-nightly-$DATE_STAMP.app.tar.gz"
           done
           scripts/nightly-notes.sh > notes.md
+          # The dated files are on the page of their month (next step).
+          month="${DATE_STAMP:0:4}-${DATE_STAMP:4:2}"
           scripts/update-feed.sh --version "$VERSION" --notes notes.md \
-            --url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/nightly" \
+            --url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/nightly-$month" \
             --out newest/latest.json "${feed[@]}"
+
+      # The builds with a date go to a page per month (`nightly-2026-12`), so
+      # the nightly page only has the newest and no page nears GitHub's limit
+      # of 1,000 files.
+      - name: Keep this build on the page of its month
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DATE_STAMP: ${{ needs.check-changes.outputs.date_stamp }}
+        run: |
+          set -euo pipefail
+          month="${DATE_STAMP:0:4}-${DATE_STAMP:4:2}"
+          scripts/nightly-month-page.sh "$month" "$GITHUB_SHA"
+          gh release upload "nightly-$month" release/* --clobber --repo "$GITHUB_REPOSITORY"
 
       - name: Create/Update Nightly Release
         uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
@@ -306,7 +321,7 @@ jobs:
             | **Mac with Intel** | [LibreTune for Intel Macs](https://github.com/${{ github.repository }}/releases/download/nightly/LibreTune-nightly-macos-intel.dmg) |
             | **Linux** | [AppImage](https://github.com/${{ github.repository }}/releases/download/nightly/LibreTune-nightly-linux-x86_64.AppImage) (any distribution) or [.deb](https://github.com/${{ github.repository }}/releases/download/nightly/LibreTune-nightly-linux-x86_64.deb) (Debian, Ubuntu) |
 
-            These links always get the newest build. The files with a date under **Assets** are the same builds, night by night.
+            These links always get the newest build. Older ones are on [a page per month](https://github.com/${{ github.repository }}/releases?q=%22Nightly+builds%22).
 
             ⚠️ **This is an automated nightly build. Use at your own risk.**
 
@@ -325,8 +340,6 @@ jobs:
             ### Notes
             - This release is automatically updated each night when there are new commits
             - For stable releases, see the [Releases](https://github.com/RallyPat/LibreTune/releases) page
-          files: release/*
-          fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -335,11 +348,30 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload nightly newest/* --clobber --repo "$GITHUB_REPOSITORY"
 
+  # Until the end of 2026 every nightly stayed on the nightly page. This
+  # moves them to their months, a part each night, and does nothing once they
+  # are gone. The job and its script can then be removed.
+  move-old-nightlies:
+    name: Move Older Nightlies to Their Month
+    needs: upload-nightly
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # All of it: a month's page is tagged on the last commit of that month.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Move a part of them
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/move-old-nightlies.sh
+
   # A red cron run notifies nobody by itself; file (at most) one open issue
   # pointing at the failed run.
   notify-failure:
     name: Open issue on failure
-    needs: [check-changes, test, build-linux, build-windows, build-macos, upload-nightly]
+    needs: [check-changes, test, build-linux, build-windows, build-macos, upload-nightly, move-old-nightlies]
     if: failure()
     runs-on: ubuntu-latest
     timeout-minutes: 5
