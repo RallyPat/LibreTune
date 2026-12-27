@@ -5,8 +5,10 @@
 //! the constant, burns, and restarts the script (`luareset`), which is when
 //! the ECU loads the new text.
 
+use std::sync::Arc;
+
 use libretune_core::ini::EcuType;
-use libretune_core::lua_reference::{lua_reference, LuaFunction};
+use libretune_core::lua_reference::LuaApi;
 
 use crate::{Backend, BackendResult};
 
@@ -15,17 +17,15 @@ use crate::{Backend, BackendResult};
 pub struct LuaInfo {
     /// "FOME": whose scripts the reference is for (FOME's in the demo).
     pub ecu: String,
-    /// Which firmware, for what its scripts can use.
-    pub kind: EcuType,
     /// The script's constant, when the definition has one.
     pub constant: Option<String>,
     /// The most bytes the script can have.
     pub max_len: usize,
     /// Why it can't be read from or sent to the ECU now, if it can't.
     pub blocker: Option<String>,
-    /// The functions a script can call, for this ECU's firmware (empty
-    /// when LibreTune has no list for it).
-    pub reference: &'static [LuaFunction],
+    /// What a script can use on this ECU's firmware (empty when LibreTune
+    /// has no list for it).
+    pub api: Arc<LuaApi>,
 }
 
 /// How the script stands, from what the ECU printed.
@@ -42,9 +42,25 @@ pub enum LuaRun {
 }
 
 /// What a line the ECU printed says about the script: loaded, or stopped
-/// by an error (FOME tags its own lines "LUA ").
+/// by an error (the firmware tags its own lines "LUA ").
 pub fn lua_run_of(line: &str) -> Option<LuaRun> {
     let line = line.trim();
+    // rusEFI gives what fails while running as a warning, with its code:
+    // "WARNING: C6730: Lua onTick failed: script.lua:7: …".
+    if let Some((_, said)) = line
+        .strip_prefix("WARNING: ")
+        .and_then(|w| w.split_once(": Lua "))
+    {
+        return if said.starts_with("onTick failed") || said.starts_with("CAN RX failed") {
+            Some(LuaRun::Failing(lua_error_line(line)))
+        } else if said.starts_with("initialization failed")
+            || said.starts_with("script loading failed")
+        {
+            Some(LuaRun::Stopped(lua_error_line(line)))
+        } else {
+            None
+        };
+    }
     let rest = line.strip_prefix("LUA ")?;
     if rest.starts_with("script loaded successfully") {
         return Some(LuaRun::Running);
@@ -60,18 +76,21 @@ pub fn lua_run_of(line: &str) -> Option<LuaRun> {
     None
 }
 
-/// The script line an error names: Lua says `[string "..."]:7: ...`.
+/// The script line an error names: Lua says `[string "..."]:7: ...`, or
+/// `script.lua:7: ...` on newer rusEFI.
 pub fn lua_error_line(text: &str) -> Option<u32> {
-    let mut rest = text;
-    while let Some(at) = rest.find("]:") {
-        let after = &rest[at + 2..];
-        let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
-        if !digits.is_empty() && after[digits.len()..].starts_with(':') {
-            return digits.parse().ok();
+    ["]:", "script.lua:"].iter().find_map(|mark| {
+        let mut rest = text;
+        while let Some(at) = rest.find(mark) {
+            let after = &rest[at + mark.len()..];
+            let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
+            if !digits.is_empty() && after[digits.len()..].starts_with(':') {
+                return digits.parse().ok();
+            }
+            rest = after;
         }
-        rest = after;
-    }
-    None
+        None
+    })
 }
 
 /// Whether a line of the ECU's output is an error.
@@ -98,8 +117,7 @@ impl Backend {
             }
             None => (EcuType::Unknown, None, 0),
         };
-        // The demo has no firmware to be wrong about: it gets FOME's
-        // functions, for completion and the checks to try out.
+        let api = self.lua_api().await;
         let ecu = if *self.demo_mode.lock().await {
             EcuType::FOME
         } else {
@@ -119,11 +137,10 @@ impl Backend {
         };
         LuaInfo {
             ecu: ecu.display_name().to_string(),
-            kind: ecu,
             constant,
             max_len,
             blocker,
-            reference: lua_reference(ecu),
+            api,
         }
     }
 
@@ -239,6 +256,27 @@ mod tests {
         assert!(!lua_line_is_error("rpm 4000"));
     }
 
+    #[test]
+    fn newer_rusefi_says_it_its_own_way() {
+        assert_eq!(
+            lua_run_of("LUA ERROR loading script: script.lua:12: 'end' expected near <eof>"),
+            Some(LuaRun::Stopped(Some(12)))
+        );
+        assert_eq!(
+            lua_run_of(
+                "WARNING: C6730: Lua onTick failed: script.lua:7: attempt to call a nil value"
+            ),
+            Some(LuaRun::Failing(Some(7)))
+        );
+        assert_eq!(
+            lua_run_of("WARNING: C6730: Lua initialization failed: not enough memory"),
+            Some(LuaRun::Stopped(None))
+        );
+        assert_eq!(lua_run_of("WARNING: P0118: Coolant sensor failed"), None);
+        assert_eq!(lua_run_of("LUA: WARNING: from a script"), None);
+        assert_eq!(lua_error_line("interactive.lua:3: x"), None);
+    }
+
     #[tokio::test]
     async fn a_script_is_sent_burned_and_restarted() {
         let _symbols = INI_SYMBOLS.lock().await;
@@ -256,7 +294,7 @@ mod tests {
         assert_eq!(info.constant.as_deref(), Some("luaScript"));
         assert_eq!(info.max_len, 48);
         assert_eq!(info.blocker, None);
-        assert_eq!(info.reference.len(), 77);
+        assert_eq!(info.api.functions.len(), 77);
 
         let lines = session
             .send_lua_script("print(\"hi\")\n".into())
@@ -289,13 +327,13 @@ mod tests {
         assert_eq!(info.constant, None);
         assert!(info.blocker.unwrap().contains("no Lua script"));
         assert!(session.read_lua_script().await.is_err());
-        assert!(info.reference.is_empty(), "no list for an unknown ECU");
+        assert!(info.api.is_empty(), "no list for an unknown ECU");
 
         *session.demo_mode.lock().await = true;
         let info = session.lua_info().await;
-        assert_eq!(info.kind, EcuType::FOME, "the demo tries FOME's list");
+        assert_eq!(info.api.ecu, EcuType::FOME, "the demo tries FOME's list");
         assert_eq!(info.ecu, "FOME");
-        assert_eq!(info.reference.len(), 77);
+        assert_eq!(info.api.functions.len(), 77);
         assert!(info.blocker.unwrap().contains("demo"));
     }
 }

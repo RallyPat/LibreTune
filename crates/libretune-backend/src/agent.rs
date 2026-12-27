@@ -209,19 +209,21 @@ impl ReadToolExecutor for LiveReadExecutor {
                 self.session.lua_context_json(find).await
             }
             tools::tool_names::READ_LUA_REFERENCE => {
-                let ecu = self.session.lua_info().await.kind;
+                self.session.fetch_lua_api().await;
+                let api = self.session.lua_api().await;
                 let names: Option<Vec<String>> =
                     serde_json::from_str::<serde_json::Value>(arguments)
                         .ok()
                         .and_then(|v| v.get("names").cloned())
                         .and_then(|v| serde_json::from_value(v).ok());
-                crate::agent_review::lua_reference_json(ecu, names.as_deref())
+                crate::agent_review::lua_reference_json(&api, names.as_deref())
             }
             tools::tool_names::CHECK_LUA_SCRIPT => {
+                self.session.fetch_lua_api().await;
                 let info = self.session.lua_info().await;
                 match json_str_field(arguments, "script") {
                     Some(script) => {
-                        crate::agent_review::lua_check_json(&script, info.kind, info.max_len)
+                        crate::agent_review::lua_check_json(&script, &info.api, info.max_len)
                     }
                     None => r#"{"error":"check_lua_script needs 'script'"}"#.to_string(),
                 }
