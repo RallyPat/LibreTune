@@ -5,6 +5,12 @@
 
 [advisories]
 ignore = [
+    # zbus <6.9 — temporary: the published GPUI Linux platform and
+    # AccessKit/AT-SPI stack still require zbus 5, including the GPUI Kit 1.1
+    # stack. The advisory is a local D-Bus availability failure; it does not
+    # permit code execution or expose data. Remove when those upstream crates
+    # release a zbus 6-compatible dependency set.
+    "RUSTSEC-2026-0724",
     # crossbeam-epoch <0.9.20 — invalid pointer deref in fmt::Pointer impl (transitive)
     "RUSTSEC-2026-0204",
 ]
