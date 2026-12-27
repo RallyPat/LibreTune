@@ -220,8 +220,8 @@ installer with `scripts/package.sh`.
 
 ![Settings › About](screenshots/about.png)
 
-- **A newer version is offered in a bar** under the title bar, with What's new, Later and Update and restart. It stays until you answer (main: a toast that went away after 10 s). After Later, the status bar keeps "Update available". It asks first when the tune isn't burned or a log is running (main restarted at once), then shows the download's progress. A `.deb` gets a Download button. Test: only with a signed newer version. Look for: the new version in About, everything open as it was. *(waiting for the hand test)*
-- **Install updates automatically** — new, in Settings › About, off to begin with. Downloads in the background, says so in the bar, and installs on quitting. Test: turn it on with a newer version out, quit, open again. Look for: no restart by itself; the new version after opening. *(waiting for the hand test)*
+- **A newer version is offered in a bar** under the title bar, with What's new, Later and Update and restart. It stays until you answer (main: a toast that went away after 10 s). After Later, the status bar keeps "Update available". It asks first when the tune isn't burned or a log is running (main restarted at once), then shows the download's progress. A `.deb` gets a Download button. Test: only with a signed newer version. Look for: the new version in About, everything open as it was. *(waiting for the hand test)* ([the bar](screenshots/update-bar.png))
+- **Install updates automatically** — new, in Settings › About, off to begin with. Downloads in the background, says so in the bar, and installs on quitting. Test: turn it on with a newer version out, quit, open again. Look for: no restart by itself; the new version after opening. *(waiting for the hand test)* ([Settings › About](screenshots/update-about.png))
 - **Nightlies update themselves** — new: a nightly is offered the next nightly, a release only releases. The portable Windows `.exe` can now replace itself too. *(waiting for the first signed nightly)*
 
 ### Installers and building
