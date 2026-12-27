@@ -1,12 +1,27 @@
 # Installation
 
-Download the newest release for your computer from [GitHub](https://github.com/RallyPat/LibreTune/releases). LibreTune runs on Windows, macOS and Linux.
+There is no stable release of this version yet, so download the newest nightly build for your computer:
+
+- **Windows:** [LibreTune for Windows](https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-windows-x86_64.exe). It runs without installing.
+- **Mac with Apple Silicon** (M1 or newer): [LibreTune for Apple Silicon](https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-macos-apple-silicon.dmg)
+- **Mac with Intel:** [LibreTune for Intel Macs](https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-macos-intel.dmg)
+- **Linux:** [AppImage](https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-linux-x86_64.AppImage) for any distribution, or [.deb](https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-linux-x86_64.deb) for Debian and Ubuntu
+
+## Windows
+
+The program isn't signed yet, so Windows may warn the first time you open it. Press **More info**, then **Run anyway**.
 
 ## macOS
 
 If macOS refuses to open LibreTune because it can't check who made it, open **System Settings**, then **Privacy & Security**, and press **Open Anyway** beside LibreTune's message.
 
 ## Linux
+
+Make the AppImage executable before you start it:
+
+```bash
+chmod +x LibreTune-nightly-linux-x86_64.AppImage
+```
 
 Your user needs permission to use serial ports. On Debian and Ubuntu:
 

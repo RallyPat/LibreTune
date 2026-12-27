@@ -207,6 +207,17 @@ jobs:
             exit 1
           fi
 
+          # The same builds under names without a date, so that one link always
+          # gets the newest. The release notes, the README and the manual use
+          # these names. A missing build stops here (cp fails).
+          mkdir -p newest
+          cp release/*-linux-x86_64.AppImage newest/LibreTune-nightly-linux-x86_64.AppImage
+          cp release/*-linux-x86_64.deb newest/LibreTune-nightly-linux-x86_64.deb
+          cp release/*-windows-x86_64-portable.exe newest/LibreTune-nightly-windows-x86_64.exe
+          cp release/*_aarch64-nightly-*.dmg newest/LibreTune-nightly-macos-apple-silicon.dmg
+          cp release/*_x64-nightly-*.dmg newest/LibreTune-nightly-macos-intel.dmg
+          ls -lh newest/
+
       - name: Create/Update Nightly Release
         uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
@@ -214,19 +225,21 @@ jobs:
           name: Nightly Build
           prerelease: true
           body: |
-            ## Nightly Build - ${{ needs.check-changes.outputs.date_stamp }}
+            ## Download the newest build
+
+            | Your computer | Download |
+            |---|---|
+            | **Windows** | [LibreTune for Windows](https://github.com/${{ github.repository }}/releases/download/nightly/LibreTune-nightly-windows-x86_64.exe) (runs without installing) |
+            | **Mac with Apple Silicon** (M1 or newer) | [LibreTune for Apple Silicon](https://github.com/${{ github.repository }}/releases/download/nightly/LibreTune-nightly-macos-apple-silicon.dmg) |
+            | **Mac with Intel** | [LibreTune for Intel Macs](https://github.com/${{ github.repository }}/releases/download/nightly/LibreTune-nightly-macos-intel.dmg) |
+            | **Linux** | [AppImage](https://github.com/${{ github.repository }}/releases/download/nightly/LibreTune-nightly-linux-x86_64.AppImage) (any distribution) or [.deb](https://github.com/${{ github.repository }}/releases/download/nightly/LibreTune-nightly-linux-x86_64.deb) (Debian, Ubuntu) |
+
+            These links always get the newest build. The files with a date under **Assets** are the same builds, night by night.
 
             ⚠️ **This is an automated nightly build. Use at your own risk.**
 
             Built from commit: ${{ github.sha }}
             Build date: ${{ needs.check-changes.outputs.date_stamp }}
-
-            ### Downloads
-            - **Linux**: AppImage (portable), DEB
-            - **Windows**: Portable EXE (no installation required)
-            - **macOS**: separate DMGs per architecture — use `aarch64` for
-              Apple Silicon (M1 and newer) and `x64` for Intel Macs. These are
-              not universal binaries.
 
             ### macOS first launch
             These builds are ad-hoc signed but not notarized, so macOS will
@@ -244,6 +257,11 @@ jobs:
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Point the download links at this build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload nightly newest/* --clobber --repo "$GITHUB_REPOSITORY"
 
   # A red cron run notifies nobody by itself; file (at most) one open issue
   # pointing at the failed run.
