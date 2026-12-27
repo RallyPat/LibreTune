@@ -30,6 +30,8 @@ relevant.
   and the size reach the ECU one write at a time, so a running engine could
   have been fuelled from the wrong cells in between. Undo and Redo are refused
   too when they would change a table's size.
+- **Resizing needs the definition of the ECU's own firmware.** Another version
+  of the same firmware was enough, but it may not support the size.
 
 ### 2026-12-22 — A native app
 

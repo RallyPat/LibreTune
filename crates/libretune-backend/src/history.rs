@@ -433,14 +433,14 @@ impl Backend {
     async fn walk(&self, step: impl Fn(&mut History) -> Option<Vec<Write>>) -> BackendResult<bool> {
         self.record_history(Source::You).await;
         // Try it on a copy first: a step that would resize a table is
-        // refused while the engine turns, and must then leave no trace.
+        // refused like the resize itself, and must then leave no trace.
         let planned = {
             let kept = self.history.lock().await;
             kept.as_ref().and_then(|k| step(&mut k.log.clone()))
         };
         if let Some(writes) = planned {
             if self.resizes_a_table(&final_writes(&writes)).await {
-                crate::signature::assert_engine_stopped_for_resize(self).await?;
+                crate::signature::assert_resize_allowed(self).await?;
             }
         }
         let writes = {

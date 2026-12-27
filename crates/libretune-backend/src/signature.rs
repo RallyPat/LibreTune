@@ -127,30 +127,43 @@ pub fn compare_signatures_with_prefix(
     SignatureMatchType::Mismatch
 }
 
+/// How the connected ECU's signature fits the loaded INI. `None` without an
+/// ECU or a definition.
+async fn connected_signature_match(state: &Backend) -> Option<SignatureMatchType> {
+    let ecu_sig = {
+        let conn_guard = state.connection.lock().await;
+        conn_guard.as_ref()?.signature()?.to_string()
+    };
+    let def_guard = state.definition.lock().await;
+    let def = def_guard.as_ref()?;
+    Some(compare_signatures_with_prefix(
+        &ecu_sig,
+        &def.signature,
+        def.signature_prefix.as_deref(),
+    ))
+}
+
 /// True when an ECU is connected and its signature fully mismatches the loaded INI.
 /// Offline (no connection) is never treated as a mismatch.
 pub async fn connected_signature_is_mismatch(state: &Backend) -> bool {
-    let ecu_sig = {
-        let conn_guard = state.connection.lock().await;
-        match conn_guard.as_ref().and_then(|c| c.signature()) {
-            Some(s) => s.to_string(),
-            None => return false,
-        }
-    };
-    let def_guard = state.definition.lock().await;
-    let Some(def) = def_guard.as_ref() else {
-        return false;
-    };
-    compare_signatures_with_prefix(&ecu_sig, &def.signature, def.signature_prefix.as_deref())
-        == SignatureMatchType::Mismatch
+    connected_signature_match(state).await == Some(SignatureMatchType::Mismatch)
 }
 
-/// Block dangerous table-size changes: when ECU/INI signatures disagree, and
-/// while the engine turns.
+/// Block dangerous table-size changes: unless the connected ECU's signature
+/// matches the INI exactly, and while the engine turns.
+///
+/// A partial match isn't enough. Any two rusEFI-family signatures match
+/// partially, and the INI may give a table a size that this ECU's firmware
+/// doesn't know about.
 pub async fn assert_resize_allowed(state: &Backend) -> Result<(), String> {
-    if connected_signature_is_mismatch(state).await {
+    if connected_signature_match(state)
+        .await
+        .is_some_and(|m| m != SignatureMatchType::Exact)
+    {
         return Err(
-            "Cannot resize tables while the ECU signature does not match the loaded INI".into(),
+            "The ECU's firmware is not the one this definition was made for. Load the definition \
+             of that firmware to change a table's size: other firmware may not support it."
+                .into(),
         );
     }
     assert_engine_stopped_for_resize(state).await
@@ -159,7 +172,7 @@ pub async fn assert_resize_allowed(state: &Backend) -> Result<(), String> {
 /// The ECU finds a cell by the table's size, and the cells, the axes and the
 /// size reach it one write at a time. In between, a running engine would be
 /// fuelled from the wrong cells.
-pub async fn assert_engine_stopped_for_resize(state: &Backend) -> Result<(), String> {
+async fn assert_engine_stopped_for_resize(state: &Backend) -> Result<(), String> {
     match state.turning_rpm().await {
         Some(rpm) => Err(format!(
             "The engine is running ({rpm:.0} rpm). Stop it to change a table's size: until all \

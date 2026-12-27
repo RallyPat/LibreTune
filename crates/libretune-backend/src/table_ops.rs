@@ -328,6 +328,8 @@ mod tests {
     use crate::table_internals::table_tests::{table_image, table_session};
     use crate::test_fixtures::{connect_simulator, parse, session_with_project, INI_SYMBOLS};
     use crate::Backend;
+    use libretune_core::protocol::ConnectionConfig;
+    use libretune_core::simulator::EcuSimulator;
     use libretune_core::tune::history::Source;
     use libretune_core::tune::{TuneCache, TuneFile};
     use std::sync::Arc;
@@ -705,6 +707,57 @@ table = veTable1, veTableMap, "VE Table", 1
             .unwrap();
         assert!(session.undo_tune().await.unwrap());
 
+        session.disconnect_ecu().await.unwrap();
+        assert!(session.undo_tune().await.unwrap());
+        assert_eq!(sizes(&session).await, [4, 4]);
+    }
+
+    #[tokio::test]
+    async fn only_the_definition_of_the_ecus_own_firmware_may_resize() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, _dir) = session_with_project(RESIZE_INI).await;
+        let session = Arc::new(session);
+        let mut page = vec![0u8; 32];
+        page[..2].copy_from_slice(&[4, 4]);
+        page[18..22].copy_from_slice(&[20, 40, 60, 80]);
+        page[22..26].copy_from_slice(&[10, 20, 30, 40]);
+        let mut tune = TuneFile::new("resize test 1");
+        tune.pages.insert(0, page.clone());
+        *session.current_tune.lock().await = Some(tune);
+        let mut cache = TuneCache::from_definition(&parse(RESIZE_INI));
+        cache.load_page(0, page);
+        *session.tune_cache.lock().await = Some(cache);
+        session.start_history().await;
+        session
+            .resize_table_size("veTable1".into(), 2, 3)
+            .await
+            .unwrap();
+        assert!(session.record_history(Source::You).await);
+
+        // An ECU with another version of the firmware: a partial match.
+        let mut other = parse(RESIZE_INI);
+        other.signature = "resize test 2".into();
+        let simulator = EcuSimulator::from_definition(&other);
+        let channel = simulator.channel();
+        session
+            .connect_with(ConnectionConfig::default(), move |conn| {
+                conn.connect_with_channel(Box::new(channel))
+            })
+            .await
+            .unwrap();
+        let refused = |e: String| assert!(e.starts_with("The ECU's firmware is not"), "{e}");
+        refused(
+            session
+                .resize_table_size("veTable1".into(), 4, 4)
+                .await
+                .err()
+                .expect("must fail")
+                .to_string(),
+        );
+        refused(session.undo_tune().await.unwrap_err().to_string());
+        assert_eq!(sizes(&session).await, [3, 2]);
+
+        // Without the ECU there is nothing to protect.
         session.disconnect_ecu().await.unwrap();
         assert!(session.undo_tune().await.unwrap());
         assert_eq!(sizes(&session).await, [4, 4]);

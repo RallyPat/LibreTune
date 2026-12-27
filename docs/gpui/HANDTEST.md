@@ -239,4 +239,5 @@ ECU unless they say otherwise.
   table, on the bench: change the size with the ignition on, then again with a
   simulated engine speed. Look for: the first going through and the table
   reading back right; the second refused with the engine speed in the message,
-  and Undo refused too, until the engine stops.
+  and Undo refused too, until the engine stops. With the definition of another
+  version of that firmware: refused as well, saying why.
