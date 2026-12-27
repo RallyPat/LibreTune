@@ -6,6 +6,7 @@
 mod about;
 mod afr_cal_view;
 mod afr_delay_view;
+mod alert_bar;
 mod app_menus;
 mod assets;
 mod assistant;
@@ -60,6 +61,7 @@ mod readouts;
 mod settings_ai;
 mod settings_definitions;
 mod settings_model;
+mod settings_sound;
 mod settings_view;
 mod status_channels;
 mod table_compare_view;

@@ -39,7 +39,7 @@ use crate::app_menus::{
     About, AddCheckpoint, AddMarker, CloseProject, CloseTab, CloseWindow, CommandPalette, Connect,
     Disconnect, ExportTune, FocusNextPane, FocusPreviousPane, ImportTsProject, InstallUpdate,
     KeyboardShortcuts, LoadTune, MergePanes, Minimize, MoveTabLeft, MoveTabRight,
-    MoveTabToNextPane, MoveTabToPreviousPane, NewProject, NewTab, NextTab, OpenProject,
+    MoveTabToNextPane, MoveTabToPreviousPane, MuteAlerts, NewProject, NewTab, NextTab, OpenProject,
     OpenSettings, OpenTool, PreviousTab, Quit, ReopenClosedTab, SearchIniOnline, SearchSidebar,
     ShowHistory, SidebarOnLeft, SidebarOnRight, SplitDown, SplitRight, StartHere, StopLogging,
     ToggleAssistant, ToggleFullScreen, ToggleLogging, ToggleSidebar, TourWindow, UserManual, Zoom,
@@ -120,6 +120,10 @@ pub struct Workspace {
     channels: Vec<String>,
     channel_info: Vec<ChannelInfo>,
     values: HashMap<String, f64>,
+    /// The sound alerts that are on, the worst first.
+    alerts: Vec<libretune_core::alerts::Alert>,
+    /// Said once that a sound couldn't be played.
+    sound_failed: bool,
     rate: RateMeter,
     /// The window's regions as views of their own, so that live data only
     /// redraws what shows it. See [`Region`].
@@ -374,6 +378,8 @@ impl Workspace {
             channels: Vec::new(),
             channel_info: Vec::new(),
             values: HashMap::new(),
+            alerts: Vec::new(),
+            sound_failed: false,
             rate: RateMeter::default(),
             regions: Regions::new(cx),
             was_live: false,
@@ -802,6 +808,18 @@ impl Workspace {
                 if let Some(settings) = &self.settings {
                     settings.update(cx, |_, cx| cx.notify());
                 }
+                return;
+            }
+            UiEvent::Backend(libretune_backend::Event::Alerts(alerts)) => {
+                self.alerts = alerts;
+                self.regions.alerts.update(cx, |_, cx| cx.notify());
+            }
+            UiEvent::Backend(libretune_backend::Event::AlertSound { level, volume }) => {
+                self.play_alert(level, volume, cx);
+                return;
+            }
+            UiEvent::Backend(libretune_backend::Event::LogMarkerAdded(marker)) => {
+                self.marker_added(marker, cx);
                 return;
             }
             UiEvent::Backend(libretune_backend::Event::RealtimeError(message)) => {
@@ -2723,12 +2741,51 @@ impl Workspace {
                         format!("{} at {at}", marker.text),
                         cx,
                     );
-                    for view in w.views.logs.values() {
-                        view.update(cx, |v, cx| v.marker_added(marker.clone(), cx));
-                    }
+                    w.marker_added(marker, cx);
                 }
                 Err(e) => notify::toast(w.window, Toast::Info, e, cx),
             });
+        })
+        .detach();
+    }
+
+    /// The Log tabs showing the recording show its new marker at once.
+    fn marker_added(
+        &mut self,
+        marker: libretune_core::datalog::ltlog::LogMarker,
+        cx: &mut Context<Self>,
+    ) {
+        for view in self.views.logs.values() {
+            view.update(cx, |v, cx| v.marker_added(marker.clone(), cx));
+        }
+    }
+
+    /// M (ECU › Mute Alerts): quiet until they're over or get worse.
+    pub fn mute_alerts(&mut self) {
+        drop(
+            self.backend
+                .run(|b| async move { b.mute_sound_alerts().await }),
+        );
+    }
+
+    /// Play an alert's sound. On a computer that can't, that's said once.
+    fn play_alert(
+        &mut self,
+        level: libretune_core::alerts::Level,
+        volume: u32,
+        cx: &mut Context<Self>,
+    ) {
+        let played = cx
+            .background_executor()
+            .spawn(async move { libretune_backend::sound::play(level, volume) });
+        cx.spawn(async move |this, cx| {
+            if let Err(e) = played.await {
+                let _ = this.update(cx, |w, cx| {
+                    if !std::mem::replace(&mut w.sound_failed, true) {
+                        notify::toast(w.window, Toast::Warning, e, cx);
+                    }
+                });
+            }
         })
         .detach();
     }
@@ -5767,6 +5824,7 @@ impl Render for Workspace {
             .relative()
             .child(title_bar)
             .child(body)
+            .children((!self.alerts.is_empty()).then(|| self.regions.alerts.clone()))
             .children(status_bar)
             .children(self.hints_overlay(window, cx))
             .children(self.loading_overlay(&lt))
@@ -6849,6 +6907,7 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
     on::<ToggleLogging>(&workspace, cx, |w, cx| w.toggle_logging(cx));
     on::<StopLogging>(&workspace, cx, |w, cx| w.stop_logging(cx));
     on::<AddMarker>(&workspace, cx, |w, cx| w.add_marker(cx));
+    on::<MuteAlerts>(&workspace, cx, |w, _| w.mute_alerts());
     {
         let workspace = workspace.clone();
         cx.on_action(move |a: &crate::app_menus::RenameLog, cx| {
@@ -7550,6 +7609,7 @@ enum Part {
     Sidebar,
     Panes,
     Status,
+    Alerts,
 }
 
 impl Region {
@@ -7576,6 +7636,13 @@ impl Render for Region {
                     w.node(&root, Vec::new(), window, cx)
                 }
                 Part::Status => w.status_bar(cx).into_any_element(),
+                Part::Alerts => crate::alert_bar::alert_bar(
+                    &w.alerts,
+                    |channel| w.values.get(channel).copied(),
+                    &Units::get(cx),
+                    &Lt::get(cx).clone(),
+                    cx,
+                ),
             })
             .unwrap_or_else(|_| div().into_any_element())
     }
@@ -7586,6 +7653,7 @@ struct Regions {
     sidebar: Entity<Region>,
     panes: Entity<Region>,
     status: Entity<Region>,
+    alerts: Entity<Region>,
     /// When the status bar last redrew for live data.
     status_drawn: Instant,
 }
@@ -7602,6 +7670,7 @@ impl Regions {
             sidebar: region(Part::Sidebar),
             panes: region(Part::Panes),
             status: region(Part::Status),
+            alerts: region(Part::Alerts),
             status_drawn: Instant::now(),
         }
     }
@@ -7615,6 +7684,7 @@ impl Regions {
         if now.duration_since(self.status_drawn) >= STATUS_REDRAW {
             self.status_drawn = now;
             self.status.update(cx, |_, cx| cx.notify());
+            self.alerts.update(cx, |_, cx| cx.notify());
         }
     }
 }

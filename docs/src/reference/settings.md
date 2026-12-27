@@ -10,6 +10,7 @@
 | Units | Metric or imperial, or each unit on its own |
 | Tables | Which way the Y axis runs, the trail, and the warning for large changes |
 | Dashboards | How often gauges update, and whether they take their ranges from the definition |
+| Sound alerts | A sound when a value passes its limit: on or off, how loud, and for which channels. See [Sound Alerts](../watching/sound-alerts.md) |
 | Data logging | How recordings start, the sample rate, the channels, and CSV copies |
 | AI Assistant | The provider, what it may do, and the [MCP server](../assistant/mcp-server.md) |
 | Keyboard | Every shortcut, and your own |

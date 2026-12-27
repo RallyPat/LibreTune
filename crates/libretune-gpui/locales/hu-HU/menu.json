@@ -103,7 +103,8 @@
     "connect": "&Csatlakozás…",
     "disconnect": "&Bontás",
     "toggleLogging": "Naplózás &indítása/leállítása",
-    "addMarker": "&Jelölő hozzáadása"
+    "addMarker": "&Jelölő hozzáadása",
+    "muteAlerts": "&Riasztások némítása"
   },
   "window": {
     "title": "&Ablak",

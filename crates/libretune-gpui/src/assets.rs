@@ -167,6 +167,14 @@ const EXTRA: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/circle-play.svg"),
     ),
     (
+        "icons/volume-2.svg",
+        include_bytes!("../assets/icons/volume-2.svg"),
+    ),
+    (
+        "icons/volume-off.svg",
+        include_bytes!("../assets/icons/volume-off.svg"),
+    ),
+    (
         "icons/folder-input.svg",
         include_bytes!("../assets/icons/folder-input.svg"),
     ),
@@ -200,6 +208,9 @@ pub mod icon {
     pub const COMMAND: &str = "icons/zap.svg";
     /// Changing it needs a power cycle.
     pub const POWER: &str = "icons/power.svg";
+    /// Sound alerts: their settings, silence.
+    pub const SOUND: &str = "icons/volume-2.svg";
+    pub const MUTED: &str = "icons/volume-off.svg";
     /// A command that asks first.
     pub const WARNING: &str = "icons/triangle-alert.svg";
     pub const DELAY_TEST: &str = "icons/timer.svg";

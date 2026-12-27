@@ -103,7 +103,8 @@
     "connect": "&Conectar…",
     "disconnect": "&Desconectar",
     "toggleLogging": "Iniciar/Parar &Registro",
-    "addMarker": "Adicionar &Marcador"
+    "addMarker": "Adicionar &Marcador",
+    "muteAlerts": "&Silenciar Alertas"
   },
   "window": {
     "title": "&Janela",

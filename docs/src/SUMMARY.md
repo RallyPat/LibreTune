@@ -30,6 +30,7 @@
 # Watching and Logging
 
 - [Dashboards](./watching/dashboards.md)
+- [Sound Alerts](./watching/sound-alerts.md)
 - [Logging](./watching/logging.md)
 - [Reading a Log](./watching/reading-a-log.md)
 - [Math Channels](./watching/math-channels.md)

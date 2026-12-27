@@ -172,6 +172,19 @@ pub struct Settings {
     #[serde(default)]
     pub log_channels_off: HashMap<String, Vec<String>>,
 
+    // Sound alerts (see `sound_alerts`)
+    /// Play a sound when a gauge's limit is passed. Off by default, so
+    /// nobody is startled.
+    #[serde(default = "default_false")]
+    pub sound_alerts_enabled: bool,
+    /// How loud, 0 to 100.
+    #[serde(default = "default_sound_alerts_volume")]
+    pub sound_alerts_volume: u32,
+    /// The channels picked (`true`) or left out (`false`) by the user; the
+    /// others sound when `alerts::Kind::on_by_default` says so.
+    #[serde(default)]
+    pub sound_alert_channels: HashMap<String, bool>,
+
     /// The AutoTune set-up kept for each table, by definition signature:
     /// where no project is open to keep it (see `autotune_setup`).
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
@@ -327,6 +340,10 @@ impl RecordMode {
             _ => None,
         }
     }
+}
+
+fn default_sound_alerts_volume() -> u32 {
+    70
 }
 
 fn default_alert_large_change_abs() -> f64 {
@@ -515,6 +532,9 @@ fn default_settings() -> Settings {
         log_csv_copy: default_false(),
         log_name_on_stop: default_true(),
         log_channels_off: HashMap::new(),
+        sound_alerts_enabled: default_false(),
+        sound_alerts_volume: default_sound_alerts_volume(),
+        sound_alert_channels: HashMap::new(),
         autotune_setups: HashMap::new(),
         alert_large_change_enabled: default_true(),
         alert_large_change_abs: default_alert_large_change_abs(),
@@ -927,6 +947,13 @@ fn apply_setting(settings: &mut Settings, key: &str, value: &str) -> Result<(), 
             let rate: f64 = value.parse().map_err(|_| "Invalid number value")?;
             settings.log_sample_rate_hz = rate.clamp(1.0, 100.0)
         }
+        "sound_alerts_enabled" => {
+            settings.sound_alerts_enabled = value.parse().map_err(|_| "Invalid boolean value")?
+        }
+        "sound_alerts_volume" => {
+            let volume: u32 = value.parse().map_err(|_| "Invalid number value")?;
+            settings.sound_alerts_volume = volume.min(100)
+        }
         "log_name_on_stop" => {
             settings.log_name_on_stop = value.parse().map_err(|_| "Invalid boolean value")?
         }
@@ -950,6 +977,9 @@ impl crate::Backend {
         self.with_settings(|settings| apply_setting(settings, &key, &value))?;
         if key.starts_with("key_o") {
             self.refresh_key_limits().await;
+        }
+        if key.starts_with("sound_alert") {
+            self.refresh_sound_alerts().await;
         }
         self.host
             .emit(crate::events::Event::SettingsChanged(key.clone()));
@@ -977,6 +1007,9 @@ impl crate::Backend {
         });
         if updates.iter().any(|(k, _)| k.starts_with("key_o")) {
             self.refresh_key_limits().await;
+        }
+        if updates.iter().any(|(k, _)| k.starts_with("sound_alert")) {
+            self.refresh_sound_alerts().await;
         }
         // Notify listeners that settings changed (one event rather than N).
         self.host
@@ -1248,6 +1281,8 @@ mod command_tests {
             ("log_sample_rate_hz", "50", json!(50.0)),
             ("log_csv_copy", "true", json!(true)),
             ("log_name_on_stop", "false", json!(false)),
+            ("sound_alerts_enabled", "true", json!(true)),
+            ("sound_alerts_volume", "40", json!(40)),
         ]
     }
 

@@ -13,6 +13,7 @@ pub enum Section {
     Units,
     Tables,
     Dashboards,
+    SoundAlerts,
     DataLogging,
     Assistant,
     Keyboard,
@@ -22,13 +23,14 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 12] = [
+    pub const ALL: [Section; 13] = [
         Section::General,
         Section::Appearance,
         Section::Connection,
         Section::Units,
         Section::Tables,
         Section::Dashboards,
+        Section::SoundAlerts,
         Section::DataLogging,
         Section::Assistant,
         Section::Keyboard,
@@ -45,6 +47,7 @@ impl Section {
             Section::Units => "Units",
             Section::Tables => "Tables",
             Section::Dashboards => "Dashboards",
+            Section::SoundAlerts => "Sound alerts",
             Section::DataLogging => "Data logging",
             Section::Assistant => "AI Assistant",
             Section::Keyboard => "Keyboard",
@@ -63,6 +66,7 @@ impl Section {
             Section::Units => "How values are shown, everywhere in the app.",
             Section::Tables => "How tables and curves show where the engine is.",
             Section::Dashboards => "How the gauges follow the ECU.",
+            Section::SoundAlerts => "Hear it when a value passes a gauge's limit.",
             Section::DataLogging => "What gets logged, and where.",
             Section::Assistant => "The assistant that reads your tune, and other AI apps that may.",
             Section::Keyboard => "Every shortcut, and your own.",
@@ -118,6 +122,9 @@ pub enum Setting {
     Discord,
     DiscordDetail,
     Traffic,
+    AlertsOn,
+    AlertVolume,
+    AlertChannels,
     RecordStart,
     RecordRate,
     LogChannels,
@@ -341,6 +348,27 @@ pub const TOPICS: &[Topic] = &[
         "How often the gauges take new values; they glide in between. Lower saves power.",
         "hz fps update rate smooth speed",
         T::DashRate,
+    ),
+    topic(
+        S::SoundAlerts,
+        "Play a sound at a limit",
+        "Only while the engine runs. It helps you notice, but doesn't protect the engine: set that up in the ECU.",
+        "alarm beep warning danger tone audio notify coolant oil pressure knock lean",
+        T::AlertsOn,
+    ),
+    topic(
+        S::SoundAlerts,
+        "Volume",
+        "On top of the computer's own volume.",
+        "loud quiet test try sound alarm",
+        T::AlertVolume,
+    ),
+    topic(
+        S::SoundAlerts,
+        "Channels",
+        "The limits come from the ECU's definition. A sensor that isn't fitted stays quiet.",
+        "gauge limit warning danger coolant oil pressure battery knock mixture afr lambda alarm",
+        T::AlertChannels,
     ),
     topic(
         S::Connection,

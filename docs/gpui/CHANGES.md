@@ -272,6 +272,7 @@ installer with `scripts/package.sh`.
 ### Dashboard
 
 - **Reset Dashboards to Defaults** — ⋯ menu, with a confirm. Test: change a built-in dashboard, reset.
+- **Sound alerts** *(waiting for the hand test)* — a sound when a value passes a gauge's limit while the engine runs, with a bar showing it and Mute (M); off until turned on in Settings › Sound alerts. Test: Settings › Sound alerts, both Test buttons at each volume. Look for: a clear difference between the two, no sound with the engine stopped, one marker per alert in a recording.
 
 ### Projects and connecting
 

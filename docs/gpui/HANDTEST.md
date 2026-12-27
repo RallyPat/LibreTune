@@ -201,6 +201,23 @@ ECU unless they say otherwise.
   for: name, pin and Test on one row; the warning naming the pin before a
   test is sent; the power icon explained by the page's top right corner.
 
+## Sound alerts (2026-12-27)
+
+- [ ] **The two sounds** — Settings › Sound alerts: Test Warning and Test
+  Danger, at Quiet, Normal and Loud. Look for: easy to tell apart; Loud heard
+  over an engine.
+- [ ] **An alert on the demo** — turn the alerts on, and "fuel: target lambda"
+  in the channel list (the demo always reads past its limit). Look for: a bar
+  over the status bar and the danger sound every few seconds; M or Mute
+  silences it; typing an "m" in a search box doesn't; turning the channel off
+  removes the bar.
+- [ ] **A marker in the log** — the same while recording. Look for: one marker
+  with the channel, value and limit.
+- [ ] **On an engine** — drive with the channels that are on by themselves.
+  Look for: no false alarms when starting, idling, lifting off or stopping.
+- [ ] **Windows and Linux** (for other testers) — both Test buttons. Look for:
+  the sound, or a message saying what is missing.
+
 ## The packaged app (M11, from 2026-12-22)
 
 - [x] **The Mac app** — `scripts/package.sh`, open the `.dmg` from `dist/`,

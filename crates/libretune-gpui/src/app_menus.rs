@@ -135,6 +135,7 @@ actions!(
         // Logging (M6)
         ToggleLogging,
         AddMarker,
+        MuteAlerts,
         /// Stop the recording (the timeline's Stop), asking for its name
         /// when Settings › Data logging says to.
         StopLogging,
@@ -201,6 +202,7 @@ pub fn action_for(id: &str) -> Option<Box<dyn Action>> {
         "tabs.new" => Box::new(NewTab),
         "log.record" => Box::new(ToggleLogging),
         "log.marker" => Box::new(AddMarker),
+        "alerts.mute" => Box::new(MuteAlerts),
         "tabs.close" => Box::new(CloseTab),
         "tabs.next" => Box::new(NextTab),
         "tabs.previous" => Box::new(PreviousTab),
@@ -347,6 +349,8 @@ pub fn menus(os: OperatingSystem, tool_entries: &[Entry], lang: &str) -> Vec<Men
             MenuItem::separator(),
             MenuItem::action(l("menu:ecu.toggleLogging"), ToggleLogging),
             MenuItem::action(l("menu:ecu.addMarker"), AddMarker),
+            MenuItem::separator(),
+            MenuItem::action(l("menu:ecu.muteAlerts"), MuteAlerts),
         ]),
     ]);
     if mac {

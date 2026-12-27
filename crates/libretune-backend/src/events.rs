@@ -12,6 +12,8 @@ use crate::slcan::CanFrame;
 use crate::state::RpmState;
 use crate::tooth_logger::LoggerRecord;
 use crate::types::{SignatureMismatchInfo, SyncProgress};
+use libretune_core::alerts::{Alert, Level};
+use libretune_core::datalog::ltlog::LogMarker;
 use libretune_core::tune::MigrationReport;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -67,6 +69,13 @@ pub enum Event {
     KeyStateChanged(RpmState),
     /// Demo mode was switched on (`true`) or off (`false`).
     DemoChanged(bool),
+    /// The sound alerts that are on now, the worst first; empty when the last
+    /// one is over.
+    Alerts(Vec<Alert>),
+    /// Play this alert's sound now, at this volume (0 to 100).
+    AlertSound { level: Level, volume: u32 },
+    /// LibreTune put a marker in the recording by itself.
+    LogMarkerAdded(LogMarker),
     /// A recording started (`true`) or stopped (`false`), by the user or by
     /// the recording mode.
     LoggingChanged(bool),
@@ -174,6 +183,9 @@ impl Event {
             Event::RealtimeError(_) => "realtime:error",
             Event::KeyStateChanged(_) => "realtime:key_state_changed",
             Event::DemoChanged(_) => "demo:changed",
+            Event::Alerts(_) => "alerts:changed",
+            Event::AlertSound { .. } => "alerts:sound",
+            Event::LogMarkerAdded(_) => "logging:marker",
             Event::LoggingChanged(_) => "logging:changed",
             Event::DefinitionChanged => "definition:changed",
             Event::AfrDelayTestProgress(_) => "afr_delay_test:progress",
@@ -215,6 +227,13 @@ impl Event {
             Event::KeyStateChanged(RpmState::On) => Value::from("on"),
             Event::KeyStateChanged(RpmState::Off) => Value::from("off"),
             Event::DemoChanged(enabled) => Value::from(*enabled),
+            Event::Alerts(alerts) => to_value(alerts),
+            Event::AlertSound { level, volume } => {
+                serde_json::json!({ "level": level, "volume": volume })
+            }
+            Event::LogMarkerAdded(marker) => {
+                serde_json::json!({ "seconds": marker.time.as_secs_f64(), "text": marker.text })
+            }
             Event::LoggingChanged(recording) => Value::from(*recording),
             Event::DefinitionChanged => Value::Null,
             Event::AfrDelayTestProgress(progress) => to_value(progress),
@@ -492,6 +511,23 @@ mod tests {
             ),
             (Event::DemoChanged(true), "demo:changed", json!(true)),
             (Event::DemoChanged(false), "demo:changed", json!(false)),
+            (Event::Alerts(Vec::new()), "alerts:changed", json!([])),
+            (
+                Event::AlertSound {
+                    level: Level::Danger,
+                    volume: 70,
+                },
+                "alerts:sound",
+                json!({ "level": "danger", "volume": 70 }),
+            ),
+            (
+                Event::LogMarkerAdded(LogMarker {
+                    time: std::time::Duration::from_millis(1500),
+                    text: "Coolant".into(),
+                }),
+                "logging:marker",
+                json!({ "seconds": 1.5, "text": "Coolant" }),
+            ),
             (Event::LoggingChanged(true), "logging:changed", json!(true)),
             (Event::DefinitionChanged, "definition:changed", json!(null)),
             (

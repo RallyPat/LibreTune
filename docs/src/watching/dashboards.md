@@ -29,4 +29,4 @@ The Dashboard shows live values as cards that reflow with the window. LibreTune 
 
 Press the ↗ on the Dashboard's tab to give it a window of its own.
 
-**Settings › Dashboards** sets how often the gauges take new values.
+**Settings › Dashboards** sets how often the gauges take new values. To hear it when one passes its limit, turn on [sound alerts](./sound-alerts.md).

@@ -13,6 +13,17 @@ relevant.
 
 ## [Unreleased]
 
+### 2026-12-27 — Sound alerts
+
+#### Added
+
+- **A sound when a value passes a gauge's limit** (Settings › Sound alerts, off
+  by default): a short one for a warning, a faster one that repeats for a
+  danger. Coolant, oil pressure, battery, knock and lean mixture under load are
+  picked already; any channel with a limit can be. Only while the engine runs.
+- A bar shows the alerts that are on, with **Mute** (M). A recording gets a
+  marker for each.
+
 ### 2026-12-25 — Lua functions of your firmware
 
 #### Changed

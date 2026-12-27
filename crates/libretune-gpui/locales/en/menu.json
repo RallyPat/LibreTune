@@ -103,7 +103,8 @@
     "connect": "&Connect…",
     "disconnect": "&Disconnect",
     "toggleLogging": "Start/Stop &Logging",
-    "addMarker": "Add &Marker"
+    "addMarker": "Add &Marker",
+    "muteAlerts": "M&ute Alerts"
   },
   "window": {
     "title": "&Window",

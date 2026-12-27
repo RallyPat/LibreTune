@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::connection::{get_conn_lock_holder, set_conn_lock_holder};
 use crate::events::Event;
-use crate::state::{AutoTuneLoadSource, StreamStats};
+use crate::state::{AutoTuneLoadSource, RpmState, StreamStats};
 use crate::{Backend, BackendResult};
 use libretune_core::autotune::{TuneTableKind, VEDataPoint};
 use libretune_core::demo::DemoSimulator;
@@ -956,6 +956,10 @@ impl Backend {
                             if let Some(new_state) = changed {
                                 app_state.host.emit(Event::KeyStateChanged(new_state));
                                 app_state.record_on_key_state(new_state).await;
+                                if new_state == RpmState::On {
+                                    // The tune may have moved a limit since.
+                                    app_state.refresh_sound_alerts().await;
+                                }
                             }
                         }
 
@@ -964,6 +968,8 @@ impl Backend {
 
                         // Feed data to the data logger if recording
                         feed_data_logger(&app_state, &data).await;
+
+                        app_state.feed_sound_alerts(&data).await;
 
                         local_ticks_success += 1;
                     }
@@ -1187,6 +1193,10 @@ impl Backend {
                                 if let Some(new_state) = changed {
                                     app_state.host.emit(Event::KeyStateChanged(new_state));
                                     app_state.record_on_key_state(new_state).await;
+                                    if new_state == RpmState::On {
+                                        // The tune may have moved a limit since.
+                                        app_state.refresh_sound_alerts().await;
+                                    }
                                 }
                             }
 
@@ -1198,6 +1208,8 @@ impl Backend {
 
                             // Feed data to the data logger if recording
                             feed_data_logger(&app_state, &data).await;
+
+                            app_state.feed_sound_alerts(&data).await;
 
                             local_ticks_success += 1;
                         }
@@ -1213,6 +1225,7 @@ impl Backend {
                                 }
                             }
                             app_state.host.emit(Event::RealtimeError(e.clone()));
+                            app_state.sound_alerts_without_data().await;
                             local_ticks_error += 1;
                         }
                         _ => {}
@@ -1236,6 +1249,7 @@ impl Backend {
         *task_guard = Some(handle);
         drop(task_guard);
         self.record_on_stream_start().await;
+        self.refresh_sound_alerts().await;
         Ok(())
     }
 
@@ -1249,6 +1263,8 @@ impl Backend {
         } else {
             stream_log("stop: no task to abort");
         }
+        drop(task_guard);
+        self.end_sound_alerts().await;
         Ok(())
     }
 }
