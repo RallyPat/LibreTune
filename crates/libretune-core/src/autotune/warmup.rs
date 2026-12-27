@@ -543,7 +543,7 @@ impl Warmup {
         let points = (0..n)
             .map(|i| {
                 let near = self.near[i];
-                let mean = |sum: f64| (near.seconds > 0.).then(|| sum / near.seconds);
+                let mean = |sum: f64| (near.seconds > 0.).then_some(sum / near.seconds);
                 let value = self.curve.values[i];
                 let (suggested, outcome) = if is_warm(i) {
                     (value, Outcome::Warm)
