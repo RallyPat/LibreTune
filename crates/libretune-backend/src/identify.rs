@@ -64,6 +64,8 @@ pub enum Probe {
     Garbled,
     /// The port couldn't be opened because another program has it.
     Busy,
+    /// The user isn't allowed to use the port (Linux): what to do about it.
+    NotAllowed(String),
     /// It couldn't be opened, or failed: why.
     Failed(String),
 }
@@ -89,7 +91,9 @@ pub fn looks_like_signature(text: &str) -> bool {
 /// What an error from opening or asking a port says about it.
 fn probe_error(e: &str) -> Probe {
     let lower = e.to_lowercase();
-    if [
+    if lower.contains("permission denied") {
+        Probe::NotAllowed(e.to_string())
+    } else if [
         "busy",
         "access is denied",
         "access denied",
@@ -236,7 +240,7 @@ impl Backend {
                 }
                 Err(e) => match probe_error(&e) {
                     // The same at any speed.
-                    p @ (Probe::Busy | Probe::Failed(_)) => return p,
+                    p @ (Probe::Busy | Probe::NotAllowed(_) | Probe::Failed(_)) => return p,
                     Probe::Garbled => outcome = Probe::Garbled,
                     _ => {}
                 },
@@ -401,6 +405,14 @@ mod tests {
             probe_error("Serial port error: Access is denied."),
             Probe::Busy
         );
+        let refused = ProtocolError::PortNotAllowed {
+            port: "/dev/ttyACM0".into(),
+            help: "Log out and in again.".into(),
+        };
+        let Probe::NotAllowed(why) = probe_error(&refused.to_string()) else {
+            panic!("{refused}");
+        };
+        assert!(why.contains("/dev/ttyACM0") && why.contains("Log out"));
         assert_eq!(probe_error("Connection timeout"), Probe::Silent);
         assert_eq!(probe_error("Invalid response from ECU"), Probe::Garbled);
         assert!(matches!(probe_error("No such file"), Probe::Failed(_)));
