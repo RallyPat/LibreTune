@@ -58,7 +58,7 @@ For ECUs that run Lua, the other app can also read what it needs to write a scri
 |------|-------|
 | `read_lua_script` | The script, its size and the most the ECU keeps |
 | `read_lua_context` | The sensor and channel names, script settings, CAN settings, and the pins in use |
-| `read_lua_reference` | The Lua functions the firmware has (FOME only for now) |
+| `read_lua_reference` | The Lua functions the firmware has |
 | `check_lua_script` | Mistakes in a script, by line; nothing runs |
 
 With **Propose configuration changes** chosen in **Settings › AI Assistant**, it gets one more, `propose_lua_script`. The script appears in the [Lua editor](../tools/lua.md) with its lines marked green, for you to accept or reject. Accepting only keeps it in the editor: **Send to ECU** stays yours to press. After changing this setting, reconnect the other app so it sees the new tool.

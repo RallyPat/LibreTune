@@ -303,10 +303,10 @@ installer with `scripts/package.sh`.
 
 ![The Lua editor: the reference beside it, completion and hover, and the assistant's lines marked green to accept or reject.](screenshots/lua.png)
 
-- **Editor help** — completion, hover cards, and underlines for syntax errors, functions FOME lacks and misspellings. Test: type a misspelt function and `tostring(x)`. Look for: both underlined.
-- **The assistant writes Lua** — it puts a checked script in the editor with Accept / Reject (Config tier; nothing runs until Send to ECU). Test: on a FOME board, ask for a small script, accept, send; then ask it to fix an ECU error. Look for: only real FOME functions.
+- **Editor help** — completion, hover cards, and underlines for syntax errors, functions the firmware lacks and misspellings. Test: type a misspelt function and `tostring(x)`. Look for: both underlined.
+- **The assistant writes Lua** — it puts a checked script in the editor with Accept / Reject (Config tier; nothing runs until Send to ECU). Test: on a FOME board, ask for a small script, accept, send; then ask it to fix an ECU error. Look for: only functions the firmware has.
 - **Other AI apps write Lua too** — over MCP they read the script, the ECU's sensors, channels, CAN settings and pins, check a script, and (Config tier) propose one into the editor with Accept / Reject; nothing runs until Send to ECU. Test: connect Claude Code (Settings › AI Assistant), choose "Propose configuration changes", ask it for a small script with another tab in front. Look for: a "Review" note, then the green lines; after Accept or Reject, the app knows which.
-- **Lua reference panel** — FOME's Lua functions, searchable, beside the editor. Test: search "Timer".
+- **Lua reference panel** — the ECU's Lua functions, searchable, beside the editor. For FOME, rusEFI and epicEFI the list is read from the firmware's source of the day it was built (downloaded once), so completion and the underlines fit that version. Test: open it on a rusEFI, a FOME and an epicEFI project, then offline. Look for: the note under the list saying where it came from.
 
 ### Math channels
 

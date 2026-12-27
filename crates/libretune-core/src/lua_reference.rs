@@ -1,22 +1,34 @@
-//! The Lua functions a FOME ECU's scripts can call, for the Lua tab's
-//! reference and the assistant.
+//! The Lua functions an ECU's scripts can call, for the Lua tab, its checks
+//! and the assistant.
 //!
-//! The names, arguments and return types are FOME's, checked against the
-//! Lua definitions proposed for its firmware (FOME-Tech/fome-fw#888, which
-//! may move to FOME's wiki instead) and its `lua_hooks.cpp`; what each does
-//! is said here in LibreTune's own words. rusEFI and epicEFI scripts share
-//! much of it, but their firmware isn't checked against this list, so it is
-//! offered for FOME only.
+//! Each firmware has its own: FOME's here, rusEFI's in [`rusefi`]. The names,
+//! arguments and return types are the firmware's, checked against its source
+//! (FOME's also against the definitions proposed in FOME-Tech/fome-fw#888);
+//! what each does is said in LibreTune's own words. [`LuaApi`] is the list
+//! for one ECU: the names its version has, when its source could be read
+//! ([`crate::lua_source`]), with these texts.
 
+use std::borrow::Cow;
+
+use chrono::NaiveDate;
 use serde::Serialize;
 
+use crate::ini::EcuType;
+use crate::lua_source::LuaNames;
+
+mod epicefi;
+mod rusefi;
+
+pub use epicefi::{epicefi_lua, EPICEFI_SENSORS};
+pub use rusefi::{rusefi_lua, RUSEFI_SENSORS};
+
 /// One function, or a method of one of the firmware's classes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LuaFunction {
     /// "getSensor", "Timer.new", "Timer:reset".
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     /// How it's called and what it gives back: "getSensor(name) → number | nil".
-    pub call: &'static str,
+    pub call: Cow<'static, str>,
     /// Its group, one of [`LUA_GROUPS`].
     pub group: &'static str,
     /// What it does.
@@ -33,12 +45,17 @@ pub const LUA_GROUPS: &[&str] = &[
     "Fuel and ignition",
     "Throttle and idle",
     "Boost",
+    "Launch and torque",
     "Pedals, A/C and fan",
     "Vehicle",
     "Firmware state",
     "CAN",
     "Utilities",
+    NOT_DESCRIBED,
 ];
+
+/// The group of what the firmware has and LibreTune has no text for.
+const NOT_DESCRIBED: &str = "Not described yet";
 
 /// What every group's adjustments have in common, said under its heading.
 pub fn lua_group_note(group: &str) -> Option<&'static str> {
@@ -57,8 +74,8 @@ const fn f(
     about: &'static str,
 ) -> LuaFunction {
     LuaFunction {
-        name,
-        call,
+        name: Cow::Borrowed(name),
+        call: Cow::Borrowed(call),
         group,
         about,
         example: None,
@@ -73,8 +90,8 @@ const fn ex(
     example: &'static str,
 ) -> LuaFunction {
     LuaFunction {
-        name,
-        call,
+        name: Cow::Borrowed(name),
+        call: Cow::Borrowed(call),
         group,
         about,
         example: Some(example),
@@ -87,6 +104,7 @@ const IO: &str = "Input and output";
 const FUEL: &str = "Fuel and ignition";
 const THROTTLE: &str = "Throttle and idle";
 const BOOST: &str = "Boost";
+const LAUNCH: &str = "Launch and torque";
 const PEDALS: &str = "Pedals, A/C and fan";
 const VEHICLE: &str = "Vehicle";
 const STATE: &str = "Firmware state";
@@ -578,31 +596,365 @@ pub const FOME_LUA: &[LuaFunction] = &[
     ),
 ];
 
-/// What a Lua script can use on this ECU: the reference for FOME, none
-/// (yet) for the others.
-pub fn lua_reference(ecu: crate::ini::EcuType) -> &'static [LuaFunction] {
-    match ecu {
-        crate::ini::EcuType::FOME => FOME_LUA,
-        _ => &[],
+/// FOME's sensors, by the name `getSensor` and `Sensor.new` take (its
+/// `SensorType`, without `Invalid` and the end marker).
+pub const FOME_SENSORS: &[&str] = &[
+    "Clt",
+    "Iat",
+    "Rpm",
+    "Map",
+    "Maf",
+    "AmbientTemperature",
+    "EcuInternalTemperature",
+    "OilPressure",
+    "OilTemperature",
+    "FuelPressureLow",
+    "FuelPressureHigh",
+    "FuelPressureInjector",
+    "FuelTemperature",
+    "Tps1",
+    "Tps1Primary",
+    "Tps1Secondary",
+    "Tps2",
+    "Tps2Primary",
+    "Tps2Secondary",
+    "AcceleratorPedal",
+    "AcceleratorPedalPrimary",
+    "AcceleratorPedalSecondary",
+    "DriverThrottleIntent",
+    "AuxTemp1",
+    "AuxTemp2",
+    "Lambda1",
+    "Lambda2",
+    "Lambda3",
+    "Lambda4",
+    "WastegatePosition",
+    "FuelEthanolPercent",
+    "BatteryVoltage",
+    "MainRelayVoltage",
+    "Sensor5vVoltage",
+    "VboostVoltage",
+    "BarometricPressure",
+    "FuelLevel",
+    "VehicleSpeed",
+    "WheelSpeedLF",
+    "WheelSpeedRF",
+    "WheelSpeedLR",
+    "WheelSpeedRR",
+    "TurbochargerSpeed",
+    "MapFast",
+    "MapSlow",
+    "Maf2",
+    "Map2",
+    "MapSlow2",
+    "MapFast2",
+    "CompressorDischargePressure",
+    "CompressorDischargeTemperature",
+    "ThrottleInletPressure",
+    "DetectedGear",
+    "ClutchPosition",
+    "AccelLat",
+    "AccelLon",
+    "AccelVert",
+    "YawRate",
+    "EGT1",
+    "EGT2",
+    "EGT3",
+    "EGT4",
+    "EGT5",
+    "EGT6",
+    "EGT7",
+    "EGT8",
+    "AuxAnalog1",
+    "AuxAnalog2",
+    "AuxAnalog3",
+    "AuxAnalog4",
+    "AuxAnalog5",
+    "AuxAnalog6",
+    "AuxAnalog7",
+    "AuxAnalog8",
+    "LuaGauge1",
+    "LuaGauge2",
+    "LuaGauge3",
+    "LuaGauge4",
+    "LuaGauge5",
+    "LuaGauge6",
+    "LuaGauge7",
+    "LuaGauge8",
+    "AuxLinear1",
+    "AuxLinear2",
+    "AuxLinear3",
+    "AuxLinear4",
+    "AuxSpeed1",
+    "AuxSpeed2",
+];
+
+/// The day the lists in LibreTune were last checked against the firmware.
+pub const LISTS_CHECKED: NaiveDate = match NaiveDate::from_ymd_opt(2026, 12, 24) {
+    Some(day) => day,
+    None => panic!("a real day"),
+};
+
+/// From this day FOME's [`BY_NUMBER_OR_NAME`] take a sensor's name.
+const SENSORS_BY_NAME: NaiveDate = match NaiveDate::from_ymd_opt(2025, 10, 30) {
+    Some(day) => day,
+    None => panic!("a real day"),
+};
+
+/// The functions that take a sensor's number on rusEFI, and its name on FOME.
+const BY_NUMBER_OR_NAME: &[&str] = &["hasSensor", "getSensorRaw"];
+
+/// Where an ECU's list comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum LuaBasis {
+    /// There is none: only the syntax can be checked.
+    None,
+    /// The firmware's own source, of the day this ECU's was built.
+    Source(NaiveDate),
+    /// The list in LibreTune, of [`LISTS_CHECKED`]. The ECU's version may
+    /// have more or less.
+    Bundled,
+}
+
+/// What an ECU's scripts can use.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LuaApi {
+    pub ecu: EcuType,
+    pub basis: LuaBasis,
+    pub functions: Vec<LuaFunction>,
+    /// The sensors, by the name `getSensor` and `Sensor.new` take.
+    pub sensors: Vec<String>,
+}
+
+fn owned(names: &[&str]) -> Vec<String> {
+    names.iter().map(|n| (*n).to_string()).collect()
+}
+
+impl LuaApi {
+    /// The list in LibreTune for this ECU.
+    pub fn bundled(ecu: EcuType) -> Self {
+        let (basis, functions, sensors) = match ecu {
+            EcuType::FOME => (LuaBasis::Bundled, FOME_LUA.to_vec(), owned(FOME_SENSORS)),
+            EcuType::RusEFI => (LuaBasis::Bundled, rusefi_lua(), owned(RUSEFI_SENSORS)),
+            EcuType::EpicEFI => (LuaBasis::Bundled, epicefi_lua(), owned(EPICEFI_SENSORS)),
+            _ => (LuaBasis::None, Vec::new(), Vec::new()),
+        };
+        Self {
+            ecu,
+            basis,
+            functions,
+            sensors,
+        }
+    }
+
+    /// The list for the version whose source has `names`: what LibreTune
+    /// describes and the version has, then what it has besides.
+    pub fn from_source(ecu: EcuType, names: &LuaNames, date: NaiveDate) -> Self {
+        let mut functions = Self::bundled(ecu).functions;
+        if ecu == EcuType::FOME && date < SENSORS_BY_NAME {
+            // They took a number then, as rusEFI's still do.
+            for theirs in rusefi_lua() {
+                if BY_NUMBER_OR_NAME.contains(&&*theirs.name) {
+                    functions.retain(|f| f.name != theirs.name);
+                    functions.push(theirs);
+                }
+            }
+        }
+        // A script defines those itself: the source registers nothing.
+        functions.retain(|f| f.group == DEFINES || names.functions.iter().any(|n| *n == *f.name));
+        for name in &names.functions {
+            if !functions.iter().any(|f| *f.name == **name) {
+                functions.push(LuaFunction {
+                    name: Cow::Owned(name.clone()),
+                    call: Cow::Owned(format!("{name}(…)")),
+                    group: NOT_DESCRIBED,
+                    about: "Your firmware has this function, but LibreTune has no description \
+                            of it yet.",
+                    example: None,
+                });
+            }
+        }
+        Self {
+            ecu,
+            basis: LuaBasis::Source(date),
+            functions,
+            sensors: names.sensors.clone(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.functions.is_empty()
+    }
+
+    /// The function of this name.
+    pub fn find(&self, name: &str) -> Option<&LuaFunction> {
+        self.functions.iter().find(|f| f.name == name)
+    }
+
+    /// The firmware's classes, made with `X.new(…)`.
+    pub fn classes(&self) -> impl Iterator<Item = &str> {
+        self.functions
+            .iter()
+            .filter_map(|f| f.name.strip_suffix(".new"))
+    }
+
+    /// Whether a name that isn't in the list doesn't exist.
+    pub fn is_whole(&self) -> bool {
+        matches!(self.basis, LuaBasis::Source(_) | LuaBasis::Bundled)
+    }
+
+    /// Whether this function takes a sensor's name first. rusEFI's
+    /// `hasSensor` and `getSensorRaw` take a number.
+    pub fn takes_sensor(&self, function: &str) -> bool {
+        match function {
+            "getSensor" | "Sensor.new" => true,
+            _ if BY_NUMBER_OR_NAME.contains(&function) => match self.basis {
+                LuaBasis::Source(day) => self.ecu == EcuType::FOME && day >= SENSORS_BY_NAME,
+                _ => self.ecu == EcuType::FOME,
+            },
+            _ => false,
+        }
+    }
+
+    /// Where the list comes from, for the user.
+    pub fn basis_text(&self) -> Option<String> {
+        let ecu = self.ecu.display_name();
+        match self.basis {
+            LuaBasis::None => None,
+            LuaBasis::Source(day) => Some(format!(
+                "Read from {ecu}'s source of {}, the day your firmware was built.",
+                day.format("%-d %b %Y")
+            )),
+            LuaBasis::Bundled => Some(format!(
+                "LibreTune's list for {ecu}, of {}. Your version may differ.",
+                LISTS_CHECKED.format("%-d %b %Y")
+            )),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{lua_group_note, FOME_LUA, LUA_GROUPS};
+    use super::{epicefi_lua, lua_group_note, rusefi_lua, LuaApi, LuaBasis, FOME_LUA, LUA_GROUPS};
+    use crate::ini::EcuType;
+    use crate::lua_source::LuaNames;
+    use chrono::NaiveDate;
     use std::collections::HashSet;
 
     #[test]
     fn every_function_is_in_a_known_group_once() {
-        let mut names = HashSet::new();
-        for f in FOME_LUA {
-            assert!(LUA_GROUPS.contains(&f.group), "{} in {}", f.name, f.group);
-            assert!(names.insert(f.name), "{} twice", f.name);
-            assert!(!f.about.is_empty(), "{}", f.name);
-            let called = f.name.rsplit([':', '.']).next().unwrap();
-            assert!(f.call.contains(called), "{}: {}", f.name, f.call);
+        for list in [FOME_LUA.to_vec(), rusefi_lua(), epicefi_lua()] {
+            let mut names = HashSet::new();
+            for f in &list {
+                assert!(LUA_GROUPS.contains(&f.group), "{} in {}", f.name, f.group);
+                assert!(names.insert(f.name.clone()), "{} twice", f.name);
+                assert!(!f.about.is_empty(), "{}", f.name);
+                let called = f.name.rsplit([':', '.']).next().unwrap();
+                assert!(f.call.contains(called), "{}: {}", f.name, f.call);
+            }
         }
         assert_eq!(FOME_LUA.len(), 77, "FOME's list has 77");
         assert!(lua_group_note("Boost").is_some());
+    }
+
+    #[test]
+    fn rusefi_has_its_own_and_its_own_meaning_of_shared_names() {
+        let api = LuaApi::bundled(EcuType::RusEFI);
+        let fome = LuaApi::bundled(EcuType::FOME);
+        assert_eq!(
+            api.find("hasSensor").unwrap().call,
+            "hasSensor(index) → boolean"
+        );
+        assert_eq!(
+            fome.find("hasSensor").unwrap().call,
+            "hasSensor(name) → boolean"
+        );
+        assert!(api.find("startCrankingEngine").is_some());
+        assert!(fome.find("startCrankingEngine").is_none());
+        for only_fome in [
+            "getChannel",
+            "getCurrentGear",
+            "setIdleAddRpm",
+            "getPersistentValue",
+        ] {
+            assert!(api.find(only_fome).is_none(), "{only_fome}");
+        }
+        assert_eq!(
+            api.classes().collect::<Vec<_>>(),
+            [
+                "Sensor",
+                "Timer",
+                "Pid",
+                "IndustrialPid",
+                "Biquad",
+                "SignalDebounce"
+            ]
+        );
+        assert!(!api.takes_sensor("hasSensor") && fome.takes_sensor("hasSensor"));
+    }
+
+    #[test]
+    fn a_versions_own_names_decide_what_is_listed() {
+        let names = LuaNames {
+            functions: ["getSensor", "brandNew", "Timer.new", "Timer:reset"]
+                .map(str::to_string)
+                .to_vec(),
+            sensors: vec!["Rpm".into()],
+        };
+        let day = NaiveDate::from_ymd_opt(2026, 6, 1).unwrap();
+        let api = LuaApi::from_source(EcuType::RusEFI, &names, day);
+        let listed: Vec<_> = api.functions.iter().map(|f| &*f.name).collect();
+        assert_eq!(
+            listed,
+            [
+                "onTick",
+                "onCanRx",
+                "getSensor",
+                "Timer.new",
+                "Timer:reset",
+                "brandNew"
+            ]
+        );
+        assert_eq!(api.find("brandNew").unwrap().call, "brandNew(…)");
+        assert_eq!(api.sensors, ["Rpm"]);
+        assert!(api.is_whole());
+        assert_eq!(
+            api.basis_text().unwrap(),
+            "Read from rusEFI's source of 1 Jun 2026, the day your firmware was built."
+        );
+    }
+
+    #[test]
+    fn an_older_fomes_sensors_go_by_number() {
+        let names = LuaNames {
+            functions: vec!["hasSensor".into()],
+            sensors: vec!["Rpm".into()],
+        };
+        let on = |day| {
+            LuaApi::from_source(
+                EcuType::FOME,
+                &names,
+                NaiveDate::from_ymd_opt(2025, day, 3).unwrap(),
+            )
+        };
+        assert!(!on(2).takes_sensor("hasSensor") && on(11).takes_sensor("hasSensor"));
+        assert!(on(2).find("hasSensor").unwrap().call.contains("(index)"));
+        assert!(on(11).find("hasSensor").unwrap().call.contains("(name)"));
+    }
+
+    #[test]
+    fn epicefi_has_its_own_list_and_speeduino_none() {
+        let epic = LuaApi::bundled(EcuType::EpicEFI);
+        let rusefi = LuaApi::bundled(EcuType::RusEFI);
+        assert_eq!(epic.basis, LuaBasis::Bundled);
+        assert!(epic.is_whole());
+        assert!(epic.find("setEtb").is_some() && rusefi.find("setEtb").is_none());
+        assert!(epic.find("vin").is_none() && rusefi.find("vin").is_some());
+        assert_eq!(epic.functions.len(), rusefi.functions.len() - 13 + 6);
+        let has = |api: &LuaApi, s: &str| api.sensors.iter().any(|n| n == s);
+        assert!(has(&epic, "BrakePressure") && !has(&rusefi, "BrakePressure"));
+        assert!(!epic.takes_sensor("hasSensor"), "a number, as on rusEFI");
+        let none = LuaApi::bundled(EcuType::Speeduino);
+        assert!(none.is_empty() && none.basis_text().is_none());
     }
 }

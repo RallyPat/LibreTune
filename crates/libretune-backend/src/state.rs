@@ -285,6 +285,8 @@ pub struct Backend {
     pub autotune_config: Mutex<Option<AutoTuneConfig>>,
     /// The AFR delay test's measurements, kept with the open project.
     pub(crate) delay_measurements: Mutex<crate::afr_delay_test::Measurements>,
+    /// What each firmware version's Lua scripts can use (`lua_source`).
+    pub(crate) lua_apis: Mutex<crate::lua_source::LuaApis>,
     /// A delay test runs, and it was asked to stop.
     pub(crate) delay_test: crate::afr_delay_test::RunFlags,
     /// A tooth or composite capture runs; cleared to ask it to stop.
@@ -438,6 +440,7 @@ impl Backend {
             autotune_secondary_state: Mutex::new(AutoTuneState::new()),
             autotune_config: Mutex::new(None),
             delay_measurements: Mutex::new(Default::default()),
+            lua_apis: Mutex::new(Default::default()),
             delay_test: Default::default(),
             tooth_capture_running: AtomicBool::new(false),
             streaming_task: Mutex::new(None),
