@@ -60,3 +60,5 @@ libretune-backend = { path = ".", features = ["test-support"] }
 # WAT text-format assembler for the hand-written plugin modules in the WASM
 # plugin tests; libretune-core's tests use the same one.
 wat = "1.255.0"
+# Makes the firmware bundles the tests serve.
+zip = { version = "9", default-features = false }

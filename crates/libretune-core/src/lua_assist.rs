@@ -2,134 +2,34 @@
 //! the problems the ECU would only report once the script is sent.
 //!
 //! The syntax is checked by compiling the script (never running it) with
-//! the Lua 5.4 this crate embeds, the version FOME runs. The rest knows
-//! what FOME's Lua offers: only Lua's `math` library (not the base library:
-//! no `tostring`, `pairs` or `pcall`, and no `string` or `table`), the
-//! functions in [`crate::lua_reference`], and its sensors by name. For the
-//! other ECUs only the syntax is checked.
+//! the Lua 5.4 this crate embeds, the version FOME and rusEFI run. The rest
+//! knows what their Lua offers: only Lua's `math` library (not the base
+//! library: no `tostring`, `pairs` or `pcall`, and no `string` or `table`),
+//! and the functions and sensors in the ECU's [`LuaApi`]. Where that is only
+//! a guide (epicEFI) names are offered but never called wrong, and without
+//! one only the syntax is checked.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ops::Range;
 
 use serde::Serialize;
 
-use crate::ini::EcuType;
-use crate::lua_reference::{lua_reference, LuaFunction};
-
-/// FOME's sensors, by the name `getSensor` and `Sensor.new` take (its
-/// `SensorType`, without `Invalid` and the end marker).
-pub const FOME_SENSORS: &[&str] = &[
-    "Clt",
-    "Iat",
-    "Rpm",
-    "Map",
-    "Maf",
-    "AmbientTemperature",
-    "EcuInternalTemperature",
-    "OilPressure",
-    "OilTemperature",
-    "FuelPressureLow",
-    "FuelPressureHigh",
-    "FuelPressureInjector",
-    "FuelTemperature",
-    "Tps1",
-    "Tps1Primary",
-    "Tps1Secondary",
-    "Tps2",
-    "Tps2Primary",
-    "Tps2Secondary",
-    "AcceleratorPedal",
-    "AcceleratorPedalPrimary",
-    "AcceleratorPedalSecondary",
-    "DriverThrottleIntent",
-    "AuxTemp1",
-    "AuxTemp2",
-    "Lambda1",
-    "Lambda2",
-    "Lambda3",
-    "Lambda4",
-    "WastegatePosition",
-    "FuelEthanolPercent",
-    "BatteryVoltage",
-    "MainRelayVoltage",
-    "Sensor5vVoltage",
-    "VboostVoltage",
-    "BarometricPressure",
-    "FuelLevel",
-    "VehicleSpeed",
-    "WheelSpeedLF",
-    "WheelSpeedRF",
-    "WheelSpeedLR",
-    "WheelSpeedRR",
-    "TurbochargerSpeed",
-    "MapFast",
-    "MapSlow",
-    "Maf2",
-    "Map2",
-    "MapSlow2",
-    "MapFast2",
-    "CompressorDischargePressure",
-    "CompressorDischargeTemperature",
-    "ThrottleInletPressure",
-    "DetectedGear",
-    "ClutchPosition",
-    "AccelLat",
-    "AccelLon",
-    "AccelVert",
-    "YawRate",
-    "EGT1",
-    "EGT2",
-    "EGT3",
-    "EGT4",
-    "EGT5",
-    "EGT6",
-    "EGT7",
-    "EGT8",
-    "AuxAnalog1",
-    "AuxAnalog2",
-    "AuxAnalog3",
-    "AuxAnalog4",
-    "AuxAnalog5",
-    "AuxAnalog6",
-    "AuxAnalog7",
-    "AuxAnalog8",
-    "LuaGauge1",
-    "LuaGauge2",
-    "LuaGauge3",
-    "LuaGauge4",
-    "LuaGauge5",
-    "LuaGauge6",
-    "LuaGauge7",
-    "LuaGauge8",
-    "AuxLinear1",
-    "AuxLinear2",
-    "AuxLinear3",
-    "AuxLinear4",
-    "AuxSpeed1",
-    "AuxSpeed2",
-];
-
-/// The sensor names this ECU's scripts can read; none known but FOME's.
-pub fn lua_sensors(ecu: EcuType) -> &'static [&'static str] {
-    match ecu {
-        EcuType::FOME => FOME_SENSORS,
-        _ => &[],
-    }
-}
+use crate::lua_reference::{LuaApi, LuaFunction};
 
 const MATH: &str = "Math";
 
 const fn m(name: &'static str, call: &'static str, about: &'static str) -> LuaFunction {
     LuaFunction {
-        name,
-        call,
+        name: Cow::Borrowed(name),
+        call: Cow::Borrowed(call),
         group: MATH,
         about,
         example: None,
     }
 }
 
-/// Lua 5.4's math library, the one standard library FOME loads.
+/// Lua 5.4's math library, the one standard library the ECUs load.
 pub const LUA_MATH: &[LuaFunction] = &[
     m(
         "math.abs",
@@ -245,12 +145,6 @@ pub const LUA_KEYWORDS: &[&str] = &[
     "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in",
     "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while",
 ];
-
-/// The firmware's classes, made with `X.new(…)`.
-const CLASSES: &[&str] = &["Timer", "Pid", "Sensor"];
-
-/// The functions that take a sensor's name first.
-const TAKES_SENSOR: &[&str] = &["getSensor", "hasSensor", "getSensorRaw", "Sensor.new"];
 
 // ---------------------------------------------------------------- tokens
 
@@ -451,7 +345,7 @@ impl<'a> Script<'a> {
 
     /// The class a variable holds, when the script sets it with
     /// `name = Timer.new(…)` (or `local name = …`).
-    fn class_of(&self, var: &str) -> Option<&'static str> {
+    fn class_of<'l>(&self, var: &str, api: &'l LuaApi) -> Option<&'l str> {
         (0..self.toks.len()).find_map(|i| {
             if !(self.is_name(i) && self.text(i) == var) {
                 return None;
@@ -464,7 +358,7 @@ impl<'a> Script<'a> {
             let dot = self.next(class)?;
             let new = self.next(dot)?;
             (self.is_op(dot, ".") && self.is_name(new) && self.text(new) == "new")
-                .then(|| CLASSES.iter().copied().find(|c| *c == self.text(class)))
+                .then(|| api.classes().find(|c| *c == self.text(class)))
                 .flatten()
         })
     }
@@ -626,24 +520,24 @@ pub fn lua_syntax_error(src: &str) -> Option<LuaIssue> {
     })
 }
 
-/// What Lua's base and other libraries would offer that FOME doesn't, and
-/// what to do instead.
-fn missing_on_fome(name: &str) -> Option<String> {
-    const ONLY_MATH: &str = "FOME's Lua has only the math library";
+/// What Lua's base and other libraries would offer that the ECU (`ecu`)
+/// doesn't, and what to do instead.
+fn missing_on_ecu(name: &str, ecu: &str) -> Option<String> {
+    let only_math = format!("{ecu}'s Lua has only the math library");
     let msg = match name {
         "tostring" => format!(
-            "`tostring` isn't on the ECU: {ONLY_MATH}. Join a number to text with `..`: \"rpm \" .. rpm."
+            "`tostring` isn't on the ECU: {only_math}. Join a number to text with `..`: \"rpm \" .. rpm."
         ),
         "pairs" | "ipairs" | "next" => format!(
-            "`{name}` isn't on the ECU: {ONLY_MATH}. Loop by index: for i = 1, #list do … end."
+            "`{name}` isn't on the ECU: {only_math}. Loop by index: for i = 1, #list do … end."
         ),
         "tonumber" | "type" | "pcall" | "xpcall" | "error" | "assert" | "select" | "unpack"
         | "setmetatable" | "getmetatable" | "rawget" | "rawset" | "rawequal" | "rawlen"
         | "collectgarbage" | "load" | "loadstring" | "dofile" | "require" | "_G" => {
-            format!("`{name}` isn't on the ECU: {ONLY_MATH}.")
+            format!("`{name}` isn't on the ECU: {only_math}.")
         }
         "string" | "table" | "os" | "io" | "coroutine" | "utf8" | "debug" | "package"
-        | "bit32" => format!("The `{name}` library isn't on the ECU: {ONLY_MATH}."),
+        | "bit32" => format!("The `{name}` library isn't on the ECU: {only_math}."),
         _ => return None,
     };
     Some(msg)
@@ -682,31 +576,50 @@ fn did_you_mean(found: Option<&str>) -> String {
     found.map_or(String::new(), |k| format!(" Did you mean `{k}`?"))
 }
 
-/// The global names a FOME script can use without setting them.
-fn fome_globals(reference: &[LuaFunction]) -> Vec<&'static str> {
-    let mut names: Vec<&'static str> = reference
+/// The global names a script can use without setting them.
+fn ecu_globals(api: &LuaApi) -> Vec<&str> {
+    let mut names: Vec<&str> = api
+        .functions
         .iter()
         .filter(|f| !f.name.contains(['.', ':']))
-        .map(|f| f.name)
+        .map(|f| &*f.name)
         .collect();
-    names.extend(CLASSES);
+    names.extend(api.classes());
     names.push("math");
     names
 }
 
 /// Everything worth saying about a script before it goes to the ECU: a
-/// syntax error first, then (for FOME) the names and calls that will fail
-/// when it runs.
-pub fn lua_check(src: &str, ecu: EcuType) -> Vec<LuaIssue> {
+/// syntax error first, then (when the ECU's list is whole) the names and
+/// calls that will fail when it runs.
+pub fn lua_check(src: &str, api: &LuaApi) -> Vec<LuaIssue> {
     let mut out: Vec<LuaIssue> = lua_syntax_error(src).into_iter().collect();
-    let reference = lua_reference(ecu);
-    if reference.is_empty() {
+    if api.is_empty() {
         return out;
     }
     let s = Script::new(src);
     let own = s.own_names();
-    let globals = fome_globals(reference);
-    let sensors = lua_sensors(ecu);
+    if api.is_whole() {
+        check_names(&s, &own, api, &mut out);
+    }
+    if out.iter().all(|i| i.severity != LuaSeverity::Error)
+        && !src.trim().is_empty()
+        && !own.contains(&"onTick")
+    {
+        out.push(LuaIssue {
+            range: line_range(src, 1),
+            severity: LuaSeverity::Info,
+            message: "No `onTick` function: the script runs once, when it loads.".into(),
+        });
+    }
+    out
+}
+
+/// The names and calls that will fail when the script runs, added to `out`.
+fn check_names(s: &Script, own: &[&str], api: &LuaApi, out: &mut Vec<LuaIssue>) {
+    let src = s.src;
+    let ecu = api.ecu.display_name();
+    let globals = ecu_globals(api);
     let warn = |range: Range<usize>, message: String| LuaIssue {
         range,
         severity: LuaSeverity::Warning,
@@ -730,14 +643,14 @@ pub fn lua_check(src: &str, ecu: EcuType) -> Vec<LuaIssue> {
                         continue;
                     };
                     let owner_name = s.text(owner);
-                    if own.contains(&owner_name) && s.class_of(owner_name).is_none() {
+                    if own.contains(&owner_name) && s.class_of(owner_name, api).is_none() {
                         continue;
                     }
                     let method = s.is_op(dot, ":");
                     if !method && owner_name == "math" {
                         let full = format!("math.{name}");
                         if !LUA_MATH.iter().any(|f| f.name == full) {
-                            let near = closest(&full, LUA_MATH.iter().map(|f| f.name));
+                            let near = closest(&full, LUA_MATH.iter().map(|f| &*f.name));
                             out.push(warn(
                                 range,
                                 format!(
@@ -746,16 +659,17 @@ pub fn lua_check(src: &str, ecu: EcuType) -> Vec<LuaIssue> {
                                 ),
                             ));
                         }
-                    } else if !method && CLASSES.contains(&owner_name) {
+                    } else if !method && api.classes().any(|c| c == owner_name) {
                         if name != "new" {
                             out.push(warn(
                                 range,
                                 format!("Make one with `{owner_name}.new(…)`, then call its methods with `:`."),
                             ));
                         }
-                    } else if let Some(class) = s.class_of(owner_name) {
+                    } else if let Some(class) = s.class_of(owner_name, api) {
                         let prefix = format!("{class}:");
-                        let methods: Vec<&str> = reference
+                        let methods: Vec<&str> = api
+                            .functions
                             .iter()
                             .filter_map(|f| f.name.strip_prefix(prefix.as_str()))
                             .collect();
@@ -787,16 +701,16 @@ pub fn lua_check(src: &str, ecu: EcuType) -> Vec<LuaIssue> {
                     || name == "_ENV"
                 {
                     if name == "print" {
-                        if let Some(issue) = print_with_many(&s, i) {
+                        if let Some(issue) = print_with_many(s, i, ecu) {
                             out.push(issue);
                         }
                     }
                     continue;
                 }
-                let message = missing_on_fome(name).unwrap_or_else(|| {
+                let message = missing_on_ecu(name, ecu).unwrap_or_else(|| {
                     let near = closest(name, globals.iter().copied().chain(own.iter().copied()));
                     format!(
-                        "`{name}` isn't a FOME function or a name this script sets.{}",
+                        "`{name}` isn't a {ecu} function or a name this script sets.{}",
                         did_you_mean(near)
                     )
                 });
@@ -805,20 +719,20 @@ pub fn lua_check(src: &str, ecu: EcuType) -> Vec<LuaIssue> {
             Tok::Str {
                 closed: true,
                 long: false,
-            } if !sensors.is_empty() => {
+            } if !api.sensors.is_empty() => {
                 let Some(callee) = s.callee_of_first_arg(i) else {
                     continue;
                 };
-                if !TAKES_SENSOR.contains(&callee.as_str()) {
+                if !api.takes_sensor(&callee) {
                     continue;
                 }
                 let name = &src[t.start + 1..t.end - 1];
-                if !sensors.contains(&name) {
+                if !api.sensors.iter().any(|s| s.eq_ignore_ascii_case(name)) {
                     out.push(warn(
                         t.start + 1..t.end - 1,
                         format!(
-                            "`{name}` isn't one of FOME's sensors.{}",
-                            did_you_mean(closest(name, sensors.iter().copied()))
+                            "`{name}` isn't one of {ecu}'s sensors.{}",
+                            did_you_mean(closest(name, api.sensors.iter().map(String::as_str)))
                         ),
                     ));
                 }
@@ -826,22 +740,10 @@ pub fn lua_check(src: &str, ecu: EcuType) -> Vec<LuaIssue> {
             _ => {}
         }
     }
-
-    if out.iter().all(|i| i.severity != LuaSeverity::Error)
-        && !src.trim().is_empty()
-        && !own.contains(&"onTick")
-    {
-        out.push(LuaIssue {
-            range: line_range(src, 1),
-            severity: LuaSeverity::Info,
-            message: "No `onTick` function: the script runs once, when it loads.".into(),
-        });
-    }
-    out
 }
 
-/// FOME's `print` shows only its first argument: say so when given more.
-fn print_with_many(s: &Script, i: usize) -> Option<LuaIssue> {
+/// The ECU's `print` shows only its first argument: say so when given more.
+fn print_with_many(s: &Script, i: usize, ecu: &str) -> Option<LuaIssue> {
     let open = s.next(i).filter(|&o| s.is_op(o, "("))?;
     let mut depth = 0usize;
     let mut j = open;
@@ -865,7 +767,7 @@ fn print_with_many(s: &Script, i: usize) -> Option<LuaIssue> {
     extra.then(|| LuaIssue {
         range: s.toks[i].start..s.toks[j.min(s.toks.len() - 1)].end,
         severity: LuaSeverity::Warning,
-        message: "FOME's `print` shows only its first argument. Join them with `..`: print(\"rpm \" .. rpm).".into(),
+        message: format!("{ecu}'s `print` shows only its first argument. Join them with `..`: print(\"rpm \" .. rpm)."),
     })
 }
 
@@ -935,7 +837,7 @@ fn filter(items: Vec<LuaCompletion>, typed: &str) -> Vec<LuaCompletion> {
 /// `getSensor("…")`, a library's or object's members after `.` or `:`,
 /// else the functions, keywords and the script's own names that start
 /// like the word being typed. Nothing in a comment, or with no word begun.
-pub fn lua_completions(src: &str, offset: usize, ecu: EcuType) -> LuaCompletions {
+pub fn lua_completions(src: &str, offset: usize, api: &LuaApi) -> LuaCompletions {
     let none = LuaCompletions {
         replace: offset..offset,
         items: Vec::new(),
@@ -944,7 +846,7 @@ pub fn lua_completions(src: &str, offset: usize, ecu: EcuType) -> LuaCompletions
         return none;
     }
     let s = Script::new(src);
-    let reference = lua_reference(ecu);
+    let reference = &api.functions;
     let here = s.at(offset);
 
     // In a string: a sensor's name, for the functions that take one.
@@ -956,10 +858,10 @@ pub fn lua_completions(src: &str, offset: usize, ecu: EcuType) -> LuaCompletions
                 if long || (closed && offset == t.end) {
                     return none;
                 }
-                let sensors = lua_sensors(ecu);
+                let sensors = &api.sensors;
                 let takes = s
                     .callee_of_first_arg(i)
-                    .is_some_and(|c| TAKES_SENSOR.contains(&c.as_str()));
+                    .is_some_and(|c| api.takes_sensor(&c));
                 if !takes || sensors.is_empty() {
                     return none;
                 }
@@ -968,9 +870,9 @@ pub fn lua_completions(src: &str, offset: usize, ecu: EcuType) -> LuaCompletions
                 let items = sensors
                     .iter()
                     .map(|name| LuaCompletion {
-                        label: (*name).to_string(),
+                        label: name.clone(),
                         kind: LuaItemKind::Sensor,
-                        detail: Some("FOME sensor".into()),
+                        detail: Some(format!("{} sensor", api.ecu.display_name())),
                         about: None,
                     })
                     .collect();
@@ -999,7 +901,7 @@ pub fn lua_completions(src: &str, offset: usize, ecu: EcuType) -> LuaCompletions
         };
         let owner = s.text(owner);
         let items: Vec<LuaCompletion> = if s.is_op(dot, ":") {
-            let Some(class) = s.class_of(owner) else {
+            let Some(class) = s.class_of(owner, api) else {
                 return none;
             };
             let prefix = format!("{class}:");
@@ -1024,7 +926,7 @@ pub fn lua_completions(src: &str, offset: usize, ecu: EcuType) -> LuaCompletions
                     from_function(f, name, kind)
                 })
                 .collect()
-        } else if CLASSES.contains(&owner) {
+        } else if api.classes().any(|c| c == owner) {
             let full = format!("{owner}.new");
             reference
                 .iter()
@@ -1045,13 +947,13 @@ pub fn lua_completions(src: &str, offset: usize, ecu: EcuType) -> LuaCompletions
     }
     let mut items: Vec<LuaCompletion> = Vec::new();
     for f in reference.iter().filter(|f| !f.name.contains(['.', ':'])) {
-        items.push(from_function(f, f.name, LuaItemKind::Function));
+        items.push(from_function(f, &f.name, LuaItemKind::Function));
     }
     if !reference.is_empty() {
-        for class in CLASSES {
-            let made = reference.iter().find(|f| f.name == format!("{class}.new"));
+        for class in api.classes() {
+            let made = api.find(&format!("{class}.new"));
             items.push(LuaCompletion {
-                label: (*class).into(),
+                label: class.into(),
                 kind: LuaItemKind::Class,
                 detail: made.map(|f| f.call.to_string()),
                 about: made.map(|f| f.about.to_string()),
@@ -1061,7 +963,7 @@ pub fn lua_completions(src: &str, offset: usize, ecu: EcuType) -> LuaCompletions
             label: "math".into(),
             kind: LuaItemKind::Module,
             detail: None,
-            about: Some("Lua's math library, the one FOME loads.".into()),
+            about: Some("Lua's math library, the one the ECU loads.".into()),
         });
     }
     let known: HashSet<String> = items.iter().map(|i| i.label.clone()).collect();
@@ -1094,11 +996,10 @@ pub fn lua_completions(src: &str, offset: usize, ecu: EcuType) -> LuaCompletions
 
 // ---------------------------------------------------------------- hover
 
-/// What the name at byte `offset` is: a FOME function, a method of the
-/// object it's called on, a class, or a math function.
-pub fn lua_hover(src: &str, offset: usize, ecu: EcuType) -> Option<&'static LuaFunction> {
-    let reference = lua_reference(ecu);
-    if reference.is_empty() {
+/// What the name at byte `offset` is: one of the ECU's functions, a method
+/// of the object it's called on, a class, or a math function.
+pub fn lua_hover<'l>(src: &str, offset: usize, api: &'l LuaApi) -> Option<&'l LuaFunction> {
+    if api.is_empty() {
         return None;
     }
     let s = Script::new(src);
@@ -1108,17 +1009,22 @@ pub fn lua_hover(src: &str, offset: usize, ecu: EcuType) -> Option<&'static LuaF
         .position(|t| t.start <= offset && offset < t.end)
         .filter(|&i| s.is_name(i))?;
     let name = s.text(i);
-    let find = |full: &str| reference.iter().chain(LUA_MATH).find(|f| f.name == full);
+    let find = |full: &str| {
+        api.functions
+            .iter()
+            .chain(LUA_MATH)
+            .find(|f| f.name == full)
+    };
     match s.prev(i).filter(|&p| s.is_op(p, ".") || s.is_op(p, ":")) {
         Some(dot) => {
             let owner = s.text(s.prev(dot).filter(|&o| s.is_name(o))?);
             if s.is_op(dot, ":") {
-                find(&format!("{}:{name}", s.class_of(owner)?))
+                find(&format!("{}:{name}", s.class_of(owner, api)?))
             } else {
                 find(&format!("{owner}.{name}"))
             }
         }
-        None if CLASSES.contains(&name) => find(&format!("{name}.new")),
+        None if api.classes().any(|c| c == name) => find(&format!("{name}.new")),
         None => {
             let shadowed = s.own_names().contains(&name) && !matches!(name, "onTick" | "onCanRx");
             if shadowed {
@@ -1174,12 +1080,13 @@ pub fn lua_changed_rows(before: &str, after: &str) -> (Vec<usize>, usize) {
 mod tests {
     use super::{
         lua_changed_rows, lua_check, lua_completions, lua_hover, lua_syntax_error, LuaCompletions,
-        LuaIssue, LuaItemKind, LuaSeverity, FOME_SENSORS, LUA_MATH,
+        LuaIssue, LuaItemKind, LuaSeverity, LUA_MATH,
     };
     use crate::ini::EcuType;
+    use crate::lua_reference::{LuaApi, FOME_SENSORS};
 
     fn fome(src: &str) -> Vec<LuaIssue> {
-        lua_check(src, EcuType::FOME)
+        lua_check(src, &LuaApi::bundled(EcuType::FOME))
     }
 
     fn messages(src: &str) -> Vec<String> {
@@ -1190,7 +1097,7 @@ mod tests {
     fn at(src: &str) -> LuaCompletions {
         let offset = src.find('|').unwrap();
         let src = src.replace('|', "");
-        lua_completions(&src, offset, EcuType::FOME)
+        lua_completions(&src, offset, &LuaApi::bundled(EcuType::FOME))
     }
 
     fn labels(c: &LuaCompletions) -> Vec<&str> {
@@ -1275,9 +1182,41 @@ mod tests {
     }
 
     #[test]
-    fn other_ecus_get_the_syntax_check_only() {
-        assert_eq!(lua_check("print(tostring(1))", EcuType::RusEFI), []);
-        assert_eq!(lua_check("function (", EcuType::RusEFI).len(), 1);
+    fn an_ecu_without_a_list_gets_the_syntax_check_only() {
+        let none = LuaApi::bundled(EcuType::Speeduino);
+        assert_eq!(lua_check("print(tostring(1))", &none), []);
+        assert_eq!(lua_check("function (", &none).len(), 1);
+    }
+
+    #[test]
+    fn rusefi_is_checked_against_its_own_list() {
+        let api = LuaApi::bundled(EcuType::RusEFI);
+        let said = |src: &str| -> Vec<String> {
+            let found = lua_check(src, &api);
+            found.into_iter().map(|i| i.message).collect()
+        };
+        assert_eq!(
+            said("local s = SignalDebounce.new(0.1)\nfunction onTick()\n  s:set(getFan2())\n  if s:get() and hasSensor(1) then print(getSensor(\"clt\")) end\nend\n"),
+            [""; 0],
+            "its own class, functions and names in any case"
+        );
+        let wrong = said("function onTick()\n  local g = getCurrentGear()\n  print(tostring(g))\n  getSensor(\"MainRelayVoltage\")\nend\n");
+        assert_eq!(wrong.len(), 3, "{wrong:?}");
+        assert!(wrong[0].starts_with("`getCurrentGear` isn't a rusEFI function"));
+        assert!(wrong[1].contains("rusEFI's Lua has only the math library"));
+        assert!(wrong[2].contains("isn't one of rusEFI's sensors"));
+    }
+
+    #[test]
+    fn epicefi_knows_its_own_names_and_not_rusefis() {
+        let api = LuaApi::bundled(EcuType::EpicEFI);
+        let src = "function onTick()\n  setEtb(getSensor(\"BrakePressure\"))\n  vin(1)\nend\n";
+        let wrong = lua_check(src, &api);
+        assert_eq!(wrong.len(), 1, "{wrong:?}");
+        assert_eq!(lua_check(src, &LuaApi::bundled(EcuType::RusEFI)).len(), 2);
+        let offered = lua_completions("getSe", 5, &api);
+        assert_eq!(offered.items[0].label, "getSensor");
+        assert!(lua_hover(src, src.find("getSensor").unwrap(), &api).is_some());
     }
 
     #[test]
@@ -1345,15 +1284,19 @@ mod tests {
     #[test]
     fn hover_names_functions_methods_and_math() {
         let src = "local t = Timer.new()\nfunction onTick()\n  local c = getSensor(\"Clt\")\n  t:reset()\n  local f = math.floor(1)\nend\n";
+        let api = LuaApi::bundled(EcuType::FOME);
         let hover =
-            |word: &str| lua_hover(src, src.find(word).unwrap() + 1, EcuType::FOME).map(|f| f.name);
+            |word: &str| lua_hover(src, src.find(word).unwrap() + 1, &api).map(|f| &*f.name);
         assert_eq!(hover("getSensor"), Some("getSensor"));
         assert_eq!(hover("reset"), Some("Timer:reset"));
         assert_eq!(hover("floor"), Some("math.floor"));
         assert_eq!(hover("Timer"), Some("Timer.new"));
         assert_eq!(hover("onTick"), Some("onTick"));
         assert_eq!(hover("local c"), None);
-        assert_eq!(lua_hover(src, 30, EcuType::RusEFI), None);
+        assert_eq!(
+            lua_hover(src, 30, &LuaApi::bundled(EcuType::Speeduino)),
+            None
+        );
     }
 
     #[test]
