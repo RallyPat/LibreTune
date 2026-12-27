@@ -7,4 +7,8 @@
 ignore = [
     # crossbeam-epoch <0.9.20 — invalid pointer deref in fmt::Pointer impl (transitive)
     "RUSTSEC-2026-0204",
+    # zbus <6.9.0 — an unknown header field ends the D-Bus connection (Linux
+    # only, denial of service). GPUI's Linux crates (accesskit_unix, ashpd,
+    # oo7, notify-rust) need zbus 5: remove this once they are on 6.9.
+    "RUSTSEC-2026-0724",
 ]
