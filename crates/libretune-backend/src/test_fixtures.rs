@@ -311,9 +311,17 @@ pub async fn write_ecu(session: &Backend, offset: u16, bytes: &[u8]) {
 /// holding [`autotune_page`], and synced it into the tune cache. The caller
 /// must hold [`INI_SYMBOLS`].
 pub async fn autotune_session() -> (Arc<Backend>, Arc<RecordingHost>, EcuSimulator, TempDir) {
+    autotune_session_with(AUTOTUNE_INI, &autotune_page()).await
+}
+
+/// [`autotune_session`] on another definition and page.
+pub async fn autotune_session_with(
+    text: &str,
+    page: &[u8],
+) -> (Arc<Backend>, Arc<RecordingHost>, EcuSimulator, TempDir) {
     let dir = TempDir::new().unwrap();
     let ini = dir.path().join("autotune.ini");
-    std::fs::write(&ini, AUTOTUNE_INI).unwrap();
+    std::fs::write(&ini, text).unwrap();
     let host = RecordingHost::new();
     let session = Arc::new(Backend::new(host.clone()));
     session
@@ -321,7 +329,7 @@ pub async fn autotune_session() -> (Arc<Backend>, Arc<RecordingHost>, EcuSimulat
         .await
         .unwrap();
     let simulator = connect_simulator(&session).await;
-    write_ecu(&session, 0, &autotune_page()).await;
+    write_ecu(&session, 0, page).await;
     session.sync_ecu_data().await.unwrap();
     (session, host, simulator, dir)
 }

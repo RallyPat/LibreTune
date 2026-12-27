@@ -961,6 +961,7 @@ impl Backend {
 
                         // Feed data to AutoTune if running
                         feed_autotune_data(&app_state, &data, current_time_ms).await;
+                        crate::autotune_warmup::feed(&app_state, &data, current_time_ms).await;
 
                         // Feed data to the data logger if recording
                         feed_data_logger(&app_state, &data).await;
@@ -1195,6 +1196,7 @@ impl Backend {
                                 stream_log(&format!("tick #{}: T6-autotune", tick_count));
                             }
                             feed_autotune_data(&app_state, &data, current_time_ms).await;
+                            crate::autotune_warmup::feed(&app_state, &data, current_time_ms).await;
 
                             // Feed data to the data logger if recording
                             feed_data_logger(&app_state, &data).await;

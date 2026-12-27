@@ -283,6 +283,8 @@ pub struct Backend {
     pub autotune_secondary_state: Mutex<AutoTuneState>,
     pub connection_factory: Mutex<Option<Arc<ConnectionFactory>>>,
     pub autotune_config: Mutex<Option<AutoTuneConfig>>,
+    /// The warm-up being tuned, live or from a log.
+    pub(crate) warmup: Mutex<Option<crate::autotune_warmup::Session>>,
     /// The AFR delay test's measurements, kept with the open project.
     pub(crate) delay_measurements: Mutex<crate::afr_delay_test::Measurements>,
     /// What each firmware version's Lua scripts can use (`lua_source`).
@@ -439,6 +441,7 @@ impl Backend {
             autotune_state: Mutex::new(AutoTuneState::new()),
             autotune_secondary_state: Mutex::new(AutoTuneState::new()),
             autotune_config: Mutex::new(None),
+            warmup: Mutex::new(None),
             delay_measurements: Mutex::new(Default::default()),
             lua_apis: Mutex::new(Default::default()),
             delay_test: Default::default(),
