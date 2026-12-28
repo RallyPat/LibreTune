@@ -8,7 +8,8 @@
 
 1. **File › Export Tune…**, so you have the tune as a file.
 2. Get the firmware for **exactly your board** from the firmware's publisher, and its definition file.
-3. Check **Flash tools** on the page. LibreTune uses programs from others to write; a missing one has a link.
+3. Check **Flash tools** on the page. LibreTune uses programs from others to write; a missing one has a link. dfu-util writes `.bin` and `.dfu` files; for a `.hex` you need STM32CubeProgrammer.
+4. Turn the engine off. LibreTune won't start an update while it runs.
 
 ## Updating
 
@@ -16,7 +17,9 @@
 2. Press **Write firmware** and confirm. The ECU restarts into its bootloader and the connection drops.
 3. Leave it plugged in and powered until it has connected again.
 
-The new firmware needs its new definition. LibreTune notices that they don't match and helps you find it.
+LibreTune stops before anything is written if the file says it is for another board than yours. Not every firmware file says so: check it yourself too.
+
+The new firmware needs its new definition. If the file for your board is in the same folder as the firmware, LibreTune copies it into the project. Otherwise it notices that they don't match and helps you find it.
 
 ## Recovery
 

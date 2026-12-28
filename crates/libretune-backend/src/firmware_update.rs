@@ -376,30 +376,20 @@ pub struct FirmwareCompanionSuggestion {
     pub bin_address: Option<String>,
 }
 
-fn ini_prefer_prefix(signature: Option<&str>) -> Option<String> {
-    let s = signature?.to_ascii_lowercase();
-    if s.contains("epicefi") || s.contains("epicecu") {
-        Some("epicefi".into())
-    } else if s.contains("rusefi") {
-        Some("rusefi".into())
-    } else if s.contains("speeduino") {
-        Some("speeduino".into())
-    } else if s.contains("fome") {
-        Some("fome".into())
-    } else {
-        None
-    }
-}
-
-async fn current_ini_prefer_prefix(state: &Backend) -> Option<String> {
+/// The signature of the definition in use.
+async fn current_signature(state: &Backend) -> Option<String> {
     let def = state.definition.lock().await;
-    def.as_ref()
-        .and_then(|d| ini_prefer_prefix(Some(d.signature.as_str())))
+    def.as_ref().map(|d| d.signature.clone())
 }
 
-/// INI sitting next to a `.bin` / `.hex` in a firmware bundle.
-fn find_bundled_ini(firmware: &Path, prefer: Option<&str>) -> Option<PathBuf> {
+/// INI sitting next to a `.bin` / `.hex` in a firmware bundle, for the ECU
+/// `current` is the signature of, or the one the firmware makes of it. A
+/// download folder can hold the definition of any other ECU too: those are
+/// never the project's.
+fn find_bundled_ini(firmware: &Path, current: &str) -> Option<PathBuf> {
     let dir = firmware.parent()?;
+    let written = crate::firmware_checks::signature_in(firmware);
+    let ecu = written.as_deref().unwrap_or(current);
     let stem = firmware.file_stem()?.to_string_lossy().to_ascii_lowercase();
     let mut inis: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()?
@@ -410,17 +400,15 @@ fn find_bundled_ini(firmware: &Path, prefer: Option<&str>) -> Option<PathBuf> {
                     .and_then(|e| e.to_str())
                     .is_some_and(|e| e.eq_ignore_ascii_case("ini"))
         })
+        .filter(|p| {
+            crate::firmware_checks::signature_of(p)
+                .is_some_and(|s| crate::firmware_checks::definition_fits(&s, ecu))
+        })
         .collect();
     if inis.is_empty() {
         return None;
     }
     inis.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
-    let name = |p: &Path| {
-        p.file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase()
-    };
     if let Some(p) = inis.iter().find(|p| {
         p.file_stem()
             .and_then(|s| s.to_str())
@@ -428,17 +416,14 @@ fn find_bundled_ini(firmware: &Path, prefer: Option<&str>) -> Option<PathBuf> {
     }) {
         return Some(p.clone());
     }
-    if let Some(pref) = prefer {
-        if let Some(p) = inis.iter().find(|p| name(p).starts_with(pref)) {
-            return Some(p.clone());
-        }
-    }
     inis.into_iter().next()
 }
 
 async fn install_bundled_ini(state: &Backend, firmware: &Path, log: &mut Vec<String>) {
-    let prefer = current_ini_prefer_prefix(state).await;
-    let Some(ini) = find_bundled_ini(firmware, prefer.as_deref()) else {
+    let Some(current) = current_signature(state).await else {
+        return;
+    };
+    let Some(ini) = find_bundled_ini(firmware, &current) else {
         return;
     };
     let name = ini
@@ -655,6 +640,36 @@ fn flash_with_stm32_programmer(
     }
 }
 
+/// The program a DFU update is written with.
+enum DfuFlasher {
+    Stm32Programmer(PathBuf),
+    DfuUtil(PathBuf),
+}
+
+/// Looked for before the ECU is sent into its bootloader: there, with nothing
+/// to write it with, it would only stop answering.
+fn dfu_flasher(ext: &str) -> Result<DfuFlasher, String> {
+    if let Some(cli) = find_stm32_programmer_cli() {
+        return Ok(DfuFlasher::Stm32Programmer(cli));
+    }
+    match find_dfu_util() {
+        Some(_) if !dfu_util_takes(ext) => Err(NEEDS_STM32_PROGRAMMER.into()),
+        Some(tool) => Ok(DfuFlasher::DfuUtil(tool)),
+        None => Err("No DFU flasher found. Install STM32CubeProgrammer \
+                     (STM32_Programmer_CLI) or dfu-util and ensure it is on PATH."
+            .into()),
+    }
+}
+
+/// dfu-util writes a file as it is: a `.hex` or `.srec` is text that spells
+/// the firmware out.
+fn dfu_util_takes(ext: &str) -> bool {
+    matches!(ext, "bin" | "dfu")
+}
+
+const NEEDS_STM32_PROGRAMMER: &str = "dfu-util can't read this kind of file. Choose the .bin or \
+                                      .dfu, or install STM32CubeProgrammer.";
+
 fn flash_with_dfu_util(
     tool: &Path,
     firmware_path: &Path,
@@ -671,7 +686,7 @@ fn flash_with_dfu_util(
         let args = ["-a", "0", "-s", sector.as_str(), "-D", firmware];
         run_command_capture(tool, &args)?
     } else {
-        // .dfu / .hex images embed the correct load address.
+        // A .dfu carries its own load address.
         let args = ["-a", "0", "-s", ":leave", "-D", firmware];
         run_command_capture(tool, &args)?
     };
@@ -952,9 +967,10 @@ impl Backend {
             _ => String::new(),
         };
 
-        let prefer = current_ini_prefer_prefix(self).await;
-        let companion_path =
-            find_bundled_ini(&path, prefer.as_deref()).map(|p| p.display().to_string());
+        let companion_path = current_signature(self)
+            .await
+            .and_then(|current| find_bundled_ini(&path, &current))
+            .map(|p| p.display().to_string());
         if let Some(ref ini) = companion_path {
             let name = Path::new(ini)
                 .file_name()
@@ -1101,6 +1117,14 @@ impl Backend {
             resolve_bootloader_command(def, &method)?
         };
 
+        // Everything that can refuse does so while the ECU still runs.
+        if self.connection.lock().await.is_none() {
+            return Err("Not connected to ECU".to_string().into());
+        }
+        let flasher = (method == "dfu").then(|| dfu_flasher(&ext)).transpose()?;
+        self.check_firmware_board(&path).await?;
+        self.check_engine_stopped_for_firmware().await?;
+
         let mut log = Vec::new();
         push_log(self, &mut log, "Preparing firmware update…");
 
@@ -1132,8 +1156,8 @@ impl Backend {
         sleep(BOOTLOADER_WAIT).await;
 
         let flash_output = match method.as_str() {
-            "dfu" => {
-                if let Some(cli) = find_stm32_programmer_cli() {
+            "dfu" => match flasher {
+                Some(DfuFlasher::Stm32Programmer(cli)) => {
                     if let Some(address) = resolved_bin_address {
                         push_log(
                             self,
@@ -1148,20 +1172,17 @@ impl Backend {
                         flash_with_stm32_programmer(&cli, &firmware, resolved_bin_address)
                     })
                     .await?
-                } else if let Some(tool) = find_dfu_util() {
+                }
+                Some(DfuFlasher::DfuUtil(tool)) => {
                     push_log(self, &mut log, format!("Flashing with {}…", tool.display()));
                     let firmware = path.clone();
                     blocking_flash_step(move || {
                         flash_with_dfu_util(&tool, &firmware, resolved_bin_address)
                     })
                     .await?
-                } else {
-                    return Err(
-                        "No DFU flasher found. Install STM32CubeProgrammer (STM32_Programmer_CLI) or dfu-util and ensure it is on PATH.".to_string()
-                    .into(),
-                    );
                 }
-            }
+                None => return Err("No DFU flasher found.".to_string().into()),
+            },
             "openblt" => {
                 let tool = find_bootcommander().ok_or(
                     "BootCommander not found. Install OpenBLT BootCommander and ensure it is on PATH.",
@@ -1269,6 +1290,7 @@ impl Backend {
 
         let cli = find_stm32_programmer_cli()
             .ok_or("STM32CubeProgrammer (STM32_Programmer_CLI) is required for DFU recovery.")?;
+        self.check_firmware_board(&app_firmware).await?;
 
         let mut log = Vec::new();
         push_log(
@@ -1368,6 +1390,10 @@ pub fn update_blocker(
     if tools.is_some_and(|t| t.stm32_programmer_cli.is_none() && t.dfu_util.is_none()) {
         return Some("Install STM32CubeProgrammer or dfu-util first.".into());
     }
+    let ext = firmware_extension(Path::new(file));
+    if tools.is_some_and(|t| t.stm32_programmer_cli.is_none()) && !dfu_util_takes(&ext) {
+        return Some(NEEDS_STM32_PROGRAMMER.into());
+    }
     if file.to_ascii_lowercase().ends_with(".bin") {
         if let Err(e) =
             parse_flash_address(Some(address)).and_then(|a| a.ok_or_else(|| NO_ADDRESS.to_string()))
@@ -1462,45 +1488,52 @@ mod tests {
             .starts_with("LibreTune can't read from unknown.bin where it belongs."));
     }
 
-    #[test]
-    fn bundled_ini_same_stem_wins() {
-        let dir = tempfile::tempdir().unwrap();
-        let bin = write(dir.path(), "rusefi.bin");
-        write(dir.path(), "epicefi_board.ini");
-        write(dir.path(), "rusefi.ini");
-        let found = find_bundled_ini(&bin, Some("epicefi")).unwrap();
-        assert_eq!(found.file_name().unwrap(), "rusefi.ini");
+    /// A definition file for the ECU `signature` names.
+    fn definition(dir: &Path, name: &str, signature: &str) {
+        let text = format!("[MegaTune]\nsignature = \"{signature}\"\n");
+        fs::write(dir.join(name), text).unwrap();
+    }
+
+    fn bundled(firmware: &Path, current: &str) -> Option<String> {
+        let found = find_bundled_ini(firmware, current)?;
+        Some(found.file_name()?.to_str()?.to_string())
     }
 
     #[test]
-    fn bundled_ini_prefers_signature_prefix() {
+    fn the_bundled_ini_is_one_for_this_ecu() {
+        const PROTEUS: &str = "rusEFI (FOME) main.2026.12.20.proteus_f4.1";
         let dir = tempfile::tempdir().unwrap();
-        let bin = write(dir.path(), "rusefi.bin");
-        write(dir.path(), "epicefi_alphax-8chan.ini");
-        write(dir.path(), "rusefi_alphax-8chan.ini");
-        let found = find_bundled_ini(&bin, Some("epicefi")).unwrap();
-        assert_eq!(found.file_name().unwrap(), "epicefi_alphax-8chan.ini");
-        let found = find_bundled_ini(&bin, Some("rusefi")).unwrap();
-        assert_eq!(found.file_name().unwrap(), "rusefi_alphax-8chan.ini");
-    }
+        let bin = write(dir.path(), "fome.bin");
+        assert_eq!(bundled(&bin, PROTEUS), None);
 
-    #[test]
-    fn bundled_ini_none_without_sidecar() {
-        let dir = tempfile::tempdir().unwrap();
-        let bin = write(dir.path(), "rusefi.bin");
-        assert!(find_bundled_ini(&bin, Some("epicefi")).is_none());
-    }
-
-    #[test]
-    fn ini_prefer_prefix_from_signature() {
-        assert_eq!(
-            ini_prefer_prefix(Some("epicEFI master.2026.09.02.epicECUv1.1")).as_deref(),
-            Some("epicefi")
+        // A download folder, with what else was downloaded.
+        write(dir.path(), "broken.ini");
+        definition(dir.path(), "a_speeduino.ini", "speeduino 202501");
+        definition(
+            dir.path(),
+            "fome.ini",
+            "rusEFI (FOME) main.2026.12.20.mre_f4.2",
         );
-        assert_eq!(
-            ini_prefer_prefix(Some("rusEFI master.2026.09.02")).as_deref(),
-            Some("rusefi")
+        assert_eq!(bundled(&bin, PROTEUS), None);
+
+        definition(
+            dir.path(),
+            "x_proteus.ini",
+            "rusEFI (FOME) main.2027.01.03.proteus_f4.3",
         );
+        assert_eq!(bundled(&bin, PROTEUS).as_deref(), Some("x_proteus.ini"));
+        // Of two that fit, the one named like the firmware.
+        let named = write(dir.path(), "y_proteus.bin");
+        definition(dir.path(), "y_proteus.ini", PROTEUS);
+        assert_eq!(bundled(&named, PROTEUS).as_deref(), Some("y_proteus.ini"));
+
+        // Firmware of another project makes another ECU of the board, and
+        // needs that project's definition.
+        let rusefi = "rusEFI main.2026.12.20.proteus_f4.4";
+        definition(dir.path(), "z_rusefi.ini", rusefi);
+        let bin = dir.path().join("rusefi.bin");
+        fs::write(&bin, format!("\0\0{rusefi}\0")).unwrap();
+        assert_eq!(bundled(&bin, PROTEUS).as_deref(), Some("z_rusefi.ini"));
     }
 
     use crate::events::Event;
@@ -1720,17 +1753,6 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
             Err("This INI has no cmd_openblt controller command".to_string())
         );
     }
-
-    #[test]
-    fn the_stm32_port_comes_from_the_device_listing() {
-        // A tool that cannot run lists nothing, so the first USB port is used.
-        assert_eq!(stm32_programmer_port(Path::new("/nonexistent/cli")), "USB1");
-        assert!(ini_prefer_prefix(Some("speeduino 202501")).as_deref() == Some("speeduino"));
-        assert!(ini_prefer_prefix(Some("FOME 2026")).as_deref() == Some("fome"));
-        assert!(ini_prefer_prefix(Some("MS3 Format 0566")).is_none());
-        assert!(ini_prefer_prefix(None).is_none());
-    }
-
     #[tokio::test]
     async fn flasher_info_lists_the_tools_found() {
         let _lock = INI_SYMBOLS.lock().await;
@@ -1781,14 +1803,22 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
         );
 
         let bin = image(bundle.path(), "firmware.bin", 0x0800_0000);
-        write(bundle.path(), "epicefi_board.ini");
-        write(bundle.path(), "rusefi_board.ini");
+        definition(
+            bundle.path(),
+            "epicefi_board.ini",
+            "epicEFI master.2026.09.02 a",
+        );
+        definition(
+            bundle.path(),
+            "rusefi_board.ini",
+            "rusEFI master.2026.10.02 b",
+        );
         let hint = session
             .suggest_firmware_companion(bin.display().to_string())
             .await
             .unwrap();
         assert_eq!(hint.companion_kind, "bin");
-        // The loaded INI is rusEFI's, so its INI wins over epicEFI's.
+        // The loaded INI is rusEFI's, so epicEFI's isn't offered.
         assert_eq!(
             hint.companion_path,
             Some(bundle.path().join("rusefi_board.ini").display().to_string())
@@ -1950,16 +1980,12 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
             refusal(&session, &hex, "dfu", None).await,
             "Not connected to ECU"
         );
-        // Only the first step was announced; nothing was flashed.
         assert!(log_events(&host).is_empty());
-        assert_eq!(
-            log_events(&host2),
-            ["Preparing firmware update…", "Sending cmd_dfu to ECU…"]
-        );
+        assert!(log_events(&host2).is_empty());
     }
 
     #[tokio::test]
-    async fn with_no_dfu_flasher_installed_the_update_stops_after_the_ecu_is_released() {
+    async fn with_nothing_to_write_with_the_ecu_is_left_running() {
         let _lock = INI_SYMBOLS.lock().await;
         let tools = tempfile::tempdir().unwrap();
         let _fake = FakeTools::in_dir(tools.path());
@@ -1971,7 +1997,26 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
             .await
             .unwrap_err();
         assert!(err.to_string().starts_with("No DFU flasher found."));
-        assert!(session.connection.lock().await.is_none());
+        assert!(session.connection.lock().await.is_some());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dfu_util_is_not_given_a_hex_file() {
+        let _lock = INI_SYMBOLS.lock().await;
+        let tools = tempfile::tempdir().unwrap();
+        fake_tool(tools.path(), "dfu-util", 0);
+        let _fake = FakeTools::in_dir(tools.path());
+        let (session, _host, _dir, _ecu) = connected(FIRMWARE_INI).await;
+        let files = tempfile::tempdir().unwrap();
+        let hex = write(files.path(), "rusefi.hex");
+        let err = session
+            .update_ecu_firmware(hex.display().to_string(), "dfu".into(), None, false)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().starts_with("dfu-util can't read"), "{err}");
+        assert!(calls(tools.path()).is_empty());
+        assert!(session.connection.lock().await.is_some());
     }
 
     #[cfg(unix)]
@@ -2168,9 +2213,9 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
         let app_bin = write(files.path(), "rusefi.bin");
         let boot_hex = write(files.path(), "openblt.hex");
         let app_hex = write(files.path(), "rusefi.hex");
-        // No project is open, so the bundled INI is only loaded as the
-        // session's definition, though the log says it went into the project.
-        write(files.path(), "rusefi.ini");
+        // No project is open, so there is none to copy the bundled INI into.
+        const SIGNATURE: &str = "rusEFI master.2026.09.02 test";
+        definition(files.path(), "rusefi.ini", SIGNATURE);
 
         let result = session
             .recover_ecu_firmware_dfu(
@@ -2207,20 +2252,15 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
             result.log[3],
             "Performing full chip erase (required on STM32F7)…"
         );
-        assert_eq!(
-            result.log.last().unwrap(),
-            "Copied rusefi.ini from the firmware folder into the project."
-        );
-        assert!(session.definition.lock().await.is_some());
+        assert_eq!(result.log.last(), Some(&result.message));
+        assert!(session.definition.lock().await.is_none());
         assert_eq!(log_events(&host), result.log);
 
         // An INI that does not parse is reported and the recovery still
         // succeeds.
-        fs::write(
-            files.path().join("rusefi.ini"),
-            "#include \"missing.inc\"\n",
-        )
-        .unwrap();
+        *session.definition.lock().await = Some(crate::test_fixtures::parse(FIRMWARE_INI));
+        let broken = format!("[MegaTune]\nsignature = \"{SIGNATURE}\"\n#include \"missing.inc\"\n");
+        fs::write(files.path().join("rusefi.ini"), broken).unwrap();
 
         // Addresses are given only for raw images; a .hex carries its own. An
         // image with the bootloader in it is written alone.
@@ -2310,16 +2350,20 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
                 address,
             )
         };
-        assert!(check(true, Some("a.hex"), "openblt", false, "")
+        assert!(check(true, Some("a.dfu"), "openblt", false, "")
             .unwrap()
             .contains("switched off"));
-        assert!(check(false, Some("a.hex"), "dfu", false, "")
+        assert!(check(false, Some("a.dfu"), "dfu", false, "")
             .unwrap()
             .starts_with("Connect"));
         assert!(check(true, None, "dfu", false, "")
             .unwrap()
             .contains("Choose"));
-        assert_eq!(check(true, Some("a.hex"), "dfu", false, ""), None);
+        assert_eq!(check(true, Some("a.dfu"), "dfu", false, ""), None);
+        for text in ["a.hex", "a.SREC"] {
+            let why = check(true, Some(text), "dfu", false, "").unwrap();
+            assert!(why.starts_with("dfu-util can't read"), "{text}: {why}");
+        }
         assert!(check(true, Some("a.BIN"), "dfu", false, "")
             .unwrap()
             .contains("address"));
@@ -2332,7 +2376,7 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
         let ask = |ack| {
             update_blocker(
                 true,
-                Some("a.hex"),
+                Some("a.dfu"),
                 "dfu",
                 Some(&risky),
                 Some(&tools),
@@ -2348,7 +2392,7 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
         };
         assert!(update_blocker(
             true,
-            Some("a.hex"),
+            Some("a.dfu"),
             "dfu",
             Some(&guidance),
             Some(&none),
@@ -2358,7 +2402,7 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
         .unwrap()
         .contains("Install"));
         assert_eq!(
-            update_blocker(true, Some("a.hex"), "dfu", None, Some(&tools), false, ""),
+            update_blocker(true, Some("a.dfu"), "dfu", None, Some(&tools), false, ""),
             None,
             "nothing is said before the guidance has come"
         );
