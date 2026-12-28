@@ -1519,8 +1519,9 @@ impl Workspace {
                 this.link = Link::Idle;
                 match synced {
                     Ok((sync, project)) => {
-                        // Just read: what the ECU runs is what it has burned.
-                        this.unburned = false;
+                        // An ECU that stayed on since the last link still
+                        // runs what wasn't burned then.
+                        this.unburned = sync.as_ref().is_ok_and(|s| s.still_unburned);
                         this.burn_changed(cx);
                         this.over_tcp = serial.is_none();
                         this.serial_port = serial;

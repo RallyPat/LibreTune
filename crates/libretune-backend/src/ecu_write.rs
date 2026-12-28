@@ -1,4 +1,4 @@
-//! Edits on their way to the ECU.
+//! Edits on their way to the ECU, and what is known about its flash.
 //!
 //! An edit goes into the app's copy of the tune first and to the ECU after.
 //! When the ECU doesn't take it, the app keeps the value (undoing it could
@@ -6,7 +6,7 @@
 //! bytes here: the next edit or burn sends them again, so the two copies
 //! can't differ without anyone knowing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use libretune_core::protocol::commands::WriteMemoryParams;
 use libretune_core::protocol::{Connection, ProtocolError};
@@ -129,7 +129,62 @@ pub fn kept(message: &str) -> bool {
     message.ends_with(KEPT)
 }
 
+/// A page as the ECU last had it, for the bytes that are known.
+type KnownPage = Vec<Option<u8>>;
+
+/// Pages that were changed on the ECU and not burned when the link closed.
+/// An ECU that wasn't turned off still runs those changes.
+#[derive(Debug, Default)]
+pub struct UnburnedPages(HashMap<u8, KnownPage>);
+
+impl UnburnedPages {
+    /// `conn` is about to close: keep what it wrote and didn't burn.
+    fn note(&mut self, conn: &Connection, cache: Option<&TuneCache>, unsent: &UnsentEdits) {
+        self.0.retain(|&page, _| !conn.is_burned(page));
+        for page in conn.dirty_pages() {
+            let Some(data) = cache.and_then(|c| c.get_page(page)) else {
+                continue;
+            };
+            let known = data
+                .iter()
+                .enumerate()
+                .map(|(i, b)| (!unsent.touches(page, i as u16, 1)).then_some(*b))
+                .collect();
+            self.0.insert(page, known);
+        }
+    }
+
+    /// Whether the ECU, whose pages were just read, still runs changes it
+    /// hasn't burned. A page that reads differently now (the ECU was turned
+    /// off, or is another one) is forgotten.
+    pub(crate) fn still_there(&mut self, conn: &Connection, ecu: &HashMap<u8, Vec<u8>>) -> bool {
+        self.0.retain(|page, known| {
+            !conn.is_burned(*page)
+                && ecu.get(page).is_some_and(|now| {
+                    now.len() == known.len()
+                        && known
+                            .iter()
+                            .zip(now)
+                            .all(|(k, n)| k.is_none_or(|k| k == *n))
+                })
+        });
+        !self.0.is_empty() || !conn.dirty_pages().is_empty()
+    }
+}
+
 impl Backend {
+    /// Before `conn` goes away: remember its unburned changes. The caller
+    /// holds the connection lock.
+    // `&mut` because a shared `Connection` can't be held over an await.
+    pub(crate) async fn note_unburned(&self, conn: &mut Connection) {
+        let cache = self.tune_cache.lock().await;
+        let unsent = self.ecu_unsent.lock().await;
+        self.ecu_unburned
+            .lock()
+            .await
+            .note(conn, cache.as_ref(), &unsent);
+    }
+
     /// What the edits still waiting to be sent change, in the words of the
     /// change history. Takes the definition, so no later lock may be held.
     pub(crate) async fn unsent_label(&self) -> String {
@@ -159,6 +214,7 @@ mod tests {
     use crate::test_fixtures::{connect_simulator, ecu_page, parse, INI_SYMBOLS};
     use crate::testing::RecordingHost;
     use crate::Backend;
+    use libretune_core::protocol::ConnectionConfig;
     use libretune_core::simulator::{AnswerFate, EcuSimulator};
     use libretune_core::tune::TuneCache;
     use std::sync::Arc;
@@ -210,8 +266,19 @@ testInj = "E\x02\x01"
         *session.definition.lock().await = Some(def);
         let ecu = connect_simulator(&session).await;
         let sync = session.sync_ecu_data().await.unwrap();
-        assert!(sync.success);
+        assert!(sync.success && !sync.still_unburned);
         (session, host, ecu)
+    }
+
+    /// Connect again to an ECU that is still there.
+    async fn reconnect(session: &Arc<Backend>, ecu: &EcuSimulator) {
+        let channel = ecu.channel();
+        session
+            .connect_with(ConnectionConfig::default(), move |conn| {
+                conn.connect_with_channel(Box::new(channel))
+            })
+            .await
+            .unwrap();
     }
 
     async fn cached(session: &Backend, page: u8) -> Vec<u8> {
@@ -256,6 +323,41 @@ testInj = "E\x02\x01"
             .await
             .unwrap();
         assert_eq!(ecu_page(&session, 0).await[0], 42);
+    }
+
+    #[tokio::test]
+    async fn an_edit_before_a_reconnect_is_burned_after_it() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _, ecu) = connected().await;
+        session
+            .update_constant_array("ys".into(), vec![42.0; 4])
+            .await
+            .unwrap();
+        session.disconnect_ecu().await.unwrap();
+        reconnect(&session, &ecu).await;
+        let sync = session.sync_ecu_data().await.unwrap();
+        assert!(sync.still_unburned, "the ECU wasn't turned off");
+
+        session.burn_to_ecu(None).await.unwrap();
+
+        assert!(!session.sync_ecu_data().await.unwrap().still_unburned);
+        ecu.reboot();
+        assert_eq!(ecu_page(&session, 1).await[4..8], [42; 4]);
+    }
+
+    /// The ECU lost the edit at power-off, so nothing is waiting for a burn.
+    #[tokio::test]
+    async fn an_ecu_that_was_turned_off_has_nothing_unburned() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _, ecu) = connected().await;
+        session
+            .update_constant("reqFuel".into(), 42.0)
+            .await
+            .unwrap();
+        session.disconnect_ecu().await.unwrap();
+        ecu.reboot();
+        reconnect(&session, &ecu).await;
+        assert!(!session.sync_ecu_data().await.unwrap().still_unburned);
     }
 
     #[tokio::test]

@@ -306,6 +306,8 @@ pub struct Backend {
     /// Edits the ECU didn't take, to be sent again (`ecu_write.rs`). Locked
     /// after the connection, the cache and the tune.
     pub ecu_unsent: Mutex<crate::ecu_write::UnsentEdits>,
+    /// Changes the ECU hadn't burned when the last link closed.
+    pub ecu_unburned: Mutex<crate::ecu_write::UnburnedPages>,
     /// Snapshot of project vs ECU pages while a tune-mismatch dialog is open.
     pub tune_mismatch_snapshot: Mutex<Option<TuneMismatchSnapshot>>,
     /// Issues found when the current project was loaded (see `commands::load_audit`).
@@ -454,6 +456,7 @@ impl Backend {
             online_ini_repository: Mutex::new(OnlineIniRepository::new()),
             tune_cache: Mutex::new(None),
             ecu_unsent: Mutex::new(Default::default()),
+            ecu_unburned: Mutex::new(Default::default()),
             tune_mismatch_snapshot: Mutex::new(None),
             load_audit: Mutex::new(Vec::new()),
             history: Mutex::new(None),

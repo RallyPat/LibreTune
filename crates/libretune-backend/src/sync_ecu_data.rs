@@ -202,6 +202,15 @@ impl Backend {
             set_conn_lock_holder("(none)");
         }
 
+        let still_unburned = match self.connection.lock().await.as_mut() {
+            Some(conn) => self
+                .ecu_unburned
+                .lock()
+                .await
+                .still_there(conn, &tune.pages),
+            None => false,
+        };
+
         // Uninitialized resizable-table size scalars (0 / below INI min) → INI defaultValue.
         // Without this, connected VE opens as 1×1 while TunerStudio shows the full default square.
         let size_scalars_patched = {
@@ -359,6 +368,7 @@ impl Backend {
             pages_failed,
             total_pages: n_pages,
             errors,
+            still_unburned,
         })
     }
 }
