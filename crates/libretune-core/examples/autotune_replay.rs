@@ -185,6 +185,7 @@ fn main() {
             } else {
                 Vec::new()
             },
+            stoich: None,
         };
         let r = replay(&log, &ve.x, &ve.y, &tables, config);
         let d: Vec<f64> = r

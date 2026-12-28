@@ -18,7 +18,7 @@ use serde::Serialize;
 use crate::realtime_stream::{
     apply_channel_aliases, take_sample, REALTIME_CHANNEL_ALIASES, SAMPLE_CHANNELS,
 };
-use crate::{Backend, BackendResult};
+use crate::{autotune_mixture, Backend, BackendResult};
 
 /// The stretches the strip of where samples came from is cut into.
 pub const STRIP_STRETCHES: usize = 400;
@@ -114,6 +114,9 @@ impl Fed {
 /// channels, a trim's cylinder sensor).
 fn wanted(all: &[String], more: &[String]) -> Vec<String> {
     let mut names: HashSet<&str> = SAMPLE_CHANNELS.iter().copied().collect();
+    for name in autotune_mixture::channels() {
+        names.insert(name);
+    }
     for (role, candidates) in REALTIME_CHANNEL_ALIASES {
         names.insert(role);
         names.extend(candidates.iter().copied());
@@ -176,6 +179,7 @@ impl Backend {
             .iter()
             .map(|f| f.channel.clone())
             .chain(config.afr_channel.clone())
+            .chain(config.mixture.declared.clone())
             .chain(config.load_channel.clone())
             .chain(config.secondary_load_channel.clone())
             .collect();

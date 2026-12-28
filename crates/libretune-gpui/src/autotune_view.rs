@@ -1491,10 +1491,16 @@ impl AutoTuneView {
         // The load in the unit of the table's own load axis, so it reads
         // like the cell it lands in.
         let load_units = table.map(|d| d.y_format.units.clone());
+        // On petrol's scale where the ECU gives it, as the targets and the
+        // proposals are: its own AFR is the fuel's (9 on E85).
+        let mixture = ["afrGasolineScale", "afr"]
+            .into_iter()
+            .find(|c| self.values.contains_key(*c))
+            .unwrap_or("afr");
         let lines = [
             ("RPM", "rpm".to_string(), None),
             ("Load", load_channel, load_units),
-            ("AFR", "afr".to_string(), None),
+            ("AFR", mixture.to_string(), None),
             ("Coolant", "coolant".to_string(), None),
         ];
         let rows = lines.into_iter().map(|(label, channel, unit)| {

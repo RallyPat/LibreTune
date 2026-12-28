@@ -219,7 +219,8 @@ pub async fn feed_data_logger(app_state: &Backend, data: &HashMap<String, f64>) 
 }
 
 /// Every channel name [`take_sample`] looks a reading up by, besides the
-/// definition's own filters' channels and a trim's cylinder sensor: the
+/// mixture's (`autotune_mixture::channels`), the definition's own filters'
+/// and load axes' channels and a trim's cylinder sensor: the
 /// channels a log replayed through AutoTune is read for. Kept beside it, so
 /// a name added there is added here.
 pub(crate) const SAMPLE_CHANNELS: &[&str] = &[
@@ -240,12 +241,6 @@ pub(crate) const SAMPLE_CHANNELS: &[&str] = &[
     "tps",
     "TPS",
     "tpsValue",
-    "afr",
-    "AFR",
-    "afr1",
-    "AFRValue",
-    "lambda",
-    "lambda1",
     "ve",
     "VE",
     "veValue",
@@ -377,49 +372,17 @@ pub(crate) fn take_sample(
     // target that is a standing request for ~16% more fuel, derived from a
     // reading that never happened.
     //
-    // `lambda` is included alongside `lambda1` because `apply_channel_aliases`
-    // publishes the canonical name; looking only for `lambda1` sent a
-    // lambda-only INI to the fabricated default.
-    // No AFR channel means no measurement, and a sample without a measurement
-    // must be dropped rather than invented. The old fallback was 14.7, which is
-    // uniquely bad: it is a *physically valid* mixture, so it sails through the
-    // sensor-rail filter and looks like data. Against a 12.7 wide-open-throttle
-    // target that is a standing request for ~16% more fuel, derived from a
-    // reading that never happened.
-    //
-    // `lambda` is included alongside `lambda1` because `apply_channel_aliases`
-    // publishes the canonical name; looking only for `lambda1` sent a
-    // lambda-only INI to the fabricated default.
-    //
     // For a trim session the engine AFR is not what corrects the table, so it
     // is optional: the cylinder's own reading is substituted into the point
     // further down, and a missing engine reading is left as NaN, which that
     // substitution replaces before it can reach a recommendation.
-    let afr = if is_trim_session {
-        data.get("afr")
-            .or_else(|| data.get("AFR"))
-            .or_else(|| data.get("afr1"))
-            .or_else(|| data.get("AFRValue"))
-            .or_else(|| data.get("lambda"))
-            .or_else(|| data.get("lambda1"))
-            .map(|v| libretune_core::autotune::normalise_to_afr(*v))
-            .unwrap_or(f64::NAN)
-    } else {
-        let Some(afr) = data
-            .get("afr")
-            .or_else(|| data.get("AFR"))
-            .or_else(|| data.get("afr1"))
-            .or_else(|| data.get("AFRValue"))
-            .or_else(|| data.get("lambda"))
-            .or_else(|| data.get("lambda1"))
-            // Shared with the target side (`resolve_target_afr`) so a lambda target
-            // table and a lambda sensor reading cannot end up on different scales.
-            .map(|v| libretune_core::autotune::normalise_to_afr(*v))
-        else {
+    let afr = match config.mixture.read(data) {
+        Some(afr) => afr,
+        None if is_trim_session => f64::NAN,
+        None => {
             missing_channel_warning("AFR");
             return None;
-        };
-        afr
+        }
     };
 
     // Same reasoning, sharper consequence for VE: VE 0 proposes a zero-fuel
@@ -550,7 +513,7 @@ pub(crate) fn take_sample(
     let primary = match &config.afr_channel {
         Some(channel) => match data.get(channel).copied() {
             Some(v) if v.is_finite() => Some(VEDataPoint {
-                afr: v,
+                afr: config.mixture.convert(channel, v, data),
                 ..data_point.clone()
             }),
             _ => None,
@@ -1657,6 +1620,7 @@ mod autotune_feed_tests {
             secondary_reference_tables: Default::default(),
             strict_lambda_match: false,
             afr_channel: None,
+            mixture: Default::default(),
             table_kind: TuneTableKind::Ve,
         });
         {

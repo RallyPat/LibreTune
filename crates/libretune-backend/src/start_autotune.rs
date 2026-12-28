@@ -1,6 +1,7 @@
 //! Starting an AutoTune session, and reading the table axes and reference
 //! tables it is tuned against.
 
+use crate::autotune_mixture::MixtureSource;
 use crate::cache_read::read_raw_value;
 use crate::state::{
     algorithm_selects_tps_load, is_maf_channel_name, is_tps_channel_name, AutoTuneConfig,
@@ -416,6 +417,7 @@ pub fn resolve_reference_tables(
             ve_table: ve_table
                 .and_then(|t| read_table_z_values(def, cache, t.map.as_str(), t.x_size, t.y_size))
                 .unwrap_or_default(),
+            stoich: None,
         },
         target_afr_source,
     )
@@ -1911,6 +1913,14 @@ impl Backend {
             lambda_delay_table_name.as_deref(),
         );
 
+        let mixture = MixtureSource::new(
+            def,
+            cache,
+            self.current_tune.lock().await.as_ref(),
+            &reference_tables.target_afr_table,
+        );
+        reference_tables.stoich = mixture.scale(&reference_tables.target_afr_table);
+
         // Say which target the corrections are actually chasing. A flat target is a
         // legitimate mode, but silently substituting one for a table the tuner
         // believed was auto-discovered is how a session ends up leaning every
@@ -1967,6 +1977,7 @@ impl Backend {
                     lambda_delay_table_name.as_deref(),
                 );
                 flow_scaled(&mut tables, x, y);
+                tables.stoich = reference_tables.stoich;
                 tables
             }
             _ => Default::default(),
@@ -2019,6 +2030,7 @@ impl Backend {
             secondary_reference_tables,
             strict_lambda_match: strict,
             afr_channel,
+            mixture,
             table_kind,
         })
     }

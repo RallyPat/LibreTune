@@ -259,6 +259,8 @@ pub struct AutoTuneConfig {
     /// cylinder 3). Resolved once here, when the session starts, so the
     /// per-sample path does not repeat the lookup.
     pub afr_channel: Option<String>,
+    /// How the mixture is read, and on which scale.
+    pub mixture: crate::autotune_mixture::MixtureSource,
     /// What kind of table the primary slot corrects. Decides the correction
     /// maths and the limits; see `TuneTableKind`.
     pub table_kind: TuneTableKind,

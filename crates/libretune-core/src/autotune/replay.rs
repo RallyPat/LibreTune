@@ -412,7 +412,7 @@ pub fn validate(
         return None;
     }
     let block = |i: usize| (log.time_ms[i].max(0.0) as u64) / BLOCK_MS;
-    let steady_flags = steady_mask(log);
+    let steady_flags = steady_mask(log, tables);
 
     let (mut before, mut after, mut scored, mut worse) = (0.0, 0.0, 0usize, 0usize);
     let mut per_cell: HashMap<(usize, usize), (f64, f64, usize)> = HashMap::new();
@@ -519,12 +519,13 @@ const MAX_STEADY_LOOKBACK: usize = 512;
 /// Independent of [`AutoTuneFilters::min_steady_ms`] on purpose: the score must
 /// mean the same thing whether or not the configuration being judged filters on
 /// steadiness itself.
-fn steady_mask(log: &LogChannels) -> Vec<bool> {
+fn steady_mask(log: &LogChannels, tables: &AutoTuneReferenceTables) -> Vec<bool> {
+    let rails = tables.afr_rails();
     let n = log.len();
     let mut out = vec![false; n];
     for (i, flag) in out.iter_mut().enumerate() {
         let (rpm, load, afr) = (log.rpm[i], log.load[i], log.afr[i]);
-        if rpm < 1.0 || !(super::AFR_RAIL_LOW..=super::AFR_RAIL_HIGH).contains(&afr) {
+        if rpm < 1.0 || !rails.contains(&afr) {
             continue;
         }
         let start = log.time_ms[i] - VALIDATION_STEADY_MS;
@@ -666,7 +667,7 @@ mod tests {
         AutoTuneReferenceTables {
             ve_table: vec![vec![50.0; 3]; 3],
             target_afr_table: vec![vec![14.0; 3]; 3],
-            lambda_delay_table: Vec::new(),
+            ..Default::default()
         }
     }
 
@@ -877,7 +878,7 @@ mod audit_regression_tests {
         };
 
         let began = std::time::Instant::now();
-        let mask = steady_mask(&log);
+        let mask = steady_mask(&log, &AutoTuneReferenceTables::default());
         let elapsed = began.elapsed();
 
         assert_eq!(mask.len(), n);
@@ -911,7 +912,7 @@ mod audit_regression_tests {
             declared: Vec::new(),
         };
 
-        let mask = steady_mask(&log);
+        let mask = steady_mask(&log, &AutoTuneReferenceTables::default());
         // The first 800ms cannot reach back; everything after it is steady.
         assert!(!mask[0], "the start of the log has no history");
         assert!(mask[100], "a long steady hold must be marked steady");

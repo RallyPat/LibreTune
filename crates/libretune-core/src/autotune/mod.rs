@@ -484,6 +484,19 @@ pub struct AutoTuneReferenceTables {
     /// written back to the cell. Empty means "not supplied", and the sample's
     /// own VE is used instead.
     pub ve_table: Vec<Vec<f64>>,
+    /// The AFR that is lambda 1 in the target table and the samples, when it
+    /// isn't petrol's 14.7 (an ECU whose AFR is the fuel's own).
+    #[serde(default)]
+    pub stoich: Option<f64>,
+}
+
+impl AutoTuneReferenceTables {
+    /// The readings that are a mixture: [`AFR_RAIL_LOW`] to
+    /// [`AFR_RAIL_HIGH`] on petrol, the same lambdas on another fuel.
+    fn afr_rails(&self) -> std::ops::RangeInclusive<f64> {
+        let scale = self.stoich.map_or(1.0, |s| s / STOICH_AFR);
+        AFR_RAIL_LOW * scale..=AFR_RAIL_HIGH * scale
+    }
 }
 
 /// What kind of table an AutoTune session is correcting.
@@ -1064,7 +1077,7 @@ impl AutoTuneState {
         // no engine is running a real mixture: it is the sensor at a stop, an
         // unpowered heater, or a cut still washing out. Catches the fuel-cut
         // case too when the ECU exposes no DFCO channel.
-        if !(AFR_RAIL_LOW..=AFR_RAIL_HIGH).contains(&point.afr) {
+        if !self.reference_tables.afr_rails().contains(&point.afr) {
             return Some("afr at sensor rail");
         }
 
@@ -2649,7 +2662,7 @@ mod cell_anchor_tests {
         st.set_reference_tables(AutoTuneReferenceTables {
             ve_table: vec![vec![50.0; 3]; 3],
             target_afr_table: vec![vec![14.0; 3]; 3],
-            lambda_delay_table: Vec::new(),
+            ..Default::default()
         });
         st.set_strict_lambda_match(false);
         st.start();
@@ -2711,7 +2724,7 @@ mod cell_anchor_tests {
         st.set_reference_tables(AutoTuneReferenceTables {
             ve_table: trim,
             target_afr_table: vec![vec![14.0; 3]; 3],
-            lambda_delay_table: Vec::new(),
+            ..Default::default()
         });
         st.set_strict_lambda_match(false);
         st.start();
@@ -2973,7 +2986,7 @@ mod cell_anchor_tests {
         st.set_reference_tables(AutoTuneReferenceTables {
             ve_table: Vec::new(),
             target_afr_table: vec![vec![14.0; 3]; 3],
-            lambda_delay_table: Vec::new(),
+            ..Default::default()
         });
         st.set_strict_lambda_match(false);
         st.start();
@@ -3493,8 +3506,8 @@ mod audit_regression_tests {
 #[cfg(test)]
 mod judged_at_the_moment_tests {
     use super::{
-        AutoTuneAuthorityLimits, AutoTuneFilters, AutoTuneSettings, AutoTuneState, Outcome,
-        VEDataPoint,
+        AutoTuneAuthorityLimits, AutoTuneFilters, AutoTuneReferenceTables, AutoTuneSettings,
+        AutoTuneState, Outcome, VEDataPoint,
     };
 
     const RPM: [f64; 3] = [2000.0, 3000.0, 4000.0];
@@ -3602,6 +3615,30 @@ mod judged_at_the_moment_tests {
             assert_eq!(why(&o[25]), reason, "when its gas reaches the sensor");
             assert_eq!(why(&o[26]), "used", "{reason}: and no longer");
         }
+    }
+
+    /// On E85's own scale 9.0 is a mixture and 14.7 the sensor at its limit.
+    #[test]
+    fn the_sensors_limits_follow_the_fuel() {
+        let mut state = AutoTuneState::new();
+        state.set_reference_tables(AutoTuneReferenceTables {
+            stoich: Some(9.8),
+            ..Default::default()
+        });
+        let ask = |state: &AutoTuneState, afr| {
+            let p = VEDataPoint {
+                rpm: 3000.0,
+                clt: 90.0,
+                afr,
+                ..Default::default()
+            };
+            state.classify(&p, &filters())
+        };
+        assert_eq!(ask(&state, 9.0), Ok(()));
+        assert_eq!(ask(&state, 14.7), Err("afr at sensor rail"));
+        state.set_reference_tables(Default::default());
+        assert_eq!(ask(&state, 9.0), Err("afr at sensor rail"));
+        assert_eq!(ask(&state, 14.7), Ok(()));
     }
 
     /// A short steady window still reaches back over the whole delay.
