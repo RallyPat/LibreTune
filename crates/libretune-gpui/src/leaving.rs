@@ -60,6 +60,21 @@ pub fn question(state: TuneState) -> Option<Question> {
     })
 }
 
+/// The project's last changes couldn't be written, for the reason in
+/// `error`: stay, or go on without them (`without`, the button's label).
+pub fn unsaved_question(error: &str, without: &'static str) -> Question {
+    let error = error.trim_end().trim_end_matches('.');
+    Question {
+        message: "The tune couldn't be saved".into(),
+        detail: format!(
+            "{error}.\n\nIf you go on, what changed since the last save is lost. Stay to put \
+             it right, or to save the tune somewhere else with File › Export Tune…"
+        ),
+        // The first is the default: Return stays.
+        answers: vec![("Cancel", Answer::Stay), (without, Answer::Quit)],
+    }
+}
+
 /// Work going on that leaving (or closing its tab) would cut short.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Busy {
@@ -199,6 +214,16 @@ mod tests {
             unburned: true,
         });
         assert_eq!(offline, None, "kept in the project, nothing to burn to");
+    }
+
+    #[test]
+    fn a_tune_that_cannot_be_saved_is_not_left_without_asking() {
+        let q = unsaved_question("The disk is full.", "Quit Without Saving");
+        assert!(q.detail.starts_with("The disk is full.\n"), "{}", q.detail);
+        assert_eq!(q.labels(), ["Cancel", "Quit Without Saving"]);
+        assert_eq!(q.answer(0), Answer::Stay, "Return stays");
+        assert_eq!(q.answer(1), Answer::Quit);
+        assert_eq!(q.answer(usize::MAX), Answer::Stay, "dismissed");
     }
 
     #[test]

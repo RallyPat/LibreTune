@@ -32,6 +32,10 @@ Look at **Tools › Data Link**. If many reads fail, it is the link: the cable, 
 
 The project's tune file, `CurrentTune.msq`, is damaged: cut off by a full disk, say, or by a sync program. LibreTune doesn't open the project then, so nothing is saved over the file. The message names the newest restore point that is still good. Copy it from the project's `restorePoints` folder over `CurrentTune.msq`, or put a copy of your own there, and open the project again.
 
+## The tune couldn't be saved
+
+LibreTune saves the project as you go, and once more before you quit, close it or open another. If that last save fails (the disk is full, the drive is gone, the file is read-only) it says why and asks. **Cancel** keeps the project open: put it right, or save the tune somewhere else with **File › Export Tune…**. Going on without saving loses what changed since the last save.
+
 ## The project is already open in another copy
 
 A project opens in one copy of LibreTune at a time, because two would save over each other's changes. Close the project or quit LibreTune in the other window, then open it again. If LibreTune crashed there is nothing to clear up.

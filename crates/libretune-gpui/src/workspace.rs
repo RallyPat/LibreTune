@@ -952,9 +952,42 @@ impl Workspace {
         .detach();
     }
 
-    /// Open the demo ECU or a project in place of whatever is open now.
-    /// If it fails, the welcome screen says why.
+    /// Save the open project, then leave it with `then`. If it can't be
+    /// saved the user decides, and by default everything stays as it is.
+    fn once_saved(
+        &mut self,
+        without: &'static str,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if self.leaving {
+            return;
+        }
+        self.leaving = true;
+        let (backend, window) = (self.backend.clone(), self.window);
+        cx.spawn(async move |this, cx| {
+            let go = saved_or_given_up(&backend, window, without, cx).await;
+            let _ = this.update(cx, |this, cx| {
+                this.leaving = false;
+                if go {
+                    then(this, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Open the demo ECU or a project in place of whatever is open now,
+    /// which is saved first. If it fails, the welcome screen says why.
     pub fn open(&mut self, opening: Opening, cx: &mut Context<Self>) {
+        self.once_saved(
+            "Open Without Saving",
+            |this, cx| this.open_now(opening, cx),
+            cx,
+        );
+    }
+
+    fn open_now(&mut self, opening: Opening, cx: &mut Context<Self>) {
         self.clear_session(cx);
         let message = match &opening {
             Opening::Demo => "Starting the demo ECU…",
@@ -970,20 +1003,27 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let result = backend
                 .run(move |b| async move {
-                    // What the open project changed since its last autosave.
-                    let _ = b.autosave_tune().await;
-                    let project = match opening {
-                        Opening::Demo => {
-                            b.set_demo_mode(true).await?;
-                            b.start_realtime_stream(Some(STREAM_INTERVAL_MS)).await?;
-                            None
-                        }
-                        Opening::Project(path) => {
-                            b.set_demo_mode(false).await?;
-                            Some(b.open_project(path).await?)
-                        }
-                    };
-                    load_session(&b, project).await
+                    let opened = async {
+                        let project = match opening {
+                            Opening::Demo => {
+                                b.set_demo_mode(true).await?;
+                                b.start_realtime_stream(Some(STREAM_INTERVAL_MS)).await?;
+                                None
+                            }
+                            Opening::Project(path) => {
+                                b.set_demo_mode(false).await?;
+                                Some(b.open_project(path).await?)
+                            }
+                        };
+                        load_session(&b, project).await
+                    }
+                    .await;
+                    if opened.is_err() {
+                        // The project from before is still open in the
+                        // backend, and no longer on screen.
+                        let _ = b.close_project().await;
+                    }
+                    opened
                 })
                 .await
                 .and_then(|r| r.map_err(String::from));
@@ -999,18 +1039,17 @@ impl Workspace {
                         this.loaded(loaded, cx);
                     }
                     Err(e) => {
-                        let (title, why) = if demo {
+                        let (title, why, details) = if demo {
                             (
                                 "Could not start the demo ECU",
-                                "LibreTune couldn't start its simulated ECU.",
+                                "LibreTune couldn't start its simulated ECU.".to_string(),
+                                Some(e),
                             )
                         } else {
-                            (
-                                "Could not open the project",
-                                "The project's files couldn't be read.",
-                            )
+                            let (why, details) = why_not_opened(e);
+                            ("Could not open the project", why, details)
                         };
-                        notify::error_dialog(this.window, title, why, Some(e.clone()), cx);
+                        notify::error_dialog(this.window, title, why, details, cx);
                         this.show_welcome(cx);
                     }
                 }
@@ -1026,6 +1065,14 @@ impl Workspace {
         if self.welcome.is_some() || self.busy.is_some() {
             return;
         }
+        self.once_saved(
+            "Close Without Saving",
+            |this, cx| this.close_project_now(cx),
+            cx,
+        );
+    }
+
+    fn close_project_now(&mut self, cx: &mut Context<Self>) {
         let backend = self.backend.clone();
         self.clear_session(cx);
         if self.layout.demo {
@@ -1036,7 +1083,6 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let closed = backend
                 .run(|b| async move {
-                    b.autosave_tune().await?;
                     b.set_demo_mode(false).await?;
                     b.stop_realtime_stream().await?;
                     b.close_project().await?;
@@ -3938,16 +3984,14 @@ impl Workspace {
                     }
                 };
             }
+            // Edits since the last autosave.
             if go {
-                // Edits since the last autosave, and a recording finished
-                // properly (its length written) rather than cut off.
-                let _ = backend
-                    .run(|b| async move {
-                        let saved = b.autosave_tune().await;
-                        let _ = b.stop_logging().await;
-                        saved
-                    })
-                    .await;
+                go = saved_or_given_up(&backend, window, "Quit Without Saving", cx).await;
+            }
+            if go {
+                // A recording finished properly (its length written) rather
+                // than cut off.
+                let _ = backend.run(|b| async move { b.stop_logging().await }).await;
             }
             let _ = this.update(cx, |this, cx| {
                 this.leaving = false;
@@ -7418,6 +7462,42 @@ pub(crate) enum Closing {
 
 /// Ask `question` in the window; a dismissed prompt is its last answer
 /// (Cancel or Keep Running).
+/// Whether the open project can be left: its last changes are saved, or
+/// the user was told they can't be and goes on `without` them.
+async fn saved_or_given_up(
+    backend: &BackendHandle,
+    window: AnyWindowHandle,
+    without: &'static str,
+    cx: &mut AsyncApp,
+) -> bool {
+    let saved = backend
+        .run(|b| async move { b.autosave_tune().await })
+        .await
+        .and_then(|r| r.map_err(String::from));
+    let Err(e) = saved else {
+        return true;
+    };
+    if ask(window, &leaving::unsaved_question(&e, without), cx).await != Answer::Quit {
+        return false;
+    }
+    let _ = backend
+        .run(|b| async move { b.forget_unsaved_changes().await })
+        .await;
+    true
+}
+
+/// What to say when a project doesn't open, and the details for a bug
+/// report if it isn't something the user can see to.
+fn why_not_opened(e: String) -> (String, Option<String>) {
+    match e.strip_prefix("Failed to open project: ") {
+        Some(why) => (why.to_string(), Some(e)),
+        None if e.starts_with("Failed") => {
+            ("The project's files couldn't be read.".to_string(), Some(e))
+        }
+        None => (e, None),
+    }
+}
+
 async fn ask(window: AnyWindowHandle, question: &Question, cx: &mut AsyncApp) -> Answer {
     let labels = question.labels();
     let picked = window.update(cx, |_, window, cx| {
@@ -7441,7 +7521,7 @@ mod tests {
     // Not `super::*`: that brings in gpui's own `test` macro.
     use super::{
         arrives_in, first_opening, front_page_gauges, kind_icon, kind_name, session_key,
-        window_title, GaugeInfo, Kind, Opening,
+        why_not_opened, window_title, GaugeInfo, Kind, Opening,
     };
     use libretune_backend::types::{
         ConnectionSettingsResponse, ConnectionStatus, CurrentProjectInfo,
@@ -7470,6 +7550,22 @@ mod tests {
             first_opening(Some("/q".into()), true, None),
             Some(Opening::Project("/q".into()))
         );
+    }
+
+    #[test]
+    fn a_project_that_does_not_open_says_why() {
+        let e = "Failed to open project: CurrentTune.msq is damaged.".to_string();
+        assert_eq!(
+            why_not_opened(e.clone()),
+            ("CurrentTune.msq is damaged.".into(), Some(e))
+        );
+        let e = "Failed to parse project INI: line 7".to_string();
+        assert_eq!(
+            why_not_opened(e.clone()),
+            ("The project's files couldn't be read.".into(), Some(e))
+        );
+        let e = "This project is already open in another copy of LibreTune.".to_string();
+        assert_eq!(why_not_opened(e.clone()), (e, None));
     }
 
     #[test]
