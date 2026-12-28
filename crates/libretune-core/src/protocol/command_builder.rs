@@ -79,8 +79,13 @@ impl CommandBuilder {
 
     /// Build an OCH (Output Channel) command from format string
     /// e.g., "O%2o%2c" with offset=0, count=ochBlockSize
-    pub fn build_och_command(&self, format: &str, count: u16) -> Result<Vec<u8>, ProtocolError> {
-        self.build_command(format, 0, 0, count, &[])
+    pub fn build_och_command(
+        &self,
+        format: &str,
+        offset: u16,
+        count: u16,
+    ) -> Result<Vec<u8>, ProtocolError> {
+        self.build_command(format, 0, offset, count, &[])
     }
 
     /// Generic command builder that parses format string and substitutes values
@@ -215,7 +220,7 @@ mod tests {
     fn hex_escapes_become_single_bytes() {
         let builder = CommandBuilder::new(true); // Speeduino: little-endian fields
         let cmd = builder
-            .build_och_command("r\0\\x30%2o%2c", 130)
+            .build_och_command("r\0\\x30%2o%2c", 0, 130)
             .expect("builds");
         assert_eq!(
             cmd,

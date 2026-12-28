@@ -167,6 +167,9 @@ struct Pipe {
     /// `\x00\x02`, an MS3 `\$tsCanId\x04` — so the bytes on the wire are
     /// compared with the INI's as they are, whatever its `endianness`.
     page_ids: Vec<Vec<u8>>,
+    /// The most bytes one read may ask for (the INI's `blockingFactor`); the
+    /// firmwares refuse a longer one.
+    read_limit: u16,
     /// Whether pages are read with `r` and written with `w`, as MegaSquirt's
     /// INIs declare it.
     ms_pages: bool,
@@ -269,6 +272,10 @@ impl Pipe {
             page_ids: def
                 .map(|d| d.protocol.page_identifiers.clone())
                 .unwrap_or_default(),
+            read_limit: def
+                .map(|d| d.protocol.blocking_factor.min(u32::from(u16::MAX)) as u16)
+                .filter(|n| *n > 0)
+                .unwrap_or(u16::MAX),
             ms_pages: def.is_some_and(|d| {
                 d.protocol
                     .page_read_commands
@@ -277,7 +284,7 @@ impl Pipe {
             }),
             och_table: def
                 .and_then(|d| d.protocol.och_get_command.as_deref())
-                .and_then(|c| CommandBuilder::new(true).build_och_command(c, 0).ok())
+                .and_then(|c| CommandBuilder::new(true).build_och_command(c, 0, 0).ok())
                 .filter(|c| c.first() == Some(&b'r'))
                 .and_then(|c| c.get(2).copied())
                 .unwrap_or(SUBCMD_OUTPUT_CHANNELS),
@@ -324,6 +331,13 @@ impl Pipe {
             param_u16(cmd, 3, self.cmd_le)?,
             param_u16(cmd, 5, self.cmd_le)?,
         ))
+    }
+
+    /// [`Self::page_offset_count`] of a read, `None` when it asks for more
+    /// than fits in one answer.
+    fn page_read(&self, cmd: &[u8]) -> Option<(u8, u16, u16)> {
+        self.page_offset_count(cmd)
+            .filter(|(_, _, count)| *count <= self.read_limit)
     }
 
     /// Drop an incomplete frame that stopped arriving, so the next command
@@ -594,12 +608,12 @@ fn respond(cmd: &[u8], pipe: &mut Pipe, enveloped: bool) -> Vec<u8> {
                 ok(pipe.och_block.clone())
             }
         }
-        b'p' | b'R' => match pipe.page_offset_count(cmd) {
+        b'p' | b'R' => match pipe.page_read(cmd) {
             Some((page, offset, count)) => ok(pipe.memory.read(page, offset, count)),
             None => status(RC_RANGE_ERR),
         },
-        b'r' if pipe.ms_pages && pipe.page_offset_count(cmd).is_some() => {
-            let (page, offset, count) = pipe.page_offset_count(cmd).expect("checked above");
+        b'r' if pipe.ms_pages && pipe.page_read(cmd).is_some() => {
+            let (page, offset, count) = pipe.page_read(cmd).expect("checked above");
             ok(pipe.memory.read(page, offset, count))
         }
         b'M' | b'C' | b'w' if cmd_byte != b'w' || pipe.ms_pages => {
@@ -661,6 +675,7 @@ fn respond(cmd: &[u8], pipe: &mut Pipe, enveloped: bool) -> Vec<u8> {
             None => status(RC_RANGE_ERR),
         },
         b'O' => match parse_och_get(cmd, pipe.cmd_le) {
+            Some((_, len)) if len > pipe.read_limit => status(RC_RANGE_ERR),
             Some((offset, len)) => {
                 pipe.on_och_request();
                 pipe.auto_tick();
@@ -669,6 +684,7 @@ fn respond(cmd: &[u8], pipe: &mut Pipe, enveloped: bool) -> Vec<u8> {
             None => ok(Vec::new()),
         },
         b'r' => match parse_och_window(cmd, pipe.och_table, pipe.cmd_le) {
+            Some((_, len)) if len > pipe.read_limit => status(RC_RANGE_ERR),
             Some((offset, len)) => {
                 pipe.on_och_request();
                 pipe.auto_tick();

@@ -1615,14 +1615,9 @@ impl Connection {
                     let block_size = self
                         .protocol_settings
                         .as_ref()
-                        .map(|p| {
-                            if p.och_block_size > 0 {
-                                p.och_block_size
-                            } else {
-                                0
-                            }
-                        })
-                        .unwrap_or(0) as u16;
+                        .map(|p| p.och_block_size)
+                        .unwrap_or(0)
+                        .min(u16::MAX as u32) as u16;
 
                     if block_size == 0 {
                         tracing::warn!("get_realtime_data: OCH selected but block size is 0! Defaulting to 256.");
@@ -1630,8 +1625,15 @@ impl Connection {
                     }
                     let effective_size = if block_size > 0 { block_size } else { 256 };
 
+                    // More than the ECU answers in one go is asked for in
+                    // parts, as pages are. A block that fits stays one request.
+                    let chunk = self.max_read_chunk();
+                    if effective_size > chunk && cmd.contains("%2o") && cmd.contains("%2c") {
+                        return self.read_och_in_chunks(&cmd, effective_size, chunk);
+                    }
+
                     self.command_builder
-                        .build_och_command(&cmd, effective_size)?
+                        .build_och_command(&cmd, 0, effective_size)?
                 } else {
                     // Otherwise assume raw ASCII command (e.g. "A" or "O")
                     cmd.as_bytes().to_vec()
@@ -1680,6 +1682,48 @@ impl Connection {
         }
     }
 
+    /// Read an output-channel block larger than the ECU's `blockingFactor`,
+    /// one window after another.
+    fn read_och_in_chunks(
+        &mut self,
+        format: &str,
+        size: u16,
+        chunk: u16,
+    ) -> Result<Vec<u8>, ProtocolError> {
+        let mut block = Vec::with_capacity(size as usize);
+        while block.len() < size as usize {
+            let offset = block.len() as u16;
+            let count = chunk.min(size - offset);
+            let cmd = self
+                .command_builder
+                .build_och_command(format, offset, count)?;
+            let part = if self.use_modern_protocol {
+                let reply = self.send_packet(Packet::new(cmd))?;
+                strip_status_byte(&reply.payload, count as usize, "OCH")?
+            } else {
+                self.send_raw_command_expecting(&cmd, Some(count as usize))?
+            };
+            if part.len() != count as usize {
+                return Err(ProtocolError::ProtocolError(format!(
+                    "realtime data: got {} of {count} bytes at offset {offset}",
+                    part.len()
+                )));
+            }
+            block.extend_from_slice(&part);
+        }
+        Ok(block)
+    }
+
+    /// The most bytes one read may ask for: the INI's `blockingFactor`.
+    fn max_read_chunk(&self) -> u16 {
+        self.protocol_settings
+            .as_ref()
+            .map(|p| p.blocking_factor)
+            .filter(|n| *n > 0)
+            .unwrap_or(256)
+            .min(u16::MAX as u32) as u16
+    }
+
     /// Get page identifier for a page index (used in protocol commands)
     /// Returns the 16-bit page identifier from INI, or page index if not defined
     ///
@@ -1696,8 +1740,27 @@ impl Connection {
             .unwrap_or(page_index as u16)
     }
 
-    /// Read memory from ECU using INI-defined command format
+    /// Read memory from ECU using INI-defined command format.
+    ///
+    /// More than the INI's `blockingFactor` is read in parts here rather than
+    /// trusting callers to: rusEFI and Speeduino refuse a longer read, so a
+    /// large table (or a whole page) asked for in one go never came.
     pub fn read_memory(&mut self, params: ReadMemoryParams) -> Result<Vec<u8>, ProtocolError> {
+        let chunk = self.max_read_chunk();
+        if params.length > chunk {
+            let mut data = Vec::with_capacity(params.length as usize);
+            while data.len() < params.length as usize {
+                let done = data.len() as u16;
+                data.extend(self.read_memory(ReadMemoryParams {
+                    can_id: params.can_id,
+                    page: params.page,
+                    offset: params.offset.saturating_add(done),
+                    length: chunk.min(params.length - done),
+                })?);
+            }
+            return Ok(data);
+        }
+
         let page = params.page as usize;
 
         // Get page identifier (may differ from page index)
@@ -1791,11 +1854,7 @@ impl Connection {
             )));
         }
 
-        let blocking_factor = self
-            .protocol_settings
-            .as_ref()
-            .map(|p| p.blocking_factor)
-            .unwrap_or(256);
+        let blocking_factor = u32::from(self.max_read_chunk());
 
         let mut data = Vec::with_capacity(page_size as usize);
         let mut offset = 0u16;

@@ -307,3 +307,43 @@ fn a_can_id_other_than_zero_goes_first_too() {
     link.read(0, 0, 1).unwrap();
     assert_eq!(link.commands(), [b"r\x01\x04\x00\x00\x00\x01".to_vec()]);
 }
+
+#[test]
+fn a_read_longer_than_the_blocking_factor_goes_in_parts() {
+    let mut link = Link::to(RUSEFI);
+    let page: Vec<u8> = (0..600u16).map(|i| (i % 251) as u8).collect();
+    link.write(0, 0, &page).unwrap();
+    link.commands();
+
+    assert_eq!(link.read(0, 10, 580).unwrap(), page[10..590]);
+
+    assert_eq!(
+        link.commands(),
+        [
+            b"R\x00\x00\x0A\x00\x00\x01".to_vec(),
+            b"R\x00\x00\x0A\x01\x00\x01".to_vec(),
+            b"R\x00\x00\x0A\x02\x44\x00".to_vec(),
+        ]
+    );
+}
+
+#[test]
+fn realtime_data_goes_in_parts_only_when_its_block_doesnt_fit() {
+    let mut link = Link::to(RUSEFI);
+    link.sim.tick_engine(Duration::from_secs(1));
+    let block = link.conn.get_realtime_data().unwrap();
+    assert_eq!(block.len(), 600);
+    assert_ne!(&block[4..6], [0, 0], "rpm is where it belongs");
+    assert_eq!(
+        link.commands(),
+        [
+            b"O\x00\x00\x00\x01".to_vec(),
+            b"O\x00\x01\x00\x01".to_vec(),
+            b"O\x00\x02\x58\x00".to_vec(),
+        ]
+    );
+
+    let mut link = Link::to(&RUSEFI.replace("blockingFactor = 256", "blockingFactor = 600"));
+    link.conn.get_realtime_data().unwrap();
+    assert_eq!(link.commands(), [b"O\x00\x00\x58\x02".to_vec()]);
+}
