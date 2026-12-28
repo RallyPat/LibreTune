@@ -48,6 +48,14 @@ pub fn write(path: impl AsRef<Path>, content: impl AsRef<[u8]>) -> io::Result<()
     Ok(())
 }
 
+/// A number for `text` to name a file by. FNV-1a: the standard library's
+/// hash may change between Rust versions.
+pub fn stable_hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
 /// Move a file that can't be used out of the way, beside where it was, so
 /// what takes its place doesn't destroy it. Returns its new path.
 pub fn set_aside(path: &Path, why: &str) -> io::Result<PathBuf> {

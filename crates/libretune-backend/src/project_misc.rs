@@ -112,6 +112,10 @@ impl Backend {
             return Err(format!("Project '{}' not found", project_name).into());
         }
 
+        // Nor one that another copy of the app has open. Taken before the
+        // open project is looked at: opening one takes them in this order.
+        let _lock = self.lock_project(&project_path).await?;
+
         // Don't allow deleting the currently open project
         let proj_guard = self.current_project.lock().await;
         if let Some(ref proj) = *proj_guard {

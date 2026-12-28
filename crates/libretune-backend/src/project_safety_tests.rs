@@ -600,3 +600,53 @@ async fn the_projects_tune_chosen_over_the_ecus_says_how_it_is_laid_out() {
     let tune = a.session.current_tune.lock().await;
     assert_eq!(tune.as_ref().unwrap().pages[&0][0], 120);
 }
+
+/// A second copy of the app: another session with the same app folder.
+struct SecondCopy(PathBuf);
+
+impl crate::Host for SecondCopy {
+    fn app_data_dir(&self) -> PathBuf {
+        self.0.clone()
+    }
+
+    fn emit(&self, _event: Event) {}
+}
+
+#[tokio::test]
+async fn a_project_opens_in_one_copy_of_the_app_only() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    let a = open_project().await;
+    let other = Backend::new(Arc::new(SecondCopy(a.session.app_data_dir())));
+
+    let e = other.open_project(text(&a.path)).await.err().unwrap();
+    assert!(e.to_string().contains("another copy of LibreTune"), "{e}");
+    assert!(other.current_project.lock().await.is_none());
+
+    // Opening it again where it is open is no second copy.
+    a.session.open_project(text(&a.path)).await.unwrap();
+    assert!(other.open_project(text(&a.path)).await.is_err());
+
+    // Closed there, it opens here, by whichever path.
+    a.session.close_project().await.unwrap();
+    let roundabout = a.path.join("..").join(a.path.file_name().unwrap());
+    other.open_project(text(&roundabout)).await.unwrap();
+    assert!(a.session.open_project(text(&a.path)).await.is_err());
+
+    // A copy that is gone, however it went, holds nothing.
+    drop(other);
+    a.session.open_project(text(&a.path)).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_project_opens_where_nothing_can_be_locked() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    let a = open_project().await;
+    a.session.close_project().await.unwrap();
+    // A file where the locks' folder should go.
+    let app_data = a.dir.path().join("app");
+    std::fs::create_dir_all(&app_data).unwrap();
+    std::fs::write(app_data.join("open-projects"), "").unwrap();
+
+    let session = Backend::new(Arc::new(SecondCopy(app_data)));
+    session.open_project(text(&a.path)).await.unwrap();
+}

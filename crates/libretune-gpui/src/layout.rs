@@ -156,19 +156,14 @@ pub fn project_file(app_data: &Path, folder: &str, project_key: &str) -> PathBuf
     if project_key.is_ascii() {
         return plain;
     }
-    let file = folder.join(format!("{safe}-{:016x}.json", stable_hash(project_key)));
+    let file = folder.join(format!(
+        "{safe}-{:016x}.json",
+        libretune_core::safe_file::stable_hash(project_key)
+    ));
     if !file.exists() && plain.exists() {
         let _ = std::fs::rename(&plain, &file);
     }
     file
-}
-
-/// FNV-1a: the standard library's hash may change between Rust versions,
-/// and these are file names.
-fn stable_hash(text: &str) -> u64 {
-    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-    })
 }
 
 /// The sidebar folders open in one project (`sidebar/<project>.json`).

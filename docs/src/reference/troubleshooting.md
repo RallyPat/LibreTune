@@ -32,6 +32,12 @@ Look at **Tools › Data Link**. If many reads fail, it is the link: the cable, 
 
 The project's tune file, `CurrentTune.msq`, is damaged: cut off by a full disk, say, or by a sync program. LibreTune doesn't open the project then, so nothing is saved over the file. The message names the newest restore point that is still good. Copy it from the project's `restorePoints` folder over `CurrentTune.msq`, or put a copy of your own there, and open the project again.
 
+## The project is already open in another copy
+
+A project opens in one copy of LibreTune at a time, because two would save over each other's changes. Close the project or quit LibreTune in the other window, then open it again. If LibreTune crashed there is nothing to clear up.
+
+This works between copies on the same computer. If you keep projects on a shared drive, don't open one on two computers at once.
+
 ## A cell won't change
 
 It may be locked: right-click it. Or the value is at the limit the definition gives; the line under the grid says so.

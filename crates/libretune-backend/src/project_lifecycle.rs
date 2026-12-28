@@ -81,6 +81,7 @@ impl Backend {
         // Create the project with optional imported tune
         let mut project = Project::create(&name, &ini_path, &signature, Some(&self.projects_dir()))
             .map_err(|e| format!("Failed to create project: {}", e))?;
+        let lock = self.lock_project(&project.path).await?;
         // The file as it was picked: opening the project converts it to the
         // definition, and says what changed.
         if let Some(tune) = picked {
@@ -109,6 +110,7 @@ impl Backend {
             Some(imported.unwrap_or_else(|| TuneFile::new(&signature)));
         *self.current_tune_path.lock().await = Some(project.current_tune_path());
         *self.current_project.lock().await = Some(project);
+        *self.project_lock.lock().await = lock;
 
         // Expression-valued scales depend on the tune's own values.
         self.resolve_scales_from_tune().await;
@@ -123,6 +125,7 @@ impl Backend {
 
         // Before reading: it can be this same project that is open.
         self.save_open_project().await?;
+        let lock = self.lock_project(std::path::Path::new(&path)).await?;
 
         let mut project =
             Project::open(&path).map_err(|e| format!("Failed to open project: {}", e))?;
@@ -229,6 +232,7 @@ impl Backend {
         let mut proj_guard = self.current_project.lock().await;
         *proj_guard = Some(project);
         drop(proj_guard);
+        *self.project_lock.lock().await = lock;
 
         // Initialize TuneCache and load project tune
         if let Some(tune) = project_tune {

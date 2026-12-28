@@ -282,6 +282,8 @@ pub struct Backend {
     /// save can't put one project's tune in another's file. Taken before
     /// [`Backend::connection_transition`].
     pub(crate) project_switch: Mutex<()>,
+    /// Keeps other copies of the app out of the open project.
+    pub(crate) project_lock: Mutex<Option<Arc<crate::project_lock::ProjectLock>>>,
     pub definition: Mutex<Option<EcuDefinition>>,
     pub autotune_state: Mutex<AutoTuneState>,
     pub autotune_secondary_state: Mutex<AutoTuneState>,
@@ -440,6 +442,7 @@ impl Backend {
             connection_transition: Mutex::new(()),
             connection_generation: AtomicU64::new(0),
             project_switch: Mutex::new(()),
+            project_lock: Mutex::new(None),
             definition: Mutex::new(None),
             autotune_state: Mutex::new(AutoTuneState::new()),
             autotune_secondary_state: Mutex::new(AutoTuneState::new()),

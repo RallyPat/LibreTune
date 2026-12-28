@@ -43,6 +43,7 @@ impl Backend {
         *self.current_tune_path.lock().await = None;
         *self.tune_modified.lock().await = false;
         *self.current_project.lock().await = None;
+        *self.project_lock.lock().await = None;
 
         *self.tune_mismatch_snapshot.lock().await = None;
         *self.migration_report.lock().await = None;

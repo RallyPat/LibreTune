@@ -91,6 +91,7 @@ impl Backend {
         self.save_open_project().await?;
         let project = Project::import_tunerstudio(&source_path, Some(&self.projects_dir()))
             .map_err(|e| format!("Failed to import TS project: {}", e))?;
+        let lock = self.lock_project(&project.path).await?;
 
         let response = CurrentProjectInfo {
             name: project.config.name.clone(),
@@ -108,6 +109,7 @@ impl Backend {
         let _transition = self.connection_transition.lock().await;
         self.let_project_go().await;
         *self.current_project.lock().await = Some(project);
+        *self.project_lock.lock().await = lock;
 
         Ok(response)
     }

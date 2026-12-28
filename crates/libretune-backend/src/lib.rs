@@ -84,6 +84,7 @@ pub mod port_editor;
 mod project_leave;
 pub mod project_lifecycle;
 pub mod project_listing;
+mod project_lock;
 pub mod project_mgmt;
 pub mod project_misc;
 #[cfg(test)]
