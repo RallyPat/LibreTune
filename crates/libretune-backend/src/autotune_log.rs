@@ -215,7 +215,8 @@ impl Backend {
         for i in 0..n {
             data.clear();
             for (name, values) in &log.columns {
-                if let Some(v) = values.get(i) {
+                // A gap in the log is no reading.
+                if let Some(v) = values.get(i).filter(|v| !v.is_nan()) {
                     data.insert(name.clone(), f64::from(*v));
                 }
             }
@@ -436,6 +437,35 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.starts_with("The log couldn't be read"), "{err}");
+    }
+
+    /// Every other row has no AFR, as in a log of channels read at different
+    /// rates.
+    #[tokio::test]
+    async fn gaps_in_a_log_are_left_out() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, _simulator, dir) = autotune_session().await;
+        let path = write_log(dir.path());
+        let text = std::fs::read_to_string(&path).unwrap();
+        let gaps: Vec<String> = text
+            .lines()
+            .enumerate()
+            .map(|(i, l)| match i % 2 {
+                1 => l.replace("15.4", ""),
+                _ => l.to_string(),
+            })
+            .collect();
+        std::fs::write(&path, gaps.join("\n")).unwrap();
+
+        let run = session
+            .autotune_from_log(path, "veTable1Tbl".into(), None)
+            .await
+            .unwrap();
+        assert_eq!(run.samples, 600);
+        assert!(run.used > 150 && run.used <= 300, "{} used", run.used);
+        let missing = run.left_out.iter().find(|(r, _)| r == super::NO_READING);
+        assert_eq!(missing.map(|(_, n)| *n), Some(300), "{:?}", run.left_out);
+        assert!(run.results.iter().all(|c| c.proposed_ve.is_finite()));
     }
 
     #[tokio::test]
