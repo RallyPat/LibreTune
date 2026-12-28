@@ -31,5 +31,5 @@ pub mod tools;
 
 pub use apply::apply_table_actions_to_grid;
 pub use summarize::{summarize_tune_context, TuneContextSummary};
-pub use tiers::{constant_safety_tier, ConstantSafetyTier};
+pub use tiers::{constant_safety_tier, setting_safety_tier, ConstantSafetyTier};
 pub use tools::CapabilityTier;

@@ -12,6 +12,7 @@ use libretune_core::agent::orchestrator::{Proposal, ProposedAction, ValidationRe
 use libretune_core::agent::safety::{
     limit_constant, limit_table_action, same_stored, value_range, CellChange,
 };
+use libretune_core::agent::{setting_safety_tier, ConstantSafetyTier};
 use libretune_core::autotune::AutoTuneAuthorityLimits;
 use libretune_core::ini::{Constant, EcuDefinition};
 
@@ -92,8 +93,10 @@ impl Backend {
     }
 
     /// Hold each of a turn's proposals to the limits, and fill in the values
-    /// it changes. One that can't be held to them can't be accepted.
+    /// it changes, and say how risky each setting is by the definition. One
+    /// that can't be held to the limits can't be accepted.
     pub(crate) async fn limit_proposal(&self, proposal: &mut Proposal) {
+        self.judge_risk(&mut proposal.proposed).await;
         let mut grids: HashMap<String, Vec<Vec<f64>>> = HashMap::new();
         for pa in &mut proposal.proposed {
             if matches!(pa.validation, ValidationResult::Failed { .. }) {
@@ -119,6 +122,19 @@ impl Backend {
             .proposed
             .iter()
             .all(|p| matches!(p.validation, ValidationResult::Ok { .. }));
+    }
+
+    /// How risky each setting is, by what the definition says about it.
+    pub(crate) async fn judge_risk(&self, proposed: &mut [ProposedAction]) {
+        let def = self.definition.lock().await;
+        for pa in proposed {
+            if let Action::ConstantChange { constant_name, .. } = &pa.action {
+                pa.safety_tier = match def.as_ref() {
+                    Some(def) => setting_safety_tier(def, constant_name),
+                    None => ConstantSafetyTier::Dangerous,
+                };
+            }
+        }
     }
 
     async fn limit_one(

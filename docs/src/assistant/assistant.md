@@ -32,6 +32,8 @@ Each one shows the old value and the new, and a warning if it is large or risky.
 
 One proposal can move a number by at most 10 units or 20 % of its value now, whichever is less, and never out of the range the ECU definition gives that table or setting. If the assistant asks for more, the change is cut back and the review says so: "Asked for 95.0; kept to 10 units per change". Ask again for the next step. The limits don't apply to a choice from a list, such as an injector layout.
 
+A setting marked **Dangerous** can hurt the engine or its wiring when it's wrong: a pin, the trigger, a rev or boost limit, dwell, a sensor, or any choice from a list. LibreTune goes by what the ECU definition says about the setting, and by caution where it says little. **Accept All** leaves these out; accept each one yourself.
+
 The limits are checked again when you press **Apply**. If the tune has changed since and a change would now go past them, or would no longer write the values you were shown, it is left out and the chat says why.
 
 Chats are kept with the project.

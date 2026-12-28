@@ -148,6 +148,18 @@ fn tally(decisions: &[Option<bool>]) -> String {
     parts.join(", ")
 }
 
+/// Accept or reject every row. Accepting leaves the dangerous ones as they
+/// are: each needs a click of its own.
+fn set_all(decisions: &mut [Option<bool>], review: &[ReviewItem], accept: bool) {
+    for (d, row) in decisions.iter_mut().zip(review) {
+        if !accept || !row.valid() {
+            *d = Some(false);
+        } else if row.in_accept_all() {
+            *d = Some(true);
+        }
+    }
+}
+
 /// A count with thin-space thousands, as numbers read elsewhere ("4 210").
 fn grouped(n: u64) -> String {
     let s = n.to_string();
@@ -618,9 +630,7 @@ impl Assistant {
     }
 
     fn decide_all(&mut self, accept: bool, cx: &mut Context<Self>) {
-        for (d, row) in self.chat.decisions.iter_mut().zip(&self.review) {
-            *d = Some(accept && row.valid());
-        }
+        set_all(&mut self.chat.decisions, &self.review, accept);
         self.marks_changed(cx);
         self.save_chat(cx);
         cx.notify();
@@ -1098,7 +1108,13 @@ impl Assistant {
             .iter()
             .filter(|d| **d == Some(true))
             .count();
-        let open = self.chat.decisions.iter().any(|d| d.is_none());
+        let undecided = || {
+            let rows = self.review.iter().zip(&self.chat.decisions);
+            rows.filter(|(_, d)| d.is_none()).map(|(row, _)| row)
+        };
+        // Accept All has something to take, or leaves something to the user.
+        let open = undecided().any(|row| row.in_accept_all());
+        let left_out = undecided().any(|row| row.valid() && !row.in_accept_all());
         body.push(
             h_flex()
                 .gap(px(8.))
@@ -1113,7 +1129,14 @@ impl Assistant {
                         .min_w_0()
                         .text_size(lt.text(text::CAPTION))
                         .text_color(colors.muted)
-                        .child(tally(&self.chat.decisions)),
+                        .child(tally(&self.chat.decisions))
+                        .when(left_out, |d| {
+                            d.child(
+                                div()
+                                    .text_color(colors.warn)
+                                    .child("Accept each dangerous one yourself"),
+                            )
+                        }),
                 )
                 .child(
                     Button::new("assistant-reject-all")
@@ -2088,8 +2111,8 @@ mod tests {
     use libretune_backend::agent::ChatMessage;
 
     use super::{
-        applied_headline, clamp_width, grouped, history_of, question_start, tally, unasked,
-        WIDTH_DEFAULT,
+        applied_headline, clamp_width, grouped, history_of, question_start, set_all, tally,
+        unasked, ReviewItem, Risk, WIDTH_DEFAULT,
     };
 
     #[test]
@@ -2125,6 +2148,42 @@ mod tests {
             "2 accepted, 1 rejected, 1 to decide"
         );
         assert_eq!(tally(&[None, None]), "2 to decide");
+    }
+
+    #[test]
+    fn accept_all_leaves_dangerous_settings_to_a_click_of_their_own() {
+        let row = |risk, errors: &[&str]| ReviewItem {
+            index: 0,
+            group: "Settings".into(),
+            target: String::new(),
+            old: None,
+            new: String::new(),
+            units: String::new(),
+            change: None,
+            risk,
+            reason: None,
+            clamp: None,
+            detail: None,
+            warnings: Vec::new(),
+            errors: errors.iter().map(|e| e.to_string()).collect(),
+            cell: None,
+            cells: Vec::new(),
+        };
+        let rows = [
+            row(None, &[]),
+            row(Some(Risk::Caution), &[]),
+            row(Some(Risk::Dangerous), &[]),
+            row(Some(Risk::Dangerous), &[]),
+            row(Some(Risk::Safe), &["no such setting"]),
+        ];
+        let mut decisions = [None, Some(false), None, Some(true), None];
+        set_all(&mut decisions, &rows, true);
+        assert_eq!(
+            decisions,
+            [Some(true), Some(true), None, Some(true), Some(false)]
+        );
+        set_all(&mut decisions, &rows, false);
+        assert_eq!(decisions, [Some(false); 5]);
     }
 
     #[test]

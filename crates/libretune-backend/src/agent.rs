@@ -1296,9 +1296,10 @@ impl Backend {
             let def = self.definition.lock().await;
             for action in &request.actions {
                 tiers.push(match action {
-                    Action::ConstantChange { constant_name, .. } => {
-                        Some(libretune_core::agent::constant_safety_tier(constant_name))
-                    }
+                    Action::ConstantChange { constant_name, .. } => Some(match def.as_ref() {
+                        Some(def) => libretune_core::agent::setting_safety_tier(def, constant_name),
+                        None => ConstantSafetyTier::Dangerous,
+                    }),
                     _ => None,
                 });
                 let checked = crate::agent_limits::check(action, def.as_ref());
@@ -2384,6 +2385,18 @@ zBins = rpmTable
             .iter()
             .map(|p| matches!(p.validation, ValidationResult::Ok { .. }))
             .collect();
+        // Nothing in this definition says what injLayout is but its options:
+        // a choice is dangerous, whatever its name.
+        assert_eq!(
+            proposal.proposed[6].safety_tier,
+            ConstantSafetyTier::Dangerous
+        );
+        let review = session.agent_review(proposal.proposed.clone()).await;
+        assert!(!review[6].in_accept_all() && review[0].in_accept_all());
+        assert_eq!(
+            (review[6].old.as_deref(), review[6].new.as_str()),
+            (Some("Paired"), "Sequential")
+        );
         assert_eq!(valid[..7], [true; 7]);
         assert_eq!(valid[7..], [false; 2]);
         assert!(!proposal.all_valid);

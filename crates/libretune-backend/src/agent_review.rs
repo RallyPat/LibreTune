@@ -308,6 +308,11 @@ impl ReviewItem {
     pub fn valid(&self) -> bool {
         self.errors.is_empty()
     }
+
+    /// Whether Accept All may take it: a dangerous one needs its own click.
+    pub fn in_accept_all(&self) -> bool {
+        self.valid() && self.risk != Some(Risk::Dangerous)
+    }
 }
 
 /// A setting as the review needs it.
@@ -545,7 +550,9 @@ fn capitalised(s: &str) -> String {
 
 impl Backend {
     /// The review rows for a turn's proposals.
-    pub async fn agent_review(&self, proposed: Vec<ProposedAction>) -> Vec<ReviewItem> {
+    pub async fn agent_review(&self, mut proposed: Vec<ProposedAction>) -> Vec<ReviewItem> {
+        // Again: a saved chat's may have been judged by an older version.
+        self.judge_risk(&mut proposed).await;
         let mut tables = HashMap::new();
         let mut settings = HashMap::new();
         for p in &proposed {

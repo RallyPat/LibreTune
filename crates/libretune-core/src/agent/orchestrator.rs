@@ -425,6 +425,8 @@ fn map_constant_change(
     let name = get_str(args, "name")?;
     let value = get_f64(args, "value")?;
     let reason = get_str(args, "reason").ok();
+    // By name only: the caller, which has the definition, says it properly
+    // (`setting_safety_tier`).
     let tier = constant_safety_tier(&name);
 
     let action = Action::ConstantChange {
