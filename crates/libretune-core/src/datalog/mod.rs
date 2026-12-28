@@ -5,6 +5,7 @@
 pub mod analysis;
 pub mod dyno;
 pub mod events;
+mod fields;
 pub mod format;
 pub mod lens;
 pub mod ltlog;

@@ -24,4 +24,4 @@ Press **Space**, or **ECU › Add Marker**, while recording to mark a moment: a 
 
 ## Opening logs from elsewhere
 
-**Open a log file…** reads LibreTune's own `.ltlog`, and `.csv`, `.mlg`, `.msl` and `.log` files from other programs.
+**Open a log file…** reads LibreTune's own `.ltlog`, and `.csv`, `.mlg`, `.msl` and `.log` files from other programs. A `.csv` starts with a `Time` column; its columns can be separated by commas, semicolons or tabs, with a decimal point or comma. An empty field shows as a gap.
