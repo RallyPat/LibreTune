@@ -189,14 +189,21 @@ pub fn is_tps_channel_name(name: &str) -> bool {
         || lower.contains("throttle")
 }
 
-/// Whether a decoded `algorithm` constant value selects a throttle-position
-/// (Alpha-N) fuel load. Speeduino names its VE load-axis output channel
+/// Whether the `algorithm` constant selects a throttle-position (Alpha-N)
+/// fuel load: by the name its definition gives the `value`, or, when the
+/// definition names none, by its number. Speeduino names its VE load-axis output channel
 /// `fuelLoad` no matter which fuel algorithm is active, so channel-name
 /// detection cannot distinguish a MAP tune from an Alpha-N / ITB one. The
-/// `algorithm` bits constant is authoritative instead: bit 1 is TPS on
-/// Speeduino (`$loadSourceNames`) and Alpha-N on MS2/MS3. See issue #132.
-pub fn algorithm_selects_tps_load(algorithm_value: f64) -> bool {
-    algorithm_value == 1.0
+/// `algorithm` bits constant is authoritative instead: 1 is TPS on
+/// Speeduino (`$loadSourceNames`). See issue #132.
+pub fn algorithm_selects_tps_load(value: f64, names: &[String]) -> bool {
+    match names.get(value as usize) {
+        Some(name) => {
+            let name = name.to_lowercase();
+            name.contains("tps") || name.contains("alpha")
+        }
+        None => value == 1.0,
+    }
 }
 
 /// AutoTune configuration stored when tuning session starts
@@ -215,6 +222,13 @@ pub struct AutoTuneConfig {
     pub filters: AutoTuneFilters,
     pub authority_limits: AutoTuneAuthorityLimits,
     pub load_source: AutoTuneLoadSource,
+    /// The channel the definition reads the table's load axis by
+    /// (`fuelLoad`, `veTableYAxis`): the load itself. `load_source` is the
+    /// guess for when a sample doesn't have it, or none is named.
+    pub load_channel: Option<String>,
+    /// The second table's own, which may be on another load (Speeduino's
+    /// `fuelLoad2`).
+    pub secondary_load_channel: Option<String>,
     pub x_bins: Vec<f64>,
     pub y_bins: Vec<f64>,
     pub secondary_x_bins: Option<Vec<f64>>,
@@ -229,6 +243,9 @@ pub struct AutoTuneConfig {
     /// `AutoTuneState` (set via `set_reference_tables` at start).
     #[allow(dead_code)]
     pub reference_tables: AutoTuneReferenceTables,
+    /// The second table's: its own cells, and the target and delay on its
+    /// own axes.
+    pub secondary_reference_tables: AutoTuneReferenceTables,
     /// When true (default), samples with no delayed-buffer match are dropped
     /// instead of being attributed to the current cell. See bug #2.
     #[allow(dead_code)]
@@ -379,14 +396,23 @@ mod tests {
     #[test]
     fn algorithm_value_selects_tps_only_on_alpha_n() {
         // Speeduino $loadSourceNames: 0 = MAP, 1 = TPS, 2 = IMAP/EMAP (then
-        // INVALID fillers). MS2/MS3: 0 = Speed Density, 1 = Alpha-N, 2 = MAF.
-        // Only 1 means a throttle-position load in both.
-        assert!(!algorithm_selects_tps_load(0.0), "0 = MAP / speed density");
-        assert!(algorithm_selects_tps_load(1.0), "1 = TPS / Alpha-N");
+        // INVALID fillers).
+        assert!(!algorithm_selects_tps_load(0.0, &[]), "0 = MAP");
+        assert!(algorithm_selects_tps_load(1.0, &[]), "1 = TPS");
         assert!(
-            !algorithm_selects_tps_load(2.0),
-            "2 = IMAP-EMAP / MAF, not TPS"
+            !algorithm_selects_tps_load(2.0, &[]),
+            "2 = IMAP/EMAP, not TPS"
         );
+
+        // The definition's own names count over the number.
+        let named =
+            |names: &[&str]| -> Vec<String> { names.iter().map(|n| n.to_string()).collect() };
+        let speeduino = named(&["MAP", "TPS", "IMAP/EMAP"]);
+        assert!(algorithm_selects_tps_load(1.0, &speeduino));
+        assert!(!algorithm_selects_tps_load(2.0, &speeduino));
+        let other = named(&["INVALID", "Speed Density", "Alpha-N"]);
+        assert!(!algorithm_selects_tps_load(1.0, &other));
+        assert!(algorithm_selects_tps_load(2.0, &other));
     }
 }
 

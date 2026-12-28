@@ -18,7 +18,6 @@ use serde::Serialize;
 use crate::realtime_stream::{
     apply_channel_aliases, take_sample, REALTIME_CHANNEL_ALIASES, SAMPLE_CHANNELS,
 };
-use crate::start_autotune::resolve_reference_tables;
 use crate::{Backend, BackendResult};
 
 /// The stretches the strip of where samples came from is cut into.
@@ -171,31 +170,14 @@ impl Backend {
                 None,
             )
             .await?;
-        // The second table's own cells anchor its corrections.
-        let second_tables = match &second {
-            Some(s) => {
-                let def = self.definition.lock().await;
-                let cache = self.tune_cache.lock().await;
-                def.as_ref().map(|def| {
-                    resolve_reference_tables(
-                        def,
-                        cache.as_ref(),
-                        s,
-                        setup.target_table.as_deref(),
-                        None,
-                    )
-                    .0
-                })
-            }
-            None => None,
-        };
-
         let more: Vec<String> = config
             .filters
             .declared
             .iter()
             .map(|f| f.channel.clone())
             .chain(config.afr_channel.clone())
+            .chain(config.load_channel.clone())
+            .chain(config.secondary_load_channel.clone())
             .collect();
         let log = {
             let path = path.clone();
@@ -209,7 +191,7 @@ impl Backend {
         }
 
         // Each sample read as a drive's is.
-        let (mut primary, mut base) = (Fed::default(), Fed::default());
+        let (mut primary, mut second_fed) = (Fed::default(), Fed::default());
         let mut data: HashMap<String, f64> = HashMap::with_capacity(log.columns.len() * 2);
         let (mut rpm, mut load) = (vec![f32::NAN; n], vec![f32::NAN; n]);
         for i in 0..n {
@@ -229,9 +211,9 @@ impl Backend {
             if let Some(point) = taken.primary {
                 primary.push(i, point, taken.declared.clone());
             }
-            base.push(i, taken.base, taken.declared);
+            second_fed.push(i, taken.second, taken.declared);
         }
-        if base.points.is_empty() {
+        if second_fed.points.is_empty() {
             return Err(
                 "The log is missing a reading AutoTune needs: RPM, load or AFR."
                     .to_string()
@@ -265,8 +247,8 @@ impl Backend {
         state.table_name = Some(table.clone());
         let second_state = match (&second, &config.secondary_x_bins, &config.secondary_y_bins) {
             (Some(name), Some(x), Some(y)) => {
-                let (channels, x, y) = (base.channels(), x.clone(), y.clone());
-                let tables = second_tables.unwrap_or_else(|| config.reference_tables.clone());
+                let (channels, x, y) = (second_fed.channels(), x.clone(), y.clone());
+                let tables = config.secondary_reference_tables.clone();
                 let rc = replay_config(second_locked, Default::default());
                 let (_, mut st) = tokio::task::spawn_blocking(move || {
                     replay::replay_session(&channels, &x, &y, &tables, &rc)

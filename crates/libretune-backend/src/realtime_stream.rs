@@ -267,8 +267,10 @@ pub(crate) struct TakenSample {
     /// The point for the table tuned; `None` when a trim session's
     /// cylinder has no reading this tick.
     pub primary: Option<VEDataPoint>,
-    /// The engine's point, for the second table.
+    /// The engine's point, at the first table's load.
     pub base: VEDataPoint,
+    /// The engine's point for the second table, at that table's load.
+    pub second: VEDataPoint,
     /// The definition's own filter that leaves it out, by its label.
     pub declared: Option<String>,
 }
@@ -307,7 +309,8 @@ pub(crate) fn take_sample(
         .or_else(|| data.get("mapValue"))
         .or_else(|| data.get("fuelingLoad"))
         .copied();
-    if map_opt.is_none() && config.load_source == AutoTuneLoadSource::Map {
+    let own_load = config.load_channel.as_ref().and_then(|c| data.get(c));
+    if map_opt.is_none() && own_load.is_none() && config.load_source == AutoTuneLoadSource::Map {
         missing_channel_warning("MAP");
         return None;
     }
@@ -352,17 +355,20 @@ pub(crate) fn take_sample(
     // airflow; for TPS (Alpha-N / ITB) it's throttle opening %. Using the wrong
     // source here mismatches live data against the table's Y bins — the root
     // cause of "AutoTune isn't working" on TPS-based tunes (issue #132).
-    let load_value = match config.load_source {
-        AutoTuneLoadSource::Map => map,
-        AutoTuneLoadSource::Maf => {
-            if maf_value > 0.0 {
-                maf_value
-            } else {
-                map
-            }
-        }
-        AutoTuneLoadSource::Tps => tps,
+    //
+    // The channel the definition reads the axis by is the load; the source is
+    // the guess for a sample (a log's) without it.
+    let load_value = match (own_load, config.load_source) {
+        (Some(load), _) => *load,
+        (None, AutoTuneLoadSource::Maf) if maf_value > 0.0 => maf_value,
+        (None, AutoTuneLoadSource::Map | AutoTuneLoadSource::Maf) => map,
+        (None, AutoTuneLoadSource::Tps) => tps,
     };
+    let second_load = config
+        .secondary_load_channel
+        .as_ref()
+        .and_then(|c| data.get(c))
+        .map_or(load_value, |v| *v);
 
     // No AFR channel means no measurement, and a sample without a measurement
     // must be dropped rather than invented. The old fallback was 14.7, which is
@@ -460,11 +466,11 @@ pub(crate) fn take_sample(
     // because that session is corrected from the cylinder's own sensor, which
     // is checked when it is substituted into the point further down.
     let non_finite = if is_trim_session {
-        [rpm, load_value, ve, clt, tps]
+        [rpm, load_value, second_load, ve, clt, tps]
             .iter()
             .any(|v| !v.is_finite())
     } else {
-        [rpm, load_value, afr, ve, clt, tps]
+        [rpm, load_value, second_load, afr, ve, clt, tps]
             .iter()
             .any(|v| !v.is_finite())
     };
@@ -563,6 +569,10 @@ pub(crate) fn take_sample(
 
     Some(TakenSample {
         primary,
+        second: VEDataPoint {
+            load: second_load,
+            ..data_point.clone()
+        },
         base: data_point,
         declared,
     })
@@ -606,8 +616,9 @@ pub async fn feed_autotune_data(
     drop(config_guard);
     let TakenSample {
         primary: primary_point,
-        base: data_point,
+        second: second_point,
         declared,
+        ..
     } = taken;
 
     // Feed to AutoTune
@@ -624,10 +635,10 @@ pub async fn feed_autotune_data(
         let mut secondary_guard = app_state.autotune_secondary_state.lock().await;
         match &declared {
             Some(reason) => {
-                secondary_guard.reject_data_point(data_point, reason, &settings, &filters)
+                secondary_guard.reject_data_point(second_point, reason, &settings, &filters)
             }
             None => secondary_guard.add_data_point(
-                data_point,
+                second_point,
                 &sec_x_bins,
                 &sec_y_bins,
                 &settings,
@@ -1634,6 +1645,8 @@ mod autotune_feed_tests {
             },
             authority_limits: Default::default(),
             load_source,
+            load_channel: None,
+            secondary_load_channel: None,
             x_bins: vec![500.0, 3500.0, 6500.0],
             y_bins: vec![20.0, 60.0, 100.0],
             secondary_x_bins: None,
@@ -1641,6 +1654,7 @@ mod autotune_feed_tests {
             last_tps: None,
             last_timestamp_ms: None,
             reference_tables: Default::default(),
+            secondary_reference_tables: Default::default(),
             strict_lambda_match: false,
             afr_channel: None,
             table_kind: TuneTableKind::Ve,
