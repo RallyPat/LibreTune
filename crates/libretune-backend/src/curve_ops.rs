@@ -191,7 +191,7 @@ fn write_constant_array_values(
     cache: &mut libretune_core::tune::TuneCache,
     tune: &mut Option<libretune_core::tune::TuneFile>,
     tune_modified: &mut bool,
-    conn: &mut Option<&mut Connection>,
+    ecu: Option<(&mut Connection, &mut crate::ecu_write::UnsentEdits)>,
 ) -> Result<(), String> {
     if values.len() != constant.shape.element_count() {
         return Err(format!(
@@ -236,7 +236,7 @@ fn write_constant_array_values(
         *tune_modified = true;
     }
 
-    if let Some(conn) = conn.as_mut() {
+    if let Some((conn, unsent)) = ecu {
         let params = libretune_core::protocol::commands::WriteMemoryParams {
             can_id: 0,
             page: constant.page,
@@ -244,8 +244,8 @@ fn write_constant_array_values(
             data: raw_data,
         };
 
-        conn.write_memory(params)
-            .map_err(|e| format!("Failed to write constant '{}' to ECU: {e}", constant.name))?;
+        crate::ecu_write::send_edit(conn, Some(cache), unsent, params, false)
+            .map_err(|e| crate::ecu_write::not_sent(&format!("'{}'", constant.name), &e))?;
     }
 
     Ok(())
@@ -452,33 +452,36 @@ impl Backend {
         let cache = cache_guard
             .as_mut()
             .ok_or("Tune cache not initialized — open or create a project first")?;
-        let mut conn = conn_guard.as_mut();
+        let mut unsent = self.ecu_unsent.lock().await;
 
+        // Both axes, also when the ECU doesn't take the first: the app keeps
+        // the whole edit and sends it again later.
+        let mut written = Ok(());
         if let Some(values) = x_values {
-            write_constant_array_values(
+            written = written.and(write_constant_array_values(
                 &x_ctx,
                 &x_const,
                 &values,
                 cache,
                 &mut tune_guard,
                 &mut modified_guard,
-                &mut conn,
-            )?;
+                conn_guard.as_mut().map(|c| (c, &mut *unsent)),
+            ));
         }
 
         if let Some(values) = y_values {
-            write_constant_array_values(
+            written = written.and(write_constant_array_values(
                 &y_ctx,
                 &y_const,
                 &values,
                 cache,
                 &mut tune_guard,
                 &mut modified_guard,
-                &mut conn,
-            )?;
+                conn_guard.as_mut().map(|c| (c, &mut *unsent)),
+            ));
         }
 
-        Ok(())
+        Ok(written?)
     }
 }
 
@@ -890,10 +893,7 @@ mod tests {
             .unwrap_err()
             .to_string();
 
-        assert!(
-            err.starts_with("Failed to write constant 'crankVals' to ECU"),
-            "{err}"
-        );
+        assert!(err.starts_with("'crankVals' didn't reach the ECU"), "{err}");
         assert_eq!(cache_bytes(&session, 36).await, [170, 150, 125, 101]);
         ecu.set_link_dropped(false);
         assert_eq!(

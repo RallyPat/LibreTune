@@ -176,6 +176,7 @@ impl Backend {
                         if let Some(cache) = cache_guard.as_mut() {
                             cache.load_page(page_num, page_data);
                         }
+                        self.ecu_unsent.lock().await.forget_page(page_num);
                     }
                 }
                 Err(e) => {

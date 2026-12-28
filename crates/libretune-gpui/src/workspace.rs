@@ -4022,7 +4022,7 @@ impl Workspace {
                     Err(e) => notify::error_dialog(
                         w,
                         "Couldn't burn",
-                        "The ECU keeps running the changes, but they won't outlast a key-off.",
+                        "Changes that aren't burned are lost when the ECU turns off.",
                         Some(e),
                         cx,
                     ),
@@ -6137,12 +6137,18 @@ impl Workspace {
                         w.unburned = true;
                         w.burn_changed(cx);
                     }
-                    Err(e) => notify::toast(
-                        w.window,
-                        Toast::Error,
-                        format!("Couldn't change the tune: {e}"),
-                        cx,
-                    ),
+                    Err(e) => {
+                        let kept = libretune_backend::ecu_write::kept(e);
+                        if kept {
+                            w.unburned = true;
+                            w.burn_changed(cx);
+                        }
+                        let message = match kept {
+                            true => e.clone(),
+                            false => format!("Couldn't change the tune: {e}"),
+                        };
+                        notify::toast(w.window, Toast::Error, message, cx)
+                    }
                     _ => {}
                 }
                 w.refresh_undo(cx);

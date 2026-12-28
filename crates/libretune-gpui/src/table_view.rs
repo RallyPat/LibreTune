@@ -31,6 +31,7 @@ use gpui_kit::{
     KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, ScrollHandle,
     SharedString, Subscription, Window,
 };
+use libretune_backend::ecu_write;
 use libretune_backend::table_internals::{TableData, ValueFormat};
 use libretune_core::display_units::{Conversion, UnitPrefs};
 use libretune_core::hotkeys::{self, SHORTCUTS};
@@ -1532,7 +1533,10 @@ impl TableView {
             let result = written.await.and_then(|r| r);
             let _ = this.update(cx, |this, cx| {
                 if let Err(e) = result {
-                    this.problem = Some(format!("Couldn't change the axis: {e}"));
+                    this.problem = Some(match ecu_write::kept(&e) {
+                        true => e,
+                        false => format!("Couldn't change the axis: {e}"),
+                    });
                 }
                 this.load(cx);
                 cx.emit(TableEvent::Written);
@@ -2110,6 +2114,17 @@ impl TableView {
                     Ok(()) => {
                         this.confirmed = Some((values, history));
                         this.load(cx);
+                        cx.emit(TableEvent::Written);
+                    }
+                    // In the tune, but not on the ECU.
+                    Err(e) if ecu_write::kept(&e) => {
+                        this.confirmed = Some((values, history));
+                        if generation == this.generation {
+                            this.load(cx);
+                        } else {
+                            this.write(cx);
+                        }
+                        this.problem = Some(e);
                         cx.emit(TableEvent::Written);
                     }
                     Err(e) => {

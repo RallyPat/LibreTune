@@ -28,6 +28,10 @@ Look at **Tools › Data Link**. If many reads fail, it is the link: the cable, 
 - **After turning the ignition off**: it wasn't [burned](../tuning/burning.md). The project still has it; connect and use the project's tune.
 - **After opening the project**: look in **File › Tune History…**. Every change is there.
 
+## "Didn't reach the ECU"
+
+The link failed while a change was being sent. The new value stays in the tune, but the engine may still run the old one. It is sent again with your next change, and before a burn. If the message comes back, check the cable.
+
 ## A cell won't change
 
 It may be locked: right-click it. Or the value is at the limit the definition gives; the line under the grid says so.

@@ -201,6 +201,8 @@ impl Backend {
                 conn.disconnect();
                 return Err("Connection was cancelled by a disconnect".into());
             }
+            // Compared with the ECU as a whole by the sync that follows.
+            self.ecu_unsent.lock().await.clear();
             *guard = Some(conn);
         }
 

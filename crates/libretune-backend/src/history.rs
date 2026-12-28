@@ -423,9 +423,10 @@ impl Backend {
             k.dirty = true;
             writes
         };
-        self.put_bytes(&final_writes(&writes)).await?;
+        let put = self.put_bytes(&final_writes(&writes)).await;
+        // Also when the ECU didn't take it: the tune here did change.
         self.host.emit(Event::TuneLoaded(TuneSource::History));
-        Ok(true)
+        put.map(|()| true)
     }
 
     /// Put bytes on the tune's pages: the cache, the tune file's pages and
@@ -469,14 +470,24 @@ impl Backend {
         }
         *self.tune_modified.lock().await = true;
         if let Some(conn) = conn_guard.as_mut() {
-            for w in writes {
-                conn.write_memory(WriteMemoryParams {
+            let cache = self.tune_cache.lock().await;
+            let mut unsent = self.ecu_unsent.lock().await;
+            for (i, w) in writes.iter().enumerate() {
+                let edit = WriteMemoryParams {
                     can_id: 0,
                     page: w.page,
                     offset: w.offset,
                     data: w.bytes.clone(),
-                })
-                .map_err(|e| format!("Failed to write to ECU: {e}"))?;
+                };
+                if let Err(e) =
+                    crate::ecu_write::send_edit(conn, cache.as_ref(), &mut unsent, edit, false)
+                {
+                    // The rest wasn't tried, but the tune here has it.
+                    for w in &writes[i + 1..] {
+                        unsent.add(w.page, w.offset, w.bytes.len());
+                    }
+                    return Err(crate::ecu_write::not_sent("The change", &e).into());
+                }
             }
         }
         Ok(())

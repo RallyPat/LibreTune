@@ -161,6 +161,7 @@ impl Backend {
                 }
             }
         }
+        self.ecu_unsent.lock().await.clear();
 
         let mut tune_guard = self.current_tune.lock().await;
         *tune_guard = Some(tune);

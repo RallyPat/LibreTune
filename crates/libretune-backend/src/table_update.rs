@@ -132,8 +132,8 @@ impl Backend {
             // long enough to starve live data while a key was held. The
             // whole table goes again after a failed write, since the ECU
             // may then hold something else than the cache.
-            let key = (constant.page, constant.offset);
-            let unconfirmed = self.ecu_unconfirmed.lock().await.contains(&key);
+            let mut unsent = self.ecu_unsent.lock().await;
+            let unconfirmed = unsent.touches(constant.page, constant.offset, raw_data.len());
             let span = match before.as_deref().filter(|_| !unconfirmed) {
                 Some(before) => match changed_span(before, &raw_data, element_size) {
                     Some(span) => span,
@@ -154,14 +154,10 @@ impl Backend {
             // reached a running engine on 18 Aug 2026 with both writes reported
             // successful. Chunking stops that particular overrun; the read-back is
             // what turns the next silent divergence into a visible error.
-            let result = conn.write_memory_verified(params);
-            {
-                let mut unconfirmed = self.ecu_unconfirmed.lock().await;
-                if result.is_ok() {
-                    unconfirmed.remove(&key);
-                } else {
-                    unconfirmed.insert(key);
-                }
+            let result =
+                crate::ecu_write::send_edit(conn, cache_guard.as_ref(), &mut unsent, params, true);
+            if result.is_err() {
+                unsent.add(constant.page, constant.offset, raw_data.len());
             }
             match result {
                 Ok(()) => {}
@@ -173,7 +169,8 @@ impl Backend {
                 ) => {
                     return Err(format!(
                         "ECU did not store table {table_name} as written — do not \
-                         drive on this tune until it is re-sent and verified: {e}"
+                         drive on this tune until it is re-sent and verified: {e}. {}",
+                        crate::ecu_write::KEPT
                     )
                     .into());
                 }
@@ -189,8 +186,8 @@ impl Backend {
                 ) => {
                     return Err(format!(
                         "Table {table_name} was sent but the ECU's copy could not \
-                         be confirmed — re-send it before trusting or burning \
-                         this tune: {e}"
+                         be confirmed — don't trust this tune until it is: {e}. {}",
+                        crate::ecu_write::KEPT
                     )
                     .into());
                 }
@@ -200,7 +197,9 @@ impl Backend {
                 // connected, the table on screen would show values the ECU
                 // does not hold, and a burn would not burn them.
                 Err(e) => {
-                    return Err(format!("Failed to write table {table_name} to ECU: {e}").into());
+                    return Err(
+                        crate::ecu_write::not_sent(&format!("Table {table_name}"), &e).into(),
+                    );
                 }
             }
         }

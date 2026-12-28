@@ -27,6 +27,7 @@ use gpui_kit::{
     MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, SharedString, Subscription, Window,
 };
 use libretune_backend::curve_ops::CurveData;
+use libretune_backend::ecu_write;
 use libretune_core::curve_plot;
 use libretune_core::hotkeys::{self, SHORTCUTS};
 use libretune_core::table_grid::{self, EntryError, History, Operation, Selection};
@@ -347,6 +348,17 @@ impl CurveView {
                     Ok(()) => {
                         this.confirmed = Some((values, history));
                         this.load(cx);
+                        cx.emit(CurveEvent::Written);
+                    }
+                    // In the tune, but not on the ECU.
+                    Err(e) if ecu_write::kept(&e) => {
+                        this.confirmed = Some((values, history));
+                        if generation == this.generation {
+                            this.load(cx);
+                        } else {
+                            this.write(cx);
+                        }
+                        this.problem = Some(e);
                         cx.emit(CurveEvent::Written);
                     }
                     Err(e) => {

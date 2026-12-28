@@ -113,8 +113,9 @@ impl Backend {
             // and `tune_modified` are already committed at this point, so swallowing
             // the error leaves the app's copy silently diverged from the ECU.
             // Offline editing is the `conn_guard == None` case above, not this one.
-            conn.write_memory(params)
-                .map_err(|e| format!("Failed to write string constant '{name}' to ECU: {e}"))?;
+            let mut unsent = self.ecu_unsent.lock().await;
+            crate::ecu_write::send_edit(conn, cache_guard.as_ref(), &mut unsent, params, false)
+                .map_err(|e| crate::ecu_write::not_sent(&format!("'{name}'"), &e))?;
         }
 
         tracing::debug!("Updated string constant '{}' ({} bytes)", name, value.len());
@@ -417,8 +418,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            err.to_string()
-                .starts_with("Failed to write string constant 'label' to ECU"),
+            err.to_string().starts_with("'label' didn't reach the ECU"),
             "{err}"
         );
     }

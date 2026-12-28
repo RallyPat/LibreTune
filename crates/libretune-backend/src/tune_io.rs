@@ -2,6 +2,7 @@
 
 use crate::{Backend, BackendResult};
 use libretune_core::ini::{CommandPart, EcuDefinition};
+use libretune_core::protocol::ProtocolError;
 
 /// Resolve a controller command name to raw bytes (for reuse by firmware update, etc.)
 pub async fn resolve_controller_command(
@@ -225,6 +226,30 @@ impl Backend {
 
         let mut conn_guard = self.connection.lock().await;
         let conn = conn_guard.as_mut().ok_or("Not connected to ECU")?;
+
+        // Edits the ECU didn't take go first: "Burned" means the tune on
+        // screen is in flash.
+        let resent = {
+            let cache = self.tune_cache.lock().await;
+            let mut unsent = self.ecu_unsent.lock().await;
+            match cache.as_ref() {
+                Some(cache) => unsent.resend(conn, cache),
+                None => Ok(()),
+            }
+        };
+        if let Err(e) = resent {
+            // What the ECU refuses can't keep the rest out of flash.
+            let burned = matches!(e, ProtocolError::EcuStatusError { .. })
+                && conn.send_burn_command().is_ok();
+            drop(conn_guard);
+            let what = self.unsent_label().await;
+            return Err(if burned {
+                format!("The ECU refuses the change to {what}: {e}. Everything else is burned.")
+            } else {
+                format!("The change to {what} doesn't reach the ECU, so nothing was burned: {e}")
+            }
+            .into());
+        }
 
         // Send burn command to ECU
         // The 'b' command tells the ECU to write RAM to flash
