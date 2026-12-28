@@ -152,4 +152,37 @@ mod tests {
         assert!(msg.contains("Constant 'MissingConst' not found"));
         assert!(msg.contains("Command 'MissingCmd' not supported"));
     }
+
+    /// A range still to be worked out falls back to 0..255: not a bound.
+    #[test]
+    fn a_range_that_isnt_known_refuses_nothing() {
+        let mut constant = Constant::new("timingTrim", 1, 0, DataType::S08);
+        let mut check = |resolved: bool| {
+            constant.range_resolved = resolved;
+            let mut def = EcuDefinition::default();
+            def.constants
+                .insert("timingTrim".to_string(), constant.clone());
+            let set = ActionSet {
+                id: "t".into(),
+                name: "t".into(),
+                description: "".into(),
+                version: "1".into(),
+                actions: vec![Action::ConstantChange {
+                    constant_name: "timingTrim".into(),
+                    new_value: -10.0,
+                    old_value: None,
+                }],
+                metadata: ActionMetadata {
+                    created_by: "".into(),
+                    created_at: "".into(),
+                    modified_at: "".into(),
+                    tags: vec![],
+                    compatible_ecus: vec![],
+                },
+            };
+            ActionPlayer::validate_action_set(&set, Some(&def)).is_ok()
+        };
+        assert!(!check(true));
+        assert!(check(false));
+    }
 }

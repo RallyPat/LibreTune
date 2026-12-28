@@ -11,13 +11,13 @@
 //! - [`summarize`] — aggregates tune-state into one model-facing context
 //!   struct (coverage, AFR error, anomalies, predicted cells, region health).
 //! - [`tiers`] — classifies constants by safety tier so dangerous config
-//!   changes (pin assignments, trigger config) can be flagged for review.
-//! - [`safety`] — authority-limit clamping shared by the orchestrator.
+//!   changes (pin assignments, trigger config) each need their own yes.
+//! - [`safety`] — the limits on how far one change may move a value.
 //! - [`context`] — context-gathering helpers that build the prompt payload.
 //! - [`tools`] — tool definitions exposed to the model (read/propose...).
 //! - [`apply`] — pure application of approved table actions to a grid.
 //! - [`orchestrator`] — the per-turn agent loop: gather → call provider →
-//!   validate → clamp → return a `Proposal`.
+//!   validate → return a `Proposal`.
 //!
 //! The LLM provider client lives in [`crate::llm`].
 

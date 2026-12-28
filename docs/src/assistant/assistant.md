@@ -28,6 +28,10 @@ Good questions are narrow ones: "Is there a dip in the VE table around 3000 rpm?
 
 ## Its proposals
 
-Each one shows the old value and the new, and a warning if it is large or risky. Accept or reject them one at a time, then press **Apply**. That writes to the ECU's working memory and saves a restore point first. Undo takes it back. **It never burns.**
+Each one shows the old value and the new, and a warning if it is large or risky. A change to many cells at once lists every cell. Accept or reject them one at a time, then press **Apply**. That writes to the ECU's working memory and saves a restore point first. Undo takes it back. **It never burns.**
+
+One proposal can move a number by at most 10 units or 20 % of its value now, whichever is less, and never out of the range the ECU definition gives that table or setting. If the assistant asks for more, the change is cut back and the review says so: "Asked for 95.0; kept to 10 units per change". Ask again for the next step. The limits don't apply to a choice from a list, such as an injector layout.
+
+The limits are checked again when you press **Apply**. If the tune has changed since and a change would now go past them, or would no longer write the values you were shown, it is left out and the chat says why.
 
 Chats are kept with the project.

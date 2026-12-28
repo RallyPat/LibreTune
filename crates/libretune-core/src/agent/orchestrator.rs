@@ -7,17 +7,16 @@
 //!   3. Call the [`LlmClient`].
 //!   4. Map the model's [`ToolCall`]s into [`Action`]s.
 //!   5. Validate via [`ActionPlayer::validate_action_set`].
-//!   6. Clamp table edits to [`AutoTuneAuthorityLimits`].
-//!   7. Return a [`Proposal`] for the UI review queue.
+//!   6. Return a [`Proposal`]. The caller, which has the tune, holds it to
+//!      the change limits ([`crate::agent::safety`]) before it is shown.
 //!
 //! Nothing here applies anything. The orchestrator only *produces* a proposal;
 //! application is a separate, user-triggered step.
 
 use crate::action_scripting::{Action, ActionMetadata, ActionPlayer, ActionSet};
-use crate::agent::safety::clamp_table_edit;
+use crate::agent::safety::CellChange;
 use crate::agent::tiers::{constant_safety_tier, ConstantSafetyTier};
 use crate::agent::tools::{self, CapabilityTier};
-use crate::autotune::AutoTuneAuthorityLimits;
 use crate::llm::types::{ChatRequest, FinishReason, LlmError, Message, ToolCall};
 use crate::llm::LlmClient;
 use serde::{Deserialize, Serialize};
@@ -38,6 +37,9 @@ pub struct ProposedAction {
     pub clamp_reason: Option<String>,
     /// Free-text reason the model gave (from the tool call's `reason` arg).
     pub reason: Option<String>,
+    /// For a bulk operation: every cell it changes, as the user is shown it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cells: Vec<CellChange>,
 }
 
 /// Validation outcome for one proposed action.
@@ -90,9 +92,6 @@ pub struct OrchestratorInputs {
     /// A pre-rendered system prompt describing the tune/ECU context. Built by
     /// [`crate::agent::context`] from the live ECU state.
     pub system_prompt: String,
-    /// Per-cell current values for tables the model might edit, keyed by
-    /// table name → `(x,y)` → value. Used for authority clamping.
-    pub current_table_values: HashMap<String, HashMap<(u16, u16), f64>>,
     /// What the model may do this turn (read / tune / config). Filters the
     /// tool catalogue and gates propose-tool mapping. Defaults to the most
     /// restrictive tier.
@@ -154,17 +153,15 @@ const MAX_READ_ROUNDS: usize = 6;
 pub async fn run_turn(
     client: &LlmClient,
     inputs: &OrchestratorInputs,
-    authority: &AutoTuneAuthorityLimits,
     read_executor: Option<&dyn ReadToolExecutor>,
 ) -> Result<Proposal, LlmError> {
-    run_turn_observed(client, inputs, authority, read_executor, None).await
+    run_turn_observed(client, inputs, read_executor, None).await
 }
 
 /// [`run_turn`] with an optional [`TurnObserver`] for progress reporting.
 pub async fn run_turn_observed(
     client: &LlmClient,
     inputs: &OrchestratorInputs,
-    authority: &AutoTuneAuthorityLimits,
     read_executor: Option<&dyn ReadToolExecutor>,
     observer: Option<&dyn TurnObserver>,
 ) -> Result<Proposal, LlmError> {
@@ -221,7 +218,7 @@ pub async fn run_turn_observed(
                     }
                 }
             }
-            let mapped = map_tool_call(tc, inputs, authority);
+            let mapped = map_tool_call(tc, inputs);
             if matches!(mapped.validation, ValidationResult::Failed { .. }) {
                 all_valid = false;
             }
@@ -339,11 +336,7 @@ fn finish_reason_str(fr: &FinishReason) -> String {
 /// Turn one model [`ToolCall`] into a [`ProposedAction`]. Propose-tools map
 /// to an [`Action`]; read-tools are noted but not applied (the orchestrator
 /// only proposes — reads are answered out-of-band by the command layer).
-fn map_tool_call(
-    tc: &ToolCall,
-    inputs: &OrchestratorInputs,
-    authority: &AutoTuneAuthorityLimits,
-) -> ProposedAction {
+fn map_tool_call(tc: &ToolCall, inputs: &OrchestratorInputs) -> ProposedAction {
     // Tier gate (defense in depth). The catalogue attached to the request
     // already omits tools above the configured tier, but a model can still
     // hallucinate a disallowed call — reject it explicitly rather than
@@ -371,7 +364,7 @@ fn map_tool_call(
     };
 
     match tc.name.as_str() {
-        tools::tool_names::PROPOSE_TABLE_EDIT => map_table_edit(&args, inputs, authority, tc)
+        tools::tool_names::PROPOSE_TABLE_EDIT => map_table_edit(&args, tc)
             .unwrap_or_else(|errs| failed(Action::Pause { duration_ms: 0 }, errs, tc)),
         tools::tool_names::PROPOSE_CONSTANT_CHANGE => map_constant_change(&args, tc)
             .unwrap_or_else(|errs| failed(Action::Pause { duration_ms: 0 }, errs, tc)),
@@ -389,50 +382,39 @@ fn map_tool_call(
             clamped_from: None,
             clamp_reason: None,
             reason: Some(format!("read: {}", tc.name)),
+            cells: Vec::new(),
         },
     }
 }
 
-fn map_table_edit(
-    args: &serde_json::Value,
-    inputs: &OrchestratorInputs,
-    authority: &AutoTuneAuthorityLimits,
-    _tc: &ToolCall,
-) -> Result<ProposedAction, Vec<String>> {
+fn map_table_edit(args: &serde_json::Value, _tc: &ToolCall) -> Result<ProposedAction, Vec<String>> {
     let table_name = get_str(args, "table_name")?;
     let x_index = get_u16(args, "x_index")?;
     let y_index = get_u16(args, "y_index")?;
     let new_value = get_f64(args, "new_value")?;
     let reason = get_str(args, "reason").ok();
 
-    // Clamp to authority limits (needs current value).
-    let current = inputs
-        .current_table_values
-        .get(&table_name)
-        .and_then(|m| m.get(&(x_index, y_index)).copied());
     let action = Action::TableEdit {
-        table_name: table_name.clone(),
+        table_name,
         x_index,
         y_index,
         new_value,
-        old_value: current,
+        old_value: None,
     };
-    let clamped = clamp_table_edit(action, authority, current);
-
-    // Validate the (possibly clamped) action.
-    let set = single_action_set(clamped.action.clone());
+    let set = single_action_set(action.clone());
     let validation = match ActionPlayer::validate_action_set(&set, None) {
         Ok(w) => ValidationResult::Ok { warnings: w },
         Err(e) => ValidationResult::Failed { errors: e },
     };
 
     Ok(ProposedAction {
-        action: clamped.action,
+        action,
         safety_tier: ConstantSafetyTier::Caution,
         validation,
-        clamped_from: clamped.clamped_from,
-        clamp_reason: clamped.reason,
+        clamped_from: None,
+        clamp_reason: None,
         reason,
+        cells: Vec::new(),
     })
 }
 
@@ -463,6 +445,7 @@ fn map_constant_change(
         clamped_from: None,
         clamp_reason: None,
         reason,
+        cells: Vec::new(),
     })
 }
 
@@ -483,13 +466,12 @@ fn map_bulk_op(args: &serde_json::Value, _tc: &ToolCall) -> Result<ProposedActio
         if arr.len() < 2 {
             return Err(vec!["cell must have two elements".to_string()]);
         }
-        let x = arr[0]
-            .as_u64()
-            .ok_or_else(|| vec!["cell x not integer".to_string()])? as u16;
-        let y = arr[1]
-            .as_u64()
-            .ok_or_else(|| vec!["cell y not integer".to_string()])? as u16;
-        cells.push((x, y));
+        // Not `as u16`: that would turn cell 65536 into cell 0.
+        let at = |v: &serde_json::Value| v.as_u64().and_then(|n| u16::try_from(n).ok());
+        match (at(&arr[0]), at(&arr[1])) {
+            (Some(x), Some(y)) => cells.push((x, y)),
+            _ => return Err(vec!["cell is not two whole numbers in range".to_string()]),
+        }
     }
 
     let parameters: HashMap<String, f64> = args
@@ -522,6 +504,7 @@ fn map_bulk_op(args: &serde_json::Value, _tc: &ToolCall) -> Result<ProposedActio
         clamped_from: None,
         clamp_reason: None,
         reason,
+        cells: Vec::new(),
     })
 }
 
@@ -533,6 +516,7 @@ fn failed(action: Action, errors: Vec<String>, tc: &ToolCall) -> ProposedAction 
         clamped_from: None,
         clamp_reason: None,
         reason: Some(format!("tool '{}'", tc.name)),
+        cells: Vec::new(),
     }
 }
 
@@ -571,7 +555,7 @@ fn get_f64(v: &serde_json::Value, key: &str) -> Result<f64, Vec<String>> {
 fn get_u16(v: &serde_json::Value, key: &str) -> Result<u16, Vec<String>> {
     v.get(key)
         .and_then(|x| x.as_u64())
-        .map(|n| n as u16)
+        .and_then(|n| u16::try_from(n).ok())
         .ok_or_else(|| vec![format!("missing or non-integer '{key}'")])
 }
 
@@ -591,14 +575,6 @@ impl ChatRequestExt for ChatRequest {
 mod tests {
     use super::*;
 
-    fn auth() -> AutoTuneAuthorityLimits {
-        AutoTuneAuthorityLimits {
-            max_cell_value_change: 5.0,
-            max_cell_percentage_change: 10.0,
-            ..Default::default()
-        }
-    }
-
     /// Inputs unlocked for everything — most mapping tests want the propose
     /// tools available; the tier gate itself is covered separately below.
     fn unlocked_inputs() -> OrchestratorInputs {
@@ -609,28 +585,25 @@ mod tests {
     }
 
     #[test]
-    fn maps_table_edit_and_clamps() {
-        let tc = ToolCall {
+    fn a_cell_index_too_big_for_a_table_is_refused_not_wrapped() {
+        let call = |name: &str, arguments: &str| ToolCall {
             id: "1".into(),
-            name: tools::tool_names::PROPOSE_TABLE_EDIT.into(),
-            arguments: r#"{"table_name":"veTable1","x_index":0,"y_index":0,"new_value":60.0}"#
-                .into(),
+            name: name.into(),
+            arguments: arguments.into(),
         };
-        let mut inputs = unlocked_inputs();
-        inputs
-            .current_table_values
-            .entry("veTable1".into())
-            .or_default()
-            .insert((0, 0), 50.0);
-        let pa = map_tool_call(&tc, &inputs, &auth());
-        match pa.action {
-            Action::TableEdit { new_value, .. } => {
-                // 50 -> 60 clamped to 55 (per-cell limit 5).
-                assert!((new_value - 55.0).abs() < 1e-9);
-            }
-            _ => panic!("expected TableEdit"),
+        for tc in [
+            call(
+                tools::tool_names::PROPOSE_TABLE_EDIT,
+                r#"{"table_name":"t","x_index":65536,"y_index":0,"new_value":60.0}"#,
+            ),
+            call(
+                tools::tool_names::PROPOSE_BULK_OP,
+                r#"{"table_name":"t","operation":"scale","cells":[[65536,0]],"parameters":{"factor":1.1}}"#,
+            ),
+        ] {
+            let pa = map_tool_call(&tc, &unlocked_inputs());
+            assert!(matches!(pa.validation, ValidationResult::Failed { .. }));
         }
-        assert!(pa.clamped_from.is_some());
     }
 
     #[test]
@@ -640,7 +613,7 @@ mod tests {
             name: tools::tool_names::PROPOSE_CONSTANT_CHANGE.into(),
             arguments: r#"{"name":"fanOutputPin","value":7}"#.into(),
         };
-        let pa = map_tool_call(&tc, &unlocked_inputs(), &auth());
+        let pa = map_tool_call(&tc, &unlocked_inputs());
         assert_eq!(pa.safety_tier, ConstantSafetyTier::Dangerous);
         match pa.validation {
             ValidationResult::Ok { .. } => {}
@@ -690,7 +663,7 @@ mod tests {
             name: tools::tool_names::PROPOSE_TABLE_EDIT.into(),
             arguments: r#"{"table_name":"veTable1"}"#.into(), // missing x_index etc
         };
-        let pa = map_tool_call(&tc, &unlocked_inputs(), &auth());
+        let pa = map_tool_call(&tc, &unlocked_inputs());
         assert!(matches!(pa.validation, ValidationResult::Failed { .. }));
     }
 
@@ -707,7 +680,7 @@ mod tests {
                 name: name.into(),
                 arguments: r#"{"table_name":"veTable1","x_index":0,"y_index":0,"new_value":60.0,"name":"x","value":1,"operation":"scale","cells":[[0,0]]}"#.into(),
             };
-            let pa = map_tool_call(&tc, &OrchestratorInputs::default(), &auth());
+            let pa = map_tool_call(&tc, &OrchestratorInputs::default());
             match pa.validation {
                 ValidationResult::Failed { errors } => {
                     assert!(
@@ -731,7 +704,7 @@ mod tests {
             capability_tier: CapabilityTier::Tune,
             ..Default::default()
         };
-        let pa = map_tool_call(&tc, &inputs, &auth());
+        let pa = map_tool_call(&tc, &inputs);
         assert!(matches!(pa.validation, ValidationResult::Failed { .. }));
     }
 
@@ -748,7 +721,7 @@ mod tests {
             capability_tier: CapabilityTier::Tune,
             ..Default::default()
         };
-        let pa = map_tool_call(&tc, &inputs, &auth());
+        let pa = map_tool_call(&tc, &inputs);
         assert!(matches!(pa.validation, ValidationResult::Ok { .. }));
     }
 
@@ -819,7 +792,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = run_turn(&client, &inputs, &auth(), Some(&StubReadExecutor)).await;
+        let result = run_turn(&client, &inputs, Some(&StubReadExecutor)).await;
         assert!(result.is_ok(), "run_turn should not error: {result:?}");
 
         let calls = recorded.lock().unwrap();

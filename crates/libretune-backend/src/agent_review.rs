@@ -18,7 +18,7 @@ use crate::Backend;
 /// The assistant's standing instructions; the panel adds what's open.
 pub const SYSTEM_PROMPT: &str = "You are LibreTune's AI tuning assistant. You help the user tune and configure their ECU.
 You only ever PROPOSE changes via tool calls — you never apply anything directly.
-Every proposal will be validated against the ECU definition and clamped to authority limits before the user reviews it.
+Every proposal is checked against the ECU definition, and each number is held to a change of at most 10 units or 20 % from its value now, whichever is less, before the user reviews it. For a bigger change, propose that much and say what the next step would be.
 Be concise. When proposing changes, always explain your reasoning in the 'reason' field.
 If you need more data (e.g. read a table or a constant), use a read tool first.";
 
@@ -282,11 +282,26 @@ pub struct ReviewItem {
     pub reason: Option<String>,
     /// It was cut back to the limits: what was asked for.
     pub clamp: Option<String>,
+    /// For a bulk operation: what it does ("Scale by 1.05").
+    pub detail: Option<String>,
     pub warnings: Vec<String>,
     /// It can't be applied: why.
     pub errors: Vec<String>,
     /// The table and cell it changes (INI name, x, y), to mark on the table.
     pub cell: Option<(String, usize, usize)>,
+    /// For a bulk operation: every cell it changes.
+    pub cells: Vec<ReviewCell>,
+}
+
+/// One cell of a bulk operation, as the review lists it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ReviewCell {
+    /// The table (INI name) and the cell in it, to mark on the table.
+    pub place: (String, usize, usize),
+    /// "2400 × 50".
+    pub at: String,
+    pub old: String,
+    pub new: String,
 }
 
 impl ReviewItem {
@@ -302,6 +317,45 @@ pub struct SettingNow {
     pub units: String,
     pub digits: u8,
     pub value: Option<f64>,
+    /// The choices of a setting picked from a list, by value.
+    pub options: Vec<String>,
+}
+
+impl SettingNow {
+    /// `v` as the setting's page shows it.
+    fn say(&self, v: f64) -> String {
+        let choice = (v >= 0.0 && v.fract() == 0.0)
+            .then(|| self.options.get(v as usize))
+            .flatten();
+        match choice {
+            Some(o) if !o.trim().is_empty() => o.clone(),
+            _ => number(v, self.digits),
+        }
+    }
+}
+
+/// A cell by its axis values.
+fn cell_name(t: &TableData, x: usize, y: usize) -> String {
+    let xb = t.x_bins.get(x).map(|v| number(*v, t.x_format.digits));
+    let yb = t.y_bins.get(y).map(|v| number(*v, t.y_format.digits));
+    match (xb, yb, t.y_bins.len() > 1) {
+        (Some(xb), Some(yb), true) => format!("{xb} × {yb}"),
+        (Some(xb), _, false) => xb,
+        _ => format!("cell {x}, {y}"),
+    }
+}
+
+/// "50.0 to 62.0", or the one value they all have.
+fn span(values: impl Iterator<Item = f64>, digits: u8) -> Option<String> {
+    let (lo, hi) = values.fold(None, |s: Option<(f64, f64)>, v| {
+        Some(s.map_or((v, v), |(lo, hi)| (lo.min(v), hi.max(v))))
+    })?;
+    let (lo, hi) = (number(lo, digits), number(hi, digits));
+    Some(if lo == hi {
+        lo
+    } else {
+        format!("{lo} to {hi}")
+    })
 }
 
 fn number(v: f64, digits: u8) -> String {
@@ -345,9 +399,11 @@ pub fn describe(
                 risk: None,
                 reason: p.reason.clone().filter(|r| !r.trim().is_empty()),
                 clamp: None,
+                detail: None,
                 warnings,
                 errors,
                 cell: None,
+                cells: Vec::new(),
             };
             let mut digits = 2;
             match &p.action {
@@ -363,13 +419,7 @@ pub fn describe(
                         Some(t) => {
                             digits = t.z_format.digits;
                             item.group = t.title.clone();
-                            let xb = t.x_bins.get(x).map(|v| number(*v, t.x_format.digits));
-                            let yb = t.y_bins.get(y).map(|v| number(*v, t.y_format.digits));
-                            item.target = match (xb, yb, t.y_bins.len() > 1) {
-                                (Some(xb), Some(yb), true) => format!("{xb} × {yb}"),
-                                (Some(xb), _, false) => xb,
-                                _ => format!("cell {x}, {y}"),
-                            };
+                            item.target = cell_name(t, x, y);
                             item.units = t.z_format.units.clone();
                             let old = t
                                 .z_values
@@ -403,15 +453,18 @@ pub fn describe(
                             item.target = s.label.clone();
                             item.units = s.units.clone();
                             let old = s.value.or(*old_value);
-                            item.old = old.map(|v| number(v, digits));
-                            item.change = old.and_then(|o| change(o, *new_value));
+                            item.old = old.map(|v| s.say(v));
+                            item.new = s.say(*new_value);
+                            if s.options.is_empty() {
+                                item.change = old.and_then(|o| change(o, *new_value));
+                            }
                         }
                         None => {
                             item.target = constant_name.clone();
                             item.old = old_value.map(|v| number(v, digits));
+                            item.new = number(*new_value, digits);
                         }
                     }
-                    item.new = number(*new_value, digits);
                 }
                 Action::BulkOperation {
                     operation,
@@ -420,19 +473,46 @@ pub fn describe(
                     parameters,
                     ..
                 } => {
-                    item.group = tables
-                        .get(table_name)
-                        .map_or_else(|| table_name.clone(), |t| t.title.clone());
-                    let n = cells.len();
-                    let cells_word = if n == 1 { "cell" } else { "cells" };
+                    let table = tables.get(table_name);
+                    item.group = table.map_or_else(|| table_name.clone(), |t| t.title.clone());
+                    if let Some(t) = table {
+                        digits = t.z_format.digits;
+                        item.units = t.z_format.units.clone();
+                    }
+                    let name = table.map_or(table_name, |t| &t.name);
+                    item.cells = p
+                        .cells
+                        .iter()
+                        .map(|c| {
+                            let (x, y) = (c.x as usize, c.y as usize);
+                            ReviewCell {
+                                place: (name.clone(), x, y),
+                                at: table.map_or_else(
+                                    || format!("cell {x}, {y}"),
+                                    |t| cell_name(t, x, y),
+                                ),
+                                old: number(c.old, digits),
+                                new: number(c.new, digits),
+                            }
+                        })
+                        .collect();
+                    // Not limited yet, or refused: what was asked for.
+                    let n = if p.cells.is_empty() {
+                        cells.len()
+                    } else {
+                        p.cells.len()
+                    };
+                    item.target = format!("{n} {}", if n == 1 { "cell" } else { "cells" });
+                    item.old = span(p.cells.iter().map(|c| c.old), digits);
+                    item.new = span(p.cells.iter().map(|c| c.new), digits)
+                        .unwrap_or_else(|| "no change".into());
                     let mut params: Vec<_> = parameters.iter().collect();
                     params.sort_by(|a, b| a.0.cmp(b.0));
-                    let by = params
-                        .first()
-                        .map(|(_, v)| format!(" by {}", number(**v, 3)))
-                        .unwrap_or_default();
-                    item.target = format!("{} {n} {cells_word}", capitalised(operation));
-                    item.new = by.trim().to_string();
+                    let by = params.first().map_or_else(String::new, |(key, v)| {
+                        let word = if key.as_str() == "value" { "to" } else { "by" };
+                        format!(" {word} {}", number(**v, 3))
+                    });
+                    item.detail = Some(format!("{}{by}", capitalised(operation)));
                 }
                 other => {
                     item.group = "Other".into();
@@ -446,6 +526,8 @@ pub fn describe(
                     }
                     _ => format!("Asked for {}; kept to the limit.", number(asked, digits)),
                 });
+            } else {
+                item.clamp = p.clamp_reason.clone();
             }
             item
         })
@@ -490,6 +572,7 @@ impl Backend {
                                 units: info.units,
                                 digits: info.digits,
                                 value,
+                                options: info.bit_options,
                             },
                         );
                     }
@@ -516,6 +599,7 @@ mod tests {
 
     use libretune_core::action_scripting::Action;
     use libretune_core::agent::orchestrator::{ProposedAction, ValidationResult};
+    use libretune_core::agent::safety::CellChange;
     use libretune_core::agent::tiers::ConstantSafetyTier;
 
     use super::{
@@ -565,6 +649,7 @@ mod tests {
             clamped_from: None,
             clamp_reason: None,
             reason: None,
+            cells: Vec::new(),
         }
     }
 
@@ -611,6 +696,7 @@ mod tests {
                 units: "%/s".into(),
                 digits: 0,
                 value: Some(40.0),
+                options: Vec::new(),
             },
         )]);
         let r = &describe(&[p], &HashMap::new(), &settings)[0];
@@ -622,6 +708,62 @@ mod tests {
         assert_eq!(r.change.as_deref(), Some("−25.0%"));
         assert_eq!(r.risk, Some(Risk::Caution));
         assert!(!r.valid());
+    }
+
+    #[test]
+    fn a_bulk_operation_shows_each_cells_old_and_new_value() {
+        let mut p = proposed(Action::BulkOperation {
+            operation: "scale".into(),
+            table_name: "veTable1Tbl".into(),
+            cells: vec![(1, 1), (2, 1)],
+            parameters: HashMap::from([("factor".to_string(), 1.5)]),
+            old_values: None,
+        });
+        let cell = |x, old, new| CellChange { x, y: 1, old, new };
+        p.cells = vec![cell(1, 55.5, 65.5), cell(2, 57.6, 67.6)];
+        p.clamp_reason = Some("2 of 2 cells kept to the limits".into());
+        let tables = HashMap::from([("veTable1Tbl".to_string(), ve())]);
+        let r = &describe(&[p], &tables, &HashMap::new())[0];
+        assert_eq!(r.target, "2 cells");
+        assert_eq!(r.detail.as_deref(), Some("Scale by 1.500"));
+        assert_eq!(r.old.as_deref(), Some("55.5 to 57.6"));
+        assert_eq!(r.new, "65.5 to 67.6");
+        assert_eq!(r.clamp.as_deref(), Some("2 of 2 cells kept to the limits"));
+        assert_eq!(r.cells.len(), 2);
+        assert_eq!(r.cells[1].place, ("veTable1Tbl".into(), 2, 1));
+        assert_eq!(
+            (
+                r.cells[1].at.as_str(),
+                r.cells[1].old.as_str(),
+                r.cells[1].new.as_str()
+            ),
+            ("2800 × 50", "57.6", "67.6")
+        );
+    }
+
+    #[test]
+    fn a_choice_reads_by_its_name() {
+        let p = proposed(Action::ConstantChange {
+            constant_name: "sparkMode".into(),
+            new_value: 1.0,
+            old_value: Some(0.0),
+        });
+        let settings = HashMap::from([(
+            "sparkMode".to_string(),
+            SettingNow {
+                label: "Spark output".into(),
+                units: String::new(),
+                digits: 0,
+                value: Some(0.0),
+                options: vec!["Wasted".into(), "Single".into()],
+            },
+        )]);
+        let r = &describe(&[p], &HashMap::new(), &settings)[0];
+        assert_eq!(
+            (r.old.as_deref(), r.new.as_str()),
+            (Some("Wasted"), "Single")
+        );
+        assert_eq!(r.change, None);
     }
 
     #[test]
