@@ -1100,6 +1100,18 @@ impl Backend {
         Ok(summaries)
     }
 
+    /// Take API keys out of a chat's messages; whether there were any.
+    fn strip_keys(&self, chat: &mut ChatHistory) -> bool {
+        let secret = self.load_settings().ai_api_key;
+        let mut found = false;
+        for message in &mut chat.messages {
+            let clean = libretune_core::llm::redact::strip_keys(&message.content, &secret);
+            found |= clean != message.content;
+            message.content = clean;
+        }
+        found
+    }
+
     /// Load a full chat by id.
     pub async fn agent_load_chat(&self, chat_id: String) -> BackendResult<ChatHistory> {
         let proj = self.current_project.lock().await;
@@ -1109,7 +1121,13 @@ impl Backend {
         let path = chat_file(&project.path, &chat_id)?;
         let content = std::fs::read_to_string(&path)
             .map_err(|e| format!("Failed to read chat {chat_id}: {e}"))?;
-        Ok(serde_json::from_str::<ChatHistory>(&content).map_err(|e| e.to_string())?)
+        let mut chat: ChatHistory = serde_json::from_str(&content).map_err(|e| e.to_string())?;
+        // Errors saved by an older version may hold the key of the day.
+        if self.strip_keys(&mut chat) {
+            let json = serde_json::to_string_pretty(&chat).map_err(|e| e.to_string())?;
+            std::fs::write(&path, json).map_err(|e| e.to_string())?;
+        }
+        Ok(chat)
     }
 
     /// Save (create or update) a chat. Returns the saved chat with timestamps set.
@@ -1126,6 +1144,7 @@ impl Backend {
             chat.created_at = now.clone();
         }
         chat.updated_at = now;
+        self.strip_keys(&mut chat);
 
         let json = serde_json::to_string_pretty(&chat).map_err(|e| e.to_string())?;
         std::fs::write(&path, json).map_err(|e| e.to_string())?;
@@ -1698,6 +1717,29 @@ zBins = veTable
             .to_string()
             .starts_with("Failed to read chat one:"));
         assert_eq!(session.agent_list_chats().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_key_in_an_old_chats_error_is_taken_out_of_its_file() {
+        let _lock = INI_SYMBOLS.lock().await;
+        let (session, _host, _dir) = session_with_project(AGENT_INI).await;
+        session.agent_save_chat(chat("old", "", 1)).await.unwrap();
+        let project = session.current_project.lock().await;
+        let file = chat_file(&project.as_ref().unwrap().path, "old").unwrap();
+        drop(project);
+        let text = std::fs::read_to_string(&file).unwrap();
+        let leaked = "error sending request for url (https://x.test/m?key=AIzaOld)";
+        std::fs::write(&file, text.replace("message 0", leaked)).unwrap();
+
+        let loaded = session.agent_load_chat("old".into()).await.unwrap();
+        assert!(!loaded.messages[0].content.contains("AIzaOld"));
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("AIzaOld"));
+
+        // And none is saved.
+        let mut chat = loaded;
+        chat.messages[0].content = leaked.into();
+        session.agent_save_chat(chat).await.unwrap();
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("AIzaOld"));
     }
 
     #[tokio::test]

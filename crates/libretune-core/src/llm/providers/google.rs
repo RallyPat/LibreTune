@@ -1,8 +1,8 @@
 //! Google Gemini API provider.
 //!
-//! Speaks `POST /v1beta/models/{model}:generateContent`. Uses the API key as
-//! a query parameter (`?key=...`) per Google's convention. Tool calls come
-//! back as `functionCall` parts.
+//! Speaks `POST /v1beta/models/{model}:generateContent`. The API key goes in
+//! the `x-goog-api-key` header, not in the address (`?key=...`), which ends up
+//! in error texts. Tool calls come back as `functionCall` parts.
 
 use crate::llm::provider::Provider;
 use crate::llm::types::{ChatRequest, ChatResponse, FinishReason, LlmError, MessageRole, ToolCall};
@@ -127,7 +127,7 @@ impl Provider for GoogleProvider {
         let resp = self
             .client
             .post(self.endpoint())
-            .query(&[("key", &self.api_key)])
+            .header("x-goog-api-key", &self.api_key)
             .json(&body)
             .send()
             .await

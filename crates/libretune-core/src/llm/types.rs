@@ -187,8 +187,25 @@ pub enum LlmError {
     Config(String),
 }
 
+impl LlmError {
+    /// The same error with its text passed through `f`.
+    pub fn map_text(self, f: impl FnOnce(&str) -> String) -> Self {
+        match self {
+            LlmError::Network(t) => LlmError::Network(f(&t)),
+            LlmError::Auth(t) => LlmError::Auth(f(&t)),
+            LlmError::RateLimit(t) => LlmError::RateLimit(f(&t)),
+            LlmError::Parse(t) => LlmError::Parse(f(&t)),
+            LlmError::ApiError(t) => LlmError::ApiError(f(&t)),
+            LlmError::Config(t) => LlmError::Config(f(&t)),
+        }
+    }
+}
+
 impl From<reqwest::Error> for LlmError {
     fn from(e: reqwest::Error) -> Self {
+        // The address may hold a key or a password: keep only the server.
+        let server = e.url().and_then(|u| u.host_str()).map(str::to_string);
+        let e = e.without_url();
         if e.is_status() {
             match e.status() {
                 Some(reqwest::StatusCode::UNAUTHORIZED) => LlmError::Auth("HTTP 401".into()),
@@ -199,7 +216,10 @@ impl From<reqwest::Error> for LlmError {
             }
         } else {
             // Connect / timeout / other transport errors are all network.
-            LlmError::Network(e.to_string())
+            LlmError::Network(match server {
+                Some(server) => format!("{e} ({server})"),
+                None => e.to_string(),
+            })
         }
     }
 }

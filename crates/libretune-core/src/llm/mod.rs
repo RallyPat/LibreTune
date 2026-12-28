@@ -20,10 +20,12 @@
 //! - [`client`] — [`LlmClient`] holding a `reqwest::Client` and the selected
 //!   provider.
 //! - [`providers`] — concrete implementations (OpenAI, Anthropic, Google).
+//! - [`redact`] — takes API keys out of text that is shown or saved.
 
 pub mod client;
 pub mod provider;
 pub mod providers;
+pub mod redact;
 pub mod types;
 
 pub use client::LlmClient;
