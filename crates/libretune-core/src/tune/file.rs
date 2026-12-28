@@ -224,6 +224,12 @@ pub struct ConstantManifestEntry {
 
     /// Translation offset
     pub translate: f64,
+
+    /// The part of the page it takes, where the type and offset don't say:
+    /// an array's shape or a bit field's bits. Files of older versions
+    /// don't have it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extent: Option<String>,
 }
 
 impl TuneFile {
@@ -467,6 +473,7 @@ impl TuneFile {
                         offset: 0,
                         scale: 1.0,
                         translate: 0.0,
+                        extent: None,
                     };
 
                     // Extract attributes
@@ -505,6 +512,12 @@ impl TuneFile {
                         if let Some(attr_end) = attr_content.find('"') {
                             entry.translate = attr_content[..attr_end].parse().unwrap_or(0.0);
                         }
+                    }
+
+                    // Not in every entry, so not looked for past this one's end.
+                    let tag = entry_remaining.split('>').next().unwrap_or_default();
+                    if let Some((_, value)) = tag.split_once("extent=\"") {
+                        entry.extent = value.split('"').next().map(xml_unescape);
                     }
 
                     if !entry.name.is_empty() {
@@ -1016,8 +1029,12 @@ impl TuneFile {
         if let Some(ref manifest) = self.constant_manifest {
             xml.push_str("  <constantManifest>\n");
             for entry in manifest {
+                let extent = match &entry.extent {
+                    Some(extent) => format!(" extent=\"{}\"", xml_escape(extent)),
+                    None => String::new(),
+                };
                 xml.push_str(&format!(
-                    "    <entry name=\"{}\" type=\"{}\" page=\"{}\" offset=\"{}\" scale=\"{}\" translate=\"{}\"/>\n",
+                    "    <entry name=\"{}\" type=\"{}\" page=\"{}\" offset=\"{}\" scale=\"{}\" translate=\"{}\"{extent}/>\n",
                     xml_escape(&entry.name),
                     xml_escape(&entry.data_type),
                     entry.page,

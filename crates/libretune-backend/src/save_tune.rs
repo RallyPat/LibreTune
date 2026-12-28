@@ -244,8 +244,7 @@ async fn write_tune(
         .as_ref()
         .map(|p| p.config.ecu_definition.clone())
         .unwrap_or_else(|| "unknown.ini".to_string());
-    tune.ini_metadata = Some(def.generate_ini_metadata(&ini_name));
-    tune.constant_manifest = Some(def.generate_constant_manifest());
+    libretune_core::tune::layout::mark_layout(tune, def, &ini_name);
 
     // Use provided path, or current path, or generate default
     let save_path = if let Some(p) = path {
@@ -405,7 +404,7 @@ mod tests {
         let session = Backend::for_test();
         let def = parse(ini);
         let mut cache = TuneCache::from_definition(&def);
-        crate::tune_apply::load_msq_pages_into_cache(&mut cache, &tune);
+        crate::tune_apply::load_msq_pages_into_cache(&mut cache, &def, &tune);
         crate::tune_apply::apply_tune_to_cache(&mut cache, &def, &tune);
         *session.tune_cache.lock().await = Some(cache);
         *session.current_tune.lock().await = Some(tune);

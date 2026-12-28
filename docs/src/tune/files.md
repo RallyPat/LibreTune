@@ -17,6 +17,10 @@ If the tune was saved with another version of the definition, a report shows wha
 - **New in this definition**: these keep the values they had.
 - **Not in this definition**: left out.
 
+The same happens to the project's own tune when the project gets another definition, after a firmware update for example. The settings are carried over by name, and the tune as it was stays in the project's restore points. The report opens only if something needs checking. Undo starts afresh, because the older changes belong to the old definition.
+
+A tune without any names in it, only a copy of an ECU's memory, can be loaded only with the definition it was saved with.
+
 ## Exporting
 
 **File › Export Tune…** (⇧⌘S, Ctrl+Shift+S) saves the tune as a file, to share or keep as a backup. The project stays as it is.

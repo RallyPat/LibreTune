@@ -1,6 +1,7 @@
 //! create_project and open_project commands (extracted from lib.rs).
 
 use crate::events::{Event, TuneSource};
+use crate::tune_convert::{convert, keep_the_old_one};
 use crate::types::{ConnectionSettingsResponse, CurrentProjectInfo};
 use crate::{Backend, BackendResult};
 use libretune_core::ini::EcuDefinition;
@@ -63,12 +64,16 @@ impl Backend {
 
         // Read before anything is created, so a damaged file doesn't leave
         // a project without its tune.
-        let imported = match tune_path.as_ref().map(std::path::Path::new) {
+        let picked = match tune_path.as_ref().map(std::path::Path::new) {
             Some(path) if path.exists() => {
                 Some(TuneFile::load(path).map_err(|e| format!("Failed to load tune: {}", e))?)
             }
             _ => None,
         };
+        let mut imported = picked.clone();
+        if let Some(tune) = &mut imported {
+            convert(&def, tune).map_err(|e| format!("Failed to load tune: {}", e))?;
+        }
 
         let _switch = self.project_switch.lock().await;
         self.save_open_project().await?;
@@ -76,8 +81,10 @@ impl Backend {
         // Create the project with optional imported tune
         let mut project = Project::create(&name, &ini_path, &signature, Some(&self.projects_dir()))
             .map_err(|e| format!("Failed to create project: {}", e))?;
-        if let Some(tune) = &imported {
-            project.current_tune = Some(tune.clone());
+        // The file as it was picked: opening the project converts it to the
+        // definition, and says what changed.
+        if let Some(tune) = picked {
+            project.current_tune = Some(tune);
             project
                 .save_current_tune()
                 .map_err(|e| format!("Failed to save imported tune: {}", e))?;
@@ -85,7 +92,7 @@ impl Backend {
 
         let mut cache = TuneCache::from_definition(&def);
         if let Some(tune) = &imported {
-            crate::tune_apply::load_msq_pages_into_cache(&mut cache, tune);
+            crate::tune_apply::load_msq_pages_into_cache(&mut cache, &def, tune);
             crate::tune_apply::resolve_scales_for_tune(&mut def, Some(tune), Some(&cache));
             let stats = crate::tune_apply::apply_tune_to_cache(&mut cache, &def, tune);
             tracing::debug!("create_project: applied the imported tune: {stats:?}");
@@ -158,6 +165,18 @@ impl Backend {
         let def = EcuDefinition::from_file(&ini_path)
             .map_err(|e| format!("Failed to parse project INI: {}", e))?;
 
+        // The definition may have been replaced since the tune was saved.
+        let mut converted = None;
+        if let Some(tune) = &mut project.current_tune {
+            let old = tune.clone();
+            converted = convert(&def, tune)
+                .map_err(|e| format!("Failed to open project: its tune can't be used. {e}"))?;
+            if converted.is_some() {
+                keep_the_old_one(&mut project, old)?;
+                crate::history::keep_aside(&project.path.join("history.json"), "other-definition");
+            }
+        }
+
         eprintln!("[INFO] INI signature: '{}'", def.signature);
         eprintln!("[INFO] INI has {} constants", def.constants.len());
 
@@ -220,7 +239,7 @@ impl Backend {
 
             // Populate cache from project tune
             if let Some(cache) = cache_guard.as_mut() {
-                crate::tune_apply::load_msq_pages_into_cache(cache, &tune);
+                crate::tune_apply::load_msq_pages_into_cache(cache, &def_clone, &tune);
                 crate::tune_apply::resolve_scales_for_tune(
                     &mut def_clone,
                     Some(&tune),
@@ -260,6 +279,10 @@ impl Backend {
         // project opened offline keeps the 1.0 parse-time fallback and every
         // expression-scaled axis (Speeduino load axes) renders at raw scale.
         self.resolve_scales_from_tune().await;
+
+        if let Some(report) = converted {
+            self.tune_was_converted(report).await;
+        }
 
         self.publish_load_audit().await;
 

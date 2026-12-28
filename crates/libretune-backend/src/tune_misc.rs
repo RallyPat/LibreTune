@@ -2,10 +2,12 @@
 //! tune after a mismatch.
 
 use crate::events::{Event, TuneSource};
+use crate::save_tune::copy_cache_into_tune;
 use crate::tune_apply::materialize_project_pages;
 use crate::{Backend, BackendResult};
 use libretune_core::ini::DataType;
-use libretune_core::tune::TuneFile;
+use libretune_core::tune::layout::mark_layout;
+use libretune_core::tune::{TuneCache, TuneFile};
 use std::sync::Arc;
 
 /// Snapshot the project's tune path plus the signature to stamp on it.
@@ -133,8 +135,6 @@ impl Backend {
         } else {
             return Err("Project tune file not found".into());
         };
-        project_msq.signature = ini_signature.clone();
-
         // Safe pages = ECU base (from mismatch snapshot) + MSQ constants / full pageData.
         // Fall back to in-memory ECU tune pages if snapshot is gone.
         let ecu_base = {
@@ -160,9 +160,19 @@ impl Backend {
         let merged_pages = {
             let mut def_guard = self.definition.lock().await;
             let def = def_guard.as_mut().ok_or("Definition not loaded")?;
-            materialize_project_pages(def, &project_msq, &ecu_base)
+            let pages = materialize_project_pages(def, &project_msq, &ecu_base);
+            // The names and the layout go with the pages, or the next open
+            // would read these by the definition the file was saved with.
+            let mut merged = TuneCache::from_definition(def);
+            for (page, bytes) in &pages {
+                merged.load_page(*page, bytes.clone());
+            }
+            copy_cache_into_tune(&mut project_msq, &merged, def);
+            mark_layout(&mut project_msq, def, "definition.ini");
+            pages
         };
 
+        project_msq.signature = ini_signature.clone();
         project_msq.pages = merged_pages;
 
         {

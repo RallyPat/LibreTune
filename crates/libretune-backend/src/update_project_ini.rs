@@ -1,6 +1,7 @@
 //! Update project INI command (extracted from lib.rs).
 
 use crate::events::{Event, TuneSource};
+use crate::tune_convert::{convert, keep_the_old_one};
 use crate::{Backend, BackendResult};
 use libretune_core::ini::EcuDefinition;
 use libretune_core::tune::TuneCache;
@@ -17,9 +18,39 @@ impl Backend {
         let new_def = EcuDefinition::from_file(&ini_path)
             .map_err(|e| format!("Failed to parse INI file: {}", e))?;
 
+        // Everything changed so far belongs to the old definition: saved with
+        // it, then taken along.
+        self.save_open_project().await?;
+        let project_tune = match self.tune_as_it_is().await {
+            Some(tune) => Some(tune),
+            None => {
+                let mut tune = self
+                    .current_project
+                    .lock()
+                    .await
+                    .as_ref()
+                    .and_then(|p| p.current_tune.clone());
+                if let (Some(tune), Some(old)) = (&mut tune, self.definition.lock().await.as_ref())
+                {
+                    convert(old, tune)?;
+                }
+                tune
+            }
+        };
+        let mut converted = None;
+        let mut new_tune = project_tune.clone();
+        if let Some(tune) = &mut new_tune {
+            converted = convert(&new_def, tune)?;
+            tune.signature = new_def.signature.clone();
+        }
+
         // Update the project config if we have a project open
         let mut proj_guard = self.current_project.lock().await;
         if let Some(ref mut project) = *proj_guard {
+            if let (Some(_), Some(old)) = (&converted, project_tune) {
+                keep_the_old_one(project, old)?;
+            }
+
             // Copy the new INI to the project directory
             let project_ini_path = project.ini_path();
             std::fs::read(&ini_path)
@@ -46,22 +77,14 @@ impl Backend {
         self.with_settings(|settings| settings.last_ini_path = Some(ini_path));
 
         // Re-initialize cache with new definition and re-apply project tune constants
-        let project_tune = {
-            let proj_guard = self.current_project.lock().await;
-            proj_guard
-                .as_ref()
-                .and_then(|p| p.current_tune.as_ref().cloned())
-        };
-
-        // Create new cache from updated definition
         let cache = TuneCache::from_definition(&def_clone);
         let mut cache_guard = self.tune_cache.lock().await;
         *cache_guard = Some(cache);
 
         // Re-apply project tune constants with new definition
-        if let Some(tune) = project_tune {
+        if let Some(tune) = new_tune {
             if let Some(cache) = cache_guard.as_mut() {
-                crate::tune_apply::load_msq_pages_into_cache(cache, &tune);
+                crate::tune_apply::load_msq_pages_into_cache(cache, &def_clone, &tune);
                 crate::tune_apply::resolve_scales_for_tune(
                     &mut def_clone,
                     Some(&tune),
@@ -70,6 +93,7 @@ impl Backend {
 
                 let stats = crate::tune_apply::apply_tune_to_cache(cache, &def_clone, &tune);
                 eprintln!("[DEBUG] update_project_ini: re-applied tune constants: {stats:?}");
+                *self.current_tune.lock().await = Some(tune);
 
                 // Emit event to notify UI that tune data was re-applied
                 self.host.emit(Event::TuneLoaded(TuneSource::IniUpdated));
@@ -77,6 +101,14 @@ impl Backend {
         }
         drop(cache_guard);
         self.resolve_scales_from_tune().await;
+
+        // The file is still the old definition's.
+        *self.tune_modified.lock().await = self.current_tune.lock().await.is_some();
+        if let Some(report) = converted {
+            self.restart_history().await?;
+            self.tune_was_converted(report).await;
+        }
+        self.save_open_project().await?;
 
         // If force_resync is requested and we're connected, trigger re-sync
         if force_resync {

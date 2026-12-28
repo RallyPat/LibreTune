@@ -1,6 +1,8 @@
 //! Moving a tune between the project file and the ECU.
 
+use crate::tune_apply::page_has_content;
 use crate::{Backend, BackendResult};
+use libretune_core::tune::layout::pages_that_fit;
 use libretune_core::tune::TuneFile;
 use std::sync::Arc;
 use tokio::time::{sleep, Duration};
@@ -110,12 +112,21 @@ impl Backend {
         let project_guard = self.current_project.lock().await;
 
         let project = project_guard.as_ref().ok_or("No project open")?;
-        let _def = def_guard.as_ref().ok_or("Definition not loaded")?;
+        let def = def_guard.as_ref().ok_or("Definition not loaded")?;
 
         // Load project tune
         let tune_path = project.current_tune_path();
         let tune = TuneFile::load(&tune_path)
             .map_err(|e| format!("Failed to load project tune: {}", e))?;
+        // Copied to the ECU byte for byte, so every page has to fit.
+        let fit = pages_that_fit(def, &tune);
+        if tune
+            .pages
+            .iter()
+            .any(|(page, bytes)| !fit.contains(page) && page_has_content(bytes))
+        {
+            return Err("The project's tune was saved for other firmware, so nothing was written to the ECU. Open the project again to change the tune to this firmware first.".into());
+        }
 
         drop(project_guard);
         drop(def_guard);
@@ -125,7 +136,7 @@ impl Backend {
         let mut pages: Vec<(u8, Vec<u8>)> = tune
             .pages
             .iter()
-            .filter(|(_, v)| crate::tune_apply::page_has_content(v))
+            .filter(|(_, v)| page_has_content(v))
             .map(|(k, v)| (*k, v.clone()))
             .collect();
         pages.sort_by_key(|(p, _)| *p);
@@ -177,48 +188,25 @@ impl Backend {
         Ok(())
     }
 
-    /// Save the current tune to the project's tune file: sync the cache into
-    /// the in-memory tune, stamp the INI signature, write the project's tune
-    /// file and clear the modified flag. The AI assistant's apply path uses
-    /// it too.
+    /// Save the current tune to the project's tune file, under the
+    /// signature of the definition it is saved with. The AI assistant's
+    /// apply path uses it too.
     pub async fn save_tune_to_project(&self) -> BackendResult<()> {
         let project_guard = self.current_project.lock().await;
         let project = project_guard.as_ref().ok_or("No project open")?;
         let tune_path = project.current_tune_path();
         drop(project_guard);
 
-        let ini_signature = {
-            let def_guard = self.definition.lock().await;
-            def_guard.as_ref().map(|d| d.signature.clone())
-        };
-
-        // Sync cache pages into the in-memory tune before writing disk.
-        let mut tune = {
-            let tune_guard = self.current_tune.lock().await;
-            tune_guard.as_ref().ok_or("No tune loaded")?.clone()
-        };
         {
-            let cache_guard = self.tune_cache.lock().await;
-            if let Some(cache) = cache_guard.as_ref() {
-                for page_num in 0..cache.page_count() {
-                    if let Some(page_data) = cache.get_page(page_num) {
-                        tune.pages.insert(page_num, page_data.to_vec());
-                    }
-                }
+            let def_guard = self.definition.lock().await;
+            let mut tune_guard = self.current_tune.lock().await;
+            let tune = tune_guard.as_mut().ok_or("No tune loaded")?;
+            if let Some(def) = def_guard.as_ref() {
+                tune.signature = def.signature.clone();
             }
         }
-        if let Some(sig) = ini_signature {
-            tune.signature = sig;
-        }
-
-        tune.save(&tune_path)
-            .map_err(|e| format!("Failed to save tune to project: {}", e))?;
-
-        crate::save_tune::keep_project_copy(self, &tune_path, tune.clone()).await;
-        *self.current_tune.lock().await = Some(tune);
-        *self.current_tune_path.lock().await = Some(tune_path);
-        *self.tune_modified.lock().await = false;
-
+        self.save_tune(Some(tune_path.to_string_lossy().into_owned()))
+            .await?;
         Ok(())
     }
 }

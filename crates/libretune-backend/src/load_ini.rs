@@ -37,11 +37,24 @@ impl Backend {
                     def.n_pages
                 );
 
-                // Get current tune before updating definition (if any)
-                let current_tune = {
-                    let tune_guard = self.current_tune.lock().await;
-                    tune_guard.as_ref().cloned()
-                };
+                // Get current tune before updating definition (if any). Read
+                // again unchanged (as every connect does), the tune stays as
+                // it is.
+                let mut current_tune = self.current_tune.lock().await.clone();
+                let mut converted = None;
+                if let Some(mut tune) = self.tune_as_it_is().await {
+                    let old = tune.clone();
+                    converted = crate::tune_convert::convert(&def, &mut tune)?;
+                    if converted.is_some() {
+                        if let Some(project) = self.current_project.lock().await.as_mut() {
+                            crate::tune_convert::keep_the_old_one(project, old)?;
+                        }
+                        self.record_history(libretune_core::tune::history::Source::You)
+                            .await;
+                        current_tune = Some(tune.clone());
+                        *self.current_tune.lock().await = Some(tune);
+                    }
+                }
 
                 // Update definition
                 let mut def_clone = def.clone();
@@ -94,6 +107,7 @@ impl Backend {
                     eprintln!("[DEBUG] load_ini: Re-applying tune data to new INI definition");
                     crate::tune_apply::load_msq_pages_into_cache(
                         cache_guard.as_mut().unwrap(),
+                        &def_clone,
                         &tune,
                     );
                     crate::tune_apply::resolve_scales_for_tune(
@@ -113,6 +127,12 @@ impl Backend {
                 }
                 drop(cache_guard);
                 self.resolve_scales_from_tune().await;
+                if let Some(report) = converted {
+                    if let Err(e) = self.restart_history().await {
+                        tracing::warn!("load_ini: {e}");
+                    }
+                    self.tune_was_converted(report).await;
+                }
 
                 // Emit event to notify UI that definition is fully loaded with stats
                 self.host.emit(Event::DefinitionLoaded(DefinitionSummary {

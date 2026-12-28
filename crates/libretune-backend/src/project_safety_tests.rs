@@ -392,3 +392,211 @@ async fn a_project_that_cannot_be_opened_leaves_the_open_one_as_it_is() {
     let saved = TuneFile::load(a.path.join("CurrentTune.msq")).unwrap();
     assert_eq!(saved.pages[&0][2..6], [99, 20, 30, 40]);
 }
+
+/// [`TEST_INI`] of a newer firmware: page 0 is as large as before, with
+/// reqFuel at its other end.
+fn newer_ini() -> String {
+    let from = "reqFuel = scalar, U08, 0,";
+    assert!(TEST_INI.contains(from));
+    TEST_INI
+        .replace("loader test 1", "loader test 2")
+        .replace(from, "reqFuel = scalar, U08, 15,")
+}
+
+/// reqFuel as the app shows it.
+async fn req_fuel(session: &Backend) -> f64 {
+    let def = session.definition.lock().await;
+    let def = def.as_ref().unwrap();
+    crate::cache_read::read_constant_from_cache_or_tune(
+        "reqFuel",
+        &def.constants["reqFuel"],
+        def.endianness,
+        session.current_tune.lock().await.as_ref(),
+        session.tune_cache.lock().await.as_ref(),
+    )
+}
+
+/// The named reqFuel in the tune file at `path`.
+fn saved_req_fuel(path: &Path) -> f64 {
+    match TuneFile::load(path).unwrap().constants.get("reqFuel") {
+        Some(TuneValue::Scalar(v)) => *v,
+        other => panic!("reqFuel is {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_new_definition_reads_a_moved_setting_by_name() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    // The page size is the same, so only the layout tells.
+    for signature in ["loader test 2", "loader test 1"] {
+        let a = open_project().await;
+        a.session
+            .add_checkpoint("before the update".into())
+            .await
+            .unwrap();
+        // An edit the autosave hasn't seen, which the names have to have.
+        crate::constant_update::update_constant_internal(&a.session, "reqFuel".into(), 13.0)
+            .await
+            .unwrap();
+        let ini = a.dir.path().join("newer.ini");
+        std::fs::write(&ini, newer_ini().replace("loader test 2", signature)).unwrap();
+
+        a.session
+            .update_project_ini(text(&ini), false)
+            .await
+            .unwrap();
+
+        assert!((req_fuel(&a.session).await - 13.0).abs() < 1e-9);
+        let file = a.path.join("CurrentTune.msq");
+        assert!((saved_req_fuel(&file) - 13.0).abs() < 1e-9);
+        assert_eq!(TuneFile::load(&file).unwrap().signature, signature);
+        // The tune as it was, byte for byte, and its history.
+        let points = a.session.list_restore_points().await.unwrap();
+        assert_eq!(points.len(), 1);
+        let old = TuneFile::load(&points[0].path).unwrap();
+        assert_eq!(old.pages[&0][0], 130);
+        let kept = named(&a.path, "history.other-definition-");
+        assert_eq!(kept.len(), 1);
+        assert!(std::fs::read_to_string(&kept[0])
+            .unwrap()
+            .contains("before the update"));
+        // Undo must not put the old layout's bytes back.
+        assert!(!a.session.tune_history().await.can_undo);
+
+        // The same after closing and opening it.
+        a.session.close_project().await.unwrap();
+        a.session.open_project(text(&a.path)).await.unwrap();
+        assert!((req_fuel(&a.session).await - 13.0).abs() < 1e-9);
+        assert_eq!(a.session.list_restore_points().await.unwrap().len(), 1);
+    }
+}
+
+/// The definition was changed while the project was closed: by hand, or by
+/// a version of LibreTune that didn't take the tune along.
+#[tokio::test]
+async fn opening_with_a_replaced_definition_reads_by_name() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    for marked in [true, false] {
+        let a = open_project().await;
+        a.session.mark_tune_modified().await.unwrap();
+        a.session.close_project().await.unwrap();
+        let file = a.path.join("CurrentTune.msq");
+        let mut tune = TuneFile::load(&file).unwrap();
+        assert!(tune.constant_manifest.is_some());
+        if !marked {
+            tune.constant_manifest = None;
+            tune.ini_metadata = None;
+            tune.save(&file).unwrap();
+        }
+        let project = Project::open(&a.path).unwrap();
+        std::fs::write(project.ini_path(), newer_ini()).unwrap();
+
+        a.session.open_project(text(&a.path)).await.unwrap();
+
+        assert!((req_fuel(&a.session).await - 12.0).abs() < 1e-9);
+        assert!(a.session.autosave_tune().await.unwrap());
+        assert!((saved_req_fuel(&file) - 12.0).abs() < 1e-9);
+        let points = a.session.list_restore_points().await.unwrap();
+        assert_eq!(TuneFile::load(&points[0].path).unwrap().pages[&0][0], 120);
+        // Converted once.
+        a.session.open_project(text(&a.path)).await.unwrap();
+        assert_eq!(a.session.list_restore_points().await.unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_changed_scale_is_reported() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    let a = open_project().await;
+    let ini = a.dir.path().join("newer.ini");
+    let from = "\"ms\", 0.1,";
+    assert!(TEST_INI.contains(from));
+    std::fs::write(
+        &ini,
+        TEST_INI
+            .replace("loader test 1", "loader test 2")
+            .replace(from, "\"ms\", 0.2,"),
+    )
+    .unwrap();
+
+    a.session
+        .update_project_ini(text(&ini), false)
+        .await
+        .unwrap();
+
+    assert!((req_fuel(&a.session).await - 12.0).abs() < 1e-9);
+    let told = a.host.events().into_iter().find_map(|e| match e {
+        Event::MigrationNeeded(report) => Some(report),
+        _ => None,
+    });
+    assert_eq!(told.unwrap().scale_changed[0].name, "reqFuel");
+}
+
+/// Pages without names can only be read by the definition they were saved
+/// with.
+#[tokio::test]
+async fn raw_pages_of_unknown_firmware_are_refused() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    let a = open_project().await;
+    let mut raw = TuneFile::new("something else 7");
+    raw.pages.insert(0, vec![9; 16]);
+    let file = a.dir.path().join("raw.msq");
+    raw.save(&file).unwrap();
+    let before = std::fs::read(a.path.join("CurrentTune.msq")).unwrap();
+
+    let e = a.session.load_tune(text(&file)).await.err().unwrap();
+    assert!(e.to_string().contains("something else 7"), "{e}");
+    assert!((req_fuel(&a.session).await - 12.0).abs() < 1e-9);
+    assert_eq!(
+        std::fs::read(a.path.join("CurrentTune.msq")).unwrap(),
+        before
+    );
+
+    raw.save(a.path.join("CurrentTune.msq")).unwrap();
+    let session = Backend::for_test();
+    let e = session.open_project(text(&a.path)).await.err().unwrap();
+    assert!(e.to_string().contains("something else 7"), "{e}");
+    assert!(session.current_project.lock().await.is_none());
+}
+
+/// The file is copied to the ECU byte for byte.
+#[tokio::test]
+async fn a_tune_laid_out_for_other_firmware_is_not_sent_to_the_ecu() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    let a = open_project().await;
+    let _ecu = connect_simulator(&a.session).await;
+    let before = crate::test_fixtures::ecu_page(&a.session, 0).await;
+    let mut other = sample_tune(&parse(TEST_INI), Some(16));
+    other.signature = "loader test 2".into();
+    libretune_core::tune::layout::mark_layout(&mut other, &parse(&newer_ini()), "definition.ini");
+    other.save(a.path.join("CurrentTune.msq")).unwrap();
+
+    let e = a.session.write_project_tune_to_ecu().await.unwrap_err();
+
+    assert!(e.to_string().contains("other firmware"), "{e}");
+    assert_eq!(crate::test_fixtures::ecu_page(&a.session, 0).await, before);
+}
+
+/// Choosing the project's tune after a mismatch writes the ECU's pages with
+/// the project's values into the file, which used to keep the layout it was
+/// saved with.
+#[tokio::test]
+async fn the_projects_tune_chosen_over_the_ecus_says_how_it_is_laid_out() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    let a = open_project().await;
+    let mut older = sample_tune(&parse(TEST_INI), Some(16));
+    older.signature = "loader test 0".into();
+    libretune_core::tune::layout::mark_layout(&mut older, &parse(&newer_ini()), "definition.ini");
+    older.save(a.path.join("CurrentTune.msq")).unwrap();
+    *a.session.tune_mismatch_snapshot.lock().await = Some(crate::state::TuneMismatchSnapshot {
+        project_pages: Default::default(),
+        ecu_pages: [(0, vec![1; 16])].into(),
+    });
+
+    a.session.use_project_tune().await.unwrap();
+
+    a.session.open_project(text(&a.path)).await.unwrap();
+    assert!((req_fuel(&a.session).await - 12.0).abs() < 1e-9);
+    let tune = a.session.current_tune.lock().await;
+    assert_eq!(tune.as_ref().unwrap().pages[&0][0], 120);
+}

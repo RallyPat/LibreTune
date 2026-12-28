@@ -119,6 +119,7 @@ pub mod tps_calibration;
 pub mod ts_import;
 pub mod tune_apply;
 pub mod tune_compare;
+mod tune_convert;
 pub mod tune_health;
 pub mod tune_info;
 pub mod tune_io;

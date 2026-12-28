@@ -485,16 +485,23 @@ impl Project {
         let restore_dir = self.restore_points_dir();
         fs::create_dir_all(&restore_dir)?;
 
-        // Generate timestamped filename
-        let timestamp = Utc::now().format("%Y-%m-%d_%H.%M.%S");
+        let mut at = Utc::now();
         let safe_name: String = self
             .config
             .name
             .chars()
             .filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_')
             .collect();
-        let filename = format!("{}_{}.msq", safe_name, timestamp);
-        let restore_path = restore_dir.join(&filename);
+        // Generate timestamped filename. A second one within the same second
+        // must not replace the first.
+        let restore_path = loop {
+            let name = format!("{}_{}.msq", safe_name, at.format("%Y-%m-%d_%H.%M.%S"));
+            let path = restore_dir.join(name);
+            if !path.exists() {
+                break path;
+            }
+            at += chrono::Duration::seconds(1);
+        };
 
         tune.save(&restore_path)?;
 

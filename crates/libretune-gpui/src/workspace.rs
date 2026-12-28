@@ -874,9 +874,7 @@ impl Workspace {
                 self.check_tune_values(cx);
             }
             UiEvent::Backend(libretune_backend::Event::MigrationNeeded(report)) => {
-                let _ = self.window.update(cx, |_, window, cx| {
-                    crate::tune_files::show_migration(report, window, cx)
-                });
+                self.show_migration(report, cx)
             }
             UiEvent::Backend(libretune_backend::Event::LoadAudit(summary)) => {
                 self.load_audit(summary.errors, summary.warnings, cx)
@@ -885,6 +883,34 @@ impl Workspace {
             UiEvent::Backend(_) => {}
         }
         cx.notify();
+    }
+
+    /// What the tune's change to another definition means for its values,
+    /// once no other dialog is open: the one that picked the definition
+    /// closes whatever is on top when it is done.
+    fn show_migration(
+        &self,
+        report: libretune_core::tune::MigrationReport,
+        cx: &mut Context<Self>,
+    ) {
+        let window = self.window;
+        cx.spawn(async move |_, cx| loop {
+            let waiting = window.update(cx, |_, window, cx| {
+                use gpui_kit::component::WindowExt as _;
+                if window.has_active_dialog(cx) {
+                    return true;
+                }
+                crate::tune_files::show_migration(report.clone(), window, cx);
+                false
+            });
+            if !matches!(waiting, Ok(true)) {
+                break;
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(300))
+                .await;
+        })
+        .detach();
     }
 
     /// At start: the demo again if that's what was open when the app last

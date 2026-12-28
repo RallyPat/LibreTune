@@ -144,9 +144,11 @@ pub fn compare_manifests(
         if let Some(current) = current_ini.constants.get(&entry.name) {
             // Constant exists in both - check for changes
             let current_type = format!("{:?}", current.data_type);
+            let current_extent = super::layout::extent(current);
+            let resized = entry.extent.is_some() && entry.extent != current_extent;
 
             // Check if type changed
-            if entry.data_type != current_type {
+            if entry.data_type != current_type || resized {
                 report.type_changed.push(ConstantChange {
                     name: entry.name.clone(),
                     old_type: entry.data_type.clone(),
@@ -159,10 +161,15 @@ pub fn compare_manifests(
                     new_offset: current.offset,
                     new_scale: current.scale,
                     new_translate: current.translate,
-                    change_description: format!(
-                        "Type changed from {} to {}",
-                        entry.data_type, current_type
-                    ),
+                    change_description: if entry.data_type != current_type {
+                        format!("Type changed from {} to {}", entry.data_type, current_type)
+                    } else {
+                        format!(
+                            "Size changed from {} to {}",
+                            entry.extent.as_deref().unwrap_or("one value"),
+                            current_extent.as_deref().unwrap_or("one value")
+                        )
+                    },
                 });
             }
             // Check if scale/translate changed (affects display values)
@@ -274,6 +281,7 @@ mod tests {
             offset: 50,
             scale: 1.0,
             translate: 0.0,
+            extent: None,
         }];
 
         let mut def = EcuDefinition::default();
@@ -318,6 +326,7 @@ mod tests {
             offset: 50,
             scale: 1.0,
             translate: 0.0,
+            extent: None,
         }];
 
         let mut def = EcuDefinition::default();

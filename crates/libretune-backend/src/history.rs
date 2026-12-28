@@ -102,7 +102,10 @@ fn read_history(file: &std::path::Path) -> Option<History> {
     }
 }
 
-fn keep_aside(file: &std::path::Path, why: &str) {
+pub(crate) fn keep_aside(file: &std::path::Path, why: &str) {
+    if !file.exists() {
+        return;
+    }
     match libretune_core::safe_file::set_aside(file, why) {
         Ok(kept) => tracing::info!("the change history was kept as {}", kept.display()),
         Err(e) => tracing::warn!("{} couldn't be set aside: {e}", file.display()),
@@ -369,9 +372,7 @@ impl Backend {
         if k.log.fingerprint != fp {
             // Another definition: its bytes mean other things. Start again,
             // and keep what was on disk.
-            if k.file.exists() {
-                keep_aside(&k.file, "other-definition");
-            }
+            keep_aside(&k.file, "other-definition");
             k.log = History::new(fp, pages);
             k.dirty = true;
             return false;
