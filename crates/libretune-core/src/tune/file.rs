@@ -1202,6 +1202,16 @@ impl TuneFile {
         self.pc_variables.get(name)
     }
 
+    /// Keep an edited PC variable: under its own name, which wins when the
+    /// tune is read, and in the PC variables a file from registered TS came
+    /// with, so the saved file never holds the old value beside the new one.
+    pub fn keep_pc_variable(&mut self, name: &str, value: TuneValue) {
+        if let Some(from_file) = self.pc_variables.get_mut(name) {
+            *from_file = value.clone();
+        }
+        self.constants.insert(name.to_string(), value);
+    }
+
     /// Get a value (constant or PC variable)
     pub fn get_value(&self, name: &str) -> Option<&TuneValue> {
         self.constants

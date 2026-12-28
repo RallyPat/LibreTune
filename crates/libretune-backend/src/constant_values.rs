@@ -19,7 +19,15 @@ pub fn collect_scalar_constant_values(
             continue;
         }
 
-        let value = read_constant_from_cache_or_tune(name, constant, def.endianness, tune, cache);
+        // A PC variable nobody has set is what the definition says it is.
+        let unset = constant.is_pc_variable
+            && tune.is_none_or(|t| t.get_value(name).is_none())
+            && cache.is_none_or(|c| !c.local_values.contains_key(name));
+        let default = def.default_values.get(name).filter(|_| unset);
+        let value = match default {
+            Some(default) => *default,
+            None => read_constant_from_cache_or_tune(name, constant, def.endianness, tune, cache),
+        };
 
         values.insert(name.clone(), value);
     }

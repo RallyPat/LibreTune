@@ -415,6 +415,10 @@ impl OnlineIniRepository {
             .user_agent("LibreTune/0.1")
             .no_proxy()
             .http1_only()
+            // A server that stops answering must not leave a download
+            // waiting for good. A slow one that keeps sending is fine.
+            .connect_timeout(std::time::Duration::from_secs(15))
+            .read_timeout(std::time::Duration::from_secs(30))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
 
@@ -896,6 +900,16 @@ impl OnlineIniRepository {
         {
             Ok(resp) => resp.status().is_success(),
             Err(_) => false,
+        }
+    }
+
+    /// Something to download with while others use the listing: the same HTTP
+    /// client, without the entries.
+    pub fn downloader(&self) -> Self {
+        OnlineIniRepository {
+            client: self.client.clone(),
+            cache: Vec::new(),
+            last_updated: None,
         }
     }
 

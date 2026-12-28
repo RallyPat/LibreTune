@@ -82,7 +82,7 @@ async fn ensure_repo_cache(
 impl Backend {
     /// Check if we have internet connectivity
     pub async fn check_internet_connectivity(&self) -> BackendResult<bool> {
-        let repo = self.online_ini_repository.lock().await;
+        let repo = self.online_ini_repository.lock().await.downloader();
         Ok(repo.check_connectivity().await)
     }
 
@@ -173,7 +173,7 @@ impl Backend {
         name: String,
         source: String,
     ) -> BackendResult<String> {
-        let repo = self.online_ini_repository.lock().await;
+        let repo = self.online_ini_repository.lock().await.downloader();
 
         let source_enum = match source.to_lowercase().as_str() {
             "speeduino" => IniSource::Speeduino,

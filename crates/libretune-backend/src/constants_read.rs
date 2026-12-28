@@ -100,15 +100,16 @@ impl Backend {
 
         // When offline, try reading directly from TuneFile first (simpler and more reliable).
         // During a mismatch the named XML can be stale — use page bytes below.
-        if conn.is_none() && !skip_live {
+        // A PC variable is only ever in the tune.
+        if constant.is_pc_variable || (conn.is_none() && !skip_live) {
             if let Some(tune) = tune_guard.as_ref() {
-                if let Some(tune_value) = tune.constants.get(&name) {
-                    use libretune_core::tune::TuneValue;
-                    if let TuneValue::String(s) = tune_value {
-                        return Ok(s.clone());
-                    }
+                if let Some(libretune_core::tune::TuneValue::String(s)) = tune.get_value(&name) {
+                    return Ok(s.clone());
                 }
             }
+        }
+        if constant.is_pc_variable {
+            return Ok(String::new());
         }
 
         // Get string length from shape (e.g., Array1D(32) means 32 chars)

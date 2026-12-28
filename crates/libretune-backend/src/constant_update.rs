@@ -72,8 +72,7 @@ pub async fn update_constant_internal(
         // Also update tune.constants for consistency
         let mut tune_guard = state.current_tune.lock().await;
         if let Some(tune) = tune_guard.as_mut() {
-            tune.constants
-                .insert(name, libretune_core::tune::TuneValue::Scalar(value));
+            tune.keep_pc_variable(&name, crate::tune_apply::named_value(&constant, value));
         }
         // A PC variable is saved with the tune, so editing it is an unsaved
         // change like any other.
@@ -183,8 +182,10 @@ pub async fn update_constant_internal(
             tune.patch_page_bytes(constant.page, read_offset, &existing_bytes);
 
             // Update constants HashMap for offline reads
-            tune.constants
-                .insert(name.clone(), libretune_core::tune::TuneValue::Scalar(value));
+            tune.constants.insert(
+                name.clone(),
+                crate::tune_apply::named_value(&constant, value),
+            );
         }
 
         // Mark tune as modified
@@ -286,7 +287,7 @@ async fn keep_in_tune_only(
     };
     tune.set_constant_with_page(
         constant.name.clone(),
-        libretune_core::tune::TuneValue::Scalar(value),
+        crate::tune_apply::named_value(constant, value),
         constant.page,
     );
     drop(tune_guard);
@@ -397,7 +398,7 @@ mod tests {
         assert_eq!(tune[1], 0xA3);
         assert!(matches!(
             tune_value(&session, "nCylinders").await,
-            Some(TuneValue::Scalar(v)) if v == 3.0
+            Some(TuneValue::String(s)) if s == "4"
         ));
         assert!(*session.tune_modified.lock().await);
     }
@@ -414,7 +415,7 @@ mod tests {
 
         assert!(matches!(
             tune_value(&session, "nCylinders").await,
-            Some(TuneValue::Scalar(v)) if v == 3.0
+            Some(TuneValue::String(s)) if s == "4"
         ));
         assert_eq!(
             session
@@ -691,7 +692,7 @@ mod tests {
         assert_eq!(ecu_page(&session, 0).await[1], 0xA7);
         assert!(matches!(
             tune_value(&session, "nCylinders").await,
-            Some(TuneValue::Scalar(v)) if v == 7.0
+            Some(TuneValue::String(s)) if s == "8"
         ));
     }
 

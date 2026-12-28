@@ -1,6 +1,6 @@
 //! INI metadata commands (tables, curves, frontpage, gauges).
 
-use crate::string_context::{build_string_context, numeric_context_from_tune};
+use crate::string_context::{build_string_context, numeric_context_from_tune_def};
 use crate::{Backend, BackendResult};
 use libretune_core::ini::expression::evaluate_display_string;
 use serde::Serialize;
@@ -112,7 +112,7 @@ pub(crate) fn gauge_expr_context(
         }
         let value = cache
             .and_then(|c| c.local_values.get(name).copied())
-            .or_else(|| match tune?.constants.get(name)? {
+            .or_else(|| match tune?.get_value(name)? {
                 libretune_core::tune::TuneValue::Scalar(v) => Some(*v),
                 _ => None,
             })
@@ -247,8 +247,9 @@ impl Backend {
     pub async fn get_frontpage(&self) -> BackendResult<Option<FrontPageInfo>> {
         let string_ctx = build_string_context(self).await;
         let numeric = {
+            let def = self.definition.lock().await;
             let tune = self.current_tune.lock().await;
-            numeric_context_from_tune(tune.as_ref())
+            numeric_context_from_tune_def(tune.as_ref(), def.as_ref())
         };
 
         let def_guard = self.definition.lock().await;

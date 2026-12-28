@@ -1,6 +1,6 @@
 //! TableData struct and internal table helpers (extracted from lib.rs).
 
-use crate::string_context::{build_string_context_filtered, numeric_context_from_tune};
+use crate::string_context::{build_string_context_filtered, numeric_context_from_tune_def};
 use crate::Backend;
 use libretune_core::dynamic_table::{self, TableSizeInfo};
 use libretune_core::ini::expression::evaluate_display_string;
@@ -213,7 +213,7 @@ pub fn read_const_values(
         )
     })?;
 
-    if let Some(tune_value) = tune_file.constants.get(&constant.name) {
+    if let Some(tune_value) = tune_file.get_value(&constant.name) {
         match tune_value {
             TuneValue::Array(arr) => return Ok(arr.clone()),
             TuneValue::Scalar(v) => return Ok(vec![*v]),
@@ -408,8 +408,9 @@ pub async fn get_table_data_internal(
     };
     let string_ctx = build_string_context_filtered(state, Some(&label_filter)).await;
     let numeric = {
+        let def = state.definition.lock().await;
         let tune = state.current_tune.lock().await;
-        numeric_context_from_tune(tune.as_ref())
+        numeric_context_from_tune_def(tune.as_ref(), def.as_ref())
     };
 
     for format in &mut formats {
@@ -440,7 +441,7 @@ fn read_scalar_from_tune(
     endianness: libretune_core::ini::Endianness,
 ) -> Option<f64> {
     let tune_file = tune?;
-    if let Some(tune_value) = tune_file.constants.get(&constant.name) {
+    if let Some(tune_value) = tune_file.get_value(&constant.name) {
         match tune_value {
             TuneValue::Scalar(v) => return Some(*v),
             TuneValue::Array(arr) if !arr.is_empty() => return Some(arr[0]),
@@ -453,6 +454,57 @@ fn read_scalar_from_tune(
         .data_type
         .read_from_bytes(page_data, offset, endianness)?;
     Some(constant.raw_to_display(raw))
+}
+
+/// A table's cells as the constant stores them, row after row. A table with
+/// a size of its own (`[{cols}x{rows}]`) can use fewer cells than it has room
+/// for: the rows are packed at the front, and the room behind them keeps what
+/// it holds.
+pub(crate) fn flat_z(
+    constant: &Constant,
+    cache: Option<&libretune_core::tune::TuneCache>,
+    endianness: Endianness,
+    z_values: Vec<Vec<f64>>,
+) -> Result<Vec<f64>, String> {
+    let allocated = dynamic_table::allocated_elements(constant);
+    let active_rows = z_values.len();
+    let active_cols = z_values.first().map(|r| r.len()).unwrap_or(0);
+    let active_len = active_rows.saturating_mul(active_cols);
+
+    // Fixed tables: require full footprint. Dynamic tables: pack active region.
+    if constant.dynamic_size.is_some() {
+        if active_len == 0 || active_len > allocated {
+            return Err(format!(
+                "Invalid dynamic table size: {}x{} (budget {})",
+                active_rows, active_cols, allocated
+            ));
+        }
+        let mut allocated_flat = vec![0.0; allocated];
+        if let Some(cache) = cache {
+            if let Some(page) = cache.get_page(constant.page) {
+                let element_size = constant.data_type.size_bytes();
+                let start = constant.offset as usize;
+                for (i, slot) in allocated_flat.iter_mut().enumerate() {
+                    let off = start + i * element_size;
+                    if let Some(raw) = constant.data_type.read_from_bytes(page, off, endianness) {
+                        *slot = constant.raw_to_display(raw);
+                    }
+                }
+            }
+        }
+        dynamic_table::pack_z_into(&mut allocated_flat, &z_values);
+        Ok(allocated_flat)
+    } else {
+        let flat: Vec<f64> = z_values.into_iter().flatten().collect();
+        if flat.len() != allocated {
+            return Err(format!(
+                "Invalid data size: expected {}, got {}",
+                allocated,
+                flat.len()
+            ));
+        }
+        Ok(flat)
+    }
 }
 
 /// Helper function to update table z_values internally
@@ -487,45 +539,7 @@ pub async fn update_table_z_values_internal(
     let mut conn_guard = state.connection.lock().await;
     let mut cache_guard = state.tune_cache.lock().await;
 
-    let allocated = dynamic_table::allocated_elements(&constant);
-    let active_rows = z_values.len();
-    let active_cols = z_values.first().map(|r| r.len()).unwrap_or(0);
-    let active_len = active_rows.saturating_mul(active_cols);
-
-    // Fixed tables: require full footprint. Dynamic tables: pack active region.
-    let flat_values = if constant.dynamic_size.is_some() {
-        if active_len == 0 || active_len > allocated {
-            return Err(format!(
-                "Invalid dynamic table size: {}x{} (budget {})",
-                active_rows, active_cols, allocated
-            ));
-        }
-        let mut allocated_flat = vec![0.0; allocated];
-        if let Some(cache) = cache_guard.as_ref() {
-            if let Some(page) = cache.get_page(constant.page) {
-                let element_size = constant.data_type.size_bytes();
-                let start = constant.offset as usize;
-                for (i, slot) in allocated_flat.iter_mut().enumerate() {
-                    let off = start + i * element_size;
-                    if let Some(raw) = constant.data_type.read_from_bytes(page, off, endianness) {
-                        *slot = constant.raw_to_display(raw);
-                    }
-                }
-            }
-        }
-        dynamic_table::pack_z_into(&mut allocated_flat, &z_values);
-        allocated_flat
-    } else {
-        let flat: Vec<f64> = z_values.into_iter().flatten().collect();
-        if flat.len() != allocated {
-            return Err(format!(
-                "Invalid data size: expected {}, got {}",
-                allocated,
-                flat.len()
-            ));
-        }
-        flat
-    };
+    let flat_values = flat_z(&constant, cache_guard.as_ref(), endianness, z_values)?;
 
     // Convert display values to raw bytes
     let element_size = constant.data_type.size_bytes();
@@ -568,6 +582,26 @@ pub async fn update_table_z_values_internal(
     Ok(())
 }
 
+/// Keep the values of a PC variable array in `tune`, as the file will hold
+/// them.
+pub(crate) fn keep_pc_array(
+    constant: &Constant,
+    values: &[f64],
+    tune: Option<&mut TuneFile>,
+) -> Result<(), String> {
+    let expected = constant.shape.element_count();
+    if values.len() != expected {
+        return Err(format!(
+            "Invalid data size for {}: expected {expected}, got {}",
+            constant.name,
+            values.len()
+        ));
+    }
+    let tune = tune.ok_or("No tune is loaded")?;
+    tune.keep_pc_variable(&constant.name, TuneValue::Array(values.to_vec()));
+    Ok(())
+}
+
 /// Helper function to update a constant array (used for table axis bins)
 pub async fn update_constant_array_internal(
     state: &crate::Backend,
@@ -593,6 +627,14 @@ pub async fn update_constant_array_internal(
             .unwrap_or(256) as usize;
         (constant, def.endianness, default_page_bytes)
     };
+
+    // No ECU page holds a PC variable: the tune does.
+    if constant.is_pc_variable {
+        let mut tune = state.current_tune.lock().await;
+        keep_pc_array(&constant, &values, tune.as_mut())?;
+        *state.tune_modified.lock().await = true;
+        return Ok(());
+    }
 
     let mut conn_guard = state.connection.lock().await;
     let mut cache_guard = state.tune_cache.lock().await;

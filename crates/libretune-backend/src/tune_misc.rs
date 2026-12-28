@@ -75,6 +75,15 @@ impl Backend {
             return Err(format!("String constant {} has zero length", name).into());
         }
 
+        // No ECU page holds a PC variable: the tune does.
+        if constant.is_pc_variable {
+            let mut tune_guard = self.current_tune.lock().await;
+            let tune = tune_guard.as_mut().ok_or("No tune is loaded")?;
+            tune.keep_pc_variable(&name, libretune_core::tune::TuneValue::String(value));
+            *self.tune_modified.lock().await = true;
+            return Ok(());
+        }
+
         // Encode string to bytes: fixed-length, null-padded
         let mut raw_data = vec![0u8; max_len];
         let copy_len = value.len().min(max_len);
