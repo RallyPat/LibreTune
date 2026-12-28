@@ -23,7 +23,7 @@ installer with `scripts/package.sh`.
 - **The app reopens as it was left** — panes, tabs and each view's state come back after a quit or crash. Test: arrange tabs, scroll a table, quit, reopen. Look for: everything back in place.
 - **Every tab can close, the Dashboard too** — an empty pane says how to open something. Test: close all tabs. Look for: the Dashboard coming back from the title bar.
 - **Ctrl+Tab / Ctrl+Shift+Tab work** — never wired in React. Test: cycle tabs with them.
-- **Crash report instead of an error boundary** — shown at the next start, with Copy for Bug Report. Test: debug build with `LIBRETUNE_DEBUG_PANIC=1`, restart. Look for: the report dialog.
+- **Crash report instead of an error boundary** — shown at the next start, or right away for a crash in the background, with Copy for Bug Report. Test: debug build with `LIBRETUNE_DEBUG_PANIC=1`, restart. Look for: the report dialog.
 - **Esc closes only the top dialog** — Test: open a confirm from a dialog, press Esc. Look for: only the confirm closes.
 - **Undo and Redo reach the focused view** — Edit › Undo/Redo undo the last tune change. Test: edit a table, press ⌘Z outside it. Look for: the change undone.
 - **Title bar instead of a toolbar** — items wrap instead of hiding. Test: narrow the window. Look for: nothing lost.
@@ -64,7 +64,7 @@ installer with `scripts/package.sh`.
 - **Re-bin is reachable** — ⋯ › Re-bin…; React had no way to open it. Test: re-bin RPM evenly. Look for: out-of-range or repeated bins refused.
 - **Generate writes the new bins** — ⋯ › Generate…, one undo step. Test: generate a VE table, undo. Look for: values and bins back.
 - **Large-change warning** — a line under the grid instead of a toast. Test: multiply a block by 1.5. Look for: the line.
-- **Burn without a dialog** — Burn (⌘B) burns at once and is filled while changes aren't burned; pins used twice ask first. Test: change a table, burn on the demo and a real ECU. Look for: Burn going plain after.
+- **Burn without a dialog** — Burn (⌘B) burns at once and is filled while changes aren't burned; pins used twice ask first. It counts as burned only when the ECU says so. Test: change a table, burn on the demo and a real ECU. Look for: Burn going plain after.
 - **Live position** — the live cell, trail and 3D point follow the table's axis channels; F turns them off. Test: run the demo with a table open. Look for: the trail fading, the value readable through it.
 - **Curves** — editable X bins, keyboard selection, working undo. Test: drag a point, edit an X bin, undo. Look for: values within the INI range.
 - **Flip a table from its ⋯ menu** — Put the First Bin at the Bottom / Top; the same as Settings › Tables › Y axis. Test: open two tables, flip one. Look for: both turned; the setting changed too.
@@ -108,7 +108,7 @@ installer with `scripts/package.sh`.
 - **Disconnect asks about unburned changes** — Test: change a value, disconnect.
 - **Auto-connect** — when the port appears or comes back, not after a manual Disconnect. Test: unplug and replug the ECU. Look for: "Waiting for the ECU on <port>".
 - **Firmware/definition mismatch** — "Back Up the ECU's Tune" saves the ECU's pages in the project. Test: connect with a definition from another firmware version. Look for: the backup file in the project.
-- **Tune difference after connecting** — the dialogs that differ, project beside ECU. Test: change a value offline, then connect. Look for: only that dialog listed.
+- **Tune difference after connecting** — the dialogs that differ, project beside ECU; edits and burns wait until one is picked. Test: change a value offline, then connect. Look for: only that dialog listed; after Decide Later, an edit refused and "Different tune" in the status bar.
 - **Load audit as a toast** — with Review, instead of a modal. Test: open a project on a large INI. Look for: file:line per issue.
 - **INI migration report** — one dialog, only sections with entries. Test: load a tune from an older definition version (not yet seen on screen).
 - **Generate Base Map** — one form, one history entry. Test: Tools › Generate Base Map… on a rusEFI or Speeduino project, then Undo.
@@ -117,7 +117,7 @@ installer with `scripts/package.sh`.
 
 ### Tune files and history
 
-- **Autosave instead of Save** — every change reaches the project's tune within seconds and before quitting. Test: edit offline, force-quit, reopen. Look for: the edit kept.
+- **Autosave instead of Save** — every change reaches the project's tune within seconds and before quitting, in one step, so a crash can't leave half a file. Test: edit offline, force-quit, reopen. Look for: the edit kept.
 - **History panel** — File › History… replaces restore points: what each entry touched, who made it, Go Back Here. Test: make a few edits, go back two entries. Look for: "Now" and "Undone" agreeing with ⌘Z.
 - **⌘S adds a checkpoint** — a named history marker; Save As becomes Export Tune…. Test: ⌘S, then File › History….
 - **Load Tune** — a restore point first, then an offer to send it to the ECU. Test: load a tune while connected, then undo.
@@ -167,7 +167,7 @@ installer with `scripts/package.sh`.
 ![The assistant's review: each proposed change with old → new, accepted or rejected one by one before anything is written.](screenshots/assistant-review.png)
 
 - **Assistant panel** — the right column (⌘I); chats per project reopen as left; its steps shown, with Stop. Test: ask about the VE table, stop mid-answer, restart.
-- **Review of proposals** — old → new per cell, risk tags, drift warnings; Apply is undoable, not burned. Test: accept some, reject some, apply, undo.
+- **Review of proposals** — old → new per cell, also for changes to many cells; at most 10 units or 20 % per proposal; risk tags, drift warnings; Apply is undoable, not burned. Test: accept some, reject some, apply, undo.
 - **Ask from a table** — an Ask button opens the panel with the table as context. Test: Ask on the ignition table, then on another.
 - **Assistant in its own window, same chat** — the header's ↗; React's pop-out started an empty, separate chat. Dock puts it back; it reopens where it was. Test: chat, pop out, keep chatting, restart, Dock.
 - **AI settings** — one list of providers; the key in the keychain. Test: set up a local Ollama and a cloud key. Look for: the key never shown in full.
@@ -244,7 +244,9 @@ installer with `scripts/package.sh`.
 - **Tab menu** — Duplicate, Pin, Move, Close Other Tabs. Test: duplicate a table, edit one copy. Look for: the other copy following.
 - **Busy dot on tabs** — for work running out of sight. Test: start recording, switch tabs.
 - **Browser-style tab keys** — ⌘1–⌘9, ⇧⌘T reopens closed tabs. Test: close three tabs, reopen them. Look for: each back where it was.
-- **Asks before quitting or closing busy work** — unburned changes, AutoTune, recording, capture or CAN bus. Test: start a recording, press ⌘Q.
+- **Asks before quitting or closing busy work** — unburned changes, AutoTune, recording, capture or CAN bus; also before closing or switching the project, or when the tune can't be saved. Test: start a recording, press ⌘Q.
+- **Log files** — each run writes one; Help › Show Log Files opens the folder. Test: open it after a run. Look for: the home folder shown as `~`.
+- **One copy per project** — a second copy of LibreTune says the project is already open. Test: open the same project twice.
 - **Tabs in windows of their own** — the tab menu's Open in New Window, the ↗ on the active tab, or a double click; the window has Burn and Dock, shows the same view (no copy to sync), and comes back where it was after a restart. Opening a popped item brings its window forward. Test: pop out the Dashboard and a table, edit the table, quit and reopen, Dock. Look for: live values in both windows; the Dashboard never twice.
 
 ![The Dashboard in a window of its own, with Burn and Dock in its header.](screenshots/popout-dashboard.png)

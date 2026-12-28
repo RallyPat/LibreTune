@@ -44,7 +44,8 @@ doesn't bring the app forward, and lets clicks through (macOS), so it never
 takes input meant for the user's own LibreTune window.
 `LIBRETUNE_DEBUG_MENUS=1` puts the menus in the title bar on macOS too, to
 check it as Windows and Linux have it. `LIBRETUNE_LOG=info` (release builds
-too) prints what GPUI logs, such as the graphics card it chose.
+too) prints what GPUI logs, such as the graphics card it chose; `debug` adds the live
+data stream. The same lines go to the log file.
 `LIBRETUNE_DEBUG_SLOW_MOTION=30` slows every animation 30 times, to see one
 or screenshot it mid-way; `LIBRETUNE_DEBUG_OPEN=…,Sidebar` toggles the
 sidebar two seconds after start, and `…,Folders` opens or closes every
@@ -59,7 +60,8 @@ further four add one); `LIBRETUNE_DEBUG_TABLE_OP=interpolate|across|down|smooth|
 `LIBRETUNE_DEBUG_TABLE_CLICK=c,r` clicks a cell after typing (a click away).
 `LIBRETUNE_DEBUG_TABLE_STEPS=n` presses Increase n times at once (a held key;
 set `LIBRETUNE_DEBUG_TABLE_EDIT=` empty to run the hooks without typing). `LIBRETUNE_DEBUG_PANIC=1` crashes two
-seconds after start, to see the crash report at the next start. The appearance is saved in `appearance.json` in the
+seconds after start, to see the crash report at the next start; `=background`
+crashes a background task instead, reported at once. The appearance is saved in `appearance.json` in the
 app data folder.
 `LIBRETUNE_DEBUG_TABLE_MODE=3d[:yaw,pitch]` opens tables as surfaces.
 `LIBRETUNE_DEBUG_OPEN=…,Tab:<duplicate|pin|unpin|left|right|pane|close|others>@<index>` runs a tab menu command on the focused pane's tab. `LIBRETUNE_DEBUG_OPEN=…,Curve:<name>` opens a curve; `LIBRETUNE_DEBUG_CURVE_OP=select:a,b|interpolate|smooth|set:<v>|x:<i>,<v>|drag:<i>,<fy>|undo` (`+` between) runs curve edits and prints `[curve]` lines. `LIBRETUNE_DEBUG_OPEN=…,Burn` burns 3 s after start and prints `[burn] <result>` (pins used twice raise a native prompt: don't use it in screenshot runs while the demo has them).
