@@ -7460,8 +7460,6 @@ pub(crate) enum Closing {
     Others(usize),
 }
 
-/// Ask `question` in the window; a dismissed prompt is its last answer
-/// (Cancel or Keep Running).
 /// Whether the open project can be left: its last changes are saved, or
 /// the user was told they can't be and goes on `without` them.
 async fn saved_or_given_up(
@@ -7498,6 +7496,8 @@ fn why_not_opened(e: String) -> (String, Option<String>) {
     }
 }
 
+/// Ask `question` in the window; a dismissed prompt is its last answer
+/// (Cancel or Keep Running).
 async fn ask(window: AnyWindowHandle, question: &Question, cx: &mut AsyncApp) -> Answer {
     let labels = question.labels();
     let picked = window.update(cx, |_, window, cx| {
