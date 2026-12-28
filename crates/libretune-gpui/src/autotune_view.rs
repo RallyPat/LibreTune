@@ -1492,7 +1492,7 @@ impl AutoTuneView {
         // proposals are: its own AFR is the fuel's (9 on E85).
         let mixture = ["afrGasolineScale", "afr"]
             .into_iter()
-            .find(|c| self.values.contains_key(*c))
+            .find(|c| self.values.get(*c).is_some_and(|v| *v > 0.0))
             .unwrap_or("afr");
         let lines = [
             ("RPM", "rpm".to_string(), None),

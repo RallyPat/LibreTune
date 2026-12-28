@@ -91,20 +91,27 @@ impl MixtureSource {
             .filter(|s| self.own_afr && leanest(target_table) <= s * 1.2)
     }
 
-    /// The engine's mixture in `data`, `None` when no channel has it.
+    /// The engine's mixture in `data`, `None` when no channel has it. A
+    /// channel at 0 is one its firmware doesn't fill, so the next is asked;
+    /// with all of them at 0 the sensor isn't reading, and 0 it is.
     pub(crate) fn read(&self, data: &HashMap<String, f64>) -> Option<f64> {
         let (first, then) = if self.own_afr {
             (AFR, LAMBDA)
         } else {
             (LAMBDA, AFR)
         };
-        self.declared
+        let mut readings = self
+            .declared
             .iter()
             .map(String::as_str)
             .chain(first.iter().copied())
             .chain([PETROL_AFR])
             .chain(then.iter().copied())
-            .find_map(|name| Some(self.convert(name, *data.get(name)?, data)))
+            .filter_map(|name| Some((name, *data.get(name)?)))
+            .peekable();
+        let nothing = readings.peek().copied();
+        let (name, value) = readings.find(|(_, v)| *v > 0.0).or(nothing)?;
+        Some(self.convert(name, value, data))
     }
 
     /// What `channel` read, on the targets' scale.
@@ -235,6 +242,18 @@ mod tests {
         let s = source(&speeduino_like("lambda"), e85, 0.9);
         assert_eq!(read(&s, &[("afr", 8.82), ("lambda", 0.9)]), 13.23);
         assert_eq!(read(&s, &[("afr", 8.82)]), 13.23);
+    }
+
+    /// The definition names a channel the firmware leaves at 0.
+    #[tokio::test]
+    async fn a_channel_at_zero_gives_way_to_one_that_reads() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let petrol = ("stoichRatioPrimary", 14.7);
+        let s = source(&rusefi_like("afrGasolineScale"), petrol, 14.7);
+        let live = [("afrGasolineScale", 0.0), ("AFRValue", 13.1)];
+        assert_eq!(read(&s, &live), 13.1);
+        let unplugged = [("afrGasolineScale", 0.0), ("AFRValue", 0.0)];
+        assert_eq!(read(&s, &unplugged), 0.0);
     }
 
     /// Makes the fixture's ECU one whose AFR is the fuel's own.

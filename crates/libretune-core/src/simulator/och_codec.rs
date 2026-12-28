@@ -72,7 +72,9 @@ impl ChannelValues {
             "afrTarget" => self.afr_target,
             // The rusEFI family's wideband in AFR, beside its lambda: an
             // unfilled `AFRValue` reads 0, which is what AFR looks for first.
-            "afr" | "AFRValue" | "AFRValue2" => self.afr,
+            // On petrol, the fuel's own scale and petrol's are the same.
+            "afr" | "AFRValue" | "AFRValue2" | "afrGasolineScale" => self.afr,
+            "stoichiometricRatio" => STOICH_AFR,
             // The rusEFI family reports lambda, not AFR.
             "lambdaValue" => self.afr / STOICH_AFR,
             "targetLambda" | "lambdaTarget" => self.afr_target / STOICH_AFR,
