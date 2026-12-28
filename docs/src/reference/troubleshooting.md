@@ -28,6 +28,10 @@ Look at **Tools › Data Link**. If many reads fail, it is the link: the cable, 
 - **After turning the ignition off**: it wasn't [burned](../tuning/burning.md). The project still has it; connect and use the project's tune.
 - **After opening the project**: look in **File › Tune History…**. Every change is there.
 
+## The project says its tune can't be read
+
+The project's tune file, `CurrentTune.msq`, is damaged: cut off by a full disk, say, or by a sync program. LibreTune doesn't open the project then, so nothing is saved over the file. The message names the newest restore point that is still good. Copy it from the project's `restorePoints` folder over `CurrentTune.msq`, or put a copy of your own there, and open the project again.
+
 ## A cell won't change
 
 It may be locked: right-click it. Or the value is at the limit the definition gives; the line under the grid says so.

@@ -310,7 +310,7 @@ pub fn math_channel_evaluation_order(channels: &mut [UserMathChannel]) -> Vec<us
 
 pub fn save_math_channels(path: &Path, channels: &[UserMathChannel]) -> Result<(), String> {
     let json = serde_json::to_string_pretty(channels).map_err(|e| e.to_string())?;
-    fs::write(path, json).map_err(|e| e.to_string())
+    crate::safe_file::write(path, json).map_err(|e| e.to_string())
 }
 
 pub fn load_math_channels(path: &Path) -> Result<Vec<UserMathChannel>, String> {

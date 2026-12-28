@@ -80,6 +80,35 @@ fn pages_of(cache: &TuneCache) -> Pages {
         .collect()
 }
 
+/// The history kept in `file`, if there is one. One that can't be read is
+/// set aside: a new history takes its place.
+fn read_history(file: &std::path::Path) -> Option<History> {
+    let text = match std::fs::read(file) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => {
+            tracing::warn!("{} can't be read: {e}", file.display());
+            keep_aside(file, "damaged");
+            return None;
+        }
+    };
+    match serde_json::from_slice(&text) {
+        Ok(history) => Some(history),
+        Err(e) => {
+            tracing::warn!("{} is damaged: {e}", file.display());
+            keep_aside(file, "damaged");
+            None
+        }
+    }
+}
+
+fn keep_aside(file: &std::path::Path, why: &str) {
+    match libretune_core::safe_file::set_aside(file, why) {
+        Ok(kept) => tracing::info!("the change history was kept as {}", kept.display()),
+        Err(e) => tracing::warn!("{} couldn't be set aside: {e}", file.display()),
+    }
+}
+
 /// The bytes `constant` takes on its page: (start, length).
 fn bytes_of(c: &Constant) -> Option<(usize, usize)> {
     if c.is_pc_variable {
@@ -291,10 +320,13 @@ impl Backend {
             None => return,
         };
         let fp = fingerprint(def);
-        let saved = std::fs::read_to_string(&file)
-            .ok()
-            .and_then(|s| serde_json::from_str::<History>(&s).ok())
-            .filter(|h| h.fingerprint == fp);
+        let saved = read_history(&file).filter(|h| {
+            // The first save writes the file anew.
+            h.fingerprint == fp || {
+                keep_aside(&file, "other-definition");
+                false
+            }
+        });
         let (log, dirty) = match saved {
             Some(mut log) => {
                 let changed = log.record(&pages, Source::Outside, now_ms(), |c| label(def, c));
@@ -312,7 +344,7 @@ impl Backend {
             return Ok(());
         };
         let json = serde_json::to_string(&k.log).map_err(|e| e.to_string())?;
-        std::fs::write(&k.file, json)
+        libretune_core::safe_file::write(&k.file, json)
             .map_err(|e| format!("Couldn't keep the change history: {e}"))?;
         k.dirty = false;
         Ok(())
@@ -353,7 +385,11 @@ impl Backend {
         };
         let fp = fingerprint(def);
         if k.log.fingerprint != fp {
-            // Another definition: its bytes mean other things. Start again.
+            // Another definition: its bytes mean other things. Start again,
+            // and keep what was on disk.
+            if k.file.exists() {
+                keep_aside(&k.file, "other-definition");
+            }
             k.log = History::new(fp, pages);
             k.dirty = true;
             return false;

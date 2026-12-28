@@ -217,8 +217,12 @@ impl Project {
         // Load project.json
         let config_path = path.join("project.json");
         let config_content = fs::read_to_string(&config_path)?;
-        let config: ProjectConfig = serde_json::from_str(&config_content)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let config: ProjectConfig = serde_json::from_str(&config_content).map_err(|e| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("its project.json is damaged ({e}). Nothing in the folder was changed."),
+            )
+        })?;
 
         let mut project = Project {
             path,
@@ -229,10 +233,30 @@ impl Project {
 
         // Auto-load tune if enabled
         if project.config.settings.auto_load_tune {
-            let _ = project.load_current_tune(); // Ignore error if no tune exists
+            project.load_current_tune()?;
         }
 
         Ok(project)
+    }
+
+    /// The error for a tune file that is there and can't be read. The
+    /// project must not open without it: the first save would put an empty
+    /// tune in its place.
+    fn damaged_tune(&self, why: io::Error) -> io::Error {
+        let way_back = match self.list_restore_points().ok().and_then(|p| {
+            // A restore point that is damaged too is no help.
+            p.into_iter().find(|p| TuneFile::load(&p.path).is_ok())
+        }) {
+            Some(point) => format!(
+                "To go back to the newest restore point, copy {} from the project's restorePoints folder over CurrentTune.msq.",
+                point.filename
+            ),
+            None => "Put a good copy of the tune in its place, or move it out of the project's folder to start without a tune.".to_string(),
+        };
+        io::Error::new(
+            why.kind(),
+            format!("its tune, CurrentTune.msq, can't be read: {why}. The file was left as it is. {way_back}"),
+        )
     }
 
     /// Import a TunerStudio project into LibreTune format
@@ -293,6 +317,15 @@ impl Project {
         };
         let signature = extract_signature(&ini_content).unwrap_or_default();
 
+        // Read before anything is created: a damaged tune must not leave
+        // half a project behind.
+        let ts_tune_path = ts_path.join("CurrentTune.msq");
+        if ts_tune_path.exists() {
+            TuneFile::load(&ts_tune_path).map_err(|e| {
+                io::Error::new(e.kind(), format!("its CurrentTune.msq can't be read: {e}"))
+            })?;
+        }
+
         // Create the new LibreTune project
         let parent = target_dir
             .map(|p| p.to_path_buf())
@@ -320,7 +353,6 @@ impl Project {
         }
 
         // Copy CurrentTune.msq if it exists
-        let ts_tune_path = ts_path.join("CurrentTune.msq");
         if ts_tune_path.exists() {
             let dest_tune_path = project.current_tune_path();
             fs::copy(&ts_tune_path, &dest_tune_path)?;
@@ -366,7 +398,7 @@ impl Project {
         let config_path = self.path.join("project.json");
         let content = serde_json::to_string_pretty(&self.config)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        fs::write(config_path, content)?;
+        crate::safe_file::write(config_path, content)?;
 
         Ok(())
     }
@@ -390,13 +422,22 @@ impl Project {
     pub fn load_current_tune(&mut self) -> io::Result<()> {
         let tune_path = self.current_tune_path();
         if tune_path.exists() {
-            self.current_tune = Some(TuneFile::load(&tune_path)?);
+            self.current_tune = Some(TuneFile::load(&tune_path).map_err(|e| self.damaged_tune(e))?);
 
             // Also load PC variables if they exist
             let pc_path = self.pc_variables_path();
             if pc_path.exists() {
                 if let Some(ref mut tune) = self.current_tune {
-                    let _ = tune.load_pc_variables(&pc_path);
+                    if let Err(e) = tune.load_pc_variables(&pc_path) {
+                        tracing::warn!("{} can't be read: {e}", pc_path.display());
+                        // The next save writes this file anew. An empty one
+                        // has nothing to keep.
+                        if e.kind() == io::ErrorKind::InvalidData
+                            && fs::metadata(&pc_path).is_ok_and(|m| m.len() > 0)
+                        {
+                            let _ = crate::safe_file::set_aside(&pc_path, "damaged");
+                        }
+                    }
                 }
             }
         }
@@ -734,6 +775,7 @@ fn extract_signature(content: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tune::TuneValue;
     use std::env::temp_dir;
 
     #[test]
@@ -856,6 +898,94 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&temp);
+    }
+
+    /// A project with a tune in it, in `dir`.
+    fn project_with_a_tune(dir: &Path) -> Project {
+        let ini = dir.join("test.ini");
+        fs::write(&ini, "[MegaTune]\nsignature = \"TestECU 1.0\"").unwrap();
+        let mut project = Project::create("Kept", &ini, "TestECU 1.0", Some(dir)).unwrap();
+        let mut tune = TuneFile::new("TestECU 1.0");
+        tune.set_constant("reqFuel", TuneValue::Scalar(12.0));
+        project.current_tune = Some(tune);
+        project.save_current_tune().unwrap();
+        project
+    }
+
+    #[test]
+    fn a_project_with_a_cut_off_tune_is_refused_and_the_file_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = project_with_a_tune(dir.path());
+        let file = project.current_tune_path();
+        let whole = fs::read(&file).unwrap();
+        let half = &whole[..whole.len() - 12];
+        fs::write(&file, half).unwrap();
+
+        let e = Project::open(&project.path).unwrap_err().to_string();
+        assert!(e.contains("the end of the file is missing"), "{e}");
+        assert!(e.contains("without a tune"), "{e}");
+
+        let point = project.create_restore_point().unwrap();
+        let e = Project::open(&project.path).unwrap_err().to_string();
+        let name = point.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(e.contains(&name), "{e}");
+
+        assert_eq!(fs::read(&file).unwrap(), half, "the file is left as it was");
+        // Following the message opens the project again.
+        fs::copy(&point, &file).unwrap();
+        let open = Project::open(&project.path).unwrap();
+        assert!(matches!(
+            open.current_tune.unwrap().get_constant("reqFuel"),
+            Some(TuneValue::Scalar(v)) if *v == 12.0
+        ));
+        // As does moving the tune away.
+        fs::remove_file(&file).unwrap();
+        assert!(Project::open(&project.path).unwrap().current_tune.is_none());
+    }
+
+    #[test]
+    fn unreadable_pc_variables_are_kept_beside_the_new_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = project_with_a_tune(dir.path());
+        let pc = project.pc_variables_path();
+        fs::write(&pc, "<msq><page number=\"-1\"><constant name=\"a\">1").unwrap();
+
+        let open = Project::open(&project.path).unwrap();
+        assert!(open.current_tune.is_some());
+        assert!(!pc.exists());
+        let kept = fs::read_dir(pc.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .find(|n| n.starts_with("pcVariableValues.damaged-"));
+        assert!(kept.is_some());
+    }
+
+    #[test]
+    fn importing_a_damaged_tune_leaves_no_project_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let ts = dir.path().join("Bought");
+        fs::create_dir_all(ts.join("projectCfg")).unwrap();
+        fs::write(
+            ts.join("projectCfg/mainController.ini"),
+            "[MegaTune]\nsignature = \"TestECU 1.0\"\n",
+        )
+        .unwrap();
+        fs::write(
+            ts.join("projectCfg/project.properties"),
+            "projectName=Bought\n",
+        )
+        .unwrap();
+        fs::write(
+            ts.join("CurrentTune.msq"),
+            "<msq><versionInfo signature=\"TestECU 1.0\"/>",
+        )
+        .unwrap();
+        let target = dir.path().join("projects");
+        fs::create_dir_all(&target).unwrap();
+
+        let e = Project::import_tunerstudio(&ts, Some(&target)).unwrap_err();
+        assert!(e.to_string().contains("CurrentTune.msq"), "{e}");
+        assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
     }
 
     #[test]

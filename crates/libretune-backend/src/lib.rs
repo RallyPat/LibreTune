@@ -85,6 +85,8 @@ pub mod project_lifecycle;
 pub mod project_listing;
 pub mod project_mgmt;
 pub mod project_misc;
+#[cfg(test)]
+mod project_safety_tests;
 pub mod project_tune_sync;
 pub mod realtime_get;
 pub mod realtime_stream;

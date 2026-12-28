@@ -127,7 +127,14 @@ impl Backend {
         eprintln!("[INFO] OPENING PROJECT: {}", path);
         eprintln!("[INFO] ========================================");
 
-        let project = Project::open(&path).map_err(|e| format!("Failed to open project: {}", e))?;
+        let mut project =
+            Project::open(&path).map_err(|e| format!("Failed to open project: {}", e))?;
+        // The tune is needed even if the project says not to load it.
+        if project.current_tune.is_none() {
+            project
+                .load_current_tune()
+                .map_err(|e| format!("Failed to open project: {}", e))?;
+        }
 
         eprintln!("[INFO] Project opened: {}", project.config.name);
         eprintln!(
@@ -182,9 +189,11 @@ impl Backend {
                 c
             }
             Err(e) => {
-                // It's normal for this to not exist in new projects
+                // It's normal for this to not exist in new projects. One that
+                // is damaged is kept: adding a channel writes the file anew.
                 if math_channels_path.exists() {
-                    eprintln!("[WARN] Failed to load math_channels.json: {}", e);
+                    tracing::warn!("math_channels.json can't be read: {e}");
+                    let _ = libretune_core::safe_file::set_aside(&math_channels_path, "damaged");
                 }
                 Vec::new()
             }
@@ -230,34 +239,8 @@ impl Backend {
         *proj_guard = Some(project);
         drop(proj_guard);
 
-        // Always try to load CurrentTune.msq if it exists, even if project.current_tune wasn't set
-        let tune_to_load = if let Some(tune) = project_tune {
-            Some(tune)
-        } else {
-            // Try to load tune file directly if it wasn't auto-loaded
-            let tune_path = project_path.join("CurrentTune.msq");
-            if tune_path.exists() {
-                eprintln!("[INFO] Auto-loading tune file: {:?}", tune_path);
-                match TuneFile::load(&tune_path) {
-                    Ok(tune) => {
-                        eprintln!(
-                            "[INFO] ✓ Successfully loaded tune file with {} constants",
-                            tune.constants.len()
-                        );
-                        Some(tune)
-                    }
-                    Err(e) => {
-                        eprintln!("[WARN] Failed to load tune file: {}", e);
-                        None
-                    }
-                }
-            } else {
-                None
-            }
-        };
-
         // Initialize TuneCache and load project tune
-        if let Some(tune) = tune_to_load {
+        if let Some(tune) = project_tune {
             // Create TuneCache from definition
             let cache = TuneCache::from_definition(&def_clone);
             let mut cache_guard = self.tune_cache.lock().await;

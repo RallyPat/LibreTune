@@ -21,7 +21,8 @@ impl Backend {
         if let Some(ref mut project) = *proj_guard {
             // Copy the new INI to the project directory
             let project_ini_path = project.ini_path();
-            std::fs::copy(&ini_path, &project_ini_path)
+            std::fs::read(&ini_path)
+                .and_then(|ini| libretune_core::safe_file::write(&project_ini_path, ini))
                 .map_err(|e| format!("Failed to copy INI to project: {}", e))?;
 
             // Update project signature

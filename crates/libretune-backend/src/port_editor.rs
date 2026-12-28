@@ -42,7 +42,8 @@ pub fn save_port_editor_store(project: &Project, store: &PortEditorStore) -> Res
     }
     let json = serde_json::to_string_pretty(store)
         .map_err(|e| format!("Failed to serialize port editor store: {}", e))?;
-    std::fs::write(&path, json).map_err(|e| format!("Failed to write port editor store: {}", e))?;
+    libretune_core::safe_file::write(&path, json)
+        .map_err(|e| format!("Failed to write port editor store: {}", e))?;
     Ok(())
 }
 

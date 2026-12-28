@@ -350,6 +350,15 @@ impl TuneFile {
         // </page>
         // </msq>
 
+        // The search below takes whatever it finds, so the first half of a
+        // file would load as a tune with the rest of its values missing.
+        if msq_is_cut_off(content) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the end of the file is missing, so it wasn't saved completely",
+            ));
+        }
+
         let mut tune = TuneFile::default();
 
         // Extract signature from <versionInfo> tag (preferred) or <msq> attribute (fallback)
@@ -934,7 +943,7 @@ impl TuneFile {
             Some("json") | None => {
                 let content = serde_json::to_string_pretty(self)
                     .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-                fs::write(path, content)
+                crate::safe_file::write(path, content)
             }
             Some(ext) => Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -1145,7 +1154,7 @@ impl TuneFile {
 
         xml.push_str("</msq>\n");
 
-        fs::write(path, xml)
+        crate::safe_file::write(path, xml)
     }
 
     /// Update the modified timestamp
@@ -1285,7 +1294,7 @@ impl TuneFile {
         }
 
         xml.push_str("</msq>\n");
-        fs::write(path, xml)
+        crate::safe_file::write(path, xml)
     }
 
     /// Load PC variables from a separate file (pcVariableValues.msq format)
@@ -1301,6 +1310,19 @@ impl TuneFile {
             self.pc_variables.insert(name, value);
         }
         Ok(())
+    }
+}
+
+/// Whether an MSQ starts its `<msq>` element and never ends it.
+fn msq_is_cut_off(content: &str) -> bool {
+    let lower = content.to_ascii_lowercase();
+    let Some(start) = lower.find("<msq") else {
+        return false;
+    };
+    match lower[start..].find('>') {
+        None => true,
+        Some(end) if lower[start..start + end].ends_with('/') => false,
+        Some(end) => !lower[start + end..].contains("</msq"),
     }
 }
 
@@ -1495,6 +1517,41 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tune_cut_off_anywhere_is_refused() {
+        let mut tune = TuneFile::new("TestECU 1.0");
+        for i in 0..5 {
+            tune.set_constant_with_page(format!("c{i}"), TuneValue::Scalar(i as f64), 1);
+        }
+        tune.set_page(1, vec![1, 2, 3, 4]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.msq");
+        tune.save(&path).unwrap();
+        let whole = std::fs::read(&path).unwrap();
+        let end = whole.windows(6).rposition(|w| w == b"</msq>").unwrap();
+        for len in 0..=end {
+            std::fs::write(&path, &whole[..len]).unwrap();
+            assert!(TuneFile::load(&path).is_err(), "cut at {len} of {end}");
+        }
+        std::fs::write(&path, &whole).unwrap();
+        assert_eq!(TuneFile::load(&path).unwrap().constants.len(), 5);
+    }
+
+    /// What other programs leave out, or write another way, is still a tune.
+    #[test]
+    fn a_whole_tune_with_only_the_necessary_parts_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.msq");
+        for whole in [
+            "<msq><page number=\"1\"><constant name=\"a\">1</constant></page></msq>",
+            "<MSQ signature=\"x\"><page><constant name=\"a\">1</constant></page></MSQ>",
+            "<msq xmlns=\"http://www.msefi.com/:msq\"><versionInfo signature=\"x\"/></msq >",
+        ] {
+            std::fs::write(&path, whole).unwrap();
+            assert!(TuneFile::load(&path).is_ok(), "{whole}");
+        }
     }
 
     #[test]
