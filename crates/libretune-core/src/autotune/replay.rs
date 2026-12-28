@@ -395,7 +395,7 @@ pub const FOLDS: u64 = 5;
 ///
 /// For each held-out sample, ask what the mixture would have been had the
 /// proposal been in the table: fuel scales with VE and AFR inversely with fuel,
-/// so `afr_after = afr * current / proposed`. Then compare the distance to
+/// so `afr_after = afr * current / proposed` (for a trim, `100 +` each). Then compare the distance to
 /// target before and after. On the training data that would be circular; on
 /// held-out samples it is not, because a configuration that chased noise cannot
 /// have fitted these.
@@ -452,7 +452,14 @@ pub fn validate(
             let Some(&(current, proposed)) = by_cell.get(&(x, y)) else {
                 continue;
             };
-            if current <= 0.0 || proposed <= 0.0 {
+            // What the fuel would have been multiplied by: a VE cell is the
+            // fuel, a trim cell is percent added to it (0 is no change, and
+            // negative cells are ordinary).
+            let (was, would_be) = match config.table_kind {
+                TuneTableKind::Ve => (current, proposed),
+                TuneTableKind::FuelTrim { .. } => (100.0 + current, 100.0 + proposed),
+            };
+            if was <= 0.0 || would_be <= 0.0 {
                 continue;
             }
             let target = tables
@@ -464,7 +471,7 @@ pub fn validate(
                 .map_or(config.settings.target_afr, super::normalise_to_afr);
 
             let e0 = (afr - target).abs();
-            let e1 = (afr * current / proposed - target).abs();
+            let e1 = (afr * was / would_be - target).abs();
             before += e0;
             after += e1;
             scored += 1;
@@ -735,6 +742,31 @@ mod tests {
     fn validation_is_absent_when_there_is_nothing_to_score() {
         let report = replay(&steady_lean_log(3), &X, &Y, &tables(), &config());
         assert!(report.validation.is_none());
+    }
+
+    /// A trim is percent added to the fuel: scored as a VE value, a cell at 0
+    /// was never scored, and 5 to 10 counted as twice the fuel.
+    #[test]
+    fn a_trims_held_back_score_is_in_percent_of_fuel() {
+        let trim = ReplayConfig {
+            table_kind: TuneTableKind::FuelTrim {
+                min: -50.0,
+                max: 50.0,
+            },
+            ..config()
+        };
+        for start in [-8.0, 0.0, 5.0] {
+            let tables = AutoTuneReferenceTables {
+                ve_table: vec![vec![start; 3]; 3],
+                ..tables()
+            };
+            // 5 % lean everywhere: 5 % more fuel puts it right.
+            let score = replay(&steady_lean_log(600), &X, &Y, &tables, &trim)
+                .validation
+                .expect("the held-back samples are scored");
+            assert!(score.gain_pct > 90.0, "from {start}: {score:?}");
+            assert_eq!(score.worsened_pct, 0.0, "from {start}");
+        }
     }
 
     fn verdict(reason: Option<&'static str>, cell: Option<(usize, usize)>) -> SampleVerdict {
