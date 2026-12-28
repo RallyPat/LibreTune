@@ -723,8 +723,8 @@ impl Render for DynoView {
                                 .text_color(colors.muted)
                                 .child(
                                     "Add a dynamometer's export: a CSV, TXT or TSV file with an \
-                                     RPM column and power and/or torque columns (read as hp and \
-                                     lb·ft).",
+                                     RPM column and power and/or torque columns. One that names no \
+                                     unit is read as hp and lb·ft.",
                                 ),
                         )
                         .child(

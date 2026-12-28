@@ -8,6 +8,6 @@
 - Click a run to draw it. **Compare** on another draws it dashed, with the difference below.
 - The numbers show as hp and lb·ft, or kW and Nm.
 
-The files are read as horsepower and pound-feet. If your dynamometer exports kilowatts and newton-metres, change its export setting.
+A column's unit is read from its name, or from a row of units under it: kW, PS or hp, and Nm, kg·m or lb·ft. A file that names no unit is read as hp and lb·ft.
 
 Compare only runs from the same dyno, on the same day if you can. Another dyno, or other weather, can change the figures more than your tuning did.
