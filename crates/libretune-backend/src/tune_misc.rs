@@ -81,6 +81,10 @@ impl Backend {
         raw_data[..copy_len].copy_from_slice(&value.as_bytes()[..copy_len]);
         // Remaining bytes are already 0 (null padding)
 
+        // The connection first, as every other edit takes it: taken last, this
+        // and an edit running beside it waited for each other for good.
+        let mut conn_guard = self.connection.lock().await;
+
         // Write to TuneCache if available
         let mut cache_guard = self.tune_cache.lock().await;
         if let Some(cache) = cache_guard.as_mut() {
@@ -101,7 +105,6 @@ impl Backend {
         *self.tune_modified.lock().await = true;
 
         // Write to ECU if connected
-        let mut conn_guard = self.connection.lock().await;
         if let Some(conn) = conn_guard.as_mut() {
             let params = libretune_core::protocol::commands::WriteMemoryParams {
                 can_id: 0,

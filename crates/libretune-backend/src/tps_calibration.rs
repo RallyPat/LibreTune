@@ -95,8 +95,9 @@ impl Backend {
             .find(|c| def.output_channels.contains_key(*c))
             .map(|c| c.to_string());
 
-        let tune_guard = self.current_tune.lock().await;
+        // The cache before the tune, as every edit takes them.
         let cache_guard = self.tune_cache.lock().await;
+        let tune_guard = self.current_tune.lock().await;
         let read_scalar = |name: &str| -> Option<f64> {
             let named = tune_guard
                 .as_ref()

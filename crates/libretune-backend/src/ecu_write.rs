@@ -376,4 +376,34 @@ testInj = "E\x02\x01"
             assert_eq!(ecu_page(&session, page).await, cached(&session, page).await);
         }
     }
+
+    /// Two operations that take the same locks the other way round wait for
+    /// each other for good. While one waits for its first lock it must hold
+    /// none of the later ones.
+    #[tokio::test]
+    async fn waiting_for_an_earlier_lock_holds_no_later_one() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _, _ecu) = connected().await;
+
+        let connection = session.connection.lock().await;
+        let other = session.clone();
+        let edit = tokio::spawn(async move {
+            other
+                .update_constant_string("label".into(), "ab".into())
+                .await
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(session.tune_cache.try_lock().is_ok());
+        assert!(session.current_tune.try_lock().is_ok());
+        drop(connection);
+        edit.await.unwrap().unwrap();
+
+        let cache = session.tune_cache.lock().await;
+        let other = session.clone();
+        let read = tokio::spawn(async move { other.get_tps_calibration_info().await });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(session.current_tune.try_lock().is_ok());
+        drop(cache);
+        read.await.unwrap().unwrap();
+    }
 }
