@@ -1,0 +1,309 @@
+//! The link to the ECU stays in step and says what the ECU really did:
+//! controller commands, burns, page addressing and long reads, over
+//! `Connection` against the simulator.
+
+use libretune_core::ini::EcuDefinition;
+use libretune_core::protocol::{
+    commands::{ReadMemoryParams, WriteMemoryParams},
+    CommunicationChannel, Connection, ConnectionConfig, ProtocolError,
+};
+use libretune_core::simulator::{EcuSimulator, SimulatorChannel};
+use std::io::{self, Read, Write};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// Speeduino's way of declaring pages: the CAN id, then the page's number.
+const SPEEDUINO: &str = r#"
+[MegaTune]
+signature = "speeduino 202501"
+queryCommand = "Q"
+
+[TunerStudio]
+signature = "speeduino 202501"
+
+[PcVariables]
+tsCanId = bits, U08, [0:3], "CAN ID 0", "CAN ID 1"
+
+[Constants]
+messageEnvelopeFormat = msEnvelope_1.0
+endianness = little
+nPages = 3
+pageSize = 16, 16, 16
+pageIdentifier = "\$tsCanId\x01", "\$tsCanId\x02", "\$tsCanId\x03"
+pageReadCommand = "p%2i%2o%2c", "p%2i%2o%2c", "p%2i%2o%2c"
+pageValueWrite = "M%2i%2o%2c%v", "M%2i%2o%2c%v", "M%2i%2o%2c%v"
+burnCommand = "b%2i", "b%2i", "b%2i"
+blockReadTimeout = 300
+pageActivationDelay = 10
+blockingFactor = 251
+
+[OutputChannels]
+ochGetCommand = "r\$tsCanId\x30%2o%2c"
+ochBlockSize = 16
+rpm = scalar, U16, 4, "rpm", 1, 0
+"#;
+
+/// A big-endian INI in the shape MS3's have: the identifier is still the CAN
+/// id, then the table number.
+const MS3: &str = r#"
+[MegaTune]
+signature = "MS3 Format 0233.00 "
+queryCommand = "Q"
+
+[TunerStudio]
+signature = "MS3 Format 0233.00 "
+
+[PcVariables]
+tsCanId = bits, U08, [0:3], "CAN ID 0", "CAN ID 1"
+
+[Constants]
+messageEnvelopeFormat = msEnvelope_1.0
+endianness = big
+nPages = 2
+pageSize = 1024, 1024
+pageIdentifier = "\$tsCanId\x04", "\$tsCanId\x05"
+pageReadCommand = "r%2i%2o%2c", "r%2i%2o%2c"
+pageValueWrite = "w%2i%2o%2c%v", "w%2i%2o%2c%v"
+burnCommand = "b%2i", "b%2i"
+blockReadTimeout = 300
+blockingFactor = 2048
+
+[OutputChannels]
+ochGetCommand = "r\$tsCanId\x07%2o%2c"
+ochBlockSize = 16
+rpm = scalar, U16, 6, "rpm", 1, 0
+"#;
+
+/// The rusEFI family's way: page numbers as the bytes of a little-endian
+/// number, and commands of their own.
+const RUSEFI: &str = r#"
+[MegaTune]
+signature = "rusEFI main.2026.01.01.uaefi.1"
+queryCommand = "S"
+
+[TunerStudio]
+signature = "rusEFI main.2026.01.01.uaefi.1"
+maxUnusedRuntimeRange = 1000
+
+[Constants]
+messageEnvelopeFormat = msEnvelope_1.0
+endianness = little
+nPages = 2
+pageSize = 600, 16
+pageIdentifier = "\x00\x00", "\x00\x01"
+pageReadCommand = "R%2i%2o%2c", "R%2i%2o%2c"
+pageValueWrite = "C%2i%2o%2c%v", "C%2i%2o%2c%v"
+burnCommand = "B%2i", "B%2i"
+blockReadTimeout = 300
+pageActivationDelay = 10
+blockingFactor = 256
+
+[OutputChannels]
+ochGetCommand = "O%2o%2c"
+ochBlockSize = 600
+rpm = scalar, U16, 4, "rpm", 1, 0
+"#;
+
+/// FOME has one page, which its commands don't name.
+const FOME: &str = r#"
+[MegaTune]
+signature = "FOME main.2026.01.01.test.1"
+queryCommand = "S"
+
+[TunerStudio]
+signature = "FOME main.2026.01.01.test.1"
+
+[Constants]
+messageEnvelopeFormat = msEnvelope_1.0
+endianness = little
+nPages = 1
+pageSize = 600
+pageIdentifier = "\x00\x00"
+pageReadCommand = "R%2o%2c"
+burnCommand = "B"
+pageChunkWrite = "C%2o%2c%v"
+blockingFactor = 4000
+"#;
+
+/// Tests share the INI parser's global symbols.
+static SYMBOLS: Mutex<()> = Mutex::new(());
+
+fn parse(ini: &str) -> EcuDefinition {
+    let _symbols = SYMBOLS.lock().unwrap_or_else(|e| e.into_inner());
+    EcuDefinition::from_str(ini).expect("the test INI parses")
+}
+
+/// A channel that keeps what is sent over it.
+struct Tapped(SimulatorChannel, Arc<Mutex<Vec<Vec<u8>>>>);
+
+impl Read for Tapped {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl Write for Tapped {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.1.lock().unwrap().push(buf.to_vec());
+        self.0.write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl CommunicationChannel for Tapped {
+    fn set_timeout(&mut self, timeout: Duration) -> io::Result<()> {
+        self.0.set_timeout(timeout)
+    }
+    fn clear_input_buffer(&mut self) -> io::Result<()> {
+        self.0.clear_input_buffer()
+    }
+    fn clear_output_buffer(&mut self) -> io::Result<()> {
+        self.0.clear_output_buffer()
+    }
+    fn try_clone(&self) -> io::Result<Box<dyn CommunicationChannel>> {
+        self.0.try_clone()
+    }
+    fn bytes_to_read(&mut self) -> io::Result<u32> {
+        self.0.bytes_to_read()
+    }
+}
+
+struct Link {
+    conn: Connection,
+    sim: EcuSimulator,
+    sent: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
+impl Link {
+    fn to(ini: &str) -> Self {
+        let def = parse(ini);
+        let sim = EcuSimulator::from_definition(&def);
+        let mut link = Self {
+            conn: Self::connection(&def),
+            sim,
+            sent: Default::default(),
+        };
+        link.connect();
+        link
+    }
+
+    fn connection(def: &EcuDefinition) -> Connection {
+        let mut conn = Connection::with_protocol(
+            ConnectionConfig::default(),
+            def.protocol.clone(),
+            def.endianness,
+        );
+        conn.set_ecu_type(def.ecu_type);
+        conn
+    }
+
+    fn connect(&mut self) {
+        let channel = Tapped(self.sim.channel(), self.sent.clone());
+        self.conn
+            .connect_with_channel(Box::new(channel))
+            .expect("connects");
+        self.sent.lock().unwrap().clear();
+    }
+
+    /// The commands sent since the last call, without length and CRC.
+    fn commands(&self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut *self.sent.lock().unwrap())
+            .into_iter()
+            .map(|frame| frame[2..frame.len() - 4].to_vec())
+            .collect()
+    }
+
+    fn write(&mut self, page: u8, offset: u16, data: &[u8]) -> Result<(), ProtocolError> {
+        self.conn.write_memory(WriteMemoryParams {
+            can_id: 0,
+            page,
+            offset,
+            data: data.to_vec(),
+        })
+    }
+
+    fn read(&mut self, page: u8, offset: u16, length: u16) -> Result<Vec<u8>, ProtocolError> {
+        self.conn.read_memory(ReadMemoryParams {
+            can_id: 0,
+            page,
+            offset,
+            length,
+        })
+    }
+}
+
+/// The bytes each family gets, so a change to one can't move another's.
+#[test]
+fn page_commands_carry_the_identifier_as_the_ini_writes_it() {
+    // MegaSquirt: identifier as written, numbers big-endian.
+    let mut link = Link::to(MS3);
+    link.write(0, 0x0102, &[0xAA, 0xBB]).unwrap();
+    assert_eq!(link.read(0, 0x0102, 2).unwrap(), [0xAA, 0xBB]);
+    assert_eq!(link.read(1, 0x0102, 2).unwrap(), [0, 0], "another table");
+    assert_eq!(link.conn.get_realtime_data().unwrap().len(), 16);
+    link.conn
+        .burn(libretune_core::protocol::commands::BurnParams { can_id: 0, page: 1 })
+        .unwrap();
+    assert_eq!(
+        link.commands(),
+        [
+            b"w\x00\x04\x01\x02\x00\x02\xAA\xBB".to_vec(),
+            b"r\x00\x04\x01\x02\x00\x02".to_vec(),
+            b"r\x00\x05\x01\x02\x00\x02".to_vec(),
+            b"r\x00\x07\x00\x00\x00\x10".to_vec(),
+            b"b\x00\x05".to_vec(),
+        ]
+    );
+
+    // Speeduino: the same identifier shape, numbers little-endian.
+    let mut link = Link::to(SPEEDUINO);
+    link.write(1, 0x0003, &[0xAA]).unwrap();
+    link.read(1, 0x0003, 1).unwrap();
+    link.conn.send_burn_command().unwrap();
+    assert_eq!(
+        link.commands(),
+        [
+            b"M\x00\x02\x03\x00\x01\x00\xAA".to_vec(),
+            b"p\x00\x02\x03\x00\x01\x00".to_vec(),
+            b"b\x00\x02".to_vec(),
+        ]
+    );
+
+    // rusEFI, and epicEFI with the same declarations.
+    let mut link = Link::to(RUSEFI);
+    link.write(1, 0x0003, &[0xAA]).unwrap();
+    link.read(1, 0x0003, 1).unwrap();
+    assert_eq!(
+        link.commands(),
+        [
+            b"C\x00\x01\x03\x00\x01\x00\xAA".to_vec(),
+            b"R\x00\x01\x03\x00\x01\x00".to_vec(),
+        ]
+    );
+}
+
+/// The simulator has no commands without a page, so FOME's are only looked at.
+#[test]
+fn fomes_commands_name_no_page() {
+    let mut link = Link::to(FOME);
+    let _ = link.write(0, 0x0102, &[0xAA]);
+    link.commands();
+    let _ = link.read(0, 0x0102, 3);
+    assert_eq!(
+        link.commands().last().unwrap(),
+        &b"R\x02\x01\x03\x00".to_vec()
+    );
+}
+
+#[test]
+fn a_can_id_other_than_zero_goes_first_too() {
+    let ini = MS3.replace(
+        "[OutputChannels]",
+        "[ConstantsExtensions]\ndefaultValue = tsCanId, 1\n[OutputChannels]",
+    );
+    let mut link = Link::to(&ini);
+    link.read(0, 0, 1).unwrap();
+    assert_eq!(link.commands(), [b"r\x01\x04\x00\x00\x00\x01".to_vec()]);
+}

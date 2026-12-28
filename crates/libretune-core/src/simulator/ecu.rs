@@ -13,7 +13,7 @@ use super::starting_tune;
 use super::ve_model::{self, VeContext};
 use crate::ecu::EcuMemory;
 use crate::ini::{EcuDefinition, Endianness};
-use crate::protocol::{CommunicationChannel, EnvelopeOrder, Packet, ResponseCode};
+use crate::protocol::{CommandBuilder, CommunicationChannel, EnvelopeOrder, Packet, ResponseCode};
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::sync::{Arc, Mutex};
@@ -42,7 +42,7 @@ const RC_UNKNOWN_ERR: u8 = ResponseCode::UnrecognizedCommand.as_byte();
 /// timeout rather than a budget for the whole frame: a large frame arriving
 /// in steady chunks is not a stalled one, however long it takes in total.
 const FRAME_TIMEOUT: Duration = Duration::from_millis(400);
-/// The only `r` sub-command understood: "send output channels".
+/// Speeduino's `r` sub-command for "send output channels".
 const SUBCMD_OUTPUT_CHANNELS: u8 = 0x30;
 
 /// Page RAM plus its flash image.
@@ -164,10 +164,15 @@ struct Pipe {
     ///
     /// An INI's `pageIdentifier` entries are literal byte strings, not
     /// numbers — the bundled demo declares `\x00\x00`, `\x00\x01`,
-    /// `\x00\x02`. The client turns each into a `u16` and sends it as a
-    /// `%2i` parameter, so the simulator has to reverse the same mapping
-    /// rather than assume the identifier equals the page index.
-    page_ids: Vec<u16>,
+    /// `\x00\x02`, an MS3 `\$tsCanId\x04` — so the bytes on the wire are
+    /// compared with the INI's as they are, whatever its `endianness`.
+    page_ids: Vec<Vec<u8>>,
+    /// Whether pages are read with `r` and written with `w`, as MegaSquirt's
+    /// INIs declare it.
+    ms_pages: bool,
+    /// The table number `r` asks realtime data with: Speeduino's 0x30, or
+    /// what the INI's `ochGetCommand` has in its place.
+    och_table: u8,
     /// Which framing this ECU answers, taken from the definition.
     framing: Framing,
     /// Set once a frame has validated, which is what fixes [`Pipe::envelope`]
@@ -261,7 +266,21 @@ impl Pipe {
                 .unwrap_or_else(|| EcuSimulator::DEFAULT_VERSION.to_string()),
             auto_tick: true,
             last_auto_tick: None,
-            page_ids: def.map(page_identifiers).unwrap_or_default(),
+            page_ids: def
+                .map(|d| d.protocol.page_identifiers.clone())
+                .unwrap_or_default(),
+            ms_pages: def.is_some_and(|d| {
+                d.protocol
+                    .page_read_commands
+                    .iter()
+                    .any(|c| c.starts_with("r%2i"))
+            }),
+            och_table: def
+                .and_then(|d| d.protocol.och_get_command.as_deref())
+                .and_then(|c| CommandBuilder::new(true).build_och_command(c, 0).ok())
+                .filter(|c| c.first() == Some(&b'r'))
+                .and_then(|c| c.get(2).copied())
+                .unwrap_or(SUBCMD_OUTPUT_CHANNELS),
             framing: Framing::of(def),
             order_latched: false,
             partial_since: None,
@@ -279,17 +298,32 @@ impl Pipe {
         }
     }
 
-    /// Logical page for a wire identifier, or `None` when the dialect
-    /// declares identifiers and this is not one of them.
-    fn resolve_page(&self, id: u16) -> Option<u8> {
-        if let Some(index) = self.page_ids.iter().position(|known| *known == id) {
-            return u8::try_from(index).ok();
-        }
+    /// Logical page for the identifier in a command's second and third byte,
+    /// or `None` when the dialect declares identifiers and this is not one
+    /// of them.
+    fn resolve_page(&self, cmd: &[u8]) -> Option<u8> {
         // An INI that declares no identifiers addresses pages by index.
         if self.page_ids.is_empty() {
-            return u8::try_from(id).ok();
+            return u8::try_from(param_u16(cmd, 1, self.cmd_le)?).ok();
         }
-        None
+        let id = cmd.get(1..3)?;
+        let number = param_u16(cmd, 1, self.cmd_le)?;
+        let index = self.page_ids.iter().position(|known| match known[..] {
+            // Written as one byte, it is sent as a number like any other.
+            [byte] => u16::from(byte) == number,
+            _ => known == id,
+        })?;
+        u8::try_from(index).ok()
+    }
+
+    /// `(page, offset, count)` of a page read or write, or `None` for a page
+    /// this ECU doesn't have.
+    fn page_offset_count(&self, cmd: &[u8]) -> Option<(u8, u16, u16)> {
+        Some((
+            self.resolve_page(cmd)?,
+            param_u16(cmd, 3, self.cmd_le)?,
+            param_u16(cmd, 5, self.cmd_le)?,
+        ))
     }
 
     /// Drop an incomplete frame that stopped arriving, so the next command
@@ -345,22 +379,6 @@ impl Pipe {
     }
 }
 
-/// The wire identifier of each page, decoded exactly the way the client
-/// encodes it in [`crate::protocol::Connection::get_page_identifier`]: the
-/// INI's raw identifier bytes read as a little-endian `u16`.
-fn page_identifiers(def: &EcuDefinition) -> Vec<u16> {
-    def.protocol
-        .page_identifiers
-        .iter()
-        .enumerate()
-        .map(|(index, bytes)| match bytes.len() {
-            0 => index as u16,
-            1 => u16::from(bytes[0]),
-            _ => u16::from_le_bytes([bytes[0], bytes[1]]),
-        })
-        .collect()
-}
-
 /// Which framing this ECU speaks.
 ///
 /// Sniffing the wire cannot answer this. A fragment of a frame is
@@ -405,7 +423,7 @@ impl Framing {
 fn is_command_byte(b: u8) -> bool {
     matches!(
         b,
-        b'Q' | b'S' | b'A' | b'p' | b'M' | b'b' | b'r' | b'R' | b'C' | b'B' | b'k' | b'O'
+        b'Q' | b'S' | b'A' | b'p' | b'M' | b'b' | b'r' | b'R' | b'C' | b'B' | b'k' | b'O' | b'w'
     )
 }
 
@@ -420,7 +438,7 @@ fn plain_command_len(buf: &VecDeque<u8>, cmd_le: bool) -> Option<usize> {
         // cmd + %2i
         b'b' | b'B' => Some(3),
         // cmd + %2i + %2o + %2c + %v
-        b'M' | b'C' => {
+        b'M' | b'C' | b'w' => {
             if buf.len() < 7 {
                 return None;
             }
@@ -447,29 +465,10 @@ fn param_u16(bytes: &[u8], at: usize, cmd_le: bool) -> Option<u16> {
     })
 }
 
-/// `(page identifier, offset, count)` from a `p`/`M` command, or their
-/// rusEFI-family spellings `R`/`C`.
-///
-/// The identifier is returned as it arrived; only [`Pipe::resolve_page`]
-/// knows which logical page it names. Truncating it to a `u8` here is what
-/// made every page but the first unreachable — the demo INI's page 1 is
-/// identifier `0x0100`, not `1`.
-fn parse_page_offset_count(bytes: &[u8], cmd_le: bool) -> Option<(u16, u16, u16)> {
-    Some((
-        param_u16(bytes, 1, cmd_le)?,
-        param_u16(bytes, 3, cmd_le)?,
-        param_u16(bytes, 5, cmd_le)?,
-    ))
-}
-
-fn parse_page(bytes: &[u8], cmd_le: bool) -> Option<u16> {
-    param_u16(bytes, 1, cmd_le)
-}
-
-/// `(offset, len)` from an `r` command: `['r', canId, 0x30, offset, len]`.
+/// `(offset, len)` from an `r` command: `['r', canId, table, offset, len]`.
 /// Byte 1 is the CAN id, discarded exactly as the firmware discards it.
-fn parse_och_window(bytes: &[u8], cmd_le: bool) -> Option<(u16, u16)> {
-    if *bytes.get(2)? != SUBCMD_OUTPUT_CHANNELS {
+fn parse_och_window(bytes: &[u8], table: u8, cmd_le: bool) -> Option<(u16, u16)> {
+    if *bytes.get(2)? != table {
         return None;
     }
     Some((param_u16(bytes, 3, cmd_le)?, param_u16(bytes, 5, cmd_le)?))
@@ -595,15 +594,17 @@ fn respond(cmd: &[u8], pipe: &mut Pipe, enveloped: bool) -> Vec<u8> {
                 ok(pipe.och_block.clone())
             }
         }
-        b'p' | b'R' => match parse_page_offset_count(cmd, pipe.cmd_le)
-            .and_then(|(id, offset, count)| Some((pipe.resolve_page(id)?, offset, count)))
-        {
+        b'p' | b'R' => match pipe.page_offset_count(cmd) {
             Some((page, offset, count)) => ok(pipe.memory.read(page, offset, count)),
             None => status(RC_RANGE_ERR),
         },
-        b'M' | b'C' => {
-            let wrote = parse_page_offset_count(cmd, pipe.cmd_le)
-                .and_then(|(id, offset, count)| Some((pipe.resolve_page(id)?, offset, count)))
+        b'r' if pipe.ms_pages && pipe.page_offset_count(cmd).is_some() => {
+            let (page, offset, count) = pipe.page_offset_count(cmd).expect("checked above");
+            ok(pipe.memory.read(page, offset, count))
+        }
+        b'M' | b'C' | b'w' if cmd_byte != b'w' || pipe.ms_pages => {
+            let wrote = pipe
+                .page_offset_count(cmd)
                 .and_then(|(page, offset, count)| {
                     // The declared range has to actually be there. Falling
                     // back to an empty slice acknowledged a truncated write
@@ -620,8 +621,8 @@ fn respond(cmd: &[u8], pipe: &mut Pipe, enveloped: bool) -> Vec<u8> {
             }
         }
         b'b' | b'B' => {
-            let burned = parse_page(cmd, pipe.cmd_le)
-                .and_then(|id| pipe.resolve_page(id))
+            let burned = pipe
+                .resolve_page(cmd)
                 .map(|page| {
                     pipe.memory.burn(page);
                 })
@@ -651,9 +652,7 @@ fn respond(cmd: &[u8], pipe: &mut Pipe, enveloped: bool) -> Vec<u8> {
             }
             None => status(RC_RANGE_ERR),
         },
-        b'k' => match parse_page_offset_count(cmd, pipe.cmd_le)
-            .and_then(|(id, offset, count)| Some((pipe.resolve_page(id)?, offset, count)))
-        {
+        b'k' => match pipe.page_offset_count(cmd) {
             Some((page, offset, count)) => {
                 let mut hasher = crc32fast::Hasher::new();
                 hasher.update(&pipe.memory.read(page, offset, count));
@@ -669,7 +668,7 @@ fn respond(cmd: &[u8], pipe: &mut Pipe, enveloped: bool) -> Vec<u8> {
             }
             None => ok(Vec::new()),
         },
-        b'r' => match parse_och_window(cmd, pipe.cmd_le) {
+        b'r' => match parse_och_window(cmd, pipe.och_table, pipe.cmd_le) {
             Some((offset, len)) => {
                 pipe.on_och_request();
                 pipe.auto_tick();

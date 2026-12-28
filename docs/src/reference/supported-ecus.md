@@ -8,7 +8,9 @@ LibreTune reads the ECU's INI definition and builds its menus from it. Any ECU w
 | rusEFI | Yes | Yes | Yes |
 | FOME | Yes | Yes | Yes |
 | epicEFI | Yes | Yes | Yes |
-| MegaSquirt MS2, MS3 | Yes | Less tested | No |
+| MegaSquirt MS2, MS3 | Experimental | Experimental | No |
+
+MegaSquirt support is experimental: it follows the definition files and hasn't been tried on a real ECU yet. Save a backup of the ECU's tune with your usual software first, and check what LibreTune writes.
 
 rusEFI, FOME and epicEFI are separate projects with separate definitions. One's definition doesn't fit another's firmware.
 

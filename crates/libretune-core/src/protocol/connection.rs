@@ -1682,20 +1682,17 @@ impl Connection {
 
     /// Get page identifier for a page index (used in protocol commands)
     /// Returns the 16-bit page identifier from INI, or page index if not defined
+    ///
+    /// An INI's `pageIdentifier` is the two bytes to send, in the order they
+    /// are written (`"\$tsCanId\x04"` is the CAN id, then the table number),
+    /// whatever the byte order of numbers is. The command builder writes `%2i`
+    /// as a number in the ECU's byte order, so the bytes are read in that same
+    /// order here and come out as they were.
     fn get_page_identifier(&self, page_index: u8) -> u16 {
         self.protocol_settings
             .as_ref()
             .and_then(|p| p.page_identifiers.get(page_index as usize))
-            .map(|bytes| {
-                // Page identifier is stored as raw bytes, interpret as little-endian u16
-                if bytes.len() >= 2 {
-                    u16::from_le_bytes([bytes[0], bytes[1]])
-                } else if bytes.len() == 1 {
-                    bytes[0] as u16
-                } else {
-                    page_index as u16
-                }
-            })
+            .and_then(|bytes| self.command_builder.page_identifier(bytes))
             .unwrap_or(page_index as u16)
     }
 
@@ -1739,8 +1736,9 @@ impl Connection {
                 return Err(ProtocolError::InvalidResponse);
             }
 
+            // Any of the success codes: MegaSquirt has its own for page data.
             let status = payload[0];
-            if status != 0 {
+            if !super::ResponseCode::from_byte(status).is_ok() {
                 return Err(ProtocolError::ProtocolError(format!(
                     "Read error, status: {}",
                     status
@@ -2021,10 +2019,8 @@ impl Connection {
         };
 
         // Take the identifier the same way the read and write paths do rather
-        // than deriving it. `get_page_identifier` decodes the INI's declared
-        // bytes little-endian and `build_command` re-encodes them the same way,
-        // so the two inversions cancel and the bytes leave in the order the
-        // firmware expects. Computing `page + 1` here instead produced
+        // than deriving it, so its bytes leave in the order the INI has them.
+        // Computing `page + 1` here instead produced
         // `[64, 01, 00]` where the ECU wanted `[64, 00, 01]`, and it answered
         // by not answering at all.
         let page_id = self.get_page_identifier(page);
