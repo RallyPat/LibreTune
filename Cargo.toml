@@ -32,7 +32,9 @@ thiserror = "2.0"
 anyhow = "1.0"
 
 # Logging/tracing
-tracing = "0.1"
+# "log": with no tracing subscriber (the app has none) events go to `log`.
+tracing = { version = "0.1", features = ["log"] }
+log = "0.4"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # CRC for protocol

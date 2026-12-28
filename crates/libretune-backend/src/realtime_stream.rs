@@ -676,19 +676,10 @@ fn stream_context_filter(
     names
 }
 
-/// Append a line to the stream's diagnostic log, `/tmp/libretune-stream.log`.
+/// Log what the stream is doing. For `LIBRETUNE_LOG=debug` only: some lines
+/// come every second.
 pub fn stream_log(msg: &str) {
-    use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open("/tmp/libretune-stream.log")
-    {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default();
-        let _ = writeln!(f, "[{:.3}] {}", now.as_secs_f64(), msg);
-    }
+    tracing::debug!("stream: {msg}");
 }
 
 impl Backend {
@@ -1209,7 +1200,7 @@ impl Backend {
                                 let n = ERR_STREAM_LOG
                                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                                 if n < 10 || n.is_multiple_of(50) {
-                                    stream_log(&format!("stream error #{}: {}", n, e));
+                                    tracing::warn!("stream error #{n}: {e}");
                                 }
                             }
                             app_state.host.emit(Event::RealtimeError(e.clone()));

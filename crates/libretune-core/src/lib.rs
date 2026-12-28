@@ -39,6 +39,15 @@
 // Allow missing docs on internal/test modules
 #![allow(missing_docs)]
 
+// What is printed goes to the log: a packaged app has no console.
+// Tests print as usual.
+#[cfg(not(test))]
+macro_rules! eprintln {
+    ($($arg:tt)*) => {
+        $crate::printed::line(module_path!(), format_args!($($arg)*))
+    };
+}
+
 pub mod action_scripting;
 pub mod agent;
 pub mod autotune;
@@ -69,6 +78,7 @@ pub mod manual;
 pub mod pin_conflict;
 pub mod plugin_api;
 pub mod plugin_system;
+pub mod printed;
 pub mod project;
 pub mod protocol;
 pub mod realtime;

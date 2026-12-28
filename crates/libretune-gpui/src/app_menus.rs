@@ -175,6 +175,7 @@ actions!(
         // Help (M8)
         UserManual,
         KeyboardShortcuts,
+        ShowLogFiles,
     ]
 );
 
@@ -364,6 +365,8 @@ pub fn menus(os: OperatingSystem, tool_entries: &[Entry], lang: &str) -> Vec<Men
         MenuItem::action(l("menu:help.tour"), TourWindow),
         MenuItem::action(l("menu:help.userManual"), UserManual),
         MenuItem::action(l("menu:help.keyboardShortcuts"), KeyboardShortcuts),
+        MenuItem::separator(),
+        MenuItem::action(l("menu:help.showLogFiles"), ShowLogFiles),
     ];
     if !mac {
         help.extend([

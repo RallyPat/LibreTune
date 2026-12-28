@@ -3,6 +3,15 @@
 // No console window beside a release build on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+// What is printed goes to the log: a packaged app has no console.
+// Tests print as usual.
+#[cfg(not(test))]
+macro_rules! eprintln {
+    ($($arg:tt)*) => {
+        libretune_core::printed::line(module_path!(), format_args!($($arg)*))
+    };
+}
+
 mod about;
 mod afr_cal_view;
 mod afr_delay_view;
@@ -94,17 +103,17 @@ use crate::look::{AppData, Density, Look, Mode, TextSize};
 use crate::workspace::Workspace;
 
 fn main() {
-    log_output::install();
+    let paths = Paths::for_this_app();
+    let app_data = paths.app_data.clone();
+    log_output::install(&app_data);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("libretune-backend")
         .build()
         .expect("start the backend's tokio runtime");
-    let paths = Paths::for_this_app();
-    let app_data = paths.app_data.clone();
-    // A crash is reported at the next start.
-    crash::install(app_data.clone());
+    // A crash is reported at the next start, one in the background at once.
     let last_crash = crash::take(&app_data);
+    let background_crashes = crash::install(app_data.clone());
     // The assistant's API key is in the system keychain. A run on scratch
     // data never touches it.
     // Debug builds: LIBRETUNE_DEBUG_KEYCHAIN=off does the same for a run on
@@ -209,6 +218,12 @@ fn main() {
                 if screenshot_run() {
                     pass_clicks_through(window);
                 }
+                crash::show_background(
+                    background_crashes,
+                    cx.global::<AppData>().0.clone(),
+                    window.window_handle(),
+                    cx,
+                );
                 if let Some(details) = last_crash {
                     notify::error_dialog(
                         window.window_handle(),
@@ -256,6 +271,11 @@ fn main() {
                     cx.background_executor()
                         .timer(std::time::Duration::from_secs(2))
                         .await;
+                    // =background: on another thread, which the app survives.
+                    if std::env::var("LIBRETUNE_DEBUG_PANIC").as_deref() == Ok("background") {
+                        let _ = std::thread::spawn(|| panic!("a test crash in the background"));
+                        return;
+                    }
                     panic!("a test crash (LIBRETUNE_DEBUG_PANIC)");
                 })
                 .detach();

@@ -51,3 +51,13 @@ LibreTune draws with the graphics card, through Vulkan or OpenGL.
 ## LibreTune crashed
 
 It shows a report the next time it starts. **Copy for Bug Report** copies it, for an [issue on GitHub](https://github.com/RallyPat/LibreTune/issues). Your changes up to the crash are kept.
+
+If only a part of it stops, LibreTune keeps running and shows the report right away. Restart it when you can.
+
+## Reporting a problem
+
+LibreTune writes what it does to a log file, a new one each time it starts. **Help › Show Log Files** opens their folder; the newest file is last by name. Attach it to your [issue on GitHub](https://github.com/RallyPat/LibreTune/issues), with what you did and what happened.
+
+The files stay on your computer unless you share them. Your home folder is written as `~`, but the names of your projects and tunes are in them, so have a look before you post one. The last ten runs are kept.
+
+For more detail, start LibreTune with `LIBRETUNE_LOG=debug` set.
