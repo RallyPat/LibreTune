@@ -136,7 +136,10 @@ impl Layout {
 }
 
 /// A per-project file: `<app_data>/<folder>/<project>.json`, the project key
-/// made safe for a file name.
+/// made safe for a file name. Letters outside ASCII all become `_`, so a key
+/// with any also gets a hash of the whole key: two such projects would share
+/// a file otherwise. The file one had before the hash goes to the first of
+/// them opened.
 pub fn project_file(app_data: &Path, folder: &str, project_key: &str) -> PathBuf {
     let safe: String = project_key
         .chars()
@@ -148,7 +151,24 @@ pub fn project_file(app_data: &Path, folder: &str, project_key: &str) -> PathBuf
             }
         })
         .collect();
-    app_data.join(folder).join(format!("{safe}.json"))
+    let folder = app_data.join(folder);
+    let plain = folder.join(format!("{safe}.json"));
+    if project_key.is_ascii() {
+        return plain;
+    }
+    let file = folder.join(format!("{safe}-{:016x}.json", stable_hash(project_key)));
+    if !file.exists() && plain.exists() {
+        let _ = std::fs::rename(&plain, &file);
+    }
+    file
+}
+
+/// FNV-1a: the standard library's hash may change between Rust versions,
+/// and these are file names.
+fn stable_hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
 }
 
 /// The sidebar folders open in one project (`sidebar/<project>.json`).
@@ -234,8 +254,8 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::{
-        clamp_sidebar, title_fit, Layout, OpenFolders, SavedWindow, Side, WindowState,
-        SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN,
+        clamp_sidebar, project_file, title_fit, Layout, OpenFolders, SavedWindow, Side,
+        WindowState, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN,
     };
 
     fn at(x: f32, y: f32) -> SavedWindow {
@@ -246,6 +266,36 @@ mod tests {
             height: 800.0,
             state: WindowState::Normal,
         }
+    }
+
+    #[test]
+    fn projects_named_in_other_alphabets_keep_their_own_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |key: &str| project_file(dir.path(), "locks", key);
+        let folder = dir.path().join("locks");
+
+        // As it always was, so nobody loses a layout.
+        assert_eq!(
+            file("project-Track Car_2.1"),
+            folder.join("project-Track_Car_2.1.json")
+        );
+
+        // Same length, other letters.
+        assert_ne!(file("project-Нива"), file("project-Лада"));
+        assert_eq!(file("project-Нива"), file("project-Нива"));
+
+        // The file from before goes to one of them, and stays there.
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("project-____.json"), "mine").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(file("project-Нива")).unwrap(),
+            "mine"
+        );
+        assert!(!file("project-Лада").exists());
+        assert_eq!(
+            std::fs::read_to_string(file("project-Нива")).unwrap(),
+            "mine"
+        );
     }
 
     #[test]
