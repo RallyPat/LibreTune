@@ -211,7 +211,7 @@ impl Backend {
 mod tests {
     use super::{kept, UnsentEdits};
     use crate::events::{Event, TuneSource};
-    use crate::test_fixtures::{connect_simulator, ecu_page, parse, INI_SYMBOLS};
+    use crate::test_fixtures::{connect_simulator, ecu_page, make_project, parse, INI_SYMBOLS};
     use crate::testing::RecordingHost;
     use crate::Backend;
     use libretune_core::protocol::ConnectionConfig;
@@ -343,6 +343,24 @@ testInj = "E\x02\x01"
         assert!(!session.sync_ecu_data().await.unwrap().still_unburned);
         ecu.reboot();
         assert_eq!(ecu_page(&session, 1).await[4..8], [42; 4]);
+    }
+
+    /// Opening a project closes the link too.
+    #[tokio::test]
+    async fn an_edit_is_still_unburned_after_opening_a_project() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _, ecu) = connected().await;
+        session
+            .update_constant("reqFuel".into(), 42.0)
+            .await
+            .unwrap();
+        let (_dir, project) = make_project(TWO_PAGES);
+        session
+            .open_project(project.path.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+        reconnect(&session, &ecu).await;
+        assert!(session.sync_ecu_data().await.unwrap().still_unburned);
     }
 
     /// The ECU lost the edit at power-off, so nothing is waiting for a burn.
