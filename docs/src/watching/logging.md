@@ -18,7 +18,7 @@ Press **Space**, or **ECU › Add Marker**, while recording to mark a moment: a 
 
 ## Sample rate and channels
 
-20 samples a second is a good rate for tuning. Higher rates catch quicker changes and make bigger files.
+20 samples a second is a good rate for tuning. Higher rates catch quicker changes and make bigger files: the ECU is then asked that often while you record. A slow link may not keep up, and the log has fewer samples than asked for.
 
 **Settings › Data logging** chooses which channels are recorded, saves a CSV beside each log if you want one, and can ask for a name when a log stops.
 

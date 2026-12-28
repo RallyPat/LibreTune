@@ -9,6 +9,7 @@ pub mod format;
 pub mod lens;
 pub mod ltlog;
 pub mod mlg;
+pub mod pace;
 mod playback;
 mod recorder;
 pub mod view;
