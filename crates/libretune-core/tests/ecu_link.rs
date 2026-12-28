@@ -207,6 +207,12 @@ impl Link {
         self.sent.lock().unwrap().clear();
     }
 
+    /// A new connection to the same, still running, ECU.
+    fn reconnect(&mut self, ini: &str) {
+        self.conn = Self::connection(&parse(ini));
+        self.connect();
+    }
+
     /// The commands sent since the last call, without length and CRC.
     fn commands(&self) -> Vec<Vec<u8>> {
         std::mem::take(&mut *self.sent.lock().unwrap())
@@ -290,6 +296,123 @@ fn a_late_answer_is_not_taken_for_the_next_one() {
     assert_eq!(link.conn.get_realtime_data().unwrap().len(), 16);
 }
 
+#[test]
+fn a_burn_the_ecu_refuses_is_an_error_and_the_page_stays_marked() {
+    let mut link = Link::to(SPEEDUINO);
+    link.conn.send_burn_command().unwrap();
+    link.write(1, 0, &[42]).unwrap();
+
+    link.sim.refuse_burns(&[0x86]);
+    let err = link.conn.send_burn_command().unwrap_err();
+    assert!(
+        matches!(err, ProtocolError::BurnFailed { page: 1, .. }),
+        "{err}"
+    );
+    assert_eq!(link.conn.dirty_pages(), [1]);
+
+    link.conn.send_burn_command().unwrap();
+    assert!(link.conn.dirty_pages().is_empty());
+    link.sim.reboot();
+    assert_eq!(link.read(1, 0, 1).unwrap(), [42]);
+}
+
+#[test]
+fn a_burn_without_an_answer_is_an_error_and_the_page_stays_marked() {
+    let mut link = Link::to(SPEEDUINO);
+    link.conn.send_burn_command().unwrap();
+    link.write(1, 0, &[42]).unwrap();
+    link.sim.script_answers(&[AnswerFate::Lost]);
+
+    let err = link.conn.send_burn_command().unwrap_err();
+
+    assert!(
+        matches!(err, ProtocolError::BurnFailed { page: 1, .. }),
+        "{err}"
+    );
+    assert_eq!(link.conn.dirty_pages(), [1]);
+    link.conn.send_burn_command().unwrap();
+    assert!(link.conn.dirty_pages().is_empty());
+}
+
+#[test]
+fn one_refused_page_doesnt_keep_the_others_out_of_flash() {
+    let mut link = Link::to(SPEEDUINO);
+    link.write(2, 0, &[9]).unwrap();
+    // The edited page burns first, then the ones that may have changed.
+    link.sim.refuse_burns(&[]);
+    link.conn.set_auto_burn_on_page_change(false);
+    link.write(0, 0, &[8]).unwrap();
+    link.sim.refuse_burns(&[0x84]);
+
+    let err = link.conn.send_burn_command().unwrap_err();
+
+    assert!(
+        matches!(err, ProtocolError::BurnFailed { page: 0, .. }),
+        "{err}"
+    );
+    assert_eq!(link.sim.burned_pages(), [2, 1]);
+    assert_eq!(link.conn.dirty_pages(), [0]);
+}
+
+#[test]
+fn a_refused_auto_burn_doesnt_drop_the_edit_that_set_it_off() {
+    let mut link = Link::to(SPEEDUINO);
+    link.write(1, 0, &[5]).unwrap();
+    link.sim.refuse_burns(&[0x85]);
+    link.write(2, 0, &[6]).unwrap();
+    assert_eq!(link.read(2, 0, 1).unwrap(), [6]);
+    assert_eq!(link.conn.dirty_pages(), [1, 2]);
+}
+
+#[test]
+fn the_first_burn_after_connecting_takes_every_page_and_the_next_only_changes() {
+    let mut link = Link::to(SPEEDUINO);
+    link.write(1, 0, &[42]).unwrap();
+    link.reconnect(SPEEDUINO);
+    assert!(link.conn.dirty_pages().is_empty(), "nothing written here");
+
+    link.conn.send_burn_command().unwrap();
+
+    assert_eq!(link.sim.burned_pages(), [0, 1, 2]);
+    link.sim.reboot();
+    assert_eq!(link.read(1, 0, 1).unwrap(), [42]);
+
+    link.write(2, 0, &[1]).unwrap();
+    link.conn.send_burn_command().unwrap();
+    assert_eq!(link.sim.burned_pages(), [0, 1, 2, 2]);
+}
+
+#[test]
+fn a_page_whose_write_got_no_answer_is_burned_too() {
+    let mut link = Link::to(SPEEDUINO);
+    link.conn.send_burn_command().unwrap();
+    link.sim.script_answers(&[AnswerFate::Lost]);
+    assert!(link.write(1, 0, &[42]).is_err());
+
+    link.conn.send_burn_command().unwrap();
+
+    link.sim.reboot();
+    assert_eq!(link.read(1, 0, 1).unwrap(), [42], "it had landed");
+}
+
+/// Without an envelope nothing answers a burn, and that is no error. Between
+/// pages the wait ends once the ECU answers again.
+#[test]
+fn a_plain_protocol_burn_needs_no_answer() {
+    let plain = SPEEDUINO.replace("messageEnvelopeFormat = msEnvelope_1.0\n", "");
+    let mut link = Link::to(&plain);
+    assert!(!link.conn.is_modern_protocol());
+    let started = Instant::now();
+
+    link.conn.send_burn_command().unwrap();
+
+    assert_eq!(link.sim.burned_pages(), [0, 1, 2]);
+    assert!(
+        started.elapsed() < Duration::from_millis(4500),
+        "not the full wait for each page"
+    );
+}
+
 /// The bytes each family gets, so a change to one can't move another's.
 #[test]
 fn page_commands_carry_the_identifier_as_the_ini_writes_it() {
@@ -324,6 +447,8 @@ fn page_commands_carry_the_identifier_as_the_ini_writes_it() {
             b"M\x00\x02\x03\x00\x01\x00\xAA".to_vec(),
             b"p\x00\x02\x03\x00\x01\x00".to_vec(),
             b"b\x00\x02".to_vec(),
+            b"b\x00\x01".to_vec(),
+            b"b\x00\x03".to_vec(),
         ]
     );
 

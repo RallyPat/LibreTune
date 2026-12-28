@@ -51,6 +51,11 @@ pub enum ProtocolError {
         message: String,
     },
 
+    /// The ECU refused a burn, or never confirmed it: the page is not (known
+    /// to be) in flash.
+    #[error("the ECU didn't burn page {page}: {reason}")]
+    BurnFailed { page: u8, reason: String },
+
     #[error("Buffer overflow: packet too large")]
     BufferOverflow,
 

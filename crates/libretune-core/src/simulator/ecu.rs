@@ -181,6 +181,11 @@ struct Pipe {
     fates: VecDeque<AnswerFate>,
     /// An answer held back by [`AnswerFate::Late`].
     held: Vec<u8>,
+    /// Codes the coming burns are refused with. See
+    /// [`EcuSimulator::refuse_burns`].
+    burn_refusals: VecDeque<u8>,
+    /// Every page burned, in order.
+    burned: Vec<u8>,
     /// Which framing this ECU answers, taken from the definition.
     framing: Framing,
     /// Set once a frame has validated, which is what fixes [`Pipe::envelope`]
@@ -307,6 +312,8 @@ impl Pipe {
                 .unwrap_or(SUBCMD_OUTPUT_CHANNELS),
             fates: VecDeque::new(),
             held: Vec::new(),
+            burn_refusals: VecDeque::new(),
+            burned: Vec::new(),
             framing: Framing::of(def),
             order_latched: false,
             partial_since: None,
@@ -654,10 +661,14 @@ fn respond(cmd: &[u8], pipe: &mut Pipe, enveloped: bool) -> Vec<u8> {
             }
         }
         b'b' | b'B' => {
+            if let Some(code) = pipe.burn_refusals.pop_front() {
+                return status(code);
+            }
             let burned = pipe
                 .resolve_page(cmd)
                 .map(|page| {
                     pipe.memory.burn(page);
+                    pipe.burned.push(page);
                 })
                 .is_some();
             if enveloped {
@@ -1060,6 +1071,19 @@ impl EcuSimulator {
     pub fn script_answers(&self, fates: &[AnswerFate]) {
         let mut p = self.pipe.lock().unwrap_or_else(|e| e.into_inner());
         p.fates = fates.iter().copied().collect();
+    }
+
+    /// Refuse the next burns, each with one of `codes`, and leave their pages
+    /// out of flash. (The plain protocol has no answer to refuse with.)
+    pub fn refuse_burns(&self, codes: &[u8]) {
+        let mut p = self.pipe.lock().unwrap_or_else(|e| e.into_inner());
+        p.burn_refusals = codes.iter().copied().collect();
+    }
+
+    /// Every page burned so far, in order.
+    pub fn burned_pages(&self) -> Vec<u8> {
+        let p = self.pipe.lock().unwrap_or_else(|e| e.into_inner());
+        p.burned.clone()
     }
 
     /// Answer the tooth logger's commands (`H` start, `h` stop, `T` read)
