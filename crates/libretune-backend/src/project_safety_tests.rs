@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use libretune_core::project::Project;
 use libretune_core::protocol::ConnectionConfig;
 use libretune_core::simulator::EcuSimulator;
 use libretune_core::tune::{TuneFile, TuneValue};
@@ -20,7 +21,6 @@ use crate::Backend;
 /// 20, 30, 40.
 const PAGE: [u8; 16] = [120, 3, 10, 20, 30, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7];
 
-#[allow(dead_code)]
 struct Open {
     session: Arc<Backend>,
     host: Arc<RecordingHost>,
@@ -226,6 +226,169 @@ async fn an_edit_made_just_before_reading_the_ecu_is_kept() {
 
     let tune = a.session.current_tune.lock().await;
     assert_eq!(tune.as_ref().unwrap().pages[&0][2..6], [99, 20, 30, 40]);
+    let saved = TuneFile::load(a.path.join("CurrentTune.msq")).unwrap();
+    assert_eq!(saved.pages[&0][2..6], [99, 20, 30, 40]);
+}
+
+/// The ways out of an open project.
+#[derive(Debug, Clone, Copy)]
+enum Way {
+    Close,
+    Open,
+    Create,
+    Import,
+    Demo,
+}
+
+const WAYS: [Way; 5] = [Way::Close, Way::Open, Way::Create, Way::Import, Way::Demo];
+
+/// The definition of the project gone to: other settings, elsewhere.
+fn other_ini() -> String {
+    TEST_INI.replace("loader test 1", "other 9")
+}
+
+/// Leave `a`'s project; the path of the one gone to, if it is one.
+async fn leave(a: &Open, way: Way) -> crate::BackendResult<Option<PathBuf>> {
+    let s = &a.session;
+    let elsewhere = a.dir.path().join(format!("{way:?}"));
+    std::fs::create_dir_all(elsewhere.join("projectCfg")).unwrap();
+    let ini = elsewhere.join("projectCfg/mainController.ini");
+    std::fs::write(&ini, other_ini()).unwrap();
+    Ok(match way {
+        Way::Close => {
+            s.close_project().await?;
+            None
+        }
+        Way::Open => {
+            let b = Project::create("Car D", &ini, "other 9", Some(&elsewhere)).unwrap();
+            s.open_project(text(&b.path)).await?;
+            Some(b.path)
+        }
+        Way::Create => {
+            s.init_ini_repository().await.unwrap();
+            let id = s.import_ini(text(&ini)).await.unwrap().id;
+            Some(
+                s.create_project("Car B".into(), id, None)
+                    .await?
+                    .path
+                    .into(),
+            )
+        }
+        Way::Import => {
+            std::fs::write(
+                elsewhere.join("projectCfg/project.properties"),
+                "projectName=Car C\n",
+            )
+            .unwrap();
+            let info = s.import_tunerstudio_project(text(&elsewhere)).await?;
+            Some(info.path.into())
+        }
+        Way::Demo => {
+            s.set_demo_mode(true).await?;
+            None
+        }
+    })
+}
+
+#[tokio::test]
+async fn every_way_out_of_a_project_saves_it_and_takes_nothing_along() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    for way in WAYS {
+        let a = open_project().await;
+        a.session
+            .add_checkpoint("before dyno".into())
+            .await
+            .unwrap();
+        // Changed within the two seconds before the next autosave.
+        update_constant_array_internal(&a.session, "veRow", vec![99.0, 20.0, 30.0, 40.0])
+            .await
+            .unwrap();
+
+        let next = leave(&a, way).await.unwrap();
+
+        let saved = TuneFile::load(a.path.join("CurrentTune.msq")).unwrap();
+        assert_eq!(saved.pages[&0][2..6], [99, 20, 30, 40], "{way:?}");
+        let history = std::fs::read_to_string(a.path.join("history.json")).unwrap();
+        assert!(history.contains("before dyno"), "{way:?}");
+        assert!(!*a.session.tune_modified.lock().await, "{way:?}");
+        if let Some(tune) = a.session.current_tune.lock().await.as_ref() {
+            assert_ne!(tune.signature, "loader test 1", "{way:?}");
+            assert!(!tune.constants.contains_key("reqFuel"), "{way:?}");
+        }
+        let path = a.session.current_tune_path.lock().await.clone();
+        assert!(
+            path.is_none_or(|p| !p.starts_with(&a.path)),
+            "{way:?}: a save would still go to the old project"
+        );
+
+        // Whatever the session does next leaves the old project alone.
+        let files = |name: &str| std::fs::read(a.path.join(name)).unwrap();
+        let before = (files("CurrentTune.msq"), files("history.json"));
+        a.session.mark_tune_modified().await.unwrap();
+        a.session.autosave_tune().await.unwrap();
+        assert!(
+            before == (files("CurrentTune.msq"), files("history.json")),
+            "{way:?}"
+        );
+        if let Some(next) = next {
+            // And the new project has nothing of the old one's.
+            a.session.open_project(text(&next)).await.unwrap();
+            a.session.mark_tune_modified().await.unwrap();
+            a.session.autosave_tune().await.unwrap();
+            if let Ok(tune) = TuneFile::load(next.join("CurrentTune.msq")) {
+                assert!(!tune.constants.contains_key("reqFuel"), "{way:?}");
+                assert!(tune.pages.is_empty(), "{way:?}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_project_that_cannot_be_saved_stays_open_until_told_otherwise() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    for way in WAYS {
+        let a = open_project().await;
+        update_constant_array_internal(&a.session, "veRow", vec![99.0, 20.0, 30.0, 40.0])
+            .await
+            .unwrap();
+        // A folder in the tune's place: nothing can be written there.
+        let file = a.path.join("CurrentTune.msq");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir_all(file.join("in the way")).unwrap();
+
+        assert!(leave(&a, way).await.is_err(), "{way:?}");
+
+        let open = a.session.get_current_project().await.unwrap().unwrap();
+        assert_eq!(PathBuf::from(open.path), a.path, "{way:?}");
+        assert!(open.tune_modified, "{way:?}: still to be saved");
+        {
+            let tune = a.session.current_tune.lock().await;
+            assert_eq!(tune.as_ref().unwrap().pages[&0][2..6], [99, 20, 30, 40]);
+        }
+        assert!(!*a.session.demo_mode.lock().await);
+
+        // The user would rather lose the change than stay.
+        a.session.forget_unsaved_changes().await;
+        a.session.close_project().await.unwrap();
+        assert!(a.session.get_current_project().await.unwrap().is_none());
+    }
+}
+
+#[tokio::test]
+async fn a_project_that_cannot_be_opened_leaves_the_open_one_as_it_is() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    let a = open_project().await;
+    let (_dir, b) = make_project(TEST_INI);
+    std::fs::write(b.path.join("CurrentTune.msq"), "<msq><page>").unwrap();
+
+    assert!(a.session.open_project(text(&b.path)).await.is_err());
+
+    let open = a.session.get_current_project().await.unwrap().unwrap();
+    assert_eq!(PathBuf::from(open.path), a.path);
+    update_constant_array_internal(&a.session, "veRow", vec![99.0, 20.0, 30.0, 40.0])
+        .await
+        .unwrap();
+    assert!(a.session.autosave_tune().await.unwrap());
     let saved = TuneFile::load(a.path.join("CurrentTune.msq")).unwrap();
     assert_eq!(saved.pages[&0][2..6], [99, 20, 30, 40]);
 }

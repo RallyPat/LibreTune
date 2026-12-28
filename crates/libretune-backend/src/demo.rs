@@ -15,6 +15,7 @@ impl Backend {
         // Held for the whole transition, so a concurrent `connect_to_ecu`
         // cannot install a physical connection between the guard below and the
         // simulator landing in `self.connection` (or the reverse on disable).
+        let _switch = self.project_switch.lock().await;
         let _transition = self.connection_transition.lock().await;
 
         // Idempotent in both directions. Setting the mode it is already in is a
@@ -36,6 +37,11 @@ impl Backend {
             None
         };
 
+        // The project open now is closed below.
+        if demo.is_some() {
+            self.save_open_project().await?;
+        }
+
         // Stop any existing streaming first
         {
             let mut task_guard = self.streaming_task.lock().await;
@@ -45,28 +51,6 @@ impl Backend {
         }
 
         if let Some((def, cache)) = demo {
-            // Disconnect any existing connection to avoid mismatched definitions
-            {
-                let mut conn_guard = self.connection.lock().await;
-                *conn_guard = None;
-            }
-
-            // Close and clear any open project/tune to ensure a clean demo state
-            {
-                let mut proj_guard = self.current_project.lock().await;
-                if let Some(project) = proj_guard.take() {
-                    let _ = project.close();
-                }
-            }
-            {
-                let mut tune_guard = self.current_tune.lock().await;
-                *tune_guard = None;
-            }
-            {
-                let mut tune_mod_guard = self.tune_modified.lock().await;
-                *tune_mod_guard = false;
-            }
-
             // Apply the demo state (aborts streaming, clears connection/project/tune and stores def/cache)
             self.apply_demo_enable(def, cache).await?;
 
@@ -166,13 +150,8 @@ impl Backend {
             return Err("Demo mode could not connect to its simulator".into());
         };
 
-        // Stop any existing streaming task first
-        {
-            let mut task_guard = self.streaming_task.lock().await;
-            if let Some(handle) = task_guard.take() {
-                handle.abort();
-            }
-        }
+        // Close the project that was open (saved by the caller).
+        self.let_project_go().await;
 
         // Replace any existing connection with the simulator one, so demo mode
         // reads pages, writes and burns through the same protocol path as real
@@ -181,14 +160,6 @@ impl Backend {
             let mut conn_guard = self.connection.lock().await;
             if let Some(mut previous) = conn_guard.replace(simulator_connection) {
                 previous.disconnect();
-            }
-        }
-
-        // Close and clear any open project to ensure a clean demo state
-        {
-            let mut proj_guard = self.current_project.lock().await;
-            if let Some(project) = proj_guard.take() {
-                let _ = project.close();
             }
         }
 

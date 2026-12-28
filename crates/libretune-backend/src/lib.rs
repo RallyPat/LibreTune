@@ -81,6 +81,7 @@ pub mod metrics;
 pub mod online_ini;
 pub mod pin_conflicts;
 pub mod port_editor;
+mod project_leave;
 pub mod project_lifecycle;
 pub mod project_listing;
 pub mod project_mgmt;

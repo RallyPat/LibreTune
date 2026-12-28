@@ -13,6 +13,7 @@ impl Backend {
     /// history, named after the file.
     pub async fn load_tune(&self, path: String) -> BackendResult<TuneInfo> {
         use libretune_core::tune::history::Source;
+        let _switch = self.project_switch.lock().await;
         self.record_history(Source::You).await;
         let name = std::path::Path::new(&path)
             .file_name()

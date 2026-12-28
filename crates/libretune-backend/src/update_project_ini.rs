@@ -12,6 +12,7 @@ impl Backend {
         ini_path: String,
         force_resync: bool,
     ) -> BackendResult<()> {
+        let _switch = self.project_switch.lock().await;
         // Load the new INI definition
         let new_def = EcuDefinition::from_file(&ini_path)
             .map_err(|e| format!("Failed to parse INI file: {}", e))?;

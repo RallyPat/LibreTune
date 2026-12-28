@@ -300,16 +300,6 @@ impl Backend {
         else {
             return;
         };
-        // Another project's history is kept before this one takes over.
-        let other = self
-            .history
-            .lock()
-            .await
-            .as_ref()
-            .is_some_and(|k| k.file != file);
-        if other {
-            let _ = self.save_history().await;
-        }
         let mut kept = self.history.lock().await;
         let def_guard = self.definition.lock().await;
         let Some(def) = def_guard.as_ref() else {
@@ -348,14 +338,6 @@ impl Backend {
             .map_err(|e| format!("Couldn't keep the change history: {e}"))?;
         k.dirty = false;
         Ok(())
-    }
-
-    /// Keep the history and let it go (the project is closing).
-    pub async fn stop_history(&self) -> BackendResult<()> {
-        self.record_history(Source::You).await;
-        let saved = self.save_history().await;
-        *self.history.lock().await = None;
-        saved
     }
 
     /// Record what changed since the history last looked, as `source`'s.
@@ -716,7 +698,7 @@ mod tests {
         assert_eq!(history.entries[0].source, Some(Source::AutoTune));
 
         // Kept in the project, and read back on the next open.
-        session.stop_history().await.unwrap();
+        session.save_history().await.unwrap();
         let project = session
             .current_project
             .lock()
@@ -735,7 +717,7 @@ mod tests {
         let _symbols = INI_SYMBOLS.lock().await;
         let (session, _host, _dir) = session_with_project(TEST_INI).await;
         with_tune(&session).await;
-        session.stop_history().await.unwrap();
+        session.save_history().await.unwrap();
         session
             .tune_cache
             .lock()

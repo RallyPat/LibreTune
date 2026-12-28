@@ -278,6 +278,10 @@ pub struct Backend {
     /// disconnect that gave up waiting on `connection_transition` (Issue #71)
     /// cannot be undone by the connect it raced.
     pub connection_generation: AtomicU64,
+    /// Held while the open project changes or its tune is written, so a
+    /// save can't put one project's tune in another's file. Taken before
+    /// [`Backend::connection_transition`].
+    pub(crate) project_switch: Mutex<()>,
     pub definition: Mutex<Option<EcuDefinition>>,
     pub autotune_state: Mutex<AutoTuneState>,
     pub autotune_secondary_state: Mutex<AutoTuneState>,
@@ -435,6 +439,7 @@ impl Backend {
             connection: Mutex::new(None),
             connection_transition: Mutex::new(()),
             connection_generation: AtomicU64::new(0),
+            project_switch: Mutex::new(()),
             definition: Mutex::new(None),
             autotune_state: Mutex::new(AutoTuneState::new()),
             autotune_secondary_state: Mutex::new(AutoTuneState::new()),
