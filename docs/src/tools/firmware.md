@@ -14,7 +14,7 @@
 
 1. Choose the firmware file: a `.hex`, or a `.bin`. LibreTune reads from a `.bin` where it belongs on the chip, and asks only if the file doesn't say.
 2. Press **Write firmware** and confirm. The ECU restarts into its bootloader and the connection drops.
-3. Leave it plugged in and powered until it has connected again.
+3. Leave it plugged in and powered until it has connected again. LibreTune stays open until the write is done.
 
 The new firmware needs its new definition. LibreTune notices that they don't match and helps you find it.
 

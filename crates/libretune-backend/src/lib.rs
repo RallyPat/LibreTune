@@ -47,6 +47,7 @@ pub mod dialog_page;
 pub mod discord;
 pub mod dyno;
 pub mod ecu_backup;
+pub mod ecu_in_step;
 pub mod error;
 pub mod events;
 pub mod file_io;

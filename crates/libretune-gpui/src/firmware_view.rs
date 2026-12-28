@@ -153,6 +153,11 @@ impl FirmwareView {
         view
     }
 
+    /// Whether firmware is being written.
+    pub fn writing(&self) -> bool {
+        self.writing
+    }
+
     pub fn saved_state(&self) -> SavedFirmware {
         self.saved.clone()
     }

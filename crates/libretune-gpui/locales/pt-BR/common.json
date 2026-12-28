@@ -69,6 +69,8 @@
     "burnWhy": "Ainda não gravado. Suas alterações estão na memória da ECU: funcionam agora, mas se perdem quando a ECU é desligada. Gravar as mantém.",
     "burnNothing": "Gravar: nada para gravar. A ECU mantém todas as alterações até agora.",
     "notBurned": "Não gravado",
+    "tunesDiffer": "Tune diferente",
+    "tunesDifferWhy": "A ECU roda um tune diferente do deste projeto. Clique para escolher qual manter. Até lá, nada é alterado na ECU nem gravado.",
     "dashboard": "Painel",
     "dashboardTip": "Mostrar o painel",
     "autotune": "AutoTune",

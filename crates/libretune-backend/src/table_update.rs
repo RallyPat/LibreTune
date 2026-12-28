@@ -44,6 +44,7 @@ impl Backend {
         table_name: String,
         z_values: Vec<Vec<f64>>,
     ) -> BackendResult<()> {
+        self.check_in_step().await?;
         // Snapshot only what we need from the definition, then drop the lock
         // before doing any ECU I/O below — holding it across a blocking
         // conn.write_memory() call starves every other command that needs the

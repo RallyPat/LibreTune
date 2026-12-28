@@ -44,9 +44,11 @@ impl Backend {
     ) -> BackendResult<usize> {
         use libretune_core::tune::history::Source;
         self.record_history(Source::You).await;
+        let before = self.pages_now().await;
         let merged = self
             .merge_from_tune_inner(source_path.clone(), constant_names)
             .await?;
+        self.tune_replaced(before).await;
         if merged > 0 {
             let file = std::path::Path::new(&source_path)
                 .file_name()

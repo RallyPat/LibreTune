@@ -32,7 +32,7 @@ After connecting, LibreTune compares the ECU's tune with the project's. If they 
 
 - **Use the ECU's**: the project takes the ECU's tune.
 - **Use the Project's**: LibreTune writes the project's tune to the ECU and burns it.
-- **Decide Later**: the app shows the project's tune while the ECU runs its own.
+- **Decide Later**: the app shows the project's tune while the ECU runs its own. You can look around, but changes, burning and AutoTune wait until you pick, so the two tunes never get mixed. **Different tune** in the status bar opens the question again.
 
 If you aren't sure, use the ECU's: it is what the engine has been running on.
 

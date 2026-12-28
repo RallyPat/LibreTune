@@ -69,6 +69,8 @@
     "burnWhy": "Még nincs beírva. A változtatások az ECU memóriájában vannak: most működnek, de elvesznek, amikor az ECU kikapcsol. Az Írás megtartja őket.",
     "burnNothing": "Írás: nincs mit beírni. Az ECU eddig minden változtatást megtart.",
     "notBurned": "Nincs beírva",
+    "tunesDiffer": "Eltérő tune",
+    "tunesDifferWhy": "Az ECU más tune-t futtat, mint ez a projekt. Kattintson, és válassza ki, melyik maradjon. Addig semmi sem változik az ECU-ban, és írás sincs.",
     "dashboard": "Műszerfal",
     "dashboardTip": "A műszerfal megjelenítése",
     "autotune": "AutoTune",
