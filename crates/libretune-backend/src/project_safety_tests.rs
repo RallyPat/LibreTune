@@ -4,10 +4,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use libretune_core::tune::{TuneFile, TuneValue};
+use libretune_core::tune::TuneFile;
 
 use crate::events::Event;
-use crate::test_fixtures::{make_project, parse, sample_tune, INI_SYMBOLS, TEST_INI};
+use crate::table_internals::update_constant_array_internal;
+use crate::test_fixtures::{
+    connect_simulator, make_project, parse, sample_tune, INI_SYMBOLS, TEST_INI,
+};
 use crate::testing::RecordingHost;
 use crate::Backend;
 
@@ -103,4 +106,20 @@ async fn a_damaged_history_is_kept_beside_the_new_one() {
     assert_eq!(kept.len(), 1);
     assert_eq!(std::fs::read(&kept[0]).unwrap(), &whole[..whole.len() / 2]);
     assert!(file.exists());
+}
+
+#[tokio::test]
+async fn a_change_burned_before_it_was_saved_is_still_saved() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    let a = open_project().await;
+    let _ecu = connect_simulator(&a.session).await;
+    update_constant_array_internal(&a.session, "veRow", vec![99.0, 20.0, 30.0, 40.0])
+        .await
+        .unwrap();
+
+    a.session.burn_to_ecu(None).await.unwrap();
+
+    assert!(a.session.autosave_tune().await.unwrap());
+    let saved = TuneFile::load(a.path.join("CurrentTune.msq")).unwrap();
+    assert_eq!(saved.pages[&0][2..6], [99, 20, 30, 40]);
 }
