@@ -492,6 +492,11 @@ fn resolve_named_table(
     None
 }
 
+/// The tables of a session, the first and the second.
+pub(crate) fn session_tables<'a>(first: &'a str, second: &'a Option<String>) -> Vec<&'a str> {
+    std::iter::once(first).chain(second.as_deref()).collect()
+}
+
 /// Read a table's X and Y axis values.
 ///
 /// An axis is a 1xN constant, so it goes through the same reader as the Z data
@@ -1566,6 +1571,12 @@ impl Backend {
         lambda_delay_table_name: Option<String>,
         strict_lambda_match: Option<bool>,
     ) -> BackendResult<()> {
+        // A session that goes on keeps its proposals: those still standing.
+        self.settle_autotune().await;
+        // Before the tables are read: a cell changed in between is then seen.
+        let made_for = self
+            .autotune_owner_now(&session_tables(&table_name, &secondary_table_name))
+            .await;
         let config = self
             .autotune_session_config(
                 table_name,
@@ -1622,6 +1633,8 @@ impl Backend {
             config.secondary_y_bins.as_deref().unwrap_or(&[]),
         );
 
+        let mut owner = self.autotune_owner.lock().await;
+        *owner = made_for;
         *self.autotune_config.lock().await = Some(config);
 
         let mut guard = self.autotune_state.lock().await;

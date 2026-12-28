@@ -78,6 +78,7 @@ impl Backend {
         smoothed: bool,
     ) -> BackendResult<usize> {
         use libretune_core::tune::history::Source;
+        self.settle_autotune().await;
         let state = self
             .autotune_state_of(&table_name)
             .await

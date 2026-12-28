@@ -494,6 +494,7 @@ impl LiveReadExecutor {
         // 3. AutoTune recommendations, but only when the session was for
         //    THIS table (primary or configured secondary) — recommendations
         //    from another table's session would be meaningless here.
+        state.settle_autotune().await;
         let (primary_tbl, secondary_tbl) = {
             let config_guard = state.autotune_config.lock().await;
             match config_guard.as_ref() {

@@ -552,6 +552,7 @@ pub async fn feed_autotune_data(
         return;
     }
     drop(autotune_guard);
+    app_state.settle_autotune_unless_busy().await;
 
     // Get the config
     let mut config_guard = app_state.autotune_config.lock().await;

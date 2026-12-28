@@ -18,6 +18,7 @@ use serde::Serialize;
 use crate::realtime_stream::{
     apply_channel_aliases, take_sample, REALTIME_CHANNEL_ALIASES, SAMPLE_CHANNELS,
 };
+use crate::start_autotune::session_tables;
 use crate::{autotune_mixture, Backend, BackendResult};
 
 /// The stretches the strip of where samples came from is cut into.
@@ -160,6 +161,9 @@ impl Backend {
             Some(s) => self.autotune_setup(s.clone()).await?.locked,
             None => Vec::new(),
         };
+        let made_for = self
+            .autotune_owner_now(&session_tables(&table, &second))
+            .await;
         let mut config = self
             .autotune_session_config(
                 table.clone(),
@@ -264,8 +268,12 @@ impl Backend {
             }
             _ => AutoTuneState::new(),
         };
-        *self.autotune_state.lock().await = state;
-        *self.autotune_secondary_state.lock().await = second_state;
+        {
+            let mut owner = self.autotune_owner.lock().await;
+            *owner = made_for;
+            *self.autotune_state.lock().await = state;
+            *self.autotune_secondary_state.lock().await = second_state;
+        }
 
         // Every sample's verdict: the ones fed from the replay, the rest
         // were missing a reading.

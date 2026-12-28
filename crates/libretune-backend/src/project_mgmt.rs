@@ -7,6 +7,7 @@ impl Backend {
     /// Close the project, keeping its change history.
     pub async fn close_project(&self) -> BackendResult<()> {
         self.stop_history().await?;
+        self.drop_autotune().await;
         self.close_project_inner().await
     }
 

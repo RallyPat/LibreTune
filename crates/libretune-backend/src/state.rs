@@ -271,7 +271,8 @@ pub struct AutoTuneConfig {
 /// Any code path that holds more than one of the AutoTune mutexes at once
 /// **must** acquire them in this order:
 ///
-/// `autotune_config` -> `autotune_state` -> `autotune_secondary_state`
+/// `autotune_owner` -> `autotune_config` -> `autotune_state` ->
+/// `autotune_secondary_state`
 ///
 /// `get_autotune_status` reads the config then the state; `stop_autotune`
 /// used to take them the other way round, which deadlocked when the two ran
@@ -298,6 +299,8 @@ pub struct Backend {
     /// cannot be undone by the connect it raced.
     pub connection_generation: AtomicU64,
     pub definition: Mutex<Option<EcuDefinition>>,
+    /// What AutoTune's session and proposals were made for.
+    pub(crate) autotune_owner: Mutex<Option<crate::autotune_owner::Owner>>,
     pub autotune_state: Mutex<AutoTuneState>,
     pub autotune_secondary_state: Mutex<AutoTuneState>,
     pub connection_factory: Mutex<Option<Arc<ConnectionFactory>>>,
@@ -464,6 +467,7 @@ impl Backend {
             connection_transition: Mutex::new(()),
             connection_generation: AtomicU64::new(0),
             definition: Mutex::new(None),
+            autotune_owner: Mutex::new(None),
             autotune_state: Mutex::new(AutoTuneState::new()),
             autotune_secondary_state: Mutex::new(AutoTuneState::new()),
             autotune_config: Mutex::new(None),

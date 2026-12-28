@@ -104,6 +104,7 @@ impl Backend {
     }
 
     pub async fn get_autotune_status(&self) -> BackendResult<AutotuneStatus> {
+        self.settle_autotune_unless_busy().await;
         let config_guard = self.autotune_config.lock().await;
         // Sample tallies come from the live state, not the config, so the
         // indicator keeps updating while the session runs.
@@ -168,6 +169,7 @@ impl Backend {
         &self,
         table_name: Option<String>,
     ) -> BackendResult<Vec<libretune_core::autotune::AutoTuneRecommendation>> {
+        self.settle_autotune().await;
         let secondary_name = self
             .autotune_config
             .lock()
@@ -198,6 +200,7 @@ impl Backend {
         &self,
         table_name: Option<String>,
     ) -> BackendResult<Vec<AutoTuneHeatEntry>> {
+        self.settle_autotune().await;
         let secondary_name = self
             .autotune_config
             .lock()
@@ -253,6 +256,7 @@ impl Backend {
         &self,
         table_name: &str,
     ) -> BackendResult<Vec<libretune_core::autotune::AutoTuneRecommendation>> {
+        self.settle_autotune().await;
         let primary = self.autotune_state.lock().await;
         if primary.table_name.as_deref() == Some(table_name) {
             return Ok(primary.get_recommendations());

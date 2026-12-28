@@ -744,6 +744,19 @@ impl AutoTuneState {
         self.is_running = false;
     }
 
+    /// The table being tuned was changed by hand (or undone, or sent to) at
+    /// the `changed` cells, and is now `table`. What was learnt about those
+    /// cells was worked out from what they held, so it goes, and they are
+    /// corrected from their new values.
+    pub fn reanchor(&mut self, table: Vec<Vec<f64>>, changed: &[(usize, usize)]) {
+        for cell in changed {
+            self.recommendations.remove(cell);
+        }
+        self.reference_tables.ve_table = table;
+        // Gas burned before the change is still on its way to the sensor.
+        self.data_buffer.clear();
+    }
+
     /// Configure the reference tables (Target AFR / lambda delay) for this
     /// tuning session. Should be called before `start()` or before the first
     /// data point. Empty tables are valid and cause fallback behavior.
@@ -3656,6 +3669,46 @@ mod judged_at_the_moment_tests {
         });
         assert_eq!(why(&o[24]), "rpm/load not steady");
         assert_eq!(why(&o[27]), "used");
+    }
+
+    /// A cell set by hand: readings of gas burned on its old value don't
+    /// correct the new one.
+    #[test]
+    fn a_changed_cell_starts_over_once_the_old_gas_is_gone() {
+        let (mut state, _) = drive(20, &filters(), |_, _| {});
+        assert!(state.recommendations.contains_key(&(1, 1)));
+        let mut table = vec![vec![50.0; 3]; 3];
+        table[1][1] = 60.0;
+        state.reanchor(table, &[(1, 1)]);
+        assert!(state.recommendations.is_empty());
+
+        let settings = AutoTuneSettings {
+            lambda_delay_ms: 500.0,
+            ..Default::default()
+        };
+        let mut next = |i: u64| {
+            state.add_data_point(
+                VEDataPoint {
+                    rpm: 3000.0,
+                    load: 50.0,
+                    afr: 15.4,
+                    clt: 90.0,
+                    timestamp_ms: 3_000 + i * 100,
+                    ..Default::default()
+                },
+                &RPM,
+                &LOAD,
+                &settings,
+                &filters(),
+                &AutoTuneAuthorityLimits::default(),
+            )
+        };
+        for i in 0..4 {
+            assert_eq!(why(&next(i)), "nothing to match", "{i}");
+        }
+        assert_eq!(why(&next(4)), "nothing to match");
+        assert_eq!(why(&next(5)), "used");
+        assert_eq!(state.recommendations[&(1, 1)].beginning_value, 60.0);
     }
 
     #[test]

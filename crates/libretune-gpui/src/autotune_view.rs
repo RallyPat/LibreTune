@@ -190,7 +190,8 @@ impl AutoTuneView {
                     cx.background_executor().timer(POLL).await;
                     continue;
                 };
-                // Proposals change only while it runs, or when it stops.
+                // Not only while it runs: a cell changed by hand loses its
+                // proposal, and another tune loaded loses them all.
                 let asked = this
                     .update(cx, |this, cx| (this.take_status(status, cx), this.heat_gen))
                     .ok();
@@ -427,13 +428,9 @@ impl AutoTuneView {
             // The tables may have been sent to: read them again.
             self.read_tables(cx);
         }
-        let read_heat = status.running || was_running || self.heat.is_empty();
         if self.status.as_ref() != Some(&status) {
             self.status = Some(status);
             cx.notify();
-        }
-        if !read_heat {
-            return Vec::new();
         }
         self.table
             .iter()
