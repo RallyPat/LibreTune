@@ -7,10 +7,10 @@ use libretune_core::protocol::{
     commands::{ReadMemoryParams, WriteMemoryParams},
     CommunicationChannel, Connection, ConnectionConfig, ProtocolError,
 };
-use libretune_core::simulator::{EcuSimulator, SimulatorChannel};
+use libretune_core::simulator::{AnswerFate, EcuSimulator, SimulatorChannel};
 use std::io::{self, Read, Write};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Speeduino's way of declaring pages: the CAN id, then the page's number.
 const SPEEDUINO: &str = r#"
@@ -232,6 +232,62 @@ impl Link {
             length,
         })
     }
+}
+
+#[test]
+fn a_commands_answer_is_read_so_later_answers_stay_in_step() {
+    let mut link = Link::to(SPEEDUINO);
+    for _ in 0..3 {
+        link.conn.send_raw_bytes(b"E\x02\x01").unwrap();
+    }
+    assert_eq!(link.conn.get_realtime_data().unwrap().len(), 16);
+    link.write(0, 3, &[0x5A]).unwrap();
+    assert_eq!(link.read(0, 3, 1).unwrap(), [0x5A]);
+}
+
+#[test]
+fn a_command_the_ecu_refuses_is_an_error() {
+    let mut link = Link::to(SPEEDUINO);
+    let err = link.conn.send_raw_bytes(b"?").unwrap_err();
+    assert!(
+        matches!(err, ProtocolError::EcuStatusError { code: 0x83, .. }),
+        "{err}"
+    );
+    assert_eq!(link.conn.get_realtime_data().unwrap().len(), 16);
+}
+
+#[test]
+fn a_command_without_an_answer_neither_fails_nor_freezes_the_link() {
+    let mut link = Link::to(SPEEDUINO);
+    link.sim.script_answers(&[AnswerFate::Lost]);
+    let sent = Instant::now();
+    link.conn.send_raw_bytes(b"E\x02\x01").unwrap();
+    assert_eq!(link.conn.get_realtime_data().unwrap().len(), 16);
+    assert!(sent.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
+fn a_late_answer_is_not_taken_for_the_next_one() {
+    let mut link = Link::to(SPEEDUINO);
+    // A command's: its "OK" must not pass for the write's.
+    link.sim.script_answers(&[AnswerFate::Late]);
+    link.conn.send_raw_bytes(b"E\x02\x01").unwrap();
+    link.write(1, 0, &[7]).unwrap();
+    assert_eq!(link.read(1, 0, 1).unwrap(), [7]);
+
+    // A read's, which timed out.
+    link.sim.script_answers(&[AnswerFate::Late]);
+    assert!(matches!(link.read(1, 0, 1), Err(ProtocolError::Timeout)));
+    link.write(1, 0, &[8]).unwrap();
+    assert_eq!(link.read(1, 0, 1).unwrap(), [8]);
+
+    // And when the first try to catch up gets nothing either.
+    link.sim
+        .script_answers(&[AnswerFate::Late, AnswerFate::Late]);
+    assert!(link.read(1, 0, 1).is_err());
+    assert!(link.read(1, 0, 1).is_err());
+    assert_eq!(link.read(1, 0, 1).unwrap(), [8]);
+    assert_eq!(link.conn.get_realtime_data().unwrap().len(), 16);
 }
 
 /// The bytes each family gets, so a change to one can't move another's.

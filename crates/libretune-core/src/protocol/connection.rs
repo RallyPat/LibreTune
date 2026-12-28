@@ -27,6 +27,15 @@ const BURN_SETTLE_MS: u64 = 600;
 /// anything else. See [`Connection::inter_frame_delay`].
 const LEGACY_WRITE_SETTLE_MS: u64 = 30;
 
+/// How long to wait for the answer to a controller command. Short: some
+/// commands (a reset, a reboot to the bootloader) never answer, and live data
+/// stands still meanwhile. An answer that comes later is thrown away, see
+/// [`Connection::catch_up`].
+const COMMAND_REPLY_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// Quiet time that says no more late answers are on their way.
+const QUIET_LINK: Duration = Duration::from_millis(100);
+
 /// Parse a command string with escape sequences into raw bytes
 /// Handles: \xNN (hex), \n, \r, \t, \\, \0, and regular characters
 fn parse_command_string(s: &str) -> Vec<u8> {
@@ -445,6 +454,14 @@ pub struct Connection {
     /// fifteen `burnCommand` entries, one per page, each taking the page number),
     /// so burning "the tune" means burning each page that has changed.
     dirty_pages: std::collections::BTreeSet<u8>,
+    /// An answer may still be on its way: a framed request went out and its
+    /// reply didn't come in time, or came broken. Frames carry no number, so
+    /// the next request would take that late answer for its own, and so on for
+    /// every request after it. See [`Connection::catch_up`].
+    answer_owed: bool,
+    /// [`Connection::catch_up`] asked before and got no answer, so more than
+    /// one signature may be on its way.
+    catch_up_unanswered: bool,
     /// Pages whose last bulk write failed or did not CRC-verify. Their RAM
     /// image is unknown, so every burn is refused until they are written
     /// cleanly again (or the connection is rebuilt).
@@ -480,6 +497,8 @@ impl Connection {
             rx_packets: 0,
             last_written_page: None,
             dirty_pages: std::collections::BTreeSet::new(),
+            answer_owed: false,
+            catch_up_unanswered: false,
             failed_pages: std::collections::BTreeSet::new(),
             ecu_type: EcuType::Unknown,
             cancel: Arc::new(AtomicBool::new(false)),
@@ -519,6 +538,8 @@ impl Connection {
             rx_packets: 0,
             last_written_page: None,
             dirty_pages: std::collections::BTreeSet::new(),
+            answer_owed: false,
+            catch_up_unanswered: false,
             failed_pages: std::collections::BTreeSet::new(),
             ecu_type: EcuType::Unknown,
             cancel: Arc::new(AtomicBool::new(false)),
@@ -643,7 +664,11 @@ impl Connection {
                 return timing.get_timeout();
             }
         }
-        // Fall back to INI block_read_timeout or config timeout_ms
+        self.declared_timeout()
+    }
+
+    /// The INI's block_read_timeout, or the config's timeout_ms without one.
+    fn declared_timeout(&self) -> Duration {
         let timeout_ms = self
             .protocol_settings
             .as_ref()
@@ -789,6 +814,8 @@ impl Connection {
             Ok(signature) => {
                 self.signature = Some(signature);
                 self.state = ConnectionState::Connected;
+                self.answer_owed = false;
+                self.catch_up_unanswered = false;
                 Ok(())
             }
             Err(e) => {
@@ -1170,51 +1197,124 @@ impl Connection {
         Ok(())
     }
 
-    /// Send CRC packet WITHOUT waiting for response (for burn commands)
-    fn send_packet_no_response(&mut self, packet: Packet) -> Result<(), ProtocolError> {
-        let channel = self.channel.as_mut().ok_or(ProtocolError::NotConnected)?;
-        let bytes = packet.to_bytes_ordered(self.envelope_order);
-
-        tracing::debug!("send_packet_no_response: sending {} bytes", bytes.len());
-
-        self.tx_bytes = self.tx_bytes.saturating_add(bytes.len() as u64);
-        self.tx_packets = self.tx_packets.saturating_add(1);
-        channel
-            .write_all(&bytes)
-            .map_err(|e| ProtocolError::SerialError(e.to_string()))?;
-        channel
-            .flush()
-            .map_err(|e| ProtocolError::SerialError(e.to_string()))?;
-
-        tracing::debug!("send_packet_no_response: packet sent, not waiting for response");
-
-        Ok(())
-    }
-
     /// Send a modern protocol packet and get response
     fn send_packet(&mut self, packet: Packet) -> Result<Packet, ProtocolError> {
-        // Get timing parameters before borrowing port
-        let baud_rate = self.config.baud_rate;
-        let min_wait = Some(self.get_effective_min_wait());
+        self.send_packet_after(packet, self.get_effective_min_wait())
+    }
+
+    /// [`send_packet`](Self::send_packet), waiting at least `min_wait` ms
+    /// between the request and its answer.
+    fn send_packet_after(
+        &mut self,
+        packet: Packet,
+        min_wait: u64,
+    ) -> Result<Packet, ProtocolError> {
+        self.catch_up()?;
         let timeout = self.get_effective_timeout();
-        let poll_interval_ms = if self.is_adaptive_timing_enabled() {
-            1
-        } else {
-            2
-        };
-        // Clone the cancel handle before borrowing the channel so the disjoint
-        // borrow of self.cancel does not conflict with the mutable channel borrow.
-        let cancel = Arc::clone(&self.cancel);
-
-        let channel = self.channel.as_mut().ok_or(ProtocolError::NotConnected)?;
-
-        // NOTE: Do NOT call clear_input_buffer() here. This is a length-prefixed framed
-        // protocol; every response is fully consumed by read_exact_timeout. On fast local
-        // TCP connections, clearing between packets can accidentally drain the response that
-        // already arrived, desynchronizing the stream and producing CRC mismatches.
 
         // Start timing for adaptive timing
         let send_start = Instant::now();
+        self.write_frame(&packet, min_wait)?;
+        let reply = self.read_frame(Instant::now() + timeout);
+        match &reply {
+            // A CRC error is still an answer that took this long.
+            Ok(_) | Err(ProtocolError::CrcMismatch { .. }) => {
+                self.record_response_time(send_start.elapsed())
+            }
+            Err(_) => self.reset_adaptive_timing_on_error(),
+        }
+        reply
+    }
+
+    /// Bring a framed link back in step after a request whose answer didn't
+    /// come (or came broken).
+    ///
+    /// Answers come in the order of the requests, so asking for the signature
+    /// and throwing away everything before it gets rid of any late one. An
+    /// ECU that never meant to answer sends the signature straight away.
+    fn catch_up(&mut self) -> Result<(), ProtocolError> {
+        if !self.answer_owed || self.state != ConnectionState::Connected {
+            return Ok(());
+        }
+        let Some(signature) = self.signature.clone() else {
+            return Ok(());
+        };
+        let query = self
+            .protocol_settings
+            .as_ref()
+            .map(|p| p.query_command.clone())
+            .unwrap_or_else(|| "S".to_string());
+
+        self.write_frame(
+            &Packet::new(parse_command_string(&query)),
+            self.get_effective_min_wait(),
+        )?;
+        let deadline = Instant::now() + self.declared_timeout();
+        let mut answers = 0;
+        loop {
+            let reply = self.read_frame(deadline);
+            answers += usize::from(reply.is_ok());
+            match reply {
+                Ok(reply)
+                    if signature_from_payload(&reply.payload).as_deref()
+                        == Some(signature.as_str()) =>
+                {
+                    break
+                }
+                Ok(late) => tracing::debug!(
+                    "catch_up: dropped a late answer of {} bytes",
+                    late.payload.len()
+                ),
+                Err(ProtocolError::CrcMismatch { .. }) => {
+                    tracing::debug!("catch_up: dropped a broken answer")
+                }
+                // It answers, only not with the words it connected with.
+                Err(ProtocolError::Timeout) if answers > 0 => {
+                    self.catch_up_unanswered = true;
+                    break;
+                }
+                Err(e) => {
+                    self.catch_up_unanswered = true;
+                    return Err(e);
+                }
+            }
+        }
+        if std::mem::take(&mut self.catch_up_unanswered) {
+            // The signature may be the answer to an earlier try.
+            self.drop_input_until_quiet();
+        }
+        self.answer_owed = false;
+        Ok(())
+    }
+
+    /// Throw away what arrives until nothing has for [`QUIET_LINK`].
+    fn drop_input_until_quiet(&mut self) {
+        let Some(channel) = self.channel.as_mut() else {
+            return;
+        };
+        let give_up = Instant::now() + 5 * QUIET_LINK;
+        let mut quiet_since = Instant::now();
+        while quiet_since.elapsed() < QUIET_LINK && Instant::now() < give_up {
+            if channel.bytes_to_read().unwrap_or(0) > 0 {
+                let _ = channel.clear_input_buffer();
+                quiet_since = Instant::now();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Put one framed request on the wire.
+    fn write_frame(&mut self, packet: &Packet, min_wait_ms: u64) -> Result<(), ProtocolError> {
+        let baud_rate = self.config.baud_rate;
+        let channel = self.channel.as_mut().ok_or(ProtocolError::NotConnected)?;
+
+        // Every request reads its answer before the next one goes out, so
+        // anything already here belongs to an earlier one. (Never after the
+        // write: over a fast link the answer may already be in the buffer.)
+        if channel.bytes_to_read().unwrap_or(0) > 0 {
+            tracing::debug!("write_frame: dropping unread bytes of an earlier answer");
+            let _ = channel.clear_input_buffer();
+        }
 
         // Send packet and wait for transmission
         let bytes = packet.to_bytes_ordered(self.envelope_order);
@@ -1229,8 +1329,30 @@ impl Connection {
         // Use write_and_wait which avoids the blocking tcdrain issue
         self.tx_bytes = self.tx_bytes.saturating_add(bytes.len() as u64);
         self.tx_packets = self.tx_packets.saturating_add(1);
-        write_and_wait(channel, &bytes, baud_rate, min_wait)
-            .map_err(|e| ProtocolError::SerialError(e.to_string()))?;
+        write_and_wait(channel, &bytes, baud_rate, Some(min_wait_ms))
+            .map_err(|e| ProtocolError::SerialError(e.to_string()))
+    }
+
+    /// Read one framed answer, all of it by `deadline`. When none comes, or a
+    /// broken one, the link is marked for [`catch_up`](Self::catch_up).
+    fn read_frame(&mut self, deadline: Instant) -> Result<Packet, ProtocolError> {
+        let reply = self.read_frame_by(deadline);
+        if reply.is_err() {
+            self.answer_owed = true;
+        }
+        reply
+    }
+
+    fn read_frame_by(&mut self, deadline: Instant) -> Result<Packet, ProtocolError> {
+        let poll_interval_ms = if self.is_adaptive_timing_enabled() {
+            1
+        } else {
+            2
+        };
+        // Clone the cancel handle before borrowing the channel so the disjoint
+        // borrow of self.cancel does not conflict with the mutable channel borrow.
+        let cancel = Arc::clone(&self.cancel);
+        let channel = self.channel.as_mut().ok_or(ProtocolError::NotConnected)?;
 
         // Helper to read exact bytes by a deadline
         // Uses bytes_to_read() polling to avoid blocking read() calls on Linux
@@ -1302,16 +1424,12 @@ impl Connection {
         }
 
         // One deadline for the whole response: header and payload share it.
-        let deadline = Instant::now() + timeout;
-
         // Read response header (2 bytes for length)
         let mut header = [0u8; 2];
         if let Err(e) =
             read_exact_by_deadline(channel, &mut header, deadline, poll_interval_ms, &cancel)
         {
-            // Drain any buffered bytes first (uses channel borrow), then reset timing
             let _ = channel.clear_input_buffer();
-            self.reset_adaptive_timing_on_error();
             return Err(e);
         }
 
@@ -1338,20 +1456,15 @@ impl Connection {
             poll_interval_ms,
             &cancel,
         ) {
-            // Drain the rest of the packet body (uses channel borrow), then reset timing
+            // Drain the rest of the packet body
             drain_input_with_timeout(
                 channel,
                 length + 4,
                 Duration::from_millis(500),
                 poll_interval_ms,
             );
-            self.reset_adaptive_timing_on_error();
             return Err(e);
         }
-
-        // Record response time for adaptive timing
-        let elapsed = send_start.elapsed();
-        self.record_response_time(elapsed);
 
         // Reconstruct full packet for parsing
         let mut full_packet = Vec::with_capacity(2 + length + 4);
@@ -1698,7 +1811,14 @@ impl Connection {
                 .command_builder
                 .build_och_command(format, offset, count)?;
             let part = if self.use_modern_protocol {
-                let reply = self.send_packet(Packet::new(cmd))?;
+                // One pause for the block, not one for each part: it would
+                // come off the poll rate.
+                let wait = if offset == 0 {
+                    self.get_effective_min_wait()
+                } else {
+                    0
+                };
+                let reply = self.send_packet_after(Packet::new(cmd), wait)?;
                 strip_status_byte(&reply.payload, count as usize, "OCH")?
             } else {
                 self.send_raw_command_expecting(&cmd, Some(count as usize))?
@@ -2346,7 +2466,9 @@ impl Connection {
         if self.use_modern_protocol {
             // Modern protocol: wrap in CRC packet but don't wait for response
             let packet = Packet::new(cmd);
-            self.send_packet_no_response(packet)?;
+            self.write_frame(&packet, self.get_effective_min_wait())?;
+            // Its answer isn't read here: the next request throws it away.
+            self.answer_owed = true;
         } else {
             // Legacy protocol: send raw command without expecting response
             self.send_raw_command_no_response(&cmd)?;
@@ -2643,6 +2765,8 @@ impl Connection {
     ///
     /// On modern CRC-framed ECUs (msEnvelope_1.0), the INI command bytes are the
     /// packet payload only — TunerStudio wraps them in the protocol envelope.
+    /// The ECU answers those, and an error it answers is returned. A command
+    /// that resets the ECU may never answer, which is no error.
     pub fn send_raw_bytes(&mut self, bytes: &[u8]) -> Result<(), ProtocolError> {
         if bytes.is_empty() {
             return Ok(());
@@ -2654,8 +2778,17 @@ impl Connection {
             self.use_modern_protocol
         );
         if self.use_modern_protocol {
-            let packet = Packet::new(bytes.to_vec());
-            self.send_packet_no_response(packet)
+            self.catch_up()?;
+            self.write_frame(&Packet::new(bytes.to_vec()), self.get_effective_min_wait())?;
+            match self.read_frame(Instant::now() + COMMAND_REPLY_TIMEOUT) {
+                Ok(reply) => check_write_response_status(&reply),
+                // It went out; the port going away right after is the reset
+                // that was asked for. A lost link shows at the next request.
+                Err(e) => {
+                    tracing::debug!("send_raw_bytes: no answer ({e})");
+                    Ok(())
+                }
+            }
         } else {
             self.send_raw_command_no_response(bytes)
         }

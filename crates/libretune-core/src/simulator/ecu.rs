@@ -176,6 +176,11 @@ struct Pipe {
     /// The table number `r` asks realtime data with: Speeduino's 0x30, or
     /// what the INI's `ochGetCommand` has in its place.
     och_table: u8,
+    /// What happens to the coming framed answers, for tests. See
+    /// [`EcuSimulator::script_answers`].
+    fates: VecDeque<AnswerFate>,
+    /// An answer held back by [`AnswerFate::Late`].
+    held: Vec<u8>,
     /// Which framing this ECU answers, taken from the definition.
     framing: Framing,
     /// Set once a frame has validated, which is what fixes [`Pipe::envelope`]
@@ -203,6 +208,18 @@ struct Pipe {
     /// Sensor calibration tables uploaded with `t`, by table id (0 coolant,
     /// 1 intake air, 2 O2), as the wire bytes the firmware stores.
     calibration: HashMap<u8, Vec<u8>>,
+}
+
+/// What becomes of one framed answer. See [`EcuSimulator::script_answers`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnswerFate {
+    /// It arrives, as it normally does.
+    Sent,
+    /// It never arrives. The command itself was carried out.
+    Lost,
+    /// It arrives only once the next command is in, right before that
+    /// command's own answer.
+    Late,
 }
 
 /// The rusEFI family's text console: `E` runs a command, and its output
@@ -288,6 +305,8 @@ impl Pipe {
                 .filter(|c| c.first() == Some(&b'r'))
                 .and_then(|c| c.get(2).copied())
                 .unwrap_or(SUBCMD_OUTPUT_CHANNELS),
+            fates: VecDeque::new(),
+            held: Vec::new(),
             framing: Framing::of(def),
             order_latched: false,
             partial_since: None,
@@ -674,6 +693,9 @@ fn respond(cmd: &[u8], pipe: &mut Pipe, enveloped: bool) -> Vec<u8> {
             }
             None => status(RC_RANGE_ERR),
         },
+        // Test buttons and the like: Speeduino's `E` and the rusEFI family's
+        // `Z`, each with what to do in the bytes after it.
+        b'E' | b'Z' if enveloped => ok(Vec::new()),
         b'O' => match parse_och_get(cmd, pipe.cmd_le) {
             Some((_, len)) if len > pipe.read_limit => status(RC_RANGE_ERR),
             Some((offset, len)) => {
@@ -823,7 +845,13 @@ fn process(pipe: &Arc<Mutex<Pipe>>) {
                 p.order_latched = true;
                 let response = respond(&payload, &mut p, true);
                 let framed = Packet::new(response).to_bytes_ordered(order);
-                p.rsp_buf.extend(framed);
+                let late = std::mem::take(&mut p.held);
+                p.rsp_buf.extend(late);
+                match p.fates.pop_front().unwrap_or(AnswerFate::Sent) {
+                    AnswerFate::Sent => p.rsp_buf.extend(framed),
+                    AnswerFate::Lost => {}
+                    AnswerFate::Late => p.held = framed,
+                }
             }
             Framed::BadCrc(order) => {
                 let framed = Packet::new(vec![RC_CRC_ERR]).to_bytes_ordered(order);
@@ -1025,6 +1053,13 @@ impl EcuSimulator {
         if let Some(engine) = p.engine.as_mut() {
             engine.set_mode(mode);
         }
+    }
+
+    /// What becomes of the next framed answers, in order; the ones after
+    /// them arrive as usual.
+    pub fn script_answers(&self, fates: &[AnswerFate]) {
+        let mut p = self.pipe.lock().unwrap_or_else(|e| e.into_inner());
+        p.fates = fates.iter().copied().collect();
     }
 
     /// Answer the tooth logger's commands (`H` start, `h` stop, `T` read)
