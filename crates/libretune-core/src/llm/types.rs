@@ -27,6 +27,9 @@ pub struct Message {
     /// Tool calls emitted by an assistant message. Empty for user/system msgs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_calls: Vec<ToolCall>,
+    /// For role=Tool messages: the [`ToolCall::id`] this answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
     /// For role=Tool messages: the name of the tool that produced this result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_name: Option<String>,
@@ -39,6 +42,7 @@ impl Message {
             role: MessageRole::System,
             content: content.into(),
             tool_calls: Vec::new(),
+            tool_call_id: None,
             tool_name: None,
         }
     }
@@ -49,6 +53,7 @@ impl Message {
             role: MessageRole::User,
             content: content.into(),
             tool_calls: Vec::new(),
+            tool_call_id: None,
             tool_name: None,
         }
     }
@@ -59,7 +64,19 @@ impl Message {
             role: MessageRole::Assistant,
             content: content.into(),
             tool_calls: Vec::new(),
+            tool_call_id: None,
             tool_name: None,
+        }
+    }
+
+    /// Create the answer to a tool call.
+    pub fn tool(call: &ToolCall, content: impl Into<String>) -> Self {
+        Self {
+            role: MessageRole::Tool,
+            content: content.into(),
+            tool_calls: Vec::new(),
+            tool_call_id: Some(call.id.clone()),
+            tool_name: Some(call.name.clone()),
         }
     }
 }
@@ -103,6 +120,9 @@ pub struct ToolCall {
     pub name: String,
     /// Raw JSON arguments string.
     pub arguments: String,
+    /// Google's signature on the call, which it wants back with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
 }
 
 /// A request to a chat-completion endpoint.

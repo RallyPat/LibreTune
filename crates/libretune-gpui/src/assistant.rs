@@ -1245,6 +1245,7 @@ impl Assistant {
                 h_flex()
                     .min_h(px(34.))
                     .px(px(12.))
+                    .py(px(4.))
                     .gap(px(8.))
                     .text_size(lt.text(text::CONTROL))
                     .child(
@@ -1261,16 +1262,29 @@ impl Assistant {
                         h_flex()
                             .flex_1()
                             .min_w_0()
-                            .gap(px(4.))
+                            // Two ranges, or two long options, take two lines.
+                            .flex_wrap()
+                            .gap_x(px(4.))
                             .font_family(text::NUM_FONT)
                             .text_color(value_color)
                             .when(struck, |d| d.line_through())
-                            .when_some(row.old.clone(), |d, old| d.child(old).child("→"))
+                            .children(row.old.clone())
                             .child(
-                                div()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(if struck { colors.faint } else { colors.text })
-                                    .child(new_text),
+                                h_flex()
+                                    .min_w_0()
+                                    .gap(px(4.))
+                                    .when(row.old.is_some(), |d| d.child("→"))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(if struck {
+                                                colors.faint
+                                            } else {
+                                                colors.text
+                                            })
+                                            .child(new_text),
+                                    ),
                             ),
                     )
                     .child(tagged)
@@ -2019,10 +2033,10 @@ end
                      enrichment a little sooner.",
                 ));
                 let cells = [
-                    (9, 10, 1.053),
+                    (9, 10, 1.053_f64),
                     (9, 11, 1.041),
                     (10, 10, 1.06),
-                    (10, 11, 1.18),
+                    (10, 11, 1.32),
                     (11, 10, 1.032),
                     (11, 11, 1.03),
                 ];
@@ -2037,13 +2051,14 @@ end
                             table_name: "veTableTbl".into(),
                             x_index: x as u16,
                             y_index: y as u16,
-                            new_value: if clamped { old + 10.0 } else { old * k },
+                            new_value: old * k.min(1.2),
                             old_value: None,
                         },
                         safety_tier: ConstantSafetyTier::Caution,
                         validation: ValidationResult::Ok { warnings: vec![] },
                         clamped_from: clamped.then_some(old * k),
-                        clamp_reason: clamped.then(|| "kept to 10 units per change".to_string()),
+                        clamp_reason: clamped
+                            .then(|| format!("kept to {:.2} units per change", old * 0.2)),
                         reason: None,
                         cells: Vec::new(),
                     });

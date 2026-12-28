@@ -46,89 +46,11 @@ impl Provider for GoogleProvider {
     }
 
     async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, LlmError> {
-        // System instructions go in a separate `systemInstruction` field.
-        let mut system_instruction: Option<GeminiContent> = None;
-        let mut contents: Vec<GeminiContent> = Vec::new();
-        let mut sys_parts: Vec<GeminiPart> = Vec::new();
-        for m in &req.messages {
-            match m.role {
-                MessageRole::System => {
-                    sys_parts.push(GeminiPart::Text {
-                        text: m.content.clone(),
-                    });
-                }
-                MessageRole::User => contents.push(GeminiContent {
-                    role: "user".into(),
-                    parts: vec![GeminiPart::Text {
-                        text: m.content.clone(),
-                    }],
-                }),
-                MessageRole::Assistant => {
-                    let mut parts: Vec<GeminiPart> = Vec::new();
-                    if !m.content.is_empty() {
-                        parts.push(GeminiPart::Text {
-                            text: m.content.clone(),
-                        });
-                    }
-                    for tc in &m.tool_calls {
-                        let args: serde_json::Value =
-                            serde_json::from_str(&tc.arguments).unwrap_or_default();
-                        parts.push(GeminiPart::FunctionCall {
-                            name: tc.name.clone(),
-                            args,
-                        });
-                    }
-                    contents.push(GeminiContent {
-                        role: "model".into(),
-                        parts,
-                    });
-                }
-                MessageRole::Tool => {
-                    let resp_json = serde_json::Value::String(m.content.clone());
-                    contents.push(GeminiContent {
-                        role: "function".into(),
-                        parts: vec![GeminiPart::FunctionResponse {
-                            name: m.tool_name.clone().unwrap_or_default(),
-                            response: serde_json::json!({ "result": resp_json }),
-                        }],
-                    });
-                }
-            }
-        }
-        if !sys_parts.is_empty() {
-            system_instruction = Some(GeminiContent {
-                role: "user".into(),
-                parts: sys_parts,
-            });
-        }
-
-        let tools: Vec<GeminiTool> = req
-            .tools
-            .iter()
-            .map(|t| GeminiTool {
-                function_declarations: vec![GeminiFunctionDeclaration {
-                    name: t.name.clone(),
-                    description: t.description.clone(),
-                    parameters: t.parameters.clone(),
-                }],
-            })
-            .collect();
-
-        let body = GeminiRequest {
-            contents,
-            system_instruction,
-            tools: if tools.is_empty() { None } else { Some(tools) },
-            generation_config: Some(GeminiGenerationConfig {
-                temperature: req.temperature,
-                max_output_tokens: req.max_tokens,
-            }),
-        };
-
         let resp = self
             .client
             .post(self.endpoint())
             .header("x-goog-api-key", &self.api_key)
-            .json(&body)
+            .json(&GeminiRequest::new(req))
             .send()
             .await
             .map_err(LlmError::from)?;
@@ -141,6 +63,99 @@ impl Provider for GoogleProvider {
 
         let parsed: GeminiResponse = resp.json().await.map_err(LlmError::from)?;
         Ok(parsed.into_generic())
+    }
+}
+
+impl GeminiRequest {
+    fn new(req: &ChatRequest) -> Self {
+        // System instructions go in a separate `systemInstruction` field.
+        let mut system_instruction: Option<GeminiContent> = None;
+        let mut contents: Vec<GeminiContent> = Vec::new();
+        let mut sys_parts: Vec<GeminiPart> = Vec::new();
+        for m in &req.messages {
+            match m.role {
+                MessageRole::System => {
+                    sys_parts.push(GeminiPart::text(&m.content));
+                }
+                MessageRole::User => contents.push(GeminiContent {
+                    role: "user".into(),
+                    parts: vec![GeminiPart::text(&m.content)],
+                }),
+                MessageRole::Assistant => {
+                    let mut parts: Vec<GeminiPart> = Vec::new();
+                    if !m.content.is_empty() {
+                        parts.push(GeminiPart::text(&m.content));
+                    }
+                    for tc in &m.tool_calls {
+                        let args: serde_json::Value =
+                            serde_json::from_str(&tc.arguments).unwrap_or_default();
+                        parts.push(GeminiPart {
+                            function_call: Some(GeminiFunctionCall {
+                                id: tc.id.clone(),
+                                name: tc.name.clone(),
+                                args,
+                            }),
+                            thought_signature: tc.signature.clone(),
+                            ..Default::default()
+                        });
+                    }
+                    contents.push(GeminiContent {
+                        role: "model".into(),
+                        parts,
+                    });
+                }
+                MessageRole::Tool => {
+                    let answer = GeminiPart {
+                        function_response: Some(GeminiFunctionResponse {
+                            id: m.tool_call_id.clone().unwrap_or_default(),
+                            name: m.tool_name.clone().unwrap_or_default(),
+                            response: serde_json::json!({ "result": m.content }),
+                        }),
+                        ..Default::default()
+                    };
+                    // The answers to one turn's calls belong in one message.
+                    match contents.last_mut() {
+                        Some(last) if last.parts.iter().any(|p| p.function_response.is_some()) => {
+                            last.parts.push(answer)
+                        }
+                        _ => contents.push(GeminiContent {
+                            role: "user".into(),
+                            parts: vec![answer],
+                        }),
+                    }
+                }
+            }
+        }
+        if !sys_parts.is_empty() {
+            system_instruction = Some(GeminiContent {
+                role: "user".into(),
+                parts: sys_parts,
+            });
+        }
+
+        let function_declarations: Vec<_> = req
+            .tools
+            .iter()
+            .map(|t| GeminiFunctionDeclaration {
+                name: t.name.clone(),
+                description: t.description.clone(),
+                parameters_json_schema: t.parameters.clone(),
+            })
+            .collect();
+
+        GeminiRequest {
+            contents,
+            system_instruction,
+            tools: (!function_declarations.is_empty()).then(|| {
+                vec![GeminiTool {
+                    function_declarations,
+                }]
+            }),
+            generation_config: Some(GeminiGenerationConfig {
+                temperature: req.temperature,
+                max_output_tokens: req.max_tokens,
+            }),
+        }
     }
 }
 
@@ -161,6 +176,7 @@ fn map_status_error(status: reqwest::StatusCode, body: String) -> LlmError {
 // ---------------------------------------------------------------------------
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct GeminiRequest {
     contents: Vec<GeminiContent>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -177,21 +193,54 @@ struct GeminiContent {
     parts: Vec<GeminiPart>,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase", tag = "type")]
-enum GeminiPart {
-    #[serde(rename = "text")]
-    Text { text: String },
-    #[serde(rename = "functionCall")]
-    FunctionCall {
-        name: String,
-        args: serde_json::Value,
-    },
-    #[serde(rename = "functionResponse")]
-    FunctionResponse {
-        name: String,
-        response: serde_json::Value,
-    },
+/// One part of a message: a text, a call or an answer to one. Which of them
+/// it is shows only in the field that is there.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GeminiPart {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    function_call: Option<GeminiFunctionCall>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    function_response: Option<GeminiFunctionResponse>,
+    /// Has to come back with the call it was on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thought_signature: Option<String>,
+    /// The text is the model thinking, not its answer.
+    #[serde(default, skip_serializing)]
+    thought: bool,
+}
+
+impl GeminiPart {
+    fn text(text: &str) -> Self {
+        GeminiPart {
+            text: Some(text.into()),
+            ..Default::default()
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct GeminiFunctionCall {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    id: String,
+    name: String,
+    /// Left out by the model when there are none.
+    #[serde(default = "no_args")]
+    args: serde_json::Value,
+}
+
+fn no_args() -> serde_json::Value {
+    serde_json::json!({})
+}
+
+#[derive(Serialize, Deserialize)]
+struct GeminiFunctionResponse {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    id: String,
+    name: String,
+    response: serde_json::Value,
 }
 
 #[derive(Serialize)]
@@ -205,7 +254,7 @@ struct GeminiTool {
 struct GeminiFunctionDeclaration {
     name: String,
     description: String,
-    parameters: serde_json::Value,
+    parameters_json_schema: serde_json::Value,
 }
 
 #[derive(Serialize)]
@@ -238,20 +287,7 @@ struct GeminiCandidate {
 #[derive(Deserialize)]
 struct GeminiCandidateContent {
     #[serde(default)]
-    parts: Vec<GeminiPartResponse>,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "type")]
-enum GeminiPartResponse {
-    #[serde(rename = "text")]
-    Text { text: String },
-    #[serde(alias = "functionCall", rename = "functionCall")]
-    FunctionCall {
-        name: String,
-        #[serde(default)]
-        args: serde_json::Value,
-    },
+    parts: Vec<GeminiPart>,
 }
 
 #[derive(Deserialize)]
@@ -274,16 +310,16 @@ impl GeminiResponse {
             finish_reason_str = c.finish_reason.unwrap_or_default();
             if let Some(cc) = c.content {
                 for part in cc.parts {
-                    match part {
-                        GeminiPartResponse::Text { text } => content.push_str(&text),
-                        GeminiPartResponse::FunctionCall { name, args } => {
-                            let arguments = serde_json::to_string(&args).unwrap_or_default();
-                            tool_calls.push(ToolCall {
-                                id: String::new(),
-                                name,
-                                arguments,
-                            });
-                        }
+                    if let Some(text) = part.text.filter(|_| !part.thought) {
+                        content.push_str(&text);
+                    }
+                    if let Some(call) = part.function_call {
+                        tool_calls.push(ToolCall {
+                            id: call.id,
+                            name: call.name,
+                            arguments: call.args.to_string(),
+                            signature: part.thought_signature,
+                        });
                     }
                 }
             }
@@ -291,7 +327,9 @@ impl GeminiResponse {
         let finish_reason = match finish_reason_str.to_uppercase().as_str() {
             "STOP" => FinishReason::Stop,
             "MAX_TOKENS" => FinishReason::Length,
-            "SAFETY" | "RECITATION" => FinishReason::ContentFilter,
+            "SAFETY" | "RECITATION" | "BLOCKLIST" | "PROHIBITED_CONTENT" | "SPII" => {
+                FinishReason::ContentFilter
+            }
             _ => FinishReason::Other(finish_reason_str.clone()),
         };
         ChatResponse {
@@ -309,7 +347,9 @@ impl GeminiResponse {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{GeminiRequest, GeminiResponse, GoogleProvider};
+    use crate::llm::types::{ChatRequest, Message, ToolDef};
+    use serde_json::json;
 
     #[test]
     fn endpoint_built() {
@@ -317,31 +357,90 @@ mod tests {
             reqwest::Client::new(),
             "".into(),
             "k".into(),
-            "gemini-1.5-pro".into(),
+            "gemini-flash-latest".into(),
         );
         assert_eq!(
             p.endpoint(),
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-pro:generateContent"
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent"
         );
     }
 
+    /// A question, two calls in one turn, and their answers. Google refuses
+    /// a request with a field it doesn't know.
     #[test]
-    fn parses_function_call_response() {
-        let json = r#"{
-            "candidates":[{
-                "content":{
-                    "parts":[
-                        {"type":"text","text":"Sure."},
-                        {"type":"functionCall","name":"propose_constant_change","args":{"name":"launchEnabled","value":1}}
-                    ]
-                },
-                "finishReason":"STOP"
+    fn a_turn_with_calls_goes_out_as_google_describes_it() {
+        let reply: GeminiResponse = serde_json::from_value(json!({
+            "candidates": [{
+                "content": { "role": "model", "parts": [
+                    { "text": "Let me see.", "thought": true },
+                    { "text": "Sure." },
+                    { "functionCall": { "id": "a1", "name": "list_tables" },
+                      "thoughtSignature": "c2ln" },
+                    { "functionCall": { "name": "read_table", "args": { "table_name": "ve" } } }
+                ]},
+                "finishReason": "STOP"
             }],
-            "usageMetadata":{"promptTokenCount":40,"candidatesTokenCount":20,"totalTokenCount":60}
-        }"#;
-        let parsed: GeminiResponse = serde_json::from_str(json).unwrap();
-        let g = parsed.into_generic();
-        assert_eq!(g.tool_calls.len(), 1);
-        assert_eq!(g.usage.unwrap().total_tokens, 60);
+            "usageMetadata": {
+                "promptTokenCount": 40, "candidatesTokenCount": 20, "totalTokenCount": 60
+            }
+        }))
+        .unwrap();
+        let reply = reply.into_generic();
+        assert_eq!(reply.content, "Sure.");
+        assert_eq!(reply.usage.as_ref().unwrap().total_tokens, 60);
+        assert_eq!(reply.tool_calls.len(), 2);
+        assert_eq!(reply.tool_calls[1].arguments, r#"{"table_name":"ve"}"#);
+
+        let answers = [
+            Message::tool(&reply.tool_calls[0], "[]"),
+            Message::tool(&reply.tool_calls[1], "1 2"),
+        ];
+        let request = ChatRequest {
+            messages: vec![
+                Message::system("Be brief."),
+                Message::user("Which tables?"),
+                Message {
+                    tool_calls: reply.tool_calls,
+                    ..Message::assistant(reply.content)
+                },
+            ]
+            .into_iter()
+            .chain(answers)
+            .collect(),
+            tools: vec![ToolDef {
+                name: "list_tables".into(),
+                description: "Lists them.".into(),
+                parameters: json!({ "type": "object", "properties": {} }),
+            }],
+            temperature: None,
+            max_tokens: Some(100),
+        };
+        assert_eq!(
+            serde_json::to_value(GeminiRequest::new(&request)).unwrap(),
+            json!({
+                "systemInstruction": { "role": "user", "parts": [{ "text": "Be brief." }] },
+                "contents": [
+                    { "role": "user", "parts": [{ "text": "Which tables?" }] },
+                    { "role": "model", "parts": [
+                        { "text": "Sure." },
+                        { "functionCall": { "id": "a1", "name": "list_tables", "args": {} },
+                          "thoughtSignature": "c2ln" },
+                        { "functionCall": { "name": "read_table", "args": { "table_name": "ve" } } }
+                    ]},
+                    { "role": "user", "parts": [
+                        { "functionResponse": {
+                            "id": "a1", "name": "list_tables", "response": { "result": "[]" } } },
+                        { "functionResponse": {
+                            "name": "read_table", "response": { "result": "1 2" } } }
+                    ]}
+                ],
+                "tools": [{ "functionDeclarations": [{
+                    "name": "list_tables",
+                    "description": "Lists them.",
+                    "parametersJsonSchema": { "type": "object", "properties": {} }
+                }]}],
+                "generationConfig": { "maxOutputTokens": 100 }
+            })
+        );
     }
 }

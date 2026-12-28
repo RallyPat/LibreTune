@@ -133,7 +133,7 @@ impl AiChoice {
             AiChoice::ChatGpt => "",
             AiChoice::Anthropic => "claude-sonnet-5-5",
             AiChoice::OpenAi => "gpt-4o",
-            AiChoice::Google => "gemini-1.5-pro",
+            AiChoice::Google => "gemini-flash-latest",
             AiChoice::Ollama => "llama3.1",
             AiChoice::LmStudio => "the model loaded in LM Studio",
             AiChoice::Compatible => "the server's model name",

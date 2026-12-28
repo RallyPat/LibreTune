@@ -44,6 +44,29 @@ impl Provider for AnthropicProvider {
     }
 
     async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, LlmError> {
+        let resp = self
+            .client
+            .post(self.endpoint())
+            .header("x-api-key", &self.api_key)
+            .header("anthropic-version", "2023-06-01")
+            .json(&AnthropicRequest::new(req, &self.model))
+            .send()
+            .await
+            .map_err(LlmError::from)?;
+
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            return Err(map_status_error(status, text));
+        }
+
+        let parsed: AnthropicResponse = resp.json().await.map_err(LlmError::from)?;
+        Ok(parsed.into_generic())
+    }
+}
+
+impl AnthropicRequest {
+    fn new(req: &ChatRequest, model: &str) -> Self {
         // Split out the system prompt (Anthropic wants it top-level).
         let mut system: Option<String> = None;
         let mut messages: Vec<AnthropicMessage> = Vec::new();
@@ -88,14 +111,22 @@ impl Provider for AnthropicProvider {
                 }
                 MessageRole::Tool => {
                     // Tool result: Anthropic wraps it in a user message with a
-                    // tool_result content block.
-                    messages.push(AnthropicMessage {
-                        role: "user".into(),
-                        content: vec![AnthropicContent::ToolResult {
-                            tool_use_id: m.tool_name.clone().unwrap_or_default(),
-                            content: m.content.clone(),
-                        }],
-                    });
+                    // tool_result content block, all of a turn's in one.
+                    let result = AnthropicContent::ToolResult {
+                        tool_use_id: m.tool_call_id.clone().unwrap_or_default(),
+                        content: m.content.clone(),
+                    };
+                    match messages.last_mut().map(|last| &mut last.content) {
+                        Some(content)
+                            if matches!(content[..], [AnthropicContent::ToolResult { .. }, ..]) =>
+                        {
+                            content.push(result)
+                        }
+                        _ => messages.push(AnthropicMessage {
+                            role: "user".into(),
+                            content: vec![result],
+                        }),
+                    }
                 }
             }
         }
@@ -110,33 +141,14 @@ impl Provider for AnthropicProvider {
             })
             .collect();
 
-        let body = AnthropicRequest {
-            model: self.model.clone(),
+        AnthropicRequest {
+            model: model.into(),
             system,
             messages,
             max_tokens: req.max_tokens.unwrap_or(1024),
             temperature: req.temperature,
             tools: if tools.is_empty() { None } else { Some(tools) },
-        };
-
-        let resp = self
-            .client
-            .post(self.endpoint())
-            .header("x-api-key", &self.api_key)
-            .header("anthropic-version", "2023-06-01")
-            .json(&body)
-            .send()
-            .await
-            .map_err(LlmError::from)?;
-
-        let status = resp.status();
-        if !status.is_success() {
-            let text = resp.text().await.unwrap_or_default();
-            return Err(map_status_error(status, text));
         }
-
-        let parsed: AnthropicResponse = resp.json().await.map_err(LlmError::from)?;
-        Ok(parsed.into_generic())
     }
 }
 
@@ -241,6 +253,7 @@ impl AnthropicResponse {
                 AnthropicResponseContent::ToolUse { id, name, input } => {
                     let arguments = serde_json::to_string(&input).unwrap_or_default();
                     tool_calls.push(ToolCall {
+                        signature: None,
                         id,
                         name,
                         arguments,
@@ -270,6 +283,7 @@ impl AnthropicResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::llm::types::Message;
 
     #[test]
     fn endpoint_built() {
@@ -280,6 +294,34 @@ mod tests {
             "claude-3-5-sonnet-20241022".into(),
         );
         assert_eq!(p.endpoint(), "https://api.anthropic.com/v1/messages");
+    }
+
+    #[test]
+    fn a_turns_answers_go_in_one_message_and_name_their_calls() {
+        let call = |id: &str| ToolCall {
+            signature: None,
+            id: id.into(),
+            name: "read_table".into(),
+            arguments: "{}".into(),
+        };
+        let request = ChatRequest::new(vec![
+            Message::user("Compare them."),
+            Message {
+                tool_calls: vec![call("tu_1"), call("tu_2")],
+                ..Message::assistant("")
+            },
+            Message::tool(&call("tu_1"), "1"),
+            Message::tool(&call("tu_2"), "2"),
+        ]);
+        let wire = serde_json::to_value(AnthropicRequest::new(&request, "m")).unwrap();
+        assert_eq!(wire["messages"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            wire["messages"][2],
+            serde_json::json!({ "role": "user", "content": [
+                { "type": "tool_result", "tool_use_id": "tu_1", "content": "1" },
+                { "type": "tool_result", "tool_use_id": "tu_2", "content": "2" }
+            ]})
+        );
     }
 
     #[test]

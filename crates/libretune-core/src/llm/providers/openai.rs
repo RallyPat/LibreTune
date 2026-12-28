@@ -179,7 +179,7 @@ impl OpenAiMessage {
             role: role.to_string(),
             content: Some(m.content.clone()),
             tool_calls,
-            tool_call_id: None,
+            tool_call_id: m.tool_call_id.clone(),
             name: m.tool_name.clone(),
         }
     }
@@ -241,6 +241,7 @@ impl OpenAiResponse {
                     .unwrap_or_default()
                     .into_iter()
                     .map(|wt| ToolCall {
+                        signature: None,
                         id: wt.id,
                         name: wt.function.name,
                         arguments: wt.function.arguments,
@@ -287,6 +288,22 @@ mod tests {
             "gpt-4o".into(),
         );
         assert_eq!(p.endpoint(), "https://api.openai.com/v1/chat/completions");
+    }
+
+    #[test]
+    fn an_answer_names_the_call_it_is_for() {
+        let call = ToolCall {
+            signature: None,
+            id: "call_1".into(),
+            name: "list_tables".into(),
+            arguments: "{}".into(),
+        };
+        let wire = OpenAiMessage::from_generic(&Message::tool(&call, "[]"));
+        let wire = serde_json::to_value(wire).unwrap();
+        assert_eq!(
+            (&wire["role"], &wire["tool_call_id"]),
+            (&"tool".into(), &"call_1".into())
+        );
     }
 
     #[test]

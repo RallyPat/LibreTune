@@ -197,51 +197,67 @@ pub async fn run_turn_observed(
 
         // Partition tool calls into reads (need execution) and proposes
         // (become review-queue items).
-        let (reads, proposes): (Vec<&ToolCall>, Vec<&ToolCall>) =
-            resp.tool_calls.iter().partition(|tc| {
-                tools::is_read_tool(&tc.name) || (inputs.lua && tools::is_lua_read_tool(&tc.name))
-            });
+        let is_read = |tc: &ToolCall| {
+            tools::is_read_tool(&tc.name) || (inputs.lua && tools::is_lua_read_tool(&tc.name))
+        };
 
         // Map propose calls into ProposedActions; a Lua script goes to the
         // editor instead.
-        for tc in &proposes {
-            if tc.name == tools::tool_names::PROPOSE_LUA_SCRIPT {
+        let mut answers: HashMap<usize, String> = HashMap::new();
+        for (i, tc) in resp
+            .tool_calls
+            .iter()
+            .enumerate()
+            .filter(|(_, tc)| !is_read(tc))
+        {
+            let mapped = if tc.name == tools::tool_names::PROPOSE_LUA_SCRIPT {
                 match map_lua(tc, inputs) {
                     Ok(script) => {
                         lua = Some(script);
+                        answers.insert(i, "The script waits for the user in the editor.".into());
                         continue;
                     }
-                    Err(failure) => {
-                        all_valid = false;
-                        proposed.push(*failure);
-                        continue;
-                    }
+                    Err(failure) => *failure,
                 }
-            }
-            let mapped = map_tool_call(tc, inputs);
-            if matches!(mapped.validation, ValidationResult::Failed { .. }) {
-                all_valid = false;
-            }
+            } else {
+                map_tool_call(tc, inputs)
+            };
+            answers.insert(
+                i,
+                match &mapped.validation {
+                    ValidationResult::Failed { errors } => {
+                        all_valid = false;
+                        format!("Not possible: {}", errors.join("; "))
+                    }
+                    _ => "Waits for the user's review.".into(),
+                },
+            );
             proposed.push(mapped);
         }
 
         // If there are no read calls, this round is done — the model either
         // emitted a plain reply or only proposes.
-        if reads.is_empty() {
+        if !resp.tool_calls.iter().any(is_read) {
             break;
         }
 
         // Append the assistant's tool-call message to the history so the model
-        // sees what it asked for, then append a tool-result message for each
-        // read call.
+        // sees what it asked for, then an answer to each call. To every one,
+        // proposals too: the services refuse a conversation with a call that
+        // has no answer.
         messages.push(Message {
             role: crate::llm::types::MessageRole::Assistant,
             content: resp.content.clone(),
             tool_calls: resp.tool_calls.clone(),
+            tool_call_id: None,
             tool_name: None,
         });
 
-        for tc in &reads {
+        for (i, tc) in resp.tool_calls.iter().enumerate() {
+            if let Some(answer) = answers.remove(&i) {
+                messages.push(Message::tool(tc, answer));
+                continue;
+            }
             if let Some(obs) = observer {
                 obs.on_read_tool(_round, &tc.name, &tc.arguments);
             }
@@ -256,12 +272,7 @@ pub async fn run_turn_observed(
                     )
                 }
             };
-            messages.push(Message {
-                role: crate::llm::types::MessageRole::Tool,
-                content: result,
-                tool_calls: Vec::new(),
-                tool_name: Some(tc.name.clone()),
-            });
+            messages.push(Message::tool(tc, result));
         }
 
         // If we're about to hit the round cap, tell the model to wrap up —
@@ -589,6 +600,7 @@ mod tests {
     #[test]
     fn a_cell_index_too_big_for_a_table_is_refused_not_wrapped() {
         let call = |name: &str, arguments: &str| ToolCall {
+            signature: None,
             id: "1".into(),
             name: name.into(),
             arguments: arguments.into(),
@@ -611,6 +623,7 @@ mod tests {
     #[test]
     fn maps_constant_change_with_tier() {
         let tc = ToolCall {
+            signature: None,
             id: "1".into(),
             name: tools::tool_names::PROPOSE_CONSTANT_CHANGE.into(),
             arguments: r#"{"name":"fanOutputPin","value":7}"#.into(),
@@ -626,6 +639,7 @@ mod tests {
     #[test]
     fn a_lua_script_is_taken_only_from_the_lua_tab_at_config() {
         let tc = ToolCall {
+            signature: None,
             id: "1".into(),
             name: tools::tool_names::PROPOSE_LUA_SCRIPT.into(),
             arguments: r#"{"script":"function onTick() end","reason":"empty tick"}"#.into(),
@@ -652,6 +666,7 @@ mod tests {
             ..Default::default()
         }));
         let empty = ToolCall {
+            signature: None,
             arguments: r#"{"script":"  "}"#.into(),
             ..tc.clone()
         };
@@ -661,6 +676,7 @@ mod tests {
     #[test]
     fn invalid_args_surface_as_failed() {
         let tc = ToolCall {
+            signature: None,
             id: "1".into(),
             name: tools::tool_names::PROPOSE_TABLE_EDIT.into(),
             arguments: r#"{"table_name":"veTable1"}"#.into(), // missing x_index etc
@@ -678,6 +694,7 @@ mod tests {
             tools::tool_names::PROPOSE_CONSTANT_CHANGE,
         ] {
             let tc = ToolCall {
+                signature: None,
                 id: "1".into(),
                 name: name.into(),
                 arguments: r#"{"table_name":"veTable1","x_index":0,"y_index":0,"new_value":60.0,"name":"x","value":1,"operation":"scale","cells":[[0,0]]}"#.into(),
@@ -698,6 +715,7 @@ mod tests {
     #[test]
     fn tier_gate_tune_rejects_constant_proposals() {
         let tc = ToolCall {
+            signature: None,
             id: "1".into(),
             name: tools::tool_names::PROPOSE_CONSTANT_CHANGE.into(),
             arguments: r#"{"name":"crankingPct","value":12}"#.into(),
@@ -714,6 +732,7 @@ mod tests {
     fn tier_gate_allows_permitted_tools() {
         // Tune tier still maps table edits normally.
         let tc = ToolCall {
+            signature: None,
             id: "1".into(),
             name: tools::tool_names::PROPOSE_TABLE_EDIT.into(),
             arguments: r#"{"table_name":"veTable1","x_index":0,"y_index":0,"new_value":51.0}"#
@@ -748,11 +767,17 @@ mod tests {
             self.requests.lock().unwrap().push(req.clone());
             Ok(crate::llm::types::ChatResponse {
                 content: String::new(),
-                tool_calls: vec![ToolCall {
-                    id: "1".into(),
-                    name: tools::tool_names::LIST_TABLES.into(),
+                tool_calls: [
+                    ("1", tools::tool_names::PROPOSE_TABLE_EDIT),
+                    ("2", tools::tool_names::LIST_TABLES),
+                ]
+                .map(|(id, name)| ToolCall {
+                    signature: None,
+                    id: id.into(),
+                    name: name.into(),
                     arguments: "{}".into(),
-                }],
+                })
+                .into(),
                 finish_reason: FinishReason::ToolCalls,
                 usage: None,
             })
@@ -803,6 +828,14 @@ mod tests {
             MAX_READ_ROUNDS + 1,
             "expected one client.chat() call per round, including the final round-cap round"
         );
+
+        // Each call has its answer, in order, a proposal's too.
+        let ids: Vec<_> = calls[1]
+            .messages
+            .iter()
+            .filter_map(|m| m.tool_call_id.as_deref())
+            .collect();
+        assert_eq!(ids, ["1", "2"]);
 
         let last_request = calls.last().expect("at least one call recorded");
         let sent_wrap_up = last_request
