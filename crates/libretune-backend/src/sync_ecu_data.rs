@@ -88,6 +88,10 @@ impl Backend {
     pub async fn sync_ecu_data(&self) -> BackendResult<SyncResult> {
         use libretune_core::tune::history::{Mark, Source};
         self.record_history(Source::You).await;
+        // The ECU's pages are compared with the project's file, and one of
+        // the two becomes the tune: an edit still waiting for the autosave
+        // would be in neither.
+        self.autosave_tune().await?;
         let synced = self.sync_ecu_data_inner().await;
         if synced.is_ok() {
             self.record_history_as(Source::Ecu, "Read from the ECU".into())
@@ -113,6 +117,12 @@ impl Backend {
         // Compare against the in-memory tune cache (authoritative editing state),
         // not the raw TuneFile which may have empty pages for MSQ-based projects.
         let baseline_pages = snapshot_baseline_pages(self).await;
+        // Put back whole if a page can't be read. Pages alone don't do: a
+        // tune of named values has none.
+        let before = (
+            self.current_tune.lock().await.clone(),
+            self.tune_cache.lock().await.clone(),
+        );
 
         // Create new tune file
         let mut tune = TuneFile::new(&signature);
@@ -309,11 +319,19 @@ impl Backend {
                 project_pages: project_page_nums,
                 diff_pages,
             }));
-        } else if pages_failed > 0 && !was_modified {
-            // Partial read with no local edits — restore pre-sync cache instead of leaving drift.
-            restore_baseline_pages(self, &baseline_pages).await;
+        } else if pages_failed > 0 {
+            // Half of the ECU's tune is not a tune: the next edit would save
+            // it over the project's.
+            match before {
+                (Some(tune), cache) => {
+                    *self.tune_cache.lock().await = cache;
+                    *self.current_tune.lock().await = Some(tune);
+                }
+                (None, _) => restore_baseline_pages(self, &baseline_pages).await,
+            }
+            *self.tune_modified.lock().await = was_modified;
             *self.tune_mismatch_snapshot.lock().await = None;
-        } else if pages_failed == 0 {
+        } else {
             // Keep dirty if we repaired size scalars — user should burn once to persist.
             if size_scalars_patched == 0 {
                 *self.tune_modified.lock().await = false;

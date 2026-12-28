@@ -4,7 +4,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use libretune_core::tune::TuneFile;
+use libretune_core::protocol::ConnectionConfig;
+use libretune_core::simulator::EcuSimulator;
+use libretune_core::tune::{TuneFile, TuneValue};
 
 use crate::events::Event;
 use crate::table_internals::update_constant_array_internal;
@@ -120,6 +122,110 @@ async fn a_change_burned_before_it_was_saved_is_still_saved() {
     a.session.burn_to_ecu(None).await.unwrap();
 
     assert!(a.session.autosave_tune().await.unwrap());
+    let saved = TuneFile::load(a.path.join("CurrentTune.msq")).unwrap();
+    assert_eq!(saved.pages[&0][2..6], [99, 20, 30, 40]);
+}
+
+/// Two pages of 16 bytes, over the framed protocol.
+const TWO_PAGES: &str = r#"
+[MegaTune]
+signature = "two page 1"
+
+[TunerStudio]
+signature = "two page 1"
+messageEnvelopeFormat = msEnvelope_1.0
+
+[Constants]
+endianness = little
+nPages = 2
+pageSize = 16, 16
+pageIdentifier = "\x00\x00", "\x01\x00"
+burnCommand = "b%2i", "b%2i"
+
+page = 1
+reqFuel = scalar, U08, 0, "ms", 0.1, 0, 0, 25.5, 1
+page = 2
+veRow = array, U08, 0, [4], "%", 1, 0, 0, 255, 0
+
+[OutputChannels]
+ochBlockSize = 16
+secl = scalar, U08, 0, "s", 1, 0
+"#;
+
+/// Connect to an ECU that has the first page of [`TWO_PAGES`] and not the
+/// second.
+async fn connect_to_half_an_ecu(session: &Arc<Backend>) -> EcuSimulator {
+    let half = TWO_PAGES
+        .replace("nPages = 2", "nPages = 1")
+        .replace("pageSize = 16, 16", "pageSize = 16")
+        .replace(r#""\x00\x00", "\x01\x00""#, r#""\x00\x00""#)
+        .replace("page = 2\nveRow = array, U08, 0,", "veRow = array, U08, 4,");
+    let ecu = EcuSimulator::from_definition(&parse(&half));
+    let channel = ecu.channel();
+    session
+        .connect_with(ConnectionConfig::default(), move |c| {
+            c.connect_with_channel(Box::new(channel))
+        })
+        .await
+        .unwrap();
+    ecu
+}
+
+/// A tune of named values has no pages to fall back on. A read that got
+/// only some of the ECU's pages used to leave those as the project's tune.
+#[tokio::test]
+async fn a_partial_read_keeps_a_tune_of_named_values() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    for unsaved in [false, true] {
+        let (_dir, project) = make_project(TWO_PAGES);
+        let mut tune = TuneFile::new("two page 1");
+        tune.set_constant("reqFuel", TuneValue::Scalar(12.0));
+        tune.set_constant("veRow", TuneValue::Array(vec![81.0, 82.0, 83.0, 84.0]));
+        tune.save(project.current_tune_path()).unwrap();
+        let session = Arc::new(Backend::for_test());
+        session.open_project(text(&project.path)).await.unwrap();
+        let _ecu = connect_to_half_an_ecu(&session).await;
+        if unsaved {
+            update_constant_array_internal(&session, "veRow", vec![91.0, 82.0, 83.0, 84.0])
+                .await
+                .ok();
+        }
+
+        let read = session.sync_ecu_data().await.unwrap();
+        assert_eq!((read.pages_synced, read.pages_failed), (1, 1));
+
+        session.mark_tune_modified().await.unwrap();
+        session.autosave_tune().await.unwrap();
+        let saved = TuneFile::load(project.current_tune_path()).unwrap();
+        assert!(
+            matches!(saved.constants.get("reqFuel"), Some(TuneValue::Scalar(v)) if *v == 12.0),
+            "{:?}",
+            saved.constants
+        );
+        let first = if unsaved { 91.0 } else { 81.0 };
+        assert!(
+            matches!(saved.constants.get("veRow"), Some(TuneValue::Array(v)) if *v == [first, 82.0, 83.0, 84.0]),
+            "{:?}",
+            saved.constants
+        );
+    }
+}
+
+/// Connecting compares the ECU with the project's file, so an edit made
+/// just before has to be in it.
+#[tokio::test]
+async fn an_edit_made_just_before_reading_the_ecu_is_kept() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    let a = open_project().await;
+    update_constant_array_internal(&a.session, "veRow", vec![99.0, 20.0, 30.0, 40.0])
+        .await
+        .unwrap();
+    let _ecu = connect_simulator(&a.session).await;
+
+    a.session.sync_ecu_data().await.unwrap();
+
+    let tune = a.session.current_tune.lock().await;
+    assert_eq!(tune.as_ref().unwrap().pages[&0][2..6], [99, 20, 30, 40]);
     let saved = TuneFile::load(a.path.join("CurrentTune.msq")).unwrap();
     assert_eq!(saved.pages[&0][2..6], [99, 20, 30, 40]);
 }
