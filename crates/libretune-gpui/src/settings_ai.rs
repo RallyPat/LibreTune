@@ -514,14 +514,19 @@ impl AiSettings {
                 v_flex()
                     .gap(px(8.))
                     .child(section_box(lt).children(rows))
-                    .child(
+                    .child(if setup.key_in_file {
+                        warn_note(
+                            "This computer has no keychain that would take the key, so it is \
+                             in LibreTune's settings file as plain text. Anyone who can read \
+                             your files can read it.",
+                            lt,
+                        )
+                    } else {
                         div()
                             .text_size(lt.text(text::SMALL))
                             .text_color(lt.colors.muted)
-                            .child(
-                                "Keys are kept in the system keychain, never in the project or the settings file.",
-                            ),
-                    )
+                            .child("Keys are kept in the system keychain, never in the project.")
+                    })
                     .into_any_element(),
             ),
         )

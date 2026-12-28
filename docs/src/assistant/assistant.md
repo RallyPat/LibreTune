@@ -12,7 +12,7 @@ In **Settings › AI Assistant**:
 
 1. Read the risk and accept it.
 2. Pick a provider: Anthropic, OpenAI, Google, another service that speaks OpenAI's language, or Ollama and LM Studio, which run on your computer.
-3. Paste the API key, or sign in. Keys go into the system's keychain, never into the project.
+3. Paste the API key, or sign in. Keys go into the system's keychain, never into the project. On Linux that is the desktop's keyring, such as GNOME Keyring or KWallet. If there is none, the key is kept in LibreTune's settings file as plain text, and this page says so.
 4. Choose what it may do:
    - **Read only** looks and explains, and proposes nothing.
    - **Propose tune changes** is for tables.

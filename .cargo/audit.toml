@@ -9,6 +9,7 @@ ignore = [
     "RUSTSEC-2026-0204",
     # zbus <6.9.0 — an unknown header field ends the D-Bus connection (Linux
     # only, denial of service). GPUI's Linux crates (accesskit_unix, ashpd,
-    # oo7, notify-rust) need zbus 5: remove this once they are on 6.9.
+    # oo7, notify-rust) need zbus 5, and keyring's Secret Service zbus 4:
+    # remove this once they are on 6.9.
     "RUSTSEC-2026-0724",
 ]

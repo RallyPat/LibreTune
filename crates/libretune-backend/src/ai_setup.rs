@@ -205,6 +205,9 @@ pub struct AiSetup {
     pub model: String,
     /// The saved key's last four characters, if there is one.
     pub key_end: Option<String>,
+    /// The key is in the settings file, readable by anyone who can read the
+    /// file: this computer has no keychain that would take it.
+    pub key_in_file: bool,
     pub tier: AiTier,
     /// What's still missing before it can answer, if anything.
     pub missing: Option<&'static str>,
@@ -247,6 +250,7 @@ impl AiSetup {
             base_url: s.ai_base_url.clone(),
             model,
             key_end,
+            key_in_file: !key.is_empty() && !crate::keychain::holds(&s.ai_api_key),
             tier: AiTier::of(&s.ai_capability_tier),
             missing,
         }
