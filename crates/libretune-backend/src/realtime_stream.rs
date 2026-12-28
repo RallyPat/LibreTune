@@ -533,6 +533,7 @@ pub(crate) fn take_sample(
         accel_enrich_active,
         fuel_cut_active,
         timestamp_ms: current_time_ms,
+        declared: None,
     };
 
     // A trim session is corrected from its own cylinder's sensor, not the
@@ -616,7 +617,7 @@ pub async fn feed_autotune_data(
             Some(reason) => autotune_guard.reject_data_point(point, reason, &settings, &filters),
             None => autotune_guard
                 .add_data_point(point, &x_bins, &y_bins, &settings, &filters, &authority),
-        }
+        };
     }
 
     if let (Some(sec_x_bins), Some(sec_y_bins)) = (secondary_x_bins, secondary_y_bins) {
@@ -633,7 +634,7 @@ pub async fn feed_autotune_data(
                 &filters,
                 &authority,
             ),
-        }
+        };
     }
 }
 
@@ -1644,7 +1645,12 @@ mod autotune_feed_tests {
             afr_channel: None,
             table_kind: TuneTableKind::Ve,
         });
-        session.autotune_state.lock().await.start();
+        {
+            // One sample at a time here: there is no earlier one to match.
+            let mut state = session.autotune_state.lock().await;
+            state.set_strict_lambda_match(false);
+            state.start();
+        }
         session
     }
 

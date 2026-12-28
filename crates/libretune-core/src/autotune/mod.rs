@@ -634,7 +634,26 @@ pub struct VEDataPoint {
     pub fuel_cut_active: Option<bool>,
     // Lambda delay correlation
     pub timestamp_ms: u64, // Timestamp for delay correlation
+    /// The definition's own filter that left this moment out, by its label:
+    /// a later reading of the gas burned here is left out for it too.
+    pub declared: Option<String>,
 }
+
+/// What became of a sample.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    /// Used for this cell: the one the engine was in when the gas it read
+    /// was burned.
+    Used((usize, usize)),
+    /// Left out, and why (see [`AutoTuneState::rejection_label`]).
+    LeftOut(std::borrow::Cow<'static, str>),
+}
+
+/// Left out: no sample from when the gas was burned (the start of a
+/// session, or a gap).
+const NO_MOMENT: &str = "nothing to match";
+/// Left out: the engine was beyond the table's own axes.
+const OFF_TABLE: &str = "outside the table";
 
 impl Default for VEDataPoint {
     fn default() -> Self {
@@ -655,6 +674,7 @@ impl Default for VEDataPoint {
             accel_enrich_active: None,
             fuel_cut_active: None,
             timestamp_ms: 0,
+            declared: None,
         }
     }
 }
@@ -931,6 +951,8 @@ impl AutoTuneState {
             "accel enrichment active" => "Accel enrichment",
             "custom_filter" => "Your own rule",
             "rpm/load not steady" => "RPM or load not steady",
+            NO_MOMENT => "Waiting for the sensor delay",
+            OFF_TABLE => "Outside the table",
             other => other,
         }
     }
@@ -954,27 +976,29 @@ impl AutoTuneState {
     /// sample the session's filters leave out is.
     pub fn reject_data_point(
         &mut self,
-        point: VEDataPoint,
+        mut point: VEDataPoint,
         reason: &str,
         settings: &AutoTuneSettings,
         filters: &AutoTuneFilters,
-    ) {
+    ) -> Outcome {
+        let left_out = Outcome::LeftOut(reason.to_string().into());
         if !self.is_running {
-            return;
+            return left_out;
         }
         self.buffer_max_age_ms = self.required_buffer_ms(settings, filters);
         let now = point.timestamp_ms;
+        point.declared = Some(reason.to_string());
         self.data_buffer.push_back(point);
         self.prune_data_buffer(now);
         *self
             .rejected_by_reason
             .entry(reason.to_string())
             .or_insert(0) += 1;
+        left_out
     }
 
-    /// Which filter rejected a sample, for the diagnostic log. Mirrors the
-    /// order of the checks in `passes_filters`.
-    /// Have rpm and load held steady for `filters.min_steady_ms` before `point`?
+    /// Have rpm and load held steady for `filters.min_steady_ms` before
+    /// `point`, and at least for the `delay_ms` its gas took to the sensor?
     ///
     /// Reads the correlation buffer rather than keeping a second history, so
     /// the window it sees is exactly the window that was recorded. The buffer
@@ -984,11 +1008,13 @@ impl AutoTuneState {
     /// or the far side of a gap in the log - is *not* steady. Treating a short
     /// history as proof of steadiness would wave through exactly the samples
     /// taken right after a transient.
-    fn is_steady(&self, point: &VEDataPoint, filters: &AutoTuneFilters) -> bool {
+    fn is_steady(&self, point: &VEDataPoint, delay_ms: u64, filters: &AutoTuneFilters) -> bool {
         if filters.min_steady_ms == 0 {
             return true;
         }
-        let window_start = point.timestamp_ms.saturating_sub(filters.min_steady_ms);
+        let window_start = point
+            .timestamp_ms
+            .saturating_sub(filters.min_steady_ms.max(delay_ms));
         let mut reached_back = false;
         for p in self.data_buffer.iter().rev() {
             if p.timestamp_ms < window_start {
@@ -1005,33 +1031,78 @@ impl AutoTuneState {
         reached_back
     }
 
-    fn rejection_reason(point: &VEDataPoint, filters: &AutoTuneFilters) -> &'static str {
+    /// The filter that refuses `point`, steadiness aside (that takes the
+    /// buffer, see [`Self::is_steady`]). `None`: it passes.
+    fn rejection_reason(
+        &self,
+        point: &VEDataPoint,
+        filters: &AutoTuneFilters,
+    ) -> Option<&'static str> {
         if point.rpm < filters.min_rpm || point.rpm > filters.max_rpm {
-            return "rpm out of range";
+            return Some("rpm out of range");
         }
         if point.clt < filters.min_clt {
-            return "clt below min_clt";
+            return Some("clt below min_clt");
         }
+
+        // Bug #15: enforce Y-axis (load) bounds. min_y_axis / max_y_axis are
+        // stored as Option<String>; parse a leading numeric value (e.g. "40").
+        // More complex expressions should go through custom_filter instead.
         let bound = |s: &Option<String>| s.as_deref().and_then(|v| v.trim().parse::<f64>().ok());
         if bound(&filters.min_y_axis).is_some_and(|b| point.load < b) {
-            return "load below min_y_axis";
+            return Some("load below min_y_axis");
         }
         if bound(&filters.max_y_axis).is_some_and(|b| point.load > b) {
-            return "load above max_y_axis";
+            return Some("load above max_y_axis");
         }
-        if point.fuel_cut_active == Some(true) {
-            return "overrun fuel cut";
+
+        if let Some(reason) = Self::upset_reason(point, filters) {
+            return Some(reason);
         }
+
+        // A railed wideband is not a measurement. Below ~10 or above ~19.5 AFR
+        // no engine is running a real mixture: it is the sensor at a stop, an
+        // unpowered heater, or a cut still washing out. Catches the fuel-cut
+        // case too when the ECU exposes no DFCO channel.
         if !(AFR_RAIL_LOW..=AFR_RAIL_HIGH).contains(&point.afr) {
-            return "afr at sensor rail";
+            return Some("afr at sensor rail");
         }
+
+        let expr = filters.custom_filter.as_deref().unwrap_or("").trim();
+        if !expr.is_empty() {
+            match self.evaluate_custom_filter(expr, point) {
+                Ok(true) => {}
+                Ok(false) => return Some("custom_filter"),
+                Err(e) => {
+                    tracing::warn!("AutoTune custom filter rejected data: {e}");
+                    return Some("custom_filter");
+                }
+            }
+        }
+        None
+    }
+
+    /// What upsets the mixture at `point` whatever the table says: the fuel
+    /// cut, or added for a moving throttle.
+    fn upset_reason(point: &VEDataPoint, filters: &AutoTuneFilters) -> Option<&'static str> {
+        // Overrun fuel cut: injectors off, so the wideband reads full lean and
+        // the reading carries no VE information. Left in, these samples land in
+        // exactly the low-load cells the car passes through on every lift, and
+        // each one asks for the maximum enrichment the authority limit allows —
+        // a required-VE of ve * (21/14.7) is +43%, clamped to +20%, over and
+        // over. Established VE analysers exclude overrun for the same reason.
+        if point.fuel_cut_active == Some(true) {
+            return Some("overrun fuel cut");
+        }
+        // Transient filtering: reject if TPS is changing too fast
         if point.tps_rate.abs() > filters.max_tps_rate {
-            return "tps_rate above max_tps_rate";
+            return Some("tps_rate above max_tps_rate");
         }
+        // Transient filtering: reject if accel enrichment is active (if flag available)
         if filters.exclude_accel_enrich && point.accel_enrich_active == Some(true) {
-            return "accel enrichment active";
+            return Some("accel enrichment active");
         }
-        "custom_filter"
+        None
     }
 
     /// Whether a sample counts, and if not, which filter refused it.
@@ -1045,16 +1116,92 @@ impl AutoTuneState {
         point: &VEDataPoint,
         filters: &AutoTuneFilters,
     ) -> Result<(), &'static str> {
-        if !self.is_steady(point, filters) {
+        if !self.is_steady(point, 0, filters) {
             return Err("rpm/load not steady");
         }
-        if self.passes_filters(point, filters) {
-            Ok(())
-        } else {
-            Err(Self::rejection_reason(point, filters))
+        self.rejection_reason(point, filters).map_or(Ok(()), Err)
+    }
+
+    /// Whether `reading` may correct the cell the engine was in at `moment`,
+    /// when the gas it read was burned, and if not, why.
+    ///
+    /// The conditions asked about (warm, in range) are the moment's: a
+    /// reading taken just after they were met is of gas from before. What
+    /// upsets the mixture is asked of both ends, as the delay is never known
+    /// so exactly that one end alone can be trusted to be clear of it.
+    fn judge(
+        &self,
+        reading: &VEDataPoint,
+        moment: &VEDataPoint,
+        filters: &AutoTuneFilters,
+    ) -> Result<(), std::borrow::Cow<'static, str>> {
+        let delay_ms = reading.timestamp_ms.saturating_sub(moment.timestamp_ms);
+        if !self.is_steady(reading, delay_ms, filters) {
+            return Err("rpm/load not steady".into());
+        }
+        if let Some(label) = &moment.declared {
+            return Err(label.clone().into());
+        }
+        let corrected = VEDataPoint {
+            afr: reading.afr,
+            ..moment.clone()
+        };
+        match self
+            .rejection_reason(&corrected, filters)
+            .or_else(|| Self::upset_reason(reading, filters))
+        {
+            Some(reason) => Err(reason.into()),
+            None => Ok(()),
         }
     }
 
+    /// Counts a sample left out, and says why.
+    fn leave_out(
+        &mut self,
+        point: &VEDataPoint,
+        reason: std::borrow::Cow<'static, str>,
+        filters: &AutoTuneFilters,
+    ) -> Outcome {
+        // Count per reason for the UI's rejection indicator (issue #132):
+        // a session that accepts nothing looks exactly like a broken one.
+        *self
+            .rejected_by_reason
+            .entry(reason.to_string())
+            .or_insert(0) += 1;
+        // Throttled so a full drive doesn't flood the log, but enough to
+        // show *why* AutoTune "does nothing": compare these against the
+        // active filter thresholds (a warm-up CLT below min_clt and a
+        // tip-in TPS rate above max_tps_rate are the usual culprits).
+        let n = self.rejects_logged;
+        self.rejects_logged += 1;
+        if n < 5 || n.is_multiple_of(100) {
+            // Name the specific filter. Previously the line printed only
+            // rpm/clt/tps_rate, so a rejection by load bounds or accel
+            // enrichment showed every printed value passing while samples
+            // still vanished — an hour of misdiagnosis on real hardware.
+            tracing::debug!(
+                reason = %reason,
+                rpm = point.rpm,
+                clt = point.clt,
+                load = point.load,
+                tps_rate = point.tps_rate,
+                accel_enrich_active = ?point.accel_enrich_active,
+                min_rpm = filters.min_rpm,
+                max_rpm = filters.max_rpm,
+                min_clt = filters.min_clt,
+                min_y_axis = ?filters.min_y_axis,
+                max_y_axis = ?filters.max_y_axis,
+                max_tps_rate = filters.max_tps_rate,
+                exclude_accel_enrich = filters.exclude_accel_enrich,
+                rejected_so_far = n + 1,
+                "AutoTune: sample rejected by filters"
+            );
+        }
+        Outcome::LeftOut(reason)
+    }
+
+    /// Takes a sample: the reading in it corrects the cell the engine was in
+    /// when that gas was burned, if the filters pass both.
     pub fn add_data_point(
         &mut self,
         point: VEDataPoint,
@@ -1063,9 +1210,9 @@ impl AutoTuneState {
         settings: &AutoTuneSettings,
         filters: &AutoTuneFilters,
         authority: &AutoTuneAuthorityLimits,
-    ) {
+    ) -> Outcome {
         if !self.is_running {
-            return;
+            return Outcome::LeftOut("not running".into());
         }
 
         // Size the correlation buffer to cover the delay actually in use, so a
@@ -1079,49 +1226,6 @@ impl AutoTuneState {
         // Always add to buffer for lambda delay correlation
         self.data_buffer.push_back(point.clone());
         self.prune_data_buffer(point.timestamp_ms);
-
-        if let Err(reason) = self.classify(&point, filters) {
-            // Count per reason for the UI's rejection indicator (issue #132):
-            // a session that accepts nothing looks exactly like a broken one.
-            *self
-                .rejected_by_reason
-                .entry(reason.to_string())
-                .or_insert(0) += 1;
-            // Throttled so a full drive doesn't flood the log, but enough to
-            // show *why* AutoTune "does nothing": compare these against the
-            // active filter thresholds (a warm-up CLT below min_clt and a
-            // tip-in TPS rate above max_tps_rate are the usual culprits).
-            let n = self.rejects_logged;
-            self.rejects_logged += 1;
-            if n < 5 || n.is_multiple_of(100) {
-                // Name the specific filter. Previously the line printed only
-                // rpm/clt/tps_rate, so a rejection by load bounds or accel
-                // enrichment showed every printed value passing while samples
-                // still vanished — an hour of misdiagnosis on real hardware.
-                tracing::debug!(
-                    reason = reason,
-                    rpm = point.rpm,
-                    clt = point.clt,
-                    load = point.load,
-                    tps_rate = point.tps_rate,
-                    accel_enrich_active = ?point.accel_enrich_active,
-                    min_rpm = filters.min_rpm,
-                    max_rpm = filters.max_rpm,
-                    min_clt = filters.min_clt,
-                    min_y_axis = ?filters.min_y_axis,
-                    max_y_axis = ?filters.max_y_axis,
-                    max_tps_rate = filters.max_tps_rate,
-                    exclude_accel_enrich = filters.exclude_accel_enrich,
-                    rejected_so_far = n + 1,
-                    "AutoTune: sample rejected by filters"
-                );
-            }
-            return;
-        }
-
-        // Count every sample that passed filters; used as the denominator for
-        // per-cell hit_percentage (#16).
-        self.total_samples += 1;
 
         // Resolve the lambda delay. Prefer the per-cell value from the
         // reference table (bug #14) at the *current* conditions; otherwise use
@@ -1152,22 +1256,10 @@ impl AutoTuneState {
             Some(hp) => hp,
             None => {
                 if self.strict_lambda_match {
-                    // Strict mode (the default) silently dropped these before,
-                    // a common reason accepted-sample counts stay near zero on
-                    // an otherwise-valid session. Throttled to stay readable.
-                    static NO_DELAY: std::sync::atomic::AtomicU64 =
-                        std::sync::atomic::AtomicU64::new(0);
-                    let n = NO_DELAY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    if n < 5 || n.is_multiple_of(100) {
-                        tracing::debug!(
-                            timestamp_ms = point.timestamp_ms,
-                            delay_ms,
-                            dropped_so_far = n + 1,
-                            "AutoTune: sample dropped (strict lambda-delay: no delayed \
-                             buffer match at target delay)"
-                        );
-                    }
-                    return;
+                    // What the sample itself fails on says more than that
+                    // there is nothing yet to match it to.
+                    let reason = self.classify(&point, filters).err().unwrap_or(NO_MOMENT);
+                    return self.leave_out(&point, reason.into(), filters);
                 }
                 tracing::warn!(
                     "AutoTune: no delayed buffer match for sample at {}ms (delay={}ms) — \
@@ -1180,6 +1272,10 @@ impl AutoTuneState {
             }
         };
 
+        if let Err(reason) = self.judge(&point, &historical_point, filters) {
+            return self.leave_out(&point, reason, filters);
+        }
+
         // Attribute the (delayed) AFR reading to the cell the engine was
         // actually in when that exhaust charge was produced.
         let cell_rpm = historical_point.rpm;
@@ -1188,12 +1284,14 @@ impl AutoTuneState {
         let x_idx = self.find_bin_index(cell_rpm, table_x_bins);
         let y_idx = self.find_bin_index(cell_load, table_y_bins);
 
-        if x_idx.is_none() || y_idx.is_none() {
-            return;
-        }
+        let (Some(cell_x_idx), Some(cell_y_idx)) = (x_idx, y_idx) else {
+            return self.leave_out(&point, OFF_TABLE.into(), filters);
+        };
+        let used = Outcome::Used((cell_x_idx, cell_y_idx));
 
-        let cell_x_idx = x_idx.unwrap();
-        let cell_y_idx = y_idx.unwrap();
+        // Count every sample that passed filters; used as the denominator for
+        // per-cell hit_percentage (#16).
+        self.total_samples += 1;
 
         // The VE this correction is *about* is the cell's own table value, not
         // the `veCurr` the sample carried.
@@ -1233,12 +1331,12 @@ impl AutoTuneState {
                 // Trim: there is no honest fallback. The sample's `ve` is an
                 // efficiency, not a trim, and correcting from it would write
                 // efficiency-sized numbers into a ±12.7% table. Skip instead.
-                TuneTableKind::FuelTrim { .. } => return,
+                TuneTableKind::FuelTrim { .. } => return used,
             },
         };
 
         if self.is_cell_locked(cell_x_idx, cell_y_idx) {
-            return;
+            return used;
         }
 
         // Resolve the Target AFR for this cell from the reference table,
@@ -1345,6 +1443,7 @@ impl AutoTuneState {
                 "AutoTune: accepted sample"
             );
         }
+        used
     }
 
     /// Clamp a proposed cell value to what the session's authority allows,
@@ -1539,89 +1638,9 @@ impl AutoTuneState {
         }
     }
 
+    /// [`Self::classify`], without the reason.
     pub fn passes_filters(&self, point: &VEDataPoint, filters: &AutoTuneFilters) -> bool {
-        // Basic RPM and CLT filters
-        if point.rpm < filters.min_rpm || point.rpm > filters.max_rpm {
-            return false;
-        }
-        if point.clt < filters.min_clt {
-            return false;
-        }
-
-        // Bug #15: enforce Y-axis (load) bounds. min_y_axis / max_y_axis are
-        // stored as Option<String>; parse a leading numeric value (e.g. "40").
-        // More complex expressions should go through custom_filter instead.
-        if let Some(bound) = filters
-            .min_y_axis
-            .as_deref()
-            .and_then(|s| s.trim().parse::<f64>().ok())
-        {
-            if point.load < bound {
-                return false;
-            }
-        }
-        if let Some(bound) = filters
-            .max_y_axis
-            .as_deref()
-            .and_then(|s| s.trim().parse::<f64>().ok())
-        {
-            if point.load > bound {
-                return false;
-            }
-        }
-
-        // Overrun fuel cut: injectors off, so the wideband reads full lean and
-        // the reading carries no VE information. Left in, these samples land in
-        // exactly the low-load cells the car passes through on every lift, and
-        // each one asks for the maximum enrichment the authority limit allows —
-        // a required-VE of ve * (21/14.7) is +43%, clamped to +20%, over and
-        // over. Established VE analysers exclude overrun for the same reason.
-        if point.fuel_cut_active == Some(true) {
-            return false;
-        }
-
-        // A railed wideband is not a measurement. Below ~10 or above ~19.5 AFR
-        // no engine is running a real mixture: it is the sensor at a stop, an
-        // unpowered heater, or a cut still washing out. Catches the fuel-cut
-        // case too when the ECU exposes no DFCO channel.
-        if !(AFR_RAIL_LOW..=AFR_RAIL_HIGH).contains(&point.afr) {
-            return false;
-        }
-
-        // Transient filtering: reject if TPS is changing too fast
-        if point.tps_rate.abs() > filters.max_tps_rate {
-            return false;
-        }
-
-        // Transient filtering by result rather than by cause: the throttle
-        // checks above and below cannot see a load change the pedal did not
-        // make. Off unless the tuner sets `min_steady_ms`.
-        if !self.is_steady(point, filters) {
-            return false;
-        }
-
-        // Transient filtering: reject if accel enrichment is active (if flag available)
-        if filters.exclude_accel_enrich {
-            if let Some(true) = point.accel_enrich_active {
-                return false;
-            }
-        }
-
-        if let Some(ref expr) = filters.custom_filter {
-            let trimmed = expr.trim();
-            if !trimmed.is_empty() {
-                match self.evaluate_custom_filter(trimmed, point) {
-                    Ok(true) => {}
-                    Ok(false) => return false,
-                    Err(e) => {
-                        tracing::warn!("AutoTune custom filter rejected data: {e}");
-                        return false;
-                    }
-                }
-            }
-        }
-
-        true
+        self.classify(point, filters).is_ok()
     }
 
     /// The value this cell should move to, given the measured and target AFR.
@@ -1834,8 +1853,8 @@ mod tests {
         point.fuel_cut_active = Some(true);
         assert!(!state.passes_filters(&point, &filters), "a cut must reject");
         assert_eq!(
-            AutoTuneState::rejection_reason(&point, &filters),
-            "overrun fuel cut"
+            AutoTuneState::default().classify(&point, &filters),
+            Err("overrun fuel cut")
         );
 
         point.fuel_cut_active = Some(false);
@@ -1953,8 +1972,8 @@ mod tests {
             "known-active must reject"
         );
         assert_eq!(
-            AutoTuneState::rejection_reason(&point, &filters),
-            "accel enrichment active"
+            AutoTuneState::default().classify(&point, &filters),
+            Err("accel enrichment active")
         );
 
         point.accel_enrich_active = Some(false);
@@ -1976,22 +1995,22 @@ mod tests {
 
         point.rpm = 500.0;
         assert_eq!(
-            AutoTuneState::rejection_reason(&point, &filters),
-            "rpm out of range"
+            AutoTuneState::default().classify(&point, &filters),
+            Err("rpm out of range")
         );
 
         point.rpm = 2000.0;
         point.clt = 100.0;
         assert_eq!(
-            AutoTuneState::rejection_reason(&point, &filters),
-            "clt below min_clt"
+            AutoTuneState::default().classify(&point, &filters),
+            Err("clt below min_clt")
         );
 
         point.clt = 180.0;
         point.tps_rate = 80.0;
         assert_eq!(
-            AutoTuneState::rejection_reason(&point, &filters),
-            "tps_rate above max_tps_rate"
+            AutoTuneState::default().classify(&point, &filters),
+            Err("tps_rate above max_tps_rate")
         );
     }
 
@@ -2046,6 +2065,7 @@ mod tests {
         // Bins for a 1-cell table; attribution is not what's under test.
         let bins_x = [1000.0];
         let bins_y = [50.0];
+        state.set_strict_lambda_match(false);
         let settings = AutoTuneSettings::default();
         let authority = AutoTuneAuthorityLimits::default();
 
@@ -3465,5 +3485,149 @@ mod audit_regression_tests {
         assert_eq!(state.find_bin_index(6400.0, &rpm), Some(5));
         assert_eq!(state.find_bin_index(600.0, &rpm), Some(0));
         assert_eq!(state.find_bin_index(3400.0, &rpm), Some(2));
+    }
+}
+
+/// The conditions a sample is judged by are those its gas was burned in, a
+/// sensor delay before the reading.
+#[cfg(test)]
+mod judged_at_the_moment_tests {
+    use super::{
+        AutoTuneAuthorityLimits, AutoTuneFilters, AutoTuneSettings, AutoTuneState, Outcome,
+        VEDataPoint,
+    };
+
+    const RPM: [f64; 3] = [2000.0, 3000.0, 4000.0];
+    const LOAD: [f64; 3] = [30.0, 50.0, 70.0];
+
+    fn filters() -> AutoTuneFilters {
+        AutoTuneFilters {
+            min_clt: 70.0,
+            ..Default::default()
+        }
+    }
+
+    /// Samples 100 ms apart at 3000 rpm and 50 kPa, `change` making each what
+    /// it is, with a 500 ms delay: what became of each.
+    fn drive(
+        n: u64,
+        filters: &AutoTuneFilters,
+        change: impl Fn(u64, &mut VEDataPoint),
+    ) -> (AutoTuneState, Vec<Outcome>) {
+        let mut state = AutoTuneState::new();
+        state.start();
+        let settings = AutoTuneSettings {
+            lambda_delay_ms: 500.0,
+            ..Default::default()
+        };
+        let outcomes = (0..n)
+            .map(|i| {
+                let mut p = VEDataPoint {
+                    rpm: 3000.0,
+                    load: 50.0,
+                    afr: 15.4,
+                    ve: 50.0,
+                    clt: 90.0,
+                    timestamp_ms: 1_000 + i * 100,
+                    ..Default::default()
+                };
+                change(i, &mut p);
+                state.add_data_point(
+                    p,
+                    &RPM,
+                    &LOAD,
+                    &settings,
+                    filters,
+                    &AutoTuneAuthorityLimits::default(),
+                )
+            })
+            .collect();
+        (state, outcomes)
+    }
+
+    fn why(o: &Outcome) -> &str {
+        match o {
+            Outcome::Used(_) => "used",
+            Outcome::LeftOut(r) => r,
+        }
+    }
+
+    /// The engine reaches its working temperature at sample 10: readings up to
+    /// 14 are still of gas burned cold.
+    #[test]
+    fn a_reading_of_gas_burned_cold_is_left_out() {
+        let (_, o) = drive(30, &filters(), |i, p| {
+            p.clt = if i < 10 { 60.0 } else { 90.0 }
+        });
+        assert_eq!(why(&o[14]), "clt below min_clt");
+        assert_eq!(why(&o[15]), "used");
+    }
+
+    /// Lifting off after a pull: the reading still tells of the pull, and
+    /// goes to its cell though the engine is now below the RPM range.
+    #[test]
+    fn a_reading_from_inside_the_range_counts_after_the_engine_left_it() {
+        let low = AutoTuneFilters {
+            min_rpm: 2500.0,
+            ..filters()
+        };
+        let (_, o) = drive(30, &low, |i, p| {
+            if i >= 20 {
+                p.rpm = 2000.0;
+            }
+        });
+        assert_eq!(o[24], Outcome::Used((1, 1)));
+        assert_eq!(why(&o[25]), "rpm out of range");
+    }
+
+    /// A fuel cut, a moving throttle, acceleration enrichment and the
+    /// definition's own flags spoil the readings at both ends of the delay.
+    #[test]
+    fn what_upsets_the_mixture_is_asked_of_both_ends() {
+        type Upset = fn(&mut VEDataPoint);
+        let upsets: [(&str, Upset); 3] = [
+            ("overrun fuel cut", |p| p.fuel_cut_active = Some(true)),
+            ("tps_rate above max_tps_rate", |p| p.tps_rate = -200.0),
+            ("accel enrichment active", |p| {
+                p.accel_enrich_active = Some(true)
+            }),
+        ];
+        for (reason, upset) in upsets {
+            let (_, o) = drive(30, &filters(), |i, p| {
+                if i == 20 {
+                    upset(p);
+                }
+            });
+            assert_eq!(why(&o[20]), reason, "while it happens");
+            assert_eq!(why(&o[25]), reason, "when its gas reaches the sensor");
+            assert_eq!(why(&o[26]), "used", "{reason}: and no longer");
+        }
+    }
+
+    /// A short steady window still reaches back over the whole delay.
+    #[test]
+    fn steady_covers_the_delay() {
+        let steady = AutoTuneFilters {
+            min_steady_ms: 200,
+            ..filters()
+        };
+        // A blip between the burning and the reading.
+        let (_, o) = drive(30, &steady, |i, p| {
+            if i == 20 {
+                p.rpm = 3400.0;
+            }
+        });
+        assert_eq!(why(&o[24]), "rpm/load not steady");
+        assert_eq!(why(&o[27]), "used");
+    }
+
+    #[test]
+    fn a_session_says_it_waits_for_the_delay() {
+        let (state, o) = drive(8, &filters(), |_, _| {});
+        assert_eq!(
+            AutoTuneState::rejection_label(why(&o[0])),
+            "Waiting for the sensor delay"
+        );
+        assert_eq!(state.total_samples(), 3, "only what was used counts");
     }
 }

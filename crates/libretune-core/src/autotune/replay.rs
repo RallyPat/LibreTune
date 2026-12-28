@@ -19,7 +19,8 @@
 
 use super::{
     AutoTuneAuthorityLimits, AutoTuneFilters, AutoTuneReferenceTables, AutoTuneSettings,
-    AutoTuneState, TuneTableKind, VEDataPoint, STEADY_LOAD_TOLERANCE, STEADY_RPM_TOLERANCE,
+    AutoTuneState, Outcome, TuneTableKind, VEDataPoint, STEADY_LOAD_TOLERANCE,
+    STEADY_RPM_TOLERANCE,
 };
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -183,7 +184,8 @@ pub struct CellResult {
 pub struct SampleVerdict {
     /// `None` when the sample was accepted.
     pub rejected_because: Option<Cow<'static, str>>,
-    /// Cell the sample was attributed to, once accepted.
+    /// Cell the sample was attributed to, once accepted: the one the engine
+    /// was in when the gas it read was burned.
     pub cell: Option<(usize, usize)>,
 }
 
@@ -270,29 +272,23 @@ pub fn replay_session(
     let mut cells: Vec<CellResult> = state
         .get_recommendations()
         .into_iter()
-        .map(|r| {
-            // `hit_count`, not the coverage map: coverage bins a sample by the
-            // conditions it was read at, while the recommendation was built
-            // from samples attributed through the transport delay. The count
-            // shown beside a number must be the count that produced it.
-            CellResult {
-                x: r.cell_x,
-                y: r.cell_y,
-                rpm: x_bins.get(r.cell_x).copied().unwrap_or(0.0),
-                load: y_bins.get(r.cell_y).copied().unwrap_or(0.0),
-                current_ve: r.beginning_value,
-                proposed_ve: r.recommended_value,
-                delta: r.recommended_value - r.beginning_value,
-                hits: r.hit_count,
-                weight: r.hit_weighting,
-                confidence: if config.settings.base_weight > 0.0 {
-                    (r.hit_weighting / config.settings.base_weight).min(1.0)
-                } else {
-                    1.0
-                },
-                target_afr: r.target_afr,
-                mean_afr: mean_afr.get(&(r.cell_x, r.cell_y)).copied().unwrap_or(0.0),
-            }
+        .map(|r| CellResult {
+            x: r.cell_x,
+            y: r.cell_y,
+            rpm: x_bins.get(r.cell_x).copied().unwrap_or(0.0),
+            load: y_bins.get(r.cell_y).copied().unwrap_or(0.0),
+            current_ve: r.beginning_value,
+            proposed_ve: r.recommended_value,
+            delta: r.recommended_value - r.beginning_value,
+            hits: r.hit_count,
+            weight: r.hit_weighting,
+            confidence: if config.settings.base_weight > 0.0 {
+                (r.hit_weighting / config.settings.base_weight).min(1.0)
+            } else {
+                1.0
+            },
+            target_afr: r.target_afr,
+            mean_afr: mean_afr.get(&(r.cell_x, r.cell_y)).copied().unwrap_or(0.0),
         })
         .collect();
     cells.sort_by_key(|c| (c.y, c.x));
@@ -342,41 +338,34 @@ fn run(
             continue;
         }
         let point = log.point(i);
-        if let Some(Some(reason)) = log.declared.get(i) {
-            verdicts.push(SampleVerdict {
-                rejected_because: Some(Cow::Owned(reason.clone())),
-                cell: None,
-            });
-            state.reject_data_point(point, reason, &config.settings, &config.filters);
-            continue;
-        }
-        // Ask before adding: `classify` reads the same buffer `add_data_point`
-        // is about to push onto, and a sample is not evidence of its own
-        // steadiness.
-        let verdict = state.classify(&point, &config.filters);
-        let cell = verdict
-            .is_ok()
-            .then(|| (nearest(x_bins, point.rpm), nearest(y_bins, point.load)));
-        if let Some((cx, cy)) = cell {
-            if let Some(row) = coverage.get_mut(cy) {
-                if let Some(c) = row.get_mut(cx) {
+        let outcome = match log.declared.get(i) {
+            Some(Some(reason)) => {
+                state.reject_data_point(point, reason, &config.settings, &config.filters)
+            }
+            _ => state.add_data_point(
+                point,
+                x_bins,
+                y_bins,
+                &config.settings,
+                &config.filters,
+                &config.authority,
+            ),
+        };
+        verdicts.push(match outcome {
+            Outcome::Used((cx, cy)) => {
+                if let Some(c) = coverage.get_mut(cy).and_then(|row| row.get_mut(cx)) {
                     *c += 1;
                 }
+                SampleVerdict {
+                    rejected_because: None,
+                    cell: Some((cx, cy)),
+                }
             }
-        }
-        verdicts.push(SampleVerdict {
-            rejected_because: verdict.err().map(Cow::Borrowed),
-            cell,
+            Outcome::LeftOut(reason) => SampleVerdict {
+                rejected_because: Some(reason),
+                cell: None,
+            },
         });
-
-        state.add_data_point(
-            point,
-            x_bins,
-            y_bins,
-            &config.settings,
-            &config.filters,
-            &config.authority,
-        );
     }
 
     (state, verdicts, coverage)
@@ -792,7 +781,8 @@ mod tests {
         assert!(report
             .rejections
             .iter()
-            .any(|(r, n)| r == "Accel Flag" && *n == 50));
+            // More than the 50: the readings just after are of that gas too.
+            .any(|(r, n)| r == "Accel Flag" && (51..55).contains(n)));
 
         let locked = ReplayConfig {
             locked: vec![(1, 1)],

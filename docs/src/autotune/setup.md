@@ -21,6 +21,8 @@
 
 If the definition brings its own filters, they are listed as switches.
 
+Coolant, RPM and load are checked as they were when the mixture burned, one sensor delay before the reading. So for a moment after the engine is warm, samples are still left out as cold. A moving throttle or a fuel cut leaves out samples at both ends of the delay.
+
 ## The delay
 
 The wideband sees a mixture after it has burned and travelled down the exhaust, so each reading belongs to where the engine was a moment ago. With the wrong delay, corrections land in the wrong cells.

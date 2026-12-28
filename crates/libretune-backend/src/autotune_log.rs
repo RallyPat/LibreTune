@@ -365,8 +365,13 @@ mod tests {
         assert_eq!(run.cells.len(), 600);
         assert!(run.used > 300, "{} used, {:?}", run.used, run.left_out);
         // The cold start was left out, by the coolant floor the definition
-        // declares, and the strip starts with it.
-        assert_eq!(run.left_out, vec![("clt below min_clt".to_string(), 100)]);
+        // declares, and the strip starts with it: its 100 samples, and the
+        // readings just after, still of gas burned cold.
+        let [(reason, left)] = &run.left_out[..] else {
+            panic!("{:?}", run.left_out);
+        };
+        assert_eq!(reason, "clt below min_clt");
+        assert!((101..=105).contains(left), "{left} left out");
         assert_eq!(
             run.strip.first().and_then(|s| s.reason.as_deref()),
             Some("clt below min_clt")
