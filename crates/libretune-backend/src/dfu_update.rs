@@ -434,6 +434,30 @@ cmd_dfu = "Z\x00\xba\x00\x00"
     }
 
     #[tokio::test]
+    async fn an_ecu_put_in_dfu_mode_from_the_menu_is_the_one_written() {
+        let _lock = INI_SYMBOLS.lock().await;
+        let (session, host, _dir) = session_with_project(INI).await;
+        let session = Arc::new(session);
+        let _ecu = connect_simulator(&session).await;
+        // Over WiFi or a serial adapter no port goes away to tell.
+        session
+            .execute_controller_command("cmd_dfu".into())
+            .await
+            .unwrap();
+        assert!(session.connection.lock().await.is_none());
+        let released = |e: &Event| *e == Event::EcuReleased;
+        assert_eq!(host.events().iter().filter(|e| released(e)).count(), 1);
+        let files = tempfile::tempdir().unwrap();
+        let firmware = application(START, 5000);
+        let path = file(files.path(), "a.bin", &firmware);
+        let chip = DfuSimulator::f4();
+        update(&session, &path, Usb::with(&chip, &[1]))
+            .await
+            .unwrap();
+        assert_eq!(chip.flash(START, firmware.len()), firmware);
+    }
+
+    #[tokio::test]
     async fn a_stopped_update_goes_on_without_a_connection() {
         let _lock = INI_SYMBOLS.lock().await;
         let (session, _host, _dir) = session_with_project(INI).await;

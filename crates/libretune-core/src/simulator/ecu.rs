@@ -187,6 +187,9 @@ struct Pipe {
     /// A scripted text console, when a test has set one up. See
     /// [`EcuSimulator::script_console`].
     console: Option<ScriptedConsole>,
+    /// Whether rusEFI's `L` says the ECU has an OpenBLT bootloader; `None`
+    /// for an ECU that doesn't know the question.
+    openblt: Option<bool>,
     /// The trigger wheel the rusEFI family's logger commands (`l`) read,
     /// when the definition declares those loggers.
     trigger: Option<super::trigger::SimTrigger>,
@@ -267,6 +270,7 @@ impl Pipe {
             partial_since: None,
             logger: None,
             console: None,
+            openblt: None,
             trigger: def
                 .filter(|d| {
                     d.diagnostic_loggers
@@ -540,6 +544,9 @@ fn respond(cmd: &[u8], pipe: &mut Pipe, enveloped: bool) -> Vec<u8> {
             }
             _ => {}
         }
+    }
+    if let (b'L', Some(has)) = (cmd_byte, pipe.openblt) {
+        return ok(vec![has.into()]);
     }
     if let Some(console) = pipe.console.as_mut() {
         match cmd_byte {
@@ -1043,6 +1050,12 @@ impl EcuSimulator {
                 .collect(),
             ..Default::default()
         });
+    }
+
+    /// Answer rusEFI's question whether there is an OpenBLT bootloader.
+    pub fn says_openblt(&self, has: bool) {
+        let mut p = self.pipe.lock().unwrap_or_else(|e| e.into_inner());
+        p.openblt = Some(has);
     }
 
     /// Make the scripted console print `line`, as a running Lua script's

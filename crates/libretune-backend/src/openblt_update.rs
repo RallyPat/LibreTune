@@ -8,11 +8,12 @@
 //! halfway is found on the project's port without being asked.
 
 use crate::firmware_update::{
-    blocking_flash_step, install_bundled_ini, push_log, release_ecu, resolve_bootloader_command,
-    FirmwareUpdateResult,
+    blocking_flash_step, ini_has_command, install_bundled_ini, push_log, release_ecu,
+    resolve_bootloader_command, FirmwareUpdateResult,
 };
 use crate::tune_io::{resolve_controller_command, send_controller_command_bytes};
 use crate::{Backend, BackendResult};
+use libretune_core::ini::{EcuDefinition, EcuType};
 use libretune_core::openblt::{Bootloader, FirmwareImage, OpenBltError, Phase};
 use libretune_core::protocol::serial::{configure_port, list_ports_unprobed, open_port, PortInfo};
 use libretune_core::protocol::stream::{CommunicationChannel, SerialChannel};
@@ -27,6 +28,13 @@ const BAUD: u32 = 115_200;
 
 /// The USB ids of rusEFI's, FOME's and epicEFI's serial ports (ST's own).
 const ST_SERIAL: (u16, u16) = (0x0483, 0x5740);
+
+/// rusEFI's console command to restart into the bootloader. Its definitions
+/// have had no command for that since September 2026 (rusefi@2b0e573).
+const REBOOT_OPENBLT: &str = "reboot_openblt";
+
+/// Asks a rusEFI whether it has the bootloader: it answers 1.
+const HAS_OPENBLT: &[u8] = b"L";
 
 /// How long one port gets to answer as a bootloader.
 const ANSWER: Duration = Duration::from_millis(300);
@@ -61,6 +69,11 @@ impl SerialPorts for SystemPorts {
         configure_port(port.as_mut()).map_err(|e| e.to_string())?;
         Ok(Box::new(SerialChannel::new(port)))
     }
+}
+
+/// Whether an ECU with this definition can be updated through OpenBLT.
+pub(crate) fn openblt_available(def: &EcuDefinition) -> bool {
+    ini_has_command(def, "cmd_openblt") || def.ecu_type == EcuType::RusEFI
 }
 
 /// Read the application out of an update file. The error says why it can't
@@ -104,10 +117,17 @@ impl Target {
     }
 
     /// The ECU already in its bootloader: on the project's `port`, or, when
-    /// that isn't there, the only board of its kind plugged in.
-    fn in_bootloader(port: Option<&str>, ports: &[PortInfo]) -> Result<Self, String> {
-        if let Some(port) = port.filter(|n| ports.iter().any(|p| p.name == *n)) {
-            return Ok(Self::on(port, ports));
+    /// that isn't there, the only board of its kind plugged in. Windows goes
+    /// on listing the port of a board that is gone, without saying what it
+    /// is: such a port must open (`opens`) to be taken for there.
+    fn in_bootloader(
+        port: Option<&str>,
+        ports: &[PortInfo],
+        opens: impl FnOnce(&str) -> bool,
+    ) -> Result<Self, String> {
+        let listed = port.and_then(|n| ports.iter().find(|p| p.name == n));
+        if let Some(p) = listed.filter(|p| p.vid.is_some() || opens(&p.name)) {
+            return Ok(Self::on(&p.name, ports));
         }
         let mut boards: Vec<&PortInfo> = ports
             .iter()
@@ -117,6 +137,8 @@ impl Target {
         boards.dedup_by(|a, b| a.serial_number.is_some() && a.serial_number == b.serial_number);
         match boards.as_slice() {
             [one] => Ok(Self::on(&one.name, ports)),
+            // Another program may have it.
+            [] if listed.is_some() => Ok(Self::on(port.unwrap_or_default(), ports)),
             [] => Err("No ECU was found on USB. Plug it in, and connect to it if it runs.".into()),
             _ => Err(
                 "Several boards are plugged in. Leave only the ECU to update, or connect to it \
@@ -176,6 +198,38 @@ fn find_bootloader(
 }
 
 impl Backend {
+    /// What restarts the connected ECU into its bootloader: its name for the
+    /// log, and its bytes.
+    async fn openblt_restart(&self) -> Result<(String, Vec<u8>), String> {
+        let command = {
+            let def = self.definition.lock().await;
+            let def = def.as_ref().ok_or("No INI definition loaded")?;
+            match resolve_bootloader_command(def, "openblt") {
+                Ok(command) => Some(command),
+                Err(_) if openblt_available(def) => None,
+                Err(e) => return Err(e),
+            }
+        };
+        if let Some(command) = command {
+            let bytes = resolve_controller_command(self, &command).await?;
+            return Ok((command, bytes));
+        }
+        // An ECU without the bootloader would ignore the command, and only
+        // the wait for it would tell.
+        let answer = {
+            let mut conn = self.connection.lock().await;
+            let conn = conn.as_mut().ok_or("Not connected to ECU")?;
+            conn.send_raw_bytes_with_response(HAS_OPENBLT, Duration::from_secs(1))
+        };
+        if !matches!(answer.as_deref(), Ok([1])) {
+            tracing::info!("no OpenBLT bootloader: {answer:?}");
+            return Err("This ECU has no OpenBLT bootloader. Use DFU instead.".into());
+        }
+        // `E` runs a line of its console.
+        let bytes = [b"E", REBOOT_OPENBLT.as_bytes()].concat();
+        Ok((REBOOT_OPENBLT.into(), bytes))
+    }
+
     /// Write the application in `path` through the ECU's OpenBLT bootloader.
     pub(crate) async fn update_over_openblt(
         &self,
@@ -209,12 +263,7 @@ impl Backend {
                         .into(),
                 );
             }
-            let command = {
-                let def = self.definition.lock().await;
-                let def = def.as_ref().ok_or("No INI definition loaded")?;
-                resolve_bootloader_command(def, "openblt")?
-            };
-            let bytes = resolve_controller_command(self, &command).await?;
+            let (command, bytes) = self.openblt_restart().await?;
             push_log(self, &mut log, format!("Sending {command} to ECU…"));
             send_controller_command_bytes(self, &bytes).await?;
             release_ecu(self).await;
@@ -233,7 +282,11 @@ impl Backend {
                 &mut log,
                 "Not connected: looking for an ECU already in its OpenBLT bootloader…",
             );
-            (Target::in_bootloader(port.as_deref(), &list)?, LOOK)
+            let ports = ports.clone();
+            let target = blocking_flash_step(move || {
+                Target::in_bootloader(port.as_deref(), &list, |name| ports.open(name).is_ok())
+            });
+            (target.await?, LOOK)
         };
 
         // The write blocks for its half minute, so it runs on a worker and
@@ -332,8 +385,20 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
         }
     }
 
-    /// Ports with a simulated ECU on one of them; opening any other fails
-    /// the test.
+    /// An entry Windows left behind: a name, and nothing about a device.
+    const STALE: &str = "COM5";
+
+    fn stale() -> PortInfo {
+        PortInfo {
+            kind: PortKind::Unknown,
+            vid: None,
+            pid: None,
+            ..port(STALE, None)
+        }
+    }
+
+    /// Ports with a simulated ECU on one of them; [`STALE`] can't be opened,
+    /// and opening any other fails the test.
     struct FakePorts {
         ports: Vec<PortInfo>,
         ecu_on: &'static str,
@@ -346,6 +411,9 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
         }
 
         fn open(&self, name: &str) -> Result<Box<dyn CommunicationChannel>, String> {
+            if name == STALE && self.ecu_on != STALE {
+                return Err("The system cannot find the file specified.".into());
+            }
             assert_eq!(name, self.ecu_on, "only the ECU's port may be opened");
             Ok(Box::new(self.ecu.channel()))
         }
@@ -361,7 +429,11 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
     }
 
     async fn bench() -> Bench {
-        let (session, host, project) = session_with_project(INI).await;
+        bench_of(INI).await
+    }
+
+    async fn bench_of(ini: &str) -> Bench {
+        let (session, host, project) = session_with_project(ini).await;
         let files = tempfile::tempdir().unwrap();
         let app = application(APP, 50_000);
         let file = files.path().join("fome_update.srec");
@@ -471,6 +543,82 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
     }
 
     #[tokio::test]
+    async fn a_port_windows_left_behind_isnt_taken_for_the_bootloader() {
+        let _lock = INI_SYMBOLS.lock().await;
+        let mut bench = bench().await;
+        {
+            let mut project = bench.session.current_project.lock().await;
+            project.as_mut().unwrap().config.connection.port = Some(STALE.into());
+        }
+        bench
+            .update(vec![stale(), port("COM6", Some("A1"))], "COM6")
+            .await
+            .unwrap();
+        assert_eq!(bench.ecu.flash(APP, bench.app.len()), bench.app);
+        // A port that says as little but opens is the ECU's.
+        bench.ecu = BootloaderSimulator::f4();
+        bench
+            .update(vec![stale(), port("COM6", Some("A1"))], STALE)
+            .await
+            .unwrap();
+        // With nothing else there, it says what may hold the port.
+        let error = bench.update(vec![stale()], "").await.unwrap_err();
+        assert!(error.contains("Close any other program"), "{error}");
+    }
+
+    /// What rusEFI's definitions have been since September 2026: no
+    /// `cmd_openblt` (rusefi@2b0e573). It asks and answers in frames.
+    fn rusefi_ini() -> String {
+        INI.replace("FOME test 1", "rusEFI master.2026.12.29.mre_f4.1")
+            .replace(
+                "[Constants]\n",
+                "[Constants]\nmessageEnvelopeFormat = msEnvelope_1.0\n",
+            )
+            .replace("cmd_openblt = \"Z\\x00\\xbc", "cmd_dfu = \"Z\\x00\\xba")
+    }
+
+    #[tokio::test]
+    async fn rusefi_without_the_command_is_restarted_by_its_console() {
+        let _lock = INI_SYMBOLS.lock().await;
+        let mut bench = bench_of(&rusefi_ini()).await;
+        let guidance = bench
+            .session
+            .get_firmware_update_guidance(None, "openblt".into())
+            .await
+            .unwrap();
+        assert!(guidance.openblt_available && guidance.dfu_available);
+
+        let running = connect(&bench).await;
+        running.script_console(&[("reboot_openblt", &[])]);
+        // An ECU without the bootloader keeps running, and its connection.
+        for answer in [None, Some(false)] {
+            if let Some(has) = answer {
+                running.says_openblt(has);
+            }
+            let error = bench.update(vec![port("COM3", None)], "COM3").await;
+            let error = error.unwrap_err();
+            assert!(error.contains("no OpenBLT bootloader"), "{error}");
+            assert!(bench.session.connection.lock().await.is_some());
+        }
+        assert!(running.console_commands_run().is_empty());
+
+        running.says_openblt(true);
+        let result = bench
+            .update(vec![port("COM3", None)], "COM3")
+            .await
+            .unwrap();
+        assert_eq!(running.console_commands_run(), ["reboot_openblt"]);
+        assert_eq!(result.log[1], "Sending reboot_openblt to ECU…");
+        assert_eq!(bench.ecu.flash(APP, bench.app.len()), bench.app);
+        // One already in its bootloader needs no command.
+        bench.ecu = BootloaderSimulator::f4();
+        bench
+            .update(vec![port("COM7", Some("A1"))], "COM7")
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
     async fn nothing_is_written_without_a_bootloader_to_answer() {
         let _lock = INI_SYMBOLS.lock().await;
         let bench = bench().await;
@@ -506,8 +654,53 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
         assert!(error
             .to_string()
             .starts_with("New firmware is being written"));
+        let probe = bench.session.probe_port("COM3".into(), vec![115_200]);
+        assert!(matches!(
+            probe.await,
+            crate::identify::Probe::Failed(why) if why.starts_with("New firmware")
+        ));
+        running.store(false, std::sync::atomic::Ordering::SeqCst);
+
+        // Nor does a connect that was already waiting for its turn.
+        let turn = bench.session.connection_transition.lock().await;
+        let session = bench.session.clone();
+        let waiting = tokio::spawn(async move {
+            let open = |_: &mut _| panic!("the port was opened");
+            session.connect_with(Default::default(), open).await.err()
+        });
+        tokio::task::yield_now().await;
+        running.store(true, std::sync::atomic::Ordering::SeqCst);
+        drop(turn);
+        let error = waiting.await.unwrap().unwrap();
+        assert!(error
+            .to_string()
+            .starts_with("New firmware is being written"));
         running.store(false, std::sync::atomic::Ordering::SeqCst);
         connect_simulator(&bench.session).await;
+    }
+
+    #[tokio::test]
+    async fn an_update_waits_for_a_connect_under_way() {
+        let _lock = INI_SYMBOLS.lock().await;
+        let bench = bench().await;
+        let connecting = bench.session.connection_transition.lock().await;
+        let session = bench.session.clone();
+        let file = bench.file.display().to_string();
+        // Refused in the end: the demo has no firmware.
+        *session.demo_mode.lock().await = true;
+        let update = tokio::spawn(async move {
+            session
+                .update_ecu_firmware(file, "openblt".into(), None)
+                .await
+        });
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        let running = &bench.session.firmware_update_running;
+        assert!(!running.load(std::sync::atomic::Ordering::SeqCst));
+        drop(connecting);
+        assert!(update.await.unwrap().is_err());
+        assert!(!running.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     #[test]
@@ -528,7 +721,7 @@ cmd_openblt = "Z\x00\xbc\x00\x00"
     fn an_ecu_in_its_bootloader_is_only_picked_when_there_is_no_doubt() {
         let one = [port("COM9", Some("A1"))];
         let pick = |port: Option<&str>, ports: &[PortInfo]| {
-            Target::in_bootloader(port, ports).map(|t| t.port)
+            Target::in_bootloader(port, ports, |_| false).map(|t| t.port)
         };
         assert_eq!(pick(Some("COM9"), &one).unwrap(), "COM9");
         assert_eq!(pick(Some("COM3"), &one).unwrap(), "COM9");

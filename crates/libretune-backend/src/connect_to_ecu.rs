@@ -113,19 +113,14 @@ impl Backend {
             config.timeout_ms
         );
 
-        if self.firmware_update_running.load(Ordering::SeqCst) {
-            return Err(
-                "New firmware is being written to the ECU. Connect when that is done."
-                    .to_string()
-                    .into(),
-            );
-        }
-
         // Held until the new connection is installed, so a demo-mode
         // transition cannot slip its simulator in between the handshake and
         // the store, or tear this connection down having already decided
         // demo mode was off.
         let _transition = self.connection_transition.lock().await;
+        // Asked once it is this connect's turn: an update may have started
+        // while it waited, and none starts now.
+        self.ports_free()?;
         let generation = self.connection_generation.load(Ordering::SeqCst);
 
         let has_factory = self.connection_factory.lock().await.is_some();

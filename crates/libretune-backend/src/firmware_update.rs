@@ -6,7 +6,7 @@
 use crate::dfu_update::{load_dfu_image, DfuFile};
 use crate::dfu_usb::{DfuPorts, SystemDfu};
 use crate::events::Event;
-use crate::openblt_update::{load_image, SystemPorts};
+use crate::openblt_update::{load_image, openblt_available, SystemPorts};
 use crate::{Backend, BackendResult};
 use libretune_core::firmware_image::{bin_start_address, FLASH_START, HEADER_LEN};
 use serde::Serialize;
@@ -597,15 +597,18 @@ pub struct FirmwareUpdateGuidance {
     pub problem: Option<String>,
 }
 
-/// Stop talking to the ECU and let go of its port. The stream goes first:
-/// left running it would report an error every tick, for the whole write.
+/// Stop talking to an ECU that was told to restart into its bootloader, and
+/// let go of its port. The stream goes first: left running it would report
+/// an error every tick, for the whole write.
 pub(crate) async fn release_ecu(session: &Backend) {
     session.stop_metrics_task().await;
     if let Some(handle) = session.streaming_task.lock().await.take() {
         handle.abort();
     }
     let _transition = session.connection_transition.lock().await;
-    *session.connection.lock().await = None;
+    if session.connection.lock().await.take().is_some() {
+        session.host.emit(Event::EcuReleased);
+    }
 }
 
 /// Marks a firmware update as running, so nothing connects to the ECU (or
@@ -613,7 +616,10 @@ pub(crate) async fn release_ecu(session: &Backend) {
 struct UpdateMark<'a>(&'a AtomicBool);
 
 impl<'a> UpdateMark<'a> {
-    fn set(session: &'a Backend) -> Result<Self, String> {
+    /// Waits for a connect under way: the update then restarts the ECU it
+    /// reached, instead of meeting it on the port.
+    async fn set(session: &'a Backend) -> Result<Self, String> {
+        let _transition = session.connection_transition.lock().await;
         let running = &session.firmware_update_running;
         if running.swap(true, Ordering::SeqCst) {
             return Err("A firmware update is already running.".into());
@@ -628,7 +634,7 @@ impl Drop for UpdateMark<'_> {
     }
 }
 
-fn ini_has_command(def: &libretune_core::ini::EcuDefinition, name: &str) -> bool {
+pub(crate) fn ini_has_command(def: &libretune_core::ini::EcuDefinition, name: &str) -> bool {
     def.controller_commands
         .keys()
         .any(|k| k.eq_ignore_ascii_case(name))
@@ -711,6 +717,22 @@ fn validate_firmware_file(path: &Path, method: &str) -> Result<(), String> {
 }
 
 impl Backend {
+    /// Whether firmware is being written: the ECU must keep its power, and
+    /// the app must stay open.
+    pub fn firmware_is_written(&self) -> bool {
+        self.firmware_update_running.load(Ordering::SeqCst)
+    }
+
+    /// Why no port may be opened now: one of them is being written through.
+    pub(crate) fn ports_free(&self) -> Result<(), String> {
+        if self.firmware_is_written() {
+            return Err(
+                "New firmware is being written to the ECU. Connect when that is done.".into(),
+            );
+        }
+        Ok(())
+    }
+
     /// Detect available external flash tools on the system.
     pub async fn get_firmware_flasher_info(&self) -> BackendResult<FirmwareFlasherInfo> {
         // The find_* helpers shell out (`where` on Windows) and stat many
@@ -802,7 +824,7 @@ impl Backend {
     ) -> BackendResult<FirmwareUpdateGuidance> {
         let def_guard = self.definition.lock().await;
         let def = def_guard.as_ref().ok_or("No INI definition loaded")?;
-        let openblt_available = ini_has_command(def, "cmd_openblt");
+        let openblt_available = openblt_available(def);
         let dfu_available = ini_has_command(def, "cmd_dfu");
         drop(def_guard);
 
@@ -883,7 +905,7 @@ impl Backend {
         if let Some(why) = self.wrong_board(&path).await {
             return Err(why.into());
         }
-        let _mark = UpdateMark::set(self)?;
+        let _mark = UpdateMark::set(self).await?;
         if method == "openblt" {
             return self.update_over_openblt(path, Arc::new(SystemPorts)).await;
         }
@@ -930,7 +952,7 @@ impl Backend {
         if let Some(why) = self.wrong_board(&app).await {
             return Err(why.into());
         }
-        let _mark = UpdateMark::set(self)?;
+        let _mark = UpdateMark::set(self).await?;
         let bootloader = PathBuf::from(&bootloader_path);
         self.recover_over_dfu(bootloader, app, app_flash_address, full_erase, dfu)
             .await
@@ -1132,8 +1154,11 @@ cmd_dfu = "Z\x00\xba\x00\x00"
 cmd_openblt = "Z\x00\xbc\x00\x00"
 "#;
 
+    /// Not rusEFI's: that has OpenBLT without the command.
     fn dfu_only_ini() -> String {
-        FIRMWARE_INI.replace("cmd_openblt = \"Z\\x00\\xbc\\x00\\x00\"\n", "")
+        FIRMWARE_INI
+            .replace("cmd_openblt = \"Z\\x00\\xbc\\x00\\x00\"\n", "")
+            .replace("rusEFI master.2026.09.02 test", "FOME test 1")
     }
 
     fn no_commands_ini() -> String {
