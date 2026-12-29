@@ -98,6 +98,15 @@ ECU unless they say otherwise.
   kept without the full erase. On Windows, whether the board opens before
   and after installing STM32CubeProgrammer; on Linux, the `.deb`, and the
   AppImage with the manual's rule. An F7 and an H7 too, if there is one.
+- [ ] **Around a firmware write** (same board) — during a write, try ⌘Q,
+  closing the window, and closing the Firmware tab. After a DFU write, look
+  at the status bar, then unplug the ECU and plug it in. Choose Tools ›
+  Enter DFU Mode…, then write over DFU without connecting. Start a download
+  and look at the write button. On a rusEFI nightly (since September 2026,
+  its definition has no OpenBLT command), write over OpenBLT. Look for: a
+  message to wait, and the write going on; not connected after the write,
+  and connecting again on its own if the project does that; the question
+  naming the file; the board written, not refused as another one.
 - [ ] **A raw `.bin` over USB (DFU)** (same board) — choose the release's
   `fome.bin` or `rusefi.bin`, Write firmware. Look for: the note that it
   holds the bootloader and the application; 0x08000000 in the log; the

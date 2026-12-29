@@ -218,6 +218,11 @@ impl BackendHandle {
         Self { backend, runtime }
     }
 
+    /// Whether firmware is being written, whichever view started it.
+    pub fn firmware_is_written(&self) -> bool {
+        self.backend.firmware_is_written()
+    }
+
     /// Run `op` on the backend's runtime. The returned future can be awaited
     /// from any executor, GPUI's included. A panic in `op` becomes an `Err`.
     pub fn run<T, Fut>(

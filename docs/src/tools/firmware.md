@@ -19,7 +19,7 @@
    - For OpenBLT, the one whose name ends in `_update.srec`, such as `fome_update.srec`.
    - For DFU, a `.hex`, `.bin`, `.srec` or `.dfu`. LibreTune reads from a `.bin` where it belongs on the chip, and asks only if the file doesn't say.
 4. Press **Write firmware** and confirm. The ECU restarts into its bootloader and the connection drops.
-5. Leave it plugged in and powered until the write is done. After an OpenBLT update LibreTune connects again on its own; after DFU, unplug the ECU and plug it back in.
+5. Leave it plugged in and powered until the write is done; LibreTune stays open until then. After an OpenBLT update LibreTune connects again on its own; after DFU, unplug the ECU and plug it back in.
 
 **If an OpenBLT update stops halfway**, the ECU stays in its bootloader. Plug it in and press **Write firmware** again; you don't need to connect first.
 
@@ -35,6 +35,7 @@ For FOME and rusEFI, the page lists the project's releases from GitHub that have
 - **Download** fetches the release, checks it and picks its file for the method in use. The definition comes with it and goes into your project after the update. Downloads are kept, so you can go back to one with **Use**, also from an older release.
 - The arrow opens the release notes. Read them first: an update can change settings.
 - If the project no longer builds for your board, the page says so and shows the last releases that did.
+- **Write firmware** waits for a download to finish, and names the file it is about to write.
 
 A few boards have no OpenBLT update file; LibreTune says so, and DFU works for them.
 
@@ -59,7 +60,7 @@ Leave only one board in DFU mode plugged in. In that mode a board doesn't say wh
 
 ## Recovery
 
-If the ECU no longer starts, put the board into DFU mode by hand (usually by holding the button marked PROG while you power it) and use **Recovery**. **Tools › Enter DFU Mode…** does the same for a board that still runs.
+If the ECU no longer starts, put the board into DFU mode by hand (usually by holding the button marked PROG while you power it) and use **Recovery**. **Tools › Enter DFU Mode…** does the same for a board that still runs, and closes the connection.
 
 Recovery writes the bootloader and the application. If one file holds both, as FOME's `fome.bin` does, choose just that file.
 

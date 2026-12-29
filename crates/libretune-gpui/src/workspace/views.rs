@@ -410,6 +410,7 @@ impl Workspace {
                     crate::firmware_view::FirmwareEvent::Reconnect => {
                         this.reconnect_after_firmware(cx)
                     }
+                    crate::firmware_view::FirmwareEvent::Written => this.firmware_written(),
                     crate::firmware_view::FirmwareEvent::Stopped => this.firmware_stopped(cx),
                 },
             );
@@ -569,7 +570,7 @@ impl Workspace {
     }
 
     /// Watches the views that work out of sight (AutoTune, Trigger, CAN
-    /// bus) so their tabs' busy badges redraw as they start and stop.
+    /// bus, Firmware) so their tabs' busy badges redraw as they start and stop.
     pub(super) fn watch_busy(&mut self, cx: &mut Context<Self>) {
         let autotune = self.views.autotune.clone();
         let trigger = self.views.trigger.clone();
@@ -583,6 +584,8 @@ impl Workspace {
         self.watch_one("autotune", autotune, cx);
         self.watch_one("trigger", trigger, cx);
         self.watch_one("can", can, cx);
+        let firmware = self.views.firmware.as_ref().map(|(v, _)| v.clone());
+        self.watch_one("firmware", firmware, cx);
         self.check_busy(cx);
     }
 

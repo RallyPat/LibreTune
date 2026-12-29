@@ -527,6 +527,9 @@ impl Workspace {
                 .as_ref()
                 .filter(|v| v.read(cx).listening())
                 .map(|_| Busy::Listening),
+            Content::Tool { id } if id == views::FIRMWARE_TAB => {
+                self.flashing(cx).then_some(Busy::Flashing)
+            }
             Content::Log if self.recording() && self.views.logs.keys().min() == Some(&tab.copy) => {
                 Some(Busy::Recording)
             }
@@ -538,9 +541,23 @@ impl Workspace {
         self.logging.is_some_and(|(recording, _)| recording)
     }
 
+    /// Whether firmware is being written: the backend knows also when the
+    /// page that started it is gone, and the page before the backend does.
+    fn flashing(&self, cx: &App) -> bool {
+        self.backend.firmware_is_written()
+            || self
+                .views
+                .firmware
+                .as_ref()
+                .is_some_and(|(v, _)| v.read(cx).is_writing())
+    }
+
     /// Everything going on that quitting would cut short.
     fn work_running(&self, cx: &App) -> Vec<Busy> {
         let mut busy = Vec::new();
+        if self.flashing(cx) {
+            busy.push(Busy::Flashing);
+        }
         if self.burning {
             busy.push(Busy::Burning);
         }
@@ -595,7 +612,7 @@ impl Workspace {
                         v.update(cx, |v, cx| v.stop(cx));
                     }
                 }
-                Busy::Recording | Busy::Burning => {}
+                Busy::Recording | Busy::Burning | Busy::Flashing => {}
             }
         }
     }
@@ -788,6 +805,12 @@ impl Workspace {
                 if let Some((f, _)) = &self.views.firmware {
                     f.update(cx, |f, cx| f.add_log(line, cx));
                 }
+                return;
+            }
+            // What answers on its port now is the bootloader, if anything.
+            UiEvent::Backend(libretune_backend::Event::EcuReleased) => {
+                self.watch.disarm();
+                self.link_closed(cx);
                 return;
             }
             UiEvent::Backend(libretune_backend::Event::SlcanFrame(frame)) => {
@@ -1892,6 +1915,12 @@ impl Workspace {
         self.refresh_status(cx);
     }
 
+    /// Firmware was written, and the ECU is to be started again: a project
+    /// that auto-connects does so when its port is there.
+    fn firmware_written(&mut self) {
+        self.watch.arm();
+    }
+
     /// A firmware update failed. If the ECU was already told to restart, the
     /// link is gone, and what answers on its port is the bootloader: leave
     /// it alone until it is unplugged.
@@ -2270,10 +2299,8 @@ impl Workspace {
         use crate::auto_connect::{Seen, Step};
         // While firmware is written the port comes and goes, and it is the
         // bootloader's.
-        if let Some((f, _)) = &self.views.firmware {
-            if f.read(cx).is_writing() {
-                return;
-            }
+        if self.flashing(cx) {
+            return;
         }
         let seen = Seen {
             enabled: self.auto_connects().is_some(),

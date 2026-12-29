@@ -133,11 +133,22 @@ impl Default for SavedFirmware {
 pub enum FirmwareEvent {
     /// The update asked for the ECU to be connected again.
     Reconnect,
+    /// The firmware was written, and the user starts the ECU again.
+    Written,
     /// The update failed, perhaps after the ECU was let go.
     Stopped,
 }
 
 impl EventEmitter<FirmwareEvent> for FirmwareView {}
+
+/// What to write, as it was when Write was pressed: nothing that changes
+/// while the question is open changes it.
+struct Job {
+    picks: SavedFirmware,
+    method: Method,
+    /// A `.bin`'s flash address.
+    address: Option<String>,
+}
 
 pub struct FirmwareView {
     backend: BackendHandle,
@@ -358,6 +369,7 @@ impl FirmwareView {
         }
         self.downloading = Some((tag.clone(), 0.));
         self.release_problem = None;
+        let picked = self.saved.file.clone();
         cx.notify();
         let (tell, mut heard) = futures::channel::mpsc::unbounded();
         let wanted = tag.clone();
@@ -392,7 +404,10 @@ impl FirmwareView {
                             downloaded.retain(|(t, _)| *t != tag);
                             downloaded.push((tag, files.clone()));
                         }
-                        this.use_files(&files, cx);
+                        // Not over a file picked meanwhile: Use takes it.
+                        if this.saved.file == picked {
+                            this.use_files(&files, cx);
+                        }
                     }
                     Ok(Err(e)) => this.release_problem = Some(e.to_string()),
                     Err(e) => this.release_problem = Some(e),
@@ -419,6 +434,17 @@ impl FirmwareView {
                 .any(|f| f == file)
         })?;
         found.releases.iter().find(|r| r.tag == *tag)
+    }
+
+    /// The picked file, as it is shown. A download's path is long and says
+    /// little, so it goes by its release.
+    fn shown_file(&self) -> Option<String> {
+        let file = self.saved.file.as_deref()?;
+        let name = std::path::Path::new(file).file_name();
+        Some(match (self.picked_release(), name) {
+            (Some(r), Some(name)) => format!("{} from {}", name.to_string_lossy(), r.name),
+            _ => file.to_string(),
+        })
     }
 
     /// The method in use: the one picked, or the only one the ECU has.
@@ -482,6 +508,10 @@ impl FirmwareView {
         if self.writing {
             return Some("Writing…".into());
         }
+        // It picks its file when it is done.
+        if self.downloading.is_some() {
+            return Some("Wait for the download to finish.".into());
+        }
         match self.saved.mode {
             Mode::Update => {
                 if self.demo {
@@ -514,6 +544,11 @@ impl FirmwareView {
         if self.blocker().is_some() {
             return;
         }
+        let job = Job {
+            picks: self.saved.clone(),
+            method: self.method(),
+            address: self.is_bin().then(|| self.flash_address().to_string()),
+        };
         let (title, detail, yes) = match self.saved.mode {
             Mode::Update => (
                 "Write the new firmware to the ECU?",
@@ -528,10 +563,11 @@ impl FirmwareView {
                 "Recover ECU",
             ),
         };
+        let file = self.shown_file().unwrap_or_default();
         let answer = window.prompt(
             PromptLevel::Warning,
             title,
-            Some(detail),
+            Some(&format!("{file}\n\n{detail}")),
             &[yes, "Cancel"],
             cx,
         );
@@ -539,19 +575,25 @@ impl FirmwareView {
             if answer.await != Ok(0) {
                 return;
             }
-            let _ = this.update(cx, |this, cx| this.write(cx));
+            let _ = this.update(cx, |this, cx| this.write(job, cx));
         })
         .detach();
     }
 
-    fn write(&mut self, cx: &mut Context<Self>) {
+    fn write(&mut self, job: Job, cx: &mut Context<Self>) {
+        // The question can be open in two windows.
+        if self.writing {
+            return;
+        }
         self.writing = true;
         self.saved.log.clear();
         self.saved.result = None;
         cx.notify();
-        let s = self.saved.clone();
-        let method = self.method();
-        let address = self.is_bin().then(|| self.flash_address().to_string());
+        let Job {
+            picks: s,
+            method,
+            address,
+        } = job;
         let run = self.backend.run(move |b| async move {
             match s.mode {
                 Mode::Update => {
@@ -583,8 +625,12 @@ impl FirmwareView {
                             this.saved.log = r.log;
                         }
                         this.saved.result = Some((r.success, r.message));
-                        if r.success && r.should_reconnect {
-                            cx.emit(FirmwareEvent::Reconnect);
+                        if r.success {
+                            cx.emit(if r.should_reconnect {
+                                FirmwareEvent::Reconnect
+                            } else {
+                                FirmwareEvent::Written
+                            });
                         }
                     }
                     Err(e) => {
@@ -738,17 +784,9 @@ impl FirmwareView {
             ));
         }
         form = form.child(self.releases_field(lt, cx));
-        // A download's path is long and says little.
-        let shown = self.saved.file.as_deref().map(|f| {
-            let name = std::path::Path::new(f).file_name();
-            match (self.picked_release(), name) {
-                (Some(r), Some(name)) => format!("{} from {}", name.to_string_lossy(), r.name),
-                _ => f.to_string(),
-            }
-        });
         form = form.child(Self::field(
             "Firmware file",
-            self.file_row("fw-file", shown.as_deref(), false, lt, cx),
+            self.file_row("fw-file", self.shown_file().as_deref(), false, lt, cx),
             Some(g.suggested_file_hint.clone().into()),
             lt,
         ));

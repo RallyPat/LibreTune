@@ -65,6 +65,8 @@ pub fn question(state: TuneState) -> Option<Question> {
 pub enum Busy {
     /// Writing the ECU's flash: never left half done.
     Burning,
+    /// Writing new firmware: neither is that.
+    Flashing,
     AutoTune,
     Recording,
     Capturing,
@@ -78,6 +80,7 @@ impl Busy {
     pub fn what(self) -> &'static str {
         match self {
             Busy::Burning => "A burn is in progress",
+            Busy::Flashing => "Firmware is being written",
             Busy::AutoTune => "AutoTune is watching the engine",
             Busy::Recording => "A log is recording",
             Busy::Capturing => "A trigger capture is running",
@@ -90,6 +93,7 @@ impl Busy {
     pub fn badge(self) -> &'static str {
         match self {
             Busy::Burning => "Burning",
+            Busy::Flashing => "Writing firmware",
             Busy::AutoTune => "AutoTune is watching the engine",
             Busy::Recording => "Recording a log",
             Busy::Capturing => "Capturing",
@@ -103,7 +107,7 @@ impl Busy {
     pub fn ends_with_tab(self) -> bool {
         matches!(
             self,
-            Busy::AutoTune | Busy::Capturing | Busy::Listening | Busy::DelayTest
+            Busy::Flashing | Busy::AutoTune | Busy::Capturing | Busy::Listening | Busy::DelayTest
         )
     }
 
@@ -114,6 +118,7 @@ impl Busy {
                 "Wait for it to finish: a burn cut short can leave the ECU's \
                               settings half written."
             }
+            Busy::Flashing => "Wait for it to finish: an ECU with half its firmware doesn't start.",
             Busy::AutoTune => "Its proposals you haven't reviewed are lost.",
             Busy::Recording => "The log is kept up to now.",
             Busy::Capturing => "The capture is cut short and not saved.",
@@ -124,13 +129,14 @@ impl Busy {
 }
 
 /// Before quitting (`verb` "Quit") or closing a tab (`verb` "Close"):
-/// what is running, and whether to keep it or stop it. A burn running
-/// only lets you wait. `None` with nothing running.
+/// what is running, and whether to keep it or stop it. A burn or a firmware
+/// write only lets you wait. `None` with nothing running.
 pub fn busy_question(busy: &[Busy], verb: &str) -> Option<Question> {
-    if busy.contains(&Busy::Burning) {
+    let waited_for = [Busy::Flashing, Busy::Burning];
+    if let Some(work) = waited_for.into_iter().find(|w| busy.contains(w)) {
         return Some(Question {
-            message: Busy::Burning.what().into(),
-            detail: Busy::Burning.loses().into(),
+            message: work.what().into(),
+            detail: work.loses().into(),
             answers: vec![("OK", Answer::Stay)],
         });
     }
@@ -222,5 +228,13 @@ mod tests {
         assert_eq!(burn.message, "A burn is in progress");
         assert_eq!(burn.labels(), ["OK"], "no way to quit mid-burn");
         assert_eq!(burn.answer(0), Answer::Stay);
+
+        // Nor out of its tab, or the project.
+        for verb in ["Quit", "Close"] {
+            let flash = busy_question(&[Busy::Flashing], verb).expect("asks");
+            assert_eq!(flash.message, "Firmware is being written");
+            assert_eq!(flash.labels(), ["OK"]);
+        }
+        assert!(Busy::Flashing.ends_with_tab());
     }
 }
