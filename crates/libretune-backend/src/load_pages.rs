@@ -68,6 +68,7 @@ impl Backend {
                     match page_data {
                         Ok(data) => {
                             cache.load_page(page, data);
+                            self.ecu_unsent.lock().await.forget_page(page);
                             self.host.emit(Event::PageLoaded { page, error: None });
                         }
                         Err(e) => {

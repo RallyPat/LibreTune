@@ -562,7 +562,7 @@ pub async fn update_table_z_values_internal(
             data: raw_data,
         };
         let mut unsent = state.ecu_unsent.lock().await;
-        crate::ecu_write::send_edit(conn, cache_guard.as_ref(), &mut unsent, params, false)
+        crate::ecu_write::send_edit(conn, &mut unsent, params, false)
             .map_err(|e| crate::ecu_write::not_sent(&format!("Table {table_name}"), &e))?;
     }
 
@@ -672,7 +672,7 @@ pub async fn update_constant_array_internal(
             data: raw_data.clone(),
         };
         let mut unsent = state.ecu_unsent.lock().await;
-        crate::ecu_write::send_edit(conn, cache_guard.as_ref(), &mut unsent, params, false)
+        crate::ecu_write::send_edit(conn, &mut unsent, params, false)
             .map_err(|e| crate::ecu_write::not_sent(&format!("'{constant_name}'"), &e))?;
     }
 

@@ -470,7 +470,6 @@ impl Backend {
         }
         *self.tune_modified.lock().await = true;
         if let Some(conn) = conn_guard.as_mut() {
-            let cache = self.tune_cache.lock().await;
             let mut unsent = self.ecu_unsent.lock().await;
             for (i, w) in writes.iter().enumerate() {
                 let edit = WriteMemoryParams {
@@ -479,12 +478,10 @@ impl Backend {
                     offset: w.offset,
                     data: w.bytes.clone(),
                 };
-                if let Err(e) =
-                    crate::ecu_write::send_edit(conn, cache.as_ref(), &mut unsent, edit, false)
-                {
+                if let Err(e) = crate::ecu_write::send_edit(conn, &mut unsent, edit, false) {
                     // The rest wasn't tried, but the tune here has it.
                     for w in &writes[i + 1..] {
-                        unsent.add(w.page, w.offset, w.bytes.len());
+                        unsent.add(w.page, w.offset, &w.bytes);
                     }
                     return Err(crate::ecu_write::not_sent("The change", &e).into());
                 }

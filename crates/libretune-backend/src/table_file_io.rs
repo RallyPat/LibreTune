@@ -77,13 +77,17 @@ impl Backend {
             (table.x_bins.clone(), table.y_bins.clone(), table.is_3d())
         };
 
-        update_constant_array_internal(self, &x_bins_name, parsed.x_bins).await?;
+        let mut table = crate::ecu_write::Together::default();
+        table.step(update_constant_array_internal(self, &x_bins_name, parsed.x_bins).await)?;
         if is_3d {
             if let Some(y_bins_name) = y_bins_name {
-                update_constant_array_internal(self, &y_bins_name, parsed.y_bins).await?;
+                table.step(
+                    update_constant_array_internal(self, &y_bins_name, parsed.y_bins).await,
+                )?;
             }
         }
-        update_table_z_values_internal(self, &table_name, parsed.z_values).await?;
+        table.step(update_table_z_values_internal(self, &table_name, parsed.z_values).await)?;
+        table.done(self).await?;
 
         Ok(get_table_data_internal(self, &table_name).await?)
     }
@@ -211,5 +215,50 @@ mod tests {
             .await
             .is_err());
         assert!(!std::path::Path::new(&out).exists());
+    }
+
+    /// New axes with the old cells would be a third table nobody made.
+    #[tokio::test]
+    async fn a_whole_table_is_kept_when_the_ecu_misses_part_of_it() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ve.table").to_string_lossy().into_owned();
+        let source = table_session(other_image()).await;
+        source
+            .export_table_to_file("veTbl".into(), path.clone())
+            .await
+            .unwrap();
+        let session = table_session(table_image()).await;
+        let (session, ecu) =
+            crate::table_internals::table_tests::connect_with_ecu_page(session, &table_image())
+                .await;
+        ecu.set_link_dropped(true);
+
+        let err = session
+            .import_table_from_file("veTbl".into(), path)
+            .await
+            .err()
+            .expect("the ECU never got it")
+            .to_string();
+        assert!(crate::ecu_write::kept(&err), "{err}");
+        let page = |cache: &Option<libretune_core::tune::TuneCache>| {
+            cache.as_ref().unwrap().get_page(0).unwrap().to_vec()
+        };
+        assert_eq!(
+            page(&*session.tune_cache.lock().await)[..20],
+            other_image()[..20]
+        );
+
+        let bins = |step: f64, n: i32| (1..=n).map(|i| step * f64::from(i)).collect::<Vec<_>>();
+        let err = session
+            .rebin_table("veTbl".into(), bins(1000.0, 4), bins(30.0, 3), false)
+            .await
+            .err()
+            .expect("the ECU never got it")
+            .to_string();
+        assert!(crate::ecu_write::kept(&err), "{err}");
+        let table = get_table_data_internal(&session, "veTbl").await.unwrap();
+        assert_eq!(table.x_bins, bins(1000.0, 4));
+        assert_eq!(table.y_bins, bins(30.0, 3));
     }
 }

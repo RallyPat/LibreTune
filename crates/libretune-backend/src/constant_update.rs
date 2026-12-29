@@ -203,7 +203,7 @@ pub async fn update_constant_internal(
             // swallowing the error leaves the app's copy silently diverged from
             // the ECU. Offline editing is the `conn_guard == None` case, not this.
             let mut unsent = state.ecu_unsent.lock().await;
-            crate::ecu_write::send_edit(conn, cache_guard.as_ref(), &mut unsent, params, false)
+            crate::ecu_write::send_edit(conn, &mut unsent, params, false)
                 .map_err(|e| crate::ecu_write::not_sent(&format!("'{name}'"), &e))?;
         }
 
@@ -265,7 +265,7 @@ pub async fn update_constant_internal(
         // `current_tune` already hold the new value, so returning Ok here would
         // leave the app showing a value the ECU never took.
         let mut unsent = state.ecu_unsent.lock().await;
-        crate::ecu_write::send_edit(conn, cache_guard.as_ref(), &mut unsent, params, false)
+        crate::ecu_write::send_edit(conn, &mut unsent, params, false)
             .map_err(|e| crate::ecu_write::not_sent(&format!("'{name}'"), &e))?;
     }
 

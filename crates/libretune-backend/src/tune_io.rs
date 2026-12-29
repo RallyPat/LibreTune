@@ -229,14 +229,7 @@ impl Backend {
 
         // Edits the ECU didn't take go first: "Burned" means the tune on
         // screen is in flash.
-        let resent = {
-            let cache = self.tune_cache.lock().await;
-            let mut unsent = self.ecu_unsent.lock().await;
-            match cache.as_ref() {
-                Some(cache) => unsent.resend(conn, cache),
-                None => Ok(()),
-            }
-        };
+        let resent = self.ecu_unsent.lock().await.resend(conn);
         if let Err(e) = resent {
             // What the ECU refuses can't keep the rest out of flash.
             let burned = matches!(e, ProtocolError::EcuStatusError { .. })

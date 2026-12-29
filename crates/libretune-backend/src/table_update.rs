@@ -154,10 +154,9 @@ impl Backend {
             // reached a running engine on 18 Aug 2026 with both writes reported
             // successful. Chunking stops that particular overrun; the read-back is
             // what turns the next silent divergence into a visible error.
-            let result =
-                crate::ecu_write::send_edit(conn, cache_guard.as_ref(), &mut unsent, params, true);
+            let result = crate::ecu_write::send_edit(conn, &mut unsent, params, true);
             if result.is_err() {
-                unsent.add(constant.page, constant.offset, raw_data.len());
+                unsent.add(constant.page, constant.offset, &raw_data);
             }
             match result {
                 Ok(()) => {}

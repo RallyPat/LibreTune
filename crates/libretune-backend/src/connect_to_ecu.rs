@@ -204,8 +204,6 @@ impl Backend {
             if let Some(old) = guard.as_mut() {
                 self.note_unburned(old).await;
             }
-            // Compared with the ECU as a whole by the sync that follows.
-            self.ecu_unsent.lock().await.clear();
             *guard = Some(conn);
         }
 

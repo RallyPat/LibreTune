@@ -244,7 +244,7 @@ fn write_constant_array_values(
             data: raw_data,
         };
 
-        crate::ecu_write::send_edit(conn, Some(cache), unsent, params, false)
+        crate::ecu_write::send_edit(conn, unsent, params, false)
             .map_err(|e| crate::ecu_write::not_sent(&format!("'{}'", constant.name), &e))?;
     }
 
@@ -344,7 +344,8 @@ impl Backend {
         // Lock order: connection before current_tune, matching the convention used
         // by every write path (get_constant_value, update_constant, etc.) — the
         // reverse order deadlocks against those.
-        let skip_live = crate::constants_read::skip_live_ecu_read(self).await;
+        let skip_live = crate::constants_read::skip_live_ecu_read(self).await
+            || self.ecu_missed(&[&x_const, &y_const]).await;
         let mut conn_guard = self.connection.lock().await;
         let tune_guard = self.current_tune.lock().await;
         let mut conn = if skip_live { None } else { conn_guard.as_mut() };
@@ -481,7 +482,11 @@ impl Backend {
             ));
         }
 
-        Ok(written?)
+        match written {
+            // The second may have taken the first with it.
+            Err(e) if !(crate::ecu_write::kept(&e) && unsent.is_empty()) => Err(e.into()),
+            _ => Ok(()),
+        }
     }
 }
 

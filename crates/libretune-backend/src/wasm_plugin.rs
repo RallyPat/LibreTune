@@ -313,6 +313,14 @@ impl Backend {
                         name: const_name,
                         value,
                     }),
+                    // In the tune, and sent to the ECU later.
+                    Err(e) if crate::ecu_write::kept(&e.to_string()) => {
+                        tracing::warn!("plugin '{name}': {e}");
+                        applied_constants.push(AppliedConstant {
+                            name: const_name,
+                            value,
+                        });
+                    }
                     Err(e) => eprintln!(
                         "[WARN] plugin '{}' proposed constant '{}' = {} but the write failed: {}",
                         name, const_name, value, e

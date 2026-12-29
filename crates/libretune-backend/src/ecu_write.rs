@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use libretune_core::ini::Constant;
 use libretune_core::protocol::commands::WriteMemoryParams;
 use libretune_core::protocol::{Connection, ProtocolError};
 use libretune_core::tune::history::Change;
@@ -15,32 +16,57 @@ use libretune_core::tune::TuneCache;
 
 use crate::Backend;
 
-/// Runs of bytes the ECU may hold differently from the app: (page, offset)
-/// and length.
-#[derive(Debug, Default)]
-pub struct UnsentEdits(BTreeMap<(u8, u16), u16>);
+/// Edits the ECU may not have: the bytes of each, by its page and offset. No
+/// two overlap.
+///
+/// The bytes themselves, not only where they are: by the time they go out,
+/// the app's tune may be another one, which nobody asked to send.
+#[derive(Debug, Default, Clone)]
+pub struct UnsentEdits(BTreeMap<(u8, u16), Vec<u8>>);
 
 impl UnsentEdits {
-    pub(crate) fn add(&mut self, page: u8, offset: u16, len: usize) {
-        let len = len.min(usize::from(u16::MAX)) as u16;
-        let known = self.0.entry((page, offset)).or_default();
-        *known = len.max(*known);
+    pub(crate) fn add(&mut self, page: u8, offset: u16, bytes: &[u8]) {
+        self.forget(page, offset, bytes.len());
+        self.0.insert((page, offset), bytes.to_vec());
     }
 
-    /// `len` bytes at `offset` are on the ECU now.
-    fn sent(&mut self, page: u8, offset: u16, len: usize) {
-        let end = usize::from(offset) + len;
-        self.0.retain(|&(p, at), &mut n| {
-            p != page || at < offset || usize::from(at) + usize::from(n) > end
-        });
+    /// `len` bytes at `offset` don't wait any more; the rest of an edit they
+    /// were part of still does.
+    fn forget(&mut self, page: u8, offset: u16, len: usize) {
+        let (start, end) = (usize::from(offset), usize::from(offset) + len);
+        for ((p, at), bytes) in std::mem::take(&mut self.0) {
+            let (from, to) = (usize::from(at), usize::from(at) + bytes.len());
+            if p != page || to <= start || end <= from {
+                self.0.insert((p, at), bytes);
+                continue;
+            }
+            if from < start {
+                self.0.insert((p, at), bytes[..start - from].to_vec());
+            }
+            if end < to {
+                self.0.insert((p, end as u16), bytes[end - from..].to_vec());
+            }
+        }
     }
 
     /// Whether any of these bytes is waiting to be sent.
     pub(crate) fn touches(&self, page: u8, offset: u16, len: usize) -> bool {
         let (start, end) = (usize::from(offset), usize::from(offset) + len);
-        self.0.iter().any(|(&(p, at), &n)| {
-            p == page && usize::from(at) < end && start < usize::from(at) + usize::from(n)
+        self.0.iter().any(|(&(p, at), bytes)| {
+            p == page && usize::from(at) < end && start < usize::from(at) + bytes.len()
         })
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The app's pages are put back to what they were with `before`: so are
+    /// the edits that waited then, under any made since.
+    pub(crate) fn put_back(&mut self, before: UnsentEdits) {
+        for ((page, offset), bytes) in std::mem::replace(self, before).0 {
+            self.add(page, offset, &bytes);
+        }
     }
 
     /// `page` was read from the ECU: the app has the ECU's bytes now.
@@ -52,21 +78,12 @@ impl UnsentEdits {
         self.0.clear();
     }
 
-    /// Send everything still waiting, as `cache` has it now. Stops at the
-    /// first one the link fails; one the ECU refuses doesn't keep the others
-    /// from going out. The first error is returned.
-    pub(crate) fn resend(
-        &mut self,
-        conn: &mut Connection,
-        cache: &TuneCache,
-    ) -> Result<(), ProtocolError> {
+    /// Send everything still waiting. Stops at the first one the link fails;
+    /// one the ECU refuses doesn't keep the others from going out. The first
+    /// error is returned.
+    pub(crate) fn resend(&mut self, conn: &mut Connection) -> Result<(), ProtocolError> {
         let mut refused = Ok(());
-        for ((page, offset), len) in self.0.clone() {
-            let Some(data) = cache.read_bytes(page, offset, len).map(<[u8]>::to_vec) else {
-                // The app has no such page any more, so nothing differs.
-                self.0.remove(&(page, offset));
-                continue;
-            };
+        for ((page, offset), data) in self.0.clone() {
             match conn.write_memory_verified(WriteMemoryParams {
                 can_id: 0,
                 page,
@@ -84,34 +101,60 @@ impl UnsentEdits {
     }
 }
 
-/// Send one edit, already in `cache`, to the ECU. When it fails its bytes are
-/// remembered in `unsent`; when it works, what an earlier failure left there
-/// goes out too.
+/// Send one edit, already in the app's tune, to the ECU. When it fails its
+/// bytes are remembered in `unsent`; when it works, what an earlier failure
+/// left there goes out too.
 pub(crate) fn send_edit(
     conn: &mut Connection,
-    cache: Option<&TuneCache>,
     unsent: &mut UnsentEdits,
     edit: WriteMemoryParams,
     verify: bool,
 ) -> Result<(), ProtocolError> {
-    let (page, offset, len) = (edit.page, edit.offset, edit.data.len());
+    let (page, offset, data) = (edit.page, edit.offset, edit.data.clone());
     let sent = if verify {
         conn.write_memory_verified(edit)
     } else {
         conn.write_memory(edit)
     };
     if let Err(e) = sent {
-        unsent.add(page, offset, len);
+        unsent.add(page, offset, &data);
         return Err(e);
     }
-    unsent.sent(page, offset, len);
-    if let Some(cache) = cache {
-        // Still marked when it fails again, and this edit did arrive.
-        if let Err(e) = unsent.resend(conn, cache) {
-            tracing::warn!("an earlier edit still doesn't reach the ECU: {e}");
-        }
+    unsent.forget(page, offset, data.len());
+    // Still marked when it fails again, and this edit did arrive.
+    if let Err(e) = unsent.resend(conn) {
+        tracing::warn!("an earlier edit still doesn't reach the ECU: {e}");
     }
     Ok(())
+}
+
+/// A change made of several edits, such as a table's axes and its cells: all
+/// of them go into the tune, also after one the ECU missed. Half a change is
+/// worse than none.
+#[derive(Default)]
+pub(crate) struct Together(Option<String>);
+
+impl Together {
+    /// One of the edits is made. Only an error that isn't about the ECU
+    /// missing it stops the change.
+    pub(crate) fn step<E: ToString>(&mut self, made: Result<(), E>) -> Result<(), String> {
+        match made.map_err(|e| e.to_string()) {
+            Err(e) if kept(&e) => {
+                self.0.get_or_insert(e);
+                Ok(())
+            }
+            made => made,
+        }
+    }
+
+    /// All of them are made: the first one's error if the ECU still lacks
+    /// something. A later edit may have taken the earlier ones with it.
+    pub(crate) async fn done(self, backend: &Backend) -> Result<(), String> {
+        match self.0 {
+            Some(e) if !backend.ecu_unsent.lock().await.is_empty() => Err(e),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// Ends the message of a failed edit the app kept.
@@ -127,6 +170,20 @@ pub(crate) fn not_sent(what: &str, e: &ProtocolError) -> String {
 /// a view shows the new value then, not the one before it.
 pub fn kept(message: &str) -> bool {
     message.ends_with(KEPT)
+}
+
+/// Ends the message of a failed burn when all of the tune did reach the ECU.
+const UNSAVED: &str = "The ECU runs the tune now, but loses it when it is turned off: burn again.";
+
+/// What the user reads when the ECU took a whole tune and didn't burn it.
+pub(crate) fn not_burned(e: &str) -> String {
+    format!("{e}. {UNSAVED}")
+}
+
+/// Whether what failed with `message` is only the burn: the ECU runs the
+/// tune that was sent.
+pub fn sent_but_not_burned(message: &str) -> bool {
+    message.ends_with(UNSAVED)
 }
 
 /// A page as the ECU last had it, for the bytes that are known.
@@ -156,11 +213,15 @@ impl UnburnedPages {
 
     /// Whether the ECU, whose pages were just read, still runs changes it
     /// hasn't burned. A page that reads differently now (the ECU was turned
-    /// off, or is another one) is forgotten.
-    pub(crate) fn still_there(&mut self, conn: &Connection, ecu: &HashMap<u8, Vec<u8>>) -> bool {
+    /// off, or is another one) is forgotten; one that couldn't be read isn't.
+    pub(crate) fn still_there(
+        &mut self,
+        conn: &mut Connection,
+        ecu: &HashMap<u8, Vec<u8>>,
+    ) -> bool {
         self.0.retain(|page, known| {
             !conn.is_burned(*page)
-                && ecu.get(page).is_some_and(|now| {
+                && ecu.get(page).is_none_or(|now| {
                     now.len() == known.len()
                         && known
                             .iter()
@@ -168,11 +229,32 @@ impl UnburnedPages {
                             .all(|(k, n)| k.is_none_or(|k| k == *n))
                 })
         });
+        for page in self.0.keys() {
+            conn.expect_unburned(*page);
+        }
         !self.0.is_empty() || !conn.dirty_pages().is_empty()
     }
 }
 
 impl Backend {
+    /// Whether the app's tune has these values and the ECU may not: what
+    /// shows them reads the tune then, or the user's next edit would start
+    /// from the old ones.
+    pub(crate) async fn ecu_missed(&self, constants: &[&Constant]) -> bool {
+        let unsent = self.ecu_unsent.lock().await;
+        constants.iter().any(|c| {
+            // An option's own size is 0: it shares its bytes with others.
+            let (offset, len) = match (c.bit_position, c.bit_size) {
+                (Some(at), Some(bits)) => (
+                    c.offset + u16::from(at / 8),
+                    usize::from(at % 8 + bits).div_ceil(8),
+                ),
+                _ => (c.offset, c.size_bytes()),
+            };
+            !c.is_pc_variable && unsent.touches(c.page, offset, len)
+        })
+    }
+
     /// Before `conn` goes away: remember its unburned changes. The caller
     /// holds the connection lock.
     // `&mut` because a shared `Connection` can't be held over an await.
@@ -193,11 +275,11 @@ impl Backend {
         let changes: Vec<Change> = unsent
             .0
             .iter()
-            .map(|(&(page, offset), &len)| Change {
+            .map(|(&(page, offset), bytes)| Change {
                 page,
                 offset,
-                before: vec![0; len.into()],
-                after: vec![0; len.into()],
+                before: vec![0; bytes.len()],
+                after: bytes.clone(),
             })
             .collect();
         match def.as_ref() {
@@ -216,7 +298,7 @@ mod tests {
     use crate::Backend;
     use libretune_core::protocol::ConnectionConfig;
     use libretune_core::simulator::{AnswerFate, EcuSimulator};
-    use libretune_core::tune::TuneCache;
+    use libretune_core::tune::{TuneCache, TuneFile, TuneValue};
     use std::sync::Arc;
 
     /// Two pages on a CRC-framed link, a string, a curve and a test button.
@@ -252,6 +334,7 @@ yBins = ys
 [OutputChannels]
 ochBlockSize = 16
 rpm = scalar, U16, 4, "rpm", 1, 0
+burnPending = bits, U08, 9, [4:4]
 
 [ControllerCommands]
 testInj = "E\x02\x01"
@@ -298,13 +381,20 @@ testInj = "E\x02\x01"
     #[test]
     fn unsent_bytes_are_forgotten_only_once_all_of_them_went_out() {
         let mut unsent = UnsentEdits::default();
-        unsent.add(1, 4, 4);
-        unsent.sent(1, 4, 2);
-        unsent.sent(0, 0, 16);
-        assert!(unsent.touches(1, 7, 1));
+        unsent.add(1, 4, &[1, 2, 3, 4]);
+        unsent.forget(1, 5, 1);
+        unsent.forget(0, 0, 16);
+        assert!(unsent.touches(1, 4, 1) && !unsent.touches(1, 5, 1));
         assert!(!unsent.touches(1, 8, 4) && !unsent.touches(1, 0, 4));
-        unsent.sent(1, 0, 16);
-        assert!(!unsent.touches(1, 0, 16));
+        // A newer edit replaces what it covers of an older one.
+        unsent.add(1, 7, &[9, 8]);
+        let left: Vec<_> = unsent.0.clone().into_iter().collect();
+        assert_eq!(
+            left,
+            [((1, 4), vec![1]), ((1, 6), vec![3]), ((1, 7), vec![9, 8]),]
+        );
+        unsent.forget(1, 0, 16);
+        assert!(unsent.is_empty());
     }
 
     #[tokio::test]
@@ -495,6 +585,157 @@ testInj = "E\x02\x01"
         for page in [0, 1] {
             assert_eq!(ecu_page(&session, page).await, cached(&session, page).await);
         }
+    }
+
+    /// What the ECU still has differs from the tune, and an edit made from it
+    /// would undo the one it missed.
+    #[tokio::test]
+    async fn an_edit_the_ecu_missed_reads_as_it_was_edited() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _, ecu) = connected().await;
+        ecu.set_link_dropped(true);
+        let (x, y) = (vec![5.0, 6.0, 7.0, 8.0], vec![1.0, 2.0, 3.0, 4.0]);
+        kept_error(
+            session
+                .update_curve_data("aCurve".into(), Some(y.clone()), Some(x.clone()))
+                .await,
+        );
+        kept_error(session.update_constant("nCylinders".into(), 5.0).await);
+        kept_error(
+            session
+                .update_constant_string("label".into(), "abcd".into())
+                .await,
+        );
+
+        for dropped in [true, false] {
+            ecu.set_link_dropped(dropped);
+            let curve = session.get_curve_data("aCurve".into()).await.unwrap();
+            assert_eq!((&curve.x_bins, &curve.y_bins), (&x, &y));
+            let read = session.get_constant_value("nCylinders".into()).await;
+            assert_eq!(read.unwrap(), 5.0);
+            let read = session.get_constant_string_value("label".into()).await;
+            assert_eq!(read.unwrap(), "abcd");
+        }
+    }
+
+    #[tokio::test]
+    async fn all_of_a_change_is_kept_when_the_ecu_misses_its_first_part() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _, ecu) = connected().await;
+        let preset = |fuel| vec![("reqFuel".into(), fuel), ("nCylinders".into(), fuel)];
+        ecu.set_link_dropped(true);
+        kept_error(session.apply_preset(preset(5.0)).await);
+        assert_eq!(cached(&session, 0).await[..2], [5, 5]);
+        ecu.set_link_dropped(false);
+
+        // The second part takes the first with it: nothing is left to tell.
+        ecu.script_answers(&[AnswerFate::Lost]);
+        session.apply_preset(preset(6.0)).await.unwrap();
+        assert_eq!(ecu_page(&session, 0).await[..2], [6, 6]);
+    }
+
+    /// The tune was replaced by another one, which the user may not have
+    /// wanted on the ECU: nothing of it goes there with a later edit.
+    #[tokio::test]
+    async fn another_tune_never_goes_out_as_an_edit_the_ecu_missed() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _, ecu) = connected().await;
+        let on_the_ecu = ecu_page(&session, 1).await;
+        ecu.set_link_dropped(true);
+        kept_error(
+            session
+                .update_constant_array("ys".into(), vec![42.0; 4])
+                .await,
+        );
+        ecu.set_link_dropped(false);
+        let mut other = TuneFile::new("speeduino two pages");
+        other
+            .constants
+            .insert("ys".into(), TuneValue::Array(vec![7.0; 4]));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("other.msq");
+        other.save(&path).unwrap();
+        session
+            .load_tune(path.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+        assert_eq!(cached(&session, 1).await[4..8], [7; 4]);
+
+        session
+            .update_constant("reqFuel".into(), 5.0)
+            .await
+            .unwrap();
+        session.burn_to_ecu(None).await.unwrap();
+
+        assert_eq!(ecu_page(&session, 1).await, on_the_ecu);
+    }
+
+    /// Something else changed the tune's pages here, but not on the ECU.
+    #[tokio::test]
+    async fn what_goes_out_again_is_the_edit_and_not_what_replaced_it() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _, ecu) = connected().await;
+        ecu.set_link_dropped(true);
+        kept_error(
+            session
+                .update_constant_array("ys".into(), vec![42.0; 4])
+                .await,
+        );
+        ecu.set_link_dropped(false);
+        if let Some(cache) = session.tune_cache.lock().await.as_mut() {
+            cache.load_page(1, vec![7; 16]);
+        }
+
+        session
+            .update_constant("reqFuel".into(), 5.0)
+            .await
+            .unwrap();
+
+        assert_eq!(ecu_page(&session, 1).await[4..8], [42; 4]);
+    }
+
+    #[tokio::test]
+    async fn a_reconnect_that_cant_read_every_page_forgets_no_edit() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        for saved in [false, true] {
+            let (session, _, ecu) = connected().await;
+            ecu.set_link_dropped(true);
+            kept_error(session.update_constant("reqFuel".into(), 42.0).await);
+            ecu.set_link_dropped(false);
+            *session.tune_modified.lock().await = !saved;
+            session.disconnect_ecu().await.unwrap();
+            reconnect(&session, &ecu).await;
+            ecu.set_page_unreadable(1, true);
+
+            assert!(!session.sync_ecu_data().await.unwrap().success);
+
+            assert_eq!(cached(&session, 0).await[0], 42, "saved: {saved}");
+            session.burn_to_ecu(None).await.unwrap();
+            ecu.reboot();
+            assert_eq!(ecu_page(&session, 0).await[0], 42, "saved: {saved}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_that_couldnt_be_read_is_still_not_burned() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _, ecu) = connected().await;
+        session
+            .update_constant_array("ys".into(), vec![42.0; 4])
+            .await
+            .unwrap();
+        session.disconnect_ecu().await.unwrap();
+        reconnect(&session, &ecu).await;
+        for unreadable in [true, false] {
+            ecu.set_page_unreadable(1, unreadable);
+            let sync = session.sync_ecu_data().await.unwrap();
+            assert!(sync.still_unburned, "unreadable: {unreadable}");
+        }
+
+        // It is known to have changed, so a burn has to store it.
+        ecu.never_burn(1, 0x84);
+        let err = session.burn_to_ecu(None).await.unwrap_err().to_string();
+        assert!(err.contains("didn't burn page 1"), "{err}");
     }
 
     /// Two operations that take the same locks the other way round wait for

@@ -113,6 +113,7 @@ impl Backend {
         // Compare against the in-memory tune cache (authoritative editing state),
         // not the raw TuneFile which may have empty pages for MSQ-based projects.
         let baseline_pages = snapshot_baseline_pages(self).await;
+        let unsent = self.ecu_unsent.lock().await.clone();
 
         // Create new tune file
         let mut tune = TuneFile::new(&signature);
@@ -319,9 +320,11 @@ impl Backend {
                 project_pages: project_page_nums,
                 diff_pages,
             }));
-        } else if pages_failed > 0 && !was_modified {
-            // Partial read with no local edits — restore pre-sync cache instead of leaving drift.
+        } else if pages_failed > 0 && (!was_modified || !unsent.is_empty()) {
+            // Partial read with no local edits, or with edits the ECU missed and the
+            // pages just read don't have — restore pre-sync cache instead of leaving drift.
             restore_baseline_pages(self, &baseline_pages).await;
+            self.ecu_unsent.lock().await.put_back(unsent);
             *self.tune_mismatch_snapshot.lock().await = None;
         } else if pages_failed == 0 {
             // Keep dirty if we repaired size scalars — user should burn once to persist.

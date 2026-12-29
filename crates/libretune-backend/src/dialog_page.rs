@@ -171,12 +171,14 @@ pub struct Preset {
 }
 
 impl Backend {
-    /// Write a preset's constants, in order; stop at the first refused.
+    /// Write a preset's constants, in order; stop at the first that can't be
+    /// written. One that only the ECU missed doesn't stop it.
     pub async fn apply_preset(&self, assignments: Vec<(String, f64)>) -> BackendResult<()> {
+        let mut all = crate::ecu_write::Together::default();
         for (name, value) in assignments {
-            self.update_constant(name, value).await?;
+            all.step(self.update_constant(name, value).await)?;
         }
-        Ok(())
+        Ok(all.done(self).await?)
     }
 }
 

@@ -41,7 +41,9 @@ impl Backend {
         );
 
         // Save the new Z values
-        update_table_z_values_internal(self, &table_name, result.z_values).await?;
+        let mut table_change = crate::ecu_write::Together::default();
+        table_change
+            .step(update_table_z_values_internal(self, &table_name, result.z_values).await)?;
 
         // Save the new X/Y axis bins
         {
@@ -55,11 +57,14 @@ impl Backend {
             let y_bins_name = table.y_bins.clone();
             drop(def_guard);
 
-            update_constant_array_internal(self, &x_bins_name, result.x_bins).await?;
+            table_change
+                .step(update_constant_array_internal(self, &x_bins_name, result.x_bins).await)?;
             if let Some(y_name) = y_bins_name {
-                update_constant_array_internal(self, &y_name, result.y_bins).await?;
+                table_change
+                    .step(update_constant_array_internal(self, &y_name, result.y_bins).await)?;
             }
         }
+        table_change.done(self).await?;
 
         // What was stored, which encoding may have rounded, not what was asked for.
         Ok(get_table_data_internal(self, &table_name).await?)
@@ -108,6 +113,7 @@ impl Backend {
 
         // Shared axes: write bins once from the primary table's endpoints.
         let mut wrote_bins = false;
+        let mut change = crate::ecu_write::Together::default();
         for name in &tables_to_resize {
             let current = get_table_data_internal(self, name).await?;
             let result = table_ops::rebin_table(
@@ -118,7 +124,7 @@ impl Backend {
                 new_y.clone(),
                 true,
             );
-            update_table_z_values_internal(self, name, result.z_values).await?;
+            change.step(update_table_z_values_internal(self, name, result.z_values).await)?;
 
             if !wrote_bins {
                 let (x_name, y_name) = {
@@ -136,16 +142,17 @@ impl Backend {
                     x_first.clone()
                 };
                 let y_name = y_first.clone().or(y_name);
-                update_constant_array_internal(self, &x_name, result.x_bins).await?;
+                change.step(update_constant_array_internal(self, &x_name, result.x_bins).await)?;
                 if let Some(y) = y_name {
-                    update_constant_array_internal(self, &y, result.y_bins).await?;
+                    change.step(update_constant_array_internal(self, &y, result.y_bins).await)?;
                 }
                 wrote_bins = true;
             }
         }
 
-        self.update_constant(cols_const, new_cols as f64).await?;
-        self.update_constant(rows_const, new_rows as f64).await?;
+        change.step(self.update_constant(cols_const, new_cols as f64).await)?;
+        change.step(self.update_constant(rows_const, new_rows as f64).await)?;
+        change.done(self).await?;
 
         Ok(get_table_data_internal(self, &table_name).await?)
     }
