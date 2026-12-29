@@ -11,9 +11,32 @@ use crate::events::Event;
 use crate::{Backend, BackendResult};
 use libretune_core::ini::EcuDefinition;
 use libretune_core::project::Project;
-use libretune_core::tune::layout::{fit_to, mark_layout};
+use libretune_core::tune::layout::{fit_to, mark_layout, rename_options};
 use libretune_core::tune::migration::compare_manifests;
-use libretune_core::tune::{MigrationReport, TuneFile};
+use libretune_core::tune::{MigrationReport, TuneFile, TuneValue};
+use std::collections::HashMap;
+
+/// A tune file loaded under a definition for other firmware, which can't
+/// hold everything in it: read again if the right definition is picked.
+pub(crate) struct LoadedFile {
+    tune: TuneFile,
+    /// The open tune right after the load.
+    then: Values,
+}
+
+type Values = (
+    HashMap<u8, Vec<u8>>,
+    HashMap<String, TuneValue>,
+    HashMap<String, TuneValue>,
+);
+
+fn values(tune: &TuneFile) -> Values {
+    (
+        tune.pages.clone().into_iter().collect(),
+        tune.constants.clone(),
+        tune.pc_variables.clone(),
+    )
+}
 
 /// Make `tune` one of `def`'s. If that took leaving pages behind, what
 /// differs between the two definitions; `None` if everything fits.
@@ -21,10 +44,11 @@ pub(crate) fn convert(
     def: &EcuDefinition,
     tune: &mut TuneFile,
 ) -> Result<Option<MigrationReport>, String> {
-    let report = match &tune.constant_manifest {
+    let mut report = match &tune.constant_manifest {
         Some(saved) => compare_manifests(saved, def),
         None => MigrationReport::empty(),
     };
+    report.add_renamed_options(rename_options(def, tune));
     Ok(fit_to(def, tune)?.then_some(report))
 }
 
@@ -58,6 +82,42 @@ impl Backend {
             mark_layout(&mut tune, def, "definition.ini");
         }
         Some(tune)
+    }
+
+    /// Remember `file`, just loaded, for [`Self::with_loaded_file`].
+    pub(crate) async fn keep_loaded_file(&self, file: Option<TuneFile>) {
+        let now = self.tune_as_it_is().await;
+        *self.loaded_file.lock().await = file.zip(now).map(|(tune, now)| LoadedFile {
+            tune,
+            then: values(&now),
+        });
+    }
+
+    /// `old`, the open tune, was converted to `new` for `def`. If it is still
+    /// what the last tune file brought, take the values from that file: `old`
+    /// has them as the definition before `def` could hold them.
+    pub(crate) async fn with_loaded_file(
+        &self,
+        def: &EcuDefinition,
+        old: &TuneFile,
+        new: &mut TuneFile,
+        report: &mut Option<MigrationReport>,
+    ) {
+        let kept = self.loaded_file.lock().await;
+        let Some(loaded) = kept.as_ref().filter(|l| l.then == values(old)) else {
+            return;
+        };
+        let mut file = loaded.tune.clone();
+        let Ok(differs) = convert(def, &mut file) else {
+            return;
+        };
+        if report.is_some() {
+            *report = Some(differs.unwrap_or_else(MigrationReport::empty));
+        }
+        new.pages.extend(file.pages);
+        new.constants.extend(file.constants);
+        new.constant_pages.extend(file.constant_pages);
+        new.pc_variables.extend(file.pc_variables);
     }
 
     /// After a converted tune is in place: it has to be saved, and the user

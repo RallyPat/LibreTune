@@ -9,6 +9,14 @@ use crate::types::{SyncProgress, SyncResult};
 use crate::{Backend, BackendResult};
 use libretune_core::tune::TuneFile;
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
+
+/// What [`Backend::read_ecu_pages`] got.
+struct EcuPages {
+    tune: TuneFile,
+    page_sizes: Vec<u32>,
+    result: SyncResult,
+}
 
 async fn snapshot_baseline_pages(state: &Backend) -> HashMap<u8, Vec<u8>> {
     let cache_guard = state.tune_cache.lock().await;
@@ -90,9 +98,24 @@ impl Backend {
         self.record_history(Source::You).await;
         // The ECU's pages are compared with the project's file, and one of
         // the two becomes the tune: an edit still waiting for the autosave
-        // would be in neither.
-        self.autosave_tune().await?;
-        let synced = self.sync_ecu_data_inner().await;
+        // would be in neither. One that can't be saved is compared as it is
+        // here, and stays to be saved.
+        let saved = self.autosave_tune().await;
+        if let Err(e) = &saved {
+            tracing::warn!("sync_ecu_data: the project's tune isn't saved: {e}");
+        }
+        let started = self.session_generation.load(Ordering::SeqCst);
+        let read = self.read_ecu_pages().await?;
+        // Reading takes seconds, and doesn't keep the user from opening
+        // another project meanwhile.
+        let _switch = self.project_switch.lock().await;
+        if self.session_generation.load(Ordering::SeqCst) != started {
+            return Err(
+                "The project or its definition was changed while the ECU was read. Connect again."
+                    .into(),
+            );
+        }
+        let synced = self.take_ecu_pages(read, saved.is_ok()).await;
         if synced.is_ok() {
             self.record_history_as(Source::Ecu, "Read from the ECU".into())
                 .await;
@@ -101,7 +124,8 @@ impl Backend {
         synced
     }
 
-    async fn sync_ecu_data_inner(&self) -> BackendResult<SyncResult> {
+    /// Read every page the ECU has. Nothing of it is in the session yet.
+    async fn read_ecu_pages(&self) -> BackendResult<EcuPages> {
         // Get definition to know page sizes
         let def_guard = self.definition.lock().await;
         let def = def_guard.as_ref().ok_or("Definition not loaded")?;
@@ -111,18 +135,6 @@ impl Backend {
         let page_sizes: Vec<u32> = def.protocol.page_sizes.clone();
         let total_bytes: usize = page_sizes.iter().map(|&s| s as usize).sum();
         drop(def_guard);
-
-        let was_modified = *self.tune_modified.lock().await;
-
-        // Compare against the in-memory tune cache (authoritative editing state),
-        // not the raw TuneFile which may have empty pages for MSQ-based projects.
-        let baseline_pages = snapshot_baseline_pages(self).await;
-        // Put back whole if a page can't be read. Pages alone don't do: a
-        // tune of named values has none.
-        let before = (
-            self.current_tune.lock().await.clone(),
-            self.tune_cache.lock().await.clone(),
-        );
 
         // Create new tune file
         let mut tune = TuneFile::new(&signature);
@@ -148,12 +160,6 @@ impl Backend {
             if page_size == 0 {
                 pages_synced += 1;
                 tune.pages.insert(page, vec![]);
-                {
-                    let mut cache_guard = self.tune_cache.lock().await;
-                    if let Some(cache) = cache_guard.as_mut() {
-                        cache.load_page(page, vec![]);
-                    }
-                }
                 continue;
             }
 
@@ -178,15 +184,7 @@ impl Backend {
                     pages_synced += 1;
 
                     // Store in TuneFile
-                    tune.pages.insert(page_num, page_data.clone());
-
-                    // Also populate TuneCache
-                    {
-                        let mut cache_guard = self.tune_cache.lock().await;
-                        if let Some(cache) = cache_guard.as_mut() {
-                            cache.load_page(page_num, page_data);
-                        }
-                    }
+                    tune.pages.insert(page_num, page_data);
                 }
                 Err(e) => {
                     let error_msg = format!("Page {}: {}", page_num, e);
@@ -211,33 +209,6 @@ impl Backend {
             set_conn_lock_holder("(none)");
         }
 
-        // Uninitialized resizable-table size scalars (0 / below INI min) → INI defaultValue.
-        // Without this, connected VE opens as 1×1 while TunerStudio shows the full default square.
-        let size_scalars_patched = {
-            let def_guard = self.definition.lock().await;
-            if let Some(def) = def_guard.as_ref() {
-                libretune_core::dynamic_table::patch_invalid_size_scalars(def, &mut tune.pages)
-            } else {
-                0
-            }
-        };
-        if size_scalars_patched > 0 {
-            let mut cache_guard = self.tune_cache.lock().await;
-            if let Some(cache) = cache_guard.as_mut() {
-                for (page_num, page_data) in &tune.pages {
-                    cache.load_page(*page_num, page_data.clone());
-                }
-            }
-            *self.tune_modified.lock().await = true;
-        }
-
-        // Store tune file in state (even if partial)
-        let ecu_tune = tune.clone();
-        {
-            let mut tune_guard = self.current_tune.lock().await;
-            *tune_guard = Some(tune);
-        }
-
         // Emit complete
         let progress = SyncProgress {
             current_page: n_pages,
@@ -249,6 +220,81 @@ impl Backend {
         };
         self.host.emit(Event::SyncProgress(progress));
 
+        // Log detailed errors for debugging
+        if !errors.is_empty() {
+            eprintln!(
+                "[WARN] sync_ecu_data completed with {} errors:",
+                errors.len()
+            );
+            for err in &errors {
+                eprintln!("  - {}", err);
+            }
+        }
+
+        Ok(EcuPages {
+            tune,
+            page_sizes,
+            result: SyncResult {
+                success: pages_failed == 0,
+                pages_synced,
+                pages_failed,
+                total_pages: n_pages,
+                errors,
+            },
+        })
+    }
+
+    /// Compare what was read with the project's tune (its file, or if that
+    /// isn't `saved`, the open one) and make one of the two the open tune.
+    /// The caller holds [`Backend::project_switch`].
+    async fn take_ecu_pages(&self, read: EcuPages, saved: bool) -> BackendResult<SyncResult> {
+        let EcuPages {
+            mut tune,
+            page_sizes,
+            result,
+        } = read;
+        // Compare against the in-memory tune cache (authoritative editing state),
+        // not the raw TuneFile which may have empty pages for MSQ-based projects.
+        let baseline_pages = snapshot_baseline_pages(self).await;
+        *self.tune_mismatch_snapshot.lock().await = None;
+        if !result.success {
+            // Half of the ECU's tune is not a tune: the next edit would save
+            // it over the project's. The open one stays as it is.
+            if self.current_tune.lock().await.is_none() {
+                restore_baseline_pages(self, &baseline_pages).await;
+            }
+            self.resolve_scales_from_tune().await;
+            return Ok(result);
+        }
+        let (signature, n_pages) = (tune.signature.clone(), result.total_pages);
+
+        // Uninitialized resizable-table size scalars (0 / below INI min) → INI defaultValue.
+        // Without this, connected VE opens as 1×1 while TunerStudio shows the full default square.
+        let size_scalars_patched = {
+            let def_guard = self.definition.lock().await;
+            if let Some(def) = def_guard.as_ref() {
+                libretune_core::dynamic_table::patch_invalid_size_scalars(def, &mut tune.pages)
+            } else {
+                0
+            }
+        };
+        if size_scalars_patched > 0 {
+            *self.tune_modified.lock().await = true;
+        }
+        let unsaved = match saved {
+            true => None,
+            false => self.tune_as_it_is().await,
+        };
+        let ecu_tune = tune;
+        {
+            let mut cache_guard = self.tune_cache.lock().await;
+            if let Some(cache) = cache_guard.as_mut() {
+                for (page_num, page_data) in &ecu_tune.pages {
+                    cache.load_page(*page_num, page_data.clone());
+                }
+            }
+        }
+
         // Project side for compare/write must be ECU base + MSQ constants — never the
         // zero-padded cache from Load Tune (that would look like hundreds of fake diffs
         // and corrupt the ECU if written).
@@ -256,7 +302,8 @@ impl Backend {
             let project_guard = self.current_project.lock().await;
             (
                 project_guard.is_some(),
-                project_guard.as_ref().and_then(|project| {
+                unsaved.or_else(|| {
+                    let project = project_guard.as_ref()?;
                     let path = project.current_tune_path();
                     if path.exists() {
                         TuneFile::load(&path).ok()
@@ -283,9 +330,7 @@ impl Backend {
             &page_sizes,
             has_project,
         );
-        let should_emit_mismatch = pages_failed == 0 && !diff_pages.is_empty();
-
-        if should_emit_mismatch {
+        if !diff_pages.is_empty() {
             let project_page_nums: Vec<u8> = project_pages.keys().copied().collect();
             let ecu_page_nums: Vec<u8> = ecu_tune.pages.keys().copied().collect();
             {
@@ -319,43 +364,12 @@ impl Backend {
                 project_pages: project_page_nums,
                 diff_pages,
             }));
-        } else if pages_failed > 0 {
-            // Half of the ECU's tune is not a tune: the next edit would save
-            // it over the project's.
-            match before {
-                (Some(tune), cache) => {
-                    *self.tune_cache.lock().await = cache;
-                    *self.current_tune.lock().await = Some(tune);
-                }
-                (None, _) => restore_baseline_pages(self, &baseline_pages).await,
-            }
-            *self.tune_modified.lock().await = was_modified;
-            *self.tune_mismatch_snapshot.lock().await = None;
         } else {
+            // The ECU's pages, which are the project's too, are in the cache.
+            *self.current_tune.lock().await = Some(ecu_tune);
             // Keep dirty if we repaired size scalars — user should burn once to persist.
-            if size_scalars_patched == 0 {
+            if size_scalars_patched == 0 && saved {
                 *self.tune_modified.lock().await = false;
-            }
-            *self.tune_mismatch_snapshot.lock().await = None;
-            // Keep cache as ECU pages (authoritative after a clean match).
-            {
-                let mut cache_guard = self.tune_cache.lock().await;
-                if let Some(cache) = cache_guard.as_mut() {
-                    for (page_num, page_data) in &ecu_tune.pages {
-                        cache.load_page(*page_num, page_data.clone());
-                    }
-                }
-            }
-        }
-
-        // Log detailed errors for debugging
-        if !errors.is_empty() {
-            eprintln!(
-                "[WARN] sync_ecu_data completed with {} errors:",
-                errors.len()
-            );
-            for err in &errors {
-                eprintln!("  - {}", err);
             }
         }
 
@@ -366,17 +380,9 @@ impl Backend {
         // parse-time fallback.
         self.resolve_scales_from_tune().await;
 
-        if pages_failed == 0 {
-            self.host.emit(Event::TuneLoaded(TuneSource::EcuSync));
-        }
+        self.host.emit(Event::TuneLoaded(TuneSource::EcuSync));
 
-        Ok(SyncResult {
-            success: pages_failed == 0,
-            pages_synced,
-            pages_failed,
-            total_pages: n_pages,
-            errors,
-        })
+        Ok(result)
     }
 }
 

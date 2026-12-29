@@ -2,6 +2,7 @@
 
 use crate::{Backend, BackendResult};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use crate::events::{DefinitionSummary, Event, TuneSource};
@@ -55,6 +56,9 @@ impl Backend {
                         *self.current_tune.lock().await = Some(tune);
                     }
                 }
+
+                // What is being read from an ECU is for the one before.
+                self.session_generation.fetch_add(1, Ordering::SeqCst);
 
                 // Update definition
                 let mut def_clone = def.clone();

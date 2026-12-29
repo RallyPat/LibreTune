@@ -282,6 +282,12 @@ pub struct Backend {
     /// save can't put one project's tune in another's file. Taken before
     /// [`Backend::connection_transition`].
     pub(crate) project_switch: Mutex<()>,
+    /// Counts up when the open project or its definition is replaced: what
+    /// was read for the one before isn't for this one.
+    pub(crate) session_generation: AtomicU64,
+    /// The tune file last loaded, if it is for other firmware than the
+    /// definition.
+    pub(crate) loaded_file: Mutex<Option<crate::tune_convert::LoadedFile>>,
     /// Keeps other copies of the app out of the open project.
     pub(crate) project_lock: Mutex<Option<Arc<crate::project_lock::ProjectLock>>>,
     pub definition: Mutex<Option<EcuDefinition>>,
@@ -442,6 +448,8 @@ impl Backend {
             connection_transition: Mutex::new(()),
             connection_generation: AtomicU64::new(0),
             project_switch: Mutex::new(()),
+            session_generation: AtomicU64::new(0),
+            loaded_file: Mutex::new(None),
             project_lock: Mutex::new(None),
             definition: Mutex::new(None),
             autotune_state: Mutex::new(AutoTuneState::new()),

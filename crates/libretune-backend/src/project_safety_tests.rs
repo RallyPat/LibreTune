@@ -650,3 +650,457 @@ async fn a_project_opens_where_nothing_can_be_locked() {
     let session = Backend::new(Arc::new(SecondCopy(app_data)));
     session.open_project(text(&a.path)).await.unwrap();
 }
+
+/// A page read stops at its second page until the test lets it go on.
+struct PausesAtPageTwo {
+    dir: PathBuf,
+    reached: std::sync::Mutex<std::sync::mpsc::Sender<()>>,
+    go_on: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl crate::Host for PausesAtPageTwo {
+    fn app_data_dir(&self) -> PathBuf {
+        self.dir.clone()
+    }
+
+    fn emit(&self, event: Event) {
+        if matches!(event, Event::SyncProgress(p) if p.current_page == 1 && p.failed_page.is_none())
+        {
+            let _ = self.reached.lock().unwrap().send(());
+            let _ = self
+                .go_on
+                .lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(10));
+        }
+    }
+}
+
+/// The rest of the read used to put the first project's tune back, into
+/// the second.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_project_opened_while_the_ecu_is_read_gets_nothing_of_the_other() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    let app = tempfile::tempdir().unwrap();
+    let (reached, at_page_two) = std::sync::mpsc::channel();
+    let (go_on, wait) = std::sync::mpsc::channel();
+    let session = Arc::new(Backend::new(Arc::new(PausesAtPageTwo {
+        dir: app.path().to_path_buf(),
+        reached: reached.into(),
+        go_on: wait.into(),
+    })));
+    let project = |fuel: f64| {
+        let (dir, project) = make_project(TWO_PAGES);
+        let mut tune = TuneFile::new("two page 1");
+        tune.pages.insert(0, vec![(fuel * 10.0) as u8; 16]);
+        tune.pages.insert(1, vec![(fuel * 10.0) as u8; 16]);
+        tune.save(project.current_tune_path()).unwrap();
+        (dir, project.path)
+    };
+    let ((_a, a), (_b, b)) = (project(1.0), project(2.0));
+    session.open_project(text(&a)).await.unwrap();
+    let _ecu = connect_simulator(&session).await;
+
+    let reading = tokio::spawn({
+        let session = session.clone();
+        async move { session.sync_ecu_data().await.map(|r| r.success) }
+    });
+    tokio::task::spawn_blocking(move || at_page_two.recv().unwrap())
+        .await
+        .unwrap();
+    session.open_project(text(&b)).await.unwrap();
+    go_on.send(()).unwrap();
+    assert!(!matches!(reading.await.unwrap(), Ok(true)));
+
+    let tune = session.current_tune.lock().await.clone().unwrap();
+    assert_eq!((tune.pages[&0][0], tune.pages[&1][0]), (20, 20));
+    let cache = session.tune_cache.lock().await;
+    assert_eq!(cache.as_ref().unwrap().get_page(0).unwrap()[0], 20);
+}
+
+/// Put a folder in the tune's place, so nothing can be written there.
+fn block_the_tune(project: &Path) {
+    let file = project.join("CurrentTune.msq");
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir_all(file.join("in the way")).unwrap();
+}
+
+/// The ECU may run another tune than the one on screen, and the user has to
+/// know that all the more when nothing can be saved.
+#[tokio::test]
+async fn an_ecu_is_compared_with_a_tune_that_cannot_be_saved() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    let a = open_project().await;
+    update_constant_array_internal(&a.session, "veRow", vec![99.0, 20.0, 30.0, 40.0])
+        .await
+        .unwrap();
+    block_the_tune(&a.path);
+    let _ecu = connect_simulator(&a.session).await;
+
+    assert!(a.session.sync_ecu_data().await.unwrap().success);
+
+    let events = a.host.events();
+    assert!(events.iter().any(|e| matches!(e, Event::TuneMismatch(_))));
+    let tune = a.session.current_tune.lock().await.clone().unwrap();
+    assert_eq!(tune.pages[&0][..6], [120, 3, 99, 20, 30, 40]);
+    assert!(*a.session.tune_modified.lock().await, "still to be saved");
+}
+
+/// `#if CELSIUS`, as [`crate::test_fixtures::CELSIUS_INI`], for a project
+/// that says it is in Celsius.
+async fn open_celsius_project() -> Open {
+    let host = RecordingHost::new();
+    let session = Arc::new(Backend::new(host.clone()));
+    let (dir, project) = make_project(crate::test_fixtures::CELSIUS_INI);
+    std::fs::write(
+        project.ini_path().with_file_name("project.properties"),
+        "ecuSettings=CELSIUS|\n",
+    )
+    .unwrap();
+    let mut tune = TuneFile::new("units test 1");
+    tune.set_constant("crankingTemp", TuneValue::Scalar(20.0));
+    tune.save(project.current_tune_path()).unwrap();
+    session.open_project(text(&project.path)).await.unwrap();
+    Open {
+        session,
+        host,
+        path: project.path,
+        dir,
+    }
+}
+
+/// The units are the parser's, for the whole app: a project that didn't
+/// come to be must not leave its own behind.
+#[tokio::test]
+async fn a_project_that_fails_leaves_the_open_ones_units() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    let newer = crate::test_fixtures::CELSIUS_INI.replace("units test 1", "units test 2");
+    for create in [true, false] {
+        let a = open_celsius_project().await;
+        let ini = a.dir.path().join("newer.ini");
+        std::fs::write(&ini, &newer).unwrap();
+        if create {
+            a.session.init_ini_repository().await.unwrap();
+            let id = a.session.import_ini(text(&ini)).await.unwrap().id;
+            // A folder that can't be: a file has its name.
+            let projects = a.session.projects_dir();
+            std::fs::create_dir_all(&projects).unwrap();
+            std::fs::write(projects.join("Taken"), "").unwrap();
+            let made = a.session.create_project("Taken".into(), id, None).await;
+            assert!(made.is_err());
+        } else {
+            let (_dir, b) = make_project(TEST_INI);
+            let mut raw = TuneFile::new("something else 7");
+            raw.pages.insert(0, vec![9; 16]);
+            raw.save(b.current_tune_path()).unwrap();
+            assert!(a.session.open_project(text(&b.path)).await.is_err());
+        }
+
+        a.session
+            .update_project_ini(text(&ini), false)
+            .await
+            .unwrap();
+
+        let def = a.session.definition.lock().await;
+        let temp = &def.as_ref().unwrap().constants["crankingTemp"];
+        assert_eq!(temp.units, "C", "create: {create}");
+    }
+}
+
+/// An imported project's own file of PC variables is from before anything
+/// LibreTune saved.
+#[tokio::test]
+async fn older_pc_variables_dont_come_back() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    let a = open_project().await;
+    let mut old = TuneFile::new("loader test 1");
+    old.set_pc_variable("rpmwarn", TuneValue::Scalar(6000.0));
+    old.set_pc_variable("onlyThere", TuneValue::Scalar(1.0));
+    let file = a.path.join("projectCfg/pcVariableValues.msq");
+    old.save_pc_variables(&file, "loader test 1").unwrap();
+    let mut other = sample_tune(&parse(TEST_INI), Some(16));
+    other.constants.remove("rpmwarn");
+    other.set_pc_variable("rpmwarn", TuneValue::Scalar(7000.0));
+    let loaded = a.dir.path().join("other.msq");
+    other.save(&loaded).unwrap();
+    a.session.load_tune(text(&loaded)).await.unwrap();
+    a.session.close_project().await.unwrap();
+
+    a.session.open_project(text(&a.path)).await.unwrap();
+
+    let tune = a.session.current_tune.lock().await.clone().unwrap();
+    let is = |name: &str, value: f64| matches!(tune.pc_variables.get(name), Some(TuneValue::Scalar(v)) if *v == value);
+    assert!(is("rpmwarn", 7000.0), "{:?}", tune.pc_variables);
+    assert!(is("onlyThere", 1.0), "{:?}", tune.pc_variables);
+}
+
+/// Connecting reads the project's definition again. A save in the middle of
+/// that would read the old pages with the new definition.
+#[tokio::test]
+async fn connecting_changes_the_definition_between_two_saves() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    let a = open_project().await;
+    let ini = Project::open(&a.path).unwrap().ini_path();
+    std::fs::write(&ini, newer_ini()).unwrap();
+    let saving = a.session.project_switch.lock().await;
+
+    let ecu = EcuSimulator::from_definition(&parse(&newer_ini()));
+    let connecting = tokio::spawn({
+        let (session, channel) = (a.session.clone(), ecu.channel());
+        async move {
+            session
+                .connect_with(ConnectionConfig::default(), move |c| {
+                    c.connect_with_channel(Box::new(channel))
+                })
+                .await
+                .map(|_| ())
+        }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    {
+        let def = a.session.definition.lock().await;
+        assert_eq!(def.as_ref().unwrap().signature, "loader test 1");
+    }
+    drop(saving);
+    connecting.await.unwrap().unwrap();
+
+    a.session.autosave_tune().await.unwrap();
+    assert!((saved_req_fuel(&a.path.join("CurrentTune.msq")) - 12.0).abs() < 1e-9);
+}
+
+/// The tune was loaded first and its definition picked after: everything in
+/// the file is there, not only what fitted the old definition.
+#[tokio::test]
+async fn the_right_definition_picked_after_loading_brings_every_value() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    let bigger = TEST_INI
+        .replace("loader test 1", "loader test 3")
+        .replace(
+            "reqFuel = scalar, U08, 0, \"ms\", 0.1, 0, 0, 25.5, 1",
+            "reqFuel = scalar, U16, 14, \"ms\", 0.001, 0, 0, 65, 3\nadded = scalar, U08, 13, \"\", 1, 0, 0, 255, 0",
+        )
+        .replace("veRow = array, U08, 2, [4]", "veRow = array, U08, 2, [8]");
+    for (raw, edited) in [(true, false), (false, false), (true, true)] {
+        let a = open_project().await;
+        let def = parse(&bigger);
+        let row: Vec<f64> = (1..=8).map(f64::from).collect();
+        let mut tune = TuneFile::new("loader test 3");
+        tune.set_constant("reqFuel", TuneValue::Scalar(12.345));
+        tune.set_constant("veRow", TuneValue::Array(row.clone()));
+        tune.set_constant("added", TuneValue::Scalar(77.0));
+        if raw {
+            let page = [0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 77, 0x39, 0x30];
+            tune.pages.insert(0, page.to_vec());
+            libretune_core::tune::layout::mark_layout(&mut tune, &def, "definition.ini");
+        }
+        let file = a.dir.path().join("newer.msq");
+        tune.save(&file).unwrap();
+        a.session.load_tune(text(&file)).await.unwrap();
+        a.session.autosave_tune().await.unwrap();
+        if edited {
+            crate::constant_update::update_constant_internal(&a.session, "reqFuel".into(), 9.0)
+                .await
+                .unwrap();
+        }
+        let ini = a.dir.path().join("bigger.ini");
+        std::fs::write(&ini, &bigger).unwrap();
+
+        a.session
+            .update_project_ini(text(&ini), false)
+            .await
+            .unwrap();
+
+        // An edit made meanwhile counts more than the file.
+        let fuel = if edited { 9.0 } else { 12.345 };
+        assert!((req_fuel(&a.session).await - fuel).abs() < 1e-9, "{raw}");
+        if !edited {
+            let saved = TuneFile::load(a.path.join("CurrentTune.msq")).unwrap();
+            assert!(
+                matches!(saved.constants.get("veRow"), Some(TuneValue::Array(v)) if *v == row),
+                "{raw}: {:?}",
+                saved.constants.get("veRow")
+            );
+            assert!(
+                matches!(saved.constants.get("added"), Some(TuneValue::Scalar(v)) if *v == 77.0),
+                "{raw}"
+            );
+        }
+    }
+}
+
+/// Firmware that renames an option keeps its number.
+#[tokio::test]
+async fn a_renamed_option_keeps_its_number_and_is_reported() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    let ini_with = |signature: &str, option: &str, more: &str| {
+        TEST_INI.replace("loader test 1", signature).replace(
+            "[PcVariables]",
+            &format!(
+                "layout = bits, U08, 6, [2:3], \"Paired\", \"Semi\", \"{option}\"\n\
+                 other = bits, U08, 7, [0:1], \"a\", \"b\"\n{more}\n[PcVariables]"
+            ),
+        )
+    };
+    let (dir, project) = make_project(&ini_with("loader test 1", "Sequential", ""));
+    let host = RecordingHost::new();
+    let session = Backend::new(host.clone());
+    let mut page = PAGE.to_vec();
+    (page[6], page[7]) = (2 << 2, 1);
+    let mut tune = TuneFile::new("loader test 1");
+    tune.pages.insert(0, page);
+    tune.save(project.current_tune_path()).unwrap();
+    session.open_project(text(&project.path)).await.unwrap();
+    let ini = dir.path().join("newer.ini");
+    let more = "added = scalar, U08, 12, \"\", 1, 0, 0, 255, 0";
+    std::fs::write(&ini, ini_with("loader test 2", "Fully sequential", more)).unwrap();
+
+    session.update_project_ini(text(&ini), false).await.unwrap();
+
+    let value = session.get_constant_value("layout".into()).await.unwrap();
+    assert_eq!(value, 2.0);
+    let value = session.get_constant_value("other".into()).await.unwrap();
+    assert_eq!(value, 1.0);
+    let saved = TuneFile::load(project.current_tune_path()).unwrap();
+    assert!(
+        matches!(saved.constants.get("layout"), Some(TuneValue::String(s)) if s == "Fully sequential"),
+        "{:?}",
+        saved.constants.get("layout")
+    );
+    let told = host.events().into_iter().find_map(|e| match e {
+        Event::MigrationNeeded(report) => Some(report),
+        _ => None,
+    });
+    let told = told.expect("the user is told").type_changed;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].name, "layout");
+    assert!(told[0].change_description.contains("Sequential"));
+}
+
+/// Right after connecting, the open tune is only what was read: pages.
+#[tokio::test]
+async fn copies_made_after_connecting_load_after_a_firmware_update() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    for backup in [false, true] {
+        let a = open_project().await;
+        let _ecu = connect_simulator(&a.session).await;
+        a.session
+            .connection
+            .lock()
+            .await
+            .as_mut()
+            .unwrap()
+            .write_memory(libretune_core::protocol::commands::WriteMemoryParams {
+                can_id: 0,
+                page: 0,
+                offset: 0,
+                data: PAGE.to_vec(),
+            })
+            .unwrap();
+        assert!(a.session.sync_ecu_data().await.unwrap().success);
+        let copy = if backup {
+            a.session.backup_ecu_tune().await.unwrap()
+        } else {
+            a.session.create_restore_point().await.unwrap().path
+        };
+        a.session.disconnect_ecu().await.unwrap();
+        let ini = a.dir.path().join("newer.ini");
+        std::fs::write(&ini, newer_ini()).unwrap();
+        a.session
+            .update_project_ini(text(&ini), false)
+            .await
+            .unwrap();
+        crate::constant_update::update_constant_internal(&a.session, "reqFuel".into(), 5.0)
+            .await
+            .unwrap();
+
+        a.session.load_tune(copy).await.unwrap();
+
+        assert!((req_fuel(&a.session).await - 12.0).abs() < 1e-9);
+    }
+}
+
+/// The project is on the new definition already: that the tune couldn't be
+/// written is said by the autosave, which tries again.
+#[tokio::test]
+async fn a_definition_change_is_made_even_if_the_tune_cannot_be_saved() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    let a = open_project().await;
+    a.session.autosave_tune().await.unwrap();
+    block_the_tune(&a.path);
+    let ini = a.dir.path().join("newer.ini");
+    std::fs::write(&ini, newer_ini()).unwrap();
+
+    a.session
+        .update_project_ini(text(&ini), false)
+        .await
+        .unwrap();
+
+    assert!((req_fuel(&a.session).await - 12.0).abs() < 1e-9);
+    assert!(*a.session.tune_modified.lock().await);
+    assert!(a.session.autosave_tune().await.is_err());
+}
+
+#[tokio::test]
+async fn a_definition_that_cannot_be_put_in_the_project_changes_nothing() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    let a = open_project().await;
+    let config = a.path.join("project.json");
+    let ini = Project::open(&a.path).unwrap().ini_path();
+    let before = std::fs::read(&ini).unwrap();
+    std::fs::remove_file(&config).unwrap();
+    std::fs::create_dir_all(config.join("in the way")).unwrap();
+    let newer = a.dir.path().join("newer.ini");
+    std::fs::write(&newer, newer_ini()).unwrap();
+
+    assert!(a
+        .session
+        .update_project_ini(text(&newer), false)
+        .await
+        .is_err());
+
+    assert_eq!(std::fs::read(&ini).unwrap(), before);
+    let project = a.session.current_project.lock().await;
+    assert_eq!(project.as_ref().unwrap().config.signature, "loader test 1");
+    let def = a.session.definition.lock().await;
+    assert_eq!(def.as_ref().unwrap().signature, "loader test 1");
+}
+
+/// The app closes the session when the demo doesn't come up.
+#[tokio::test]
+async fn the_demo_starts_again_after_it_was_closed() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    let session = Backend::for_test();
+    session.set_demo_mode(true).await.unwrap();
+    session.close_project().await.unwrap();
+    assert!(!session.get_demo_mode().await.unwrap());
+
+    session.set_demo_mode(true).await.unwrap();
+
+    assert!(session.definition.lock().await.is_some());
+    assert!(session.connection.lock().await.is_some());
+}
+
+/// Undo compares pages, and the ones laid out the old way are gone until an
+/// ECU is read: the user is told instead of wondering.
+#[tokio::test]
+async fn after_an_offline_definition_change_undo_is_said_to_be_off() {
+    let _symbols = INI_SYMBOLS.lock().await;
+    let a = open_project().await;
+    assert!(!a.session.tune_history().await.incomplete);
+    let ini = a.dir.path().join("newer.ini");
+    std::fs::write(&ini, newer_ini()).unwrap();
+    a.session
+        .update_project_ini(text(&ini), false)
+        .await
+        .unwrap();
+
+    crate::constant_update::update_constant_internal(&a.session, "reqFuel".into(), 5.0)
+        .await
+        .unwrap();
+    let history = a.session.tune_history().await;
+    assert!(history.incomplete && !history.can_undo);
+
+    let _ecu = connect_simulator(&a.session).await;
+    a.session.sync_ecu_data().await.unwrap();
+    assert!(!a.session.tune_history().await.incomplete);
+}

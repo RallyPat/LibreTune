@@ -5,6 +5,7 @@ use crate::tune_convert::{convert, keep_the_old_one};
 use crate::{Backend, BackendResult};
 use libretune_core::ini::EcuDefinition;
 use libretune_core::tune::TuneCache;
+use std::sync::atomic::Ordering;
 
 impl Backend {
     /// Update the project's INI file and optionally force re-sync
@@ -14,6 +15,10 @@ impl Backend {
         force_resync: bool,
     ) -> BackendResult<()> {
         let _switch = self.project_switch.lock().await;
+        // In the open project's units, whatever was read since it opened.
+        if self.current_project.lock().await.is_some() {
+            self.seed_open_projects_symbols().await;
+        }
         // Load the new INI definition
         let new_def = EcuDefinition::from_file(&ini_path)
             .map_err(|e| format!("Failed to parse INI file: {}", e))?;
@@ -41,6 +46,10 @@ impl Backend {
         let mut new_tune = project_tune.clone();
         if let Some(tune) = &mut new_tune {
             converted = convert(&new_def, tune)?;
+            if let Some(old) = &project_tune {
+                self.with_loaded_file(&new_def, old, tune, &mut converted)
+                    .await;
+            }
             tune.signature = new_def.signature.clone();
         }
 
@@ -53,17 +62,30 @@ impl Backend {
 
             // Copy the new INI to the project directory
             let project_ini_path = project.ini_path();
+            let old_ini = std::fs::read(&project_ini_path).ok();
             std::fs::read(&ini_path)
                 .and_then(|ini| libretune_core::safe_file::write(&project_ini_path, ini))
                 .map_err(|e| format!("Failed to copy INI to project: {}", e))?;
 
             // Update project signature
-            project.config.signature = new_def.signature.clone();
-            project
-                .save_config()
-                .map_err(|e| format!("Failed to save project config: {}", e))?;
+            let old_signature =
+                std::mem::replace(&mut project.config.signature, new_def.signature.clone());
+            if let Err(e) = project.save_config() {
+                // Both or none: the tune is still the old definition's.
+                project.config.signature = old_signature;
+                if let Some(ini) = old_ini {
+                    libretune_core::safe_file::write(&project_ini_path, ini)
+                        .map_err(|e| format!("Failed to put the old INI back: {e}"))?;
+                }
+                return Err(format!("Failed to save project config: {}", e).into());
+            }
         }
         drop(proj_guard);
+
+        // From here on the project is on the new definition, and nothing
+        // that fails may say otherwise.
+        self.session_generation.fetch_add(1, Ordering::SeqCst);
+        *self.loaded_file.lock().await = None;
 
         // Update the loaded definition
         let mut def_guard = self.definition.lock().await;
@@ -105,10 +127,15 @@ impl Backend {
         // The file is still the old definition's.
         *self.tune_modified.lock().await = self.current_tune.lock().await.is_some();
         if let Some(report) = converted {
-            self.restart_history().await?;
+            if let Err(e) = self.restart_history().await {
+                tracing::warn!("update_project_ini: {e}");
+            }
             self.tune_was_converted(report).await;
         }
-        self.save_open_project().await?;
+        // The autosave tries again, and tells the user.
+        if let Err(e) = self.save_open_project().await {
+            tracing::warn!("update_project_ini: the tune isn't saved yet: {e}");
+        }
 
         // If force_resync is requested and we're connected, trigger re-sync
         if force_resync {

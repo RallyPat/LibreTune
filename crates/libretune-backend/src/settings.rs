@@ -560,6 +560,16 @@ pub fn seed_symbols_from_project(ini_path: &Path, settings: &Settings) {
     }
 }
 
+impl crate::Backend {
+    /// Go back to the open project's symbols, after reading a definition of
+    /// another one that then didn't open: they are the parser's, for the
+    /// whole app.
+    pub(crate) async fn seed_open_projects_symbols(&self) {
+        let ini = self.project_ini_path().await.unwrap_or_default();
+        seed_symbols_from_project(Path::new(&ini), &self.load_settings());
+    }
+}
+
 /// The symbols a project declares in `ecuSettings`, if it declares any.
 ///
 /// Split out from the seeding so the parsing rules - pipe-separated, trailing

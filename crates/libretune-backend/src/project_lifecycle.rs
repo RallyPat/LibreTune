@@ -29,8 +29,9 @@ impl Backend {
     pub async fn open_project(&self, path: String) -> BackendResult<CurrentProjectInfo> {
         let _switch = self.project_switch.lock().await;
         let opened = self.open_project_inner(path).await;
-        if opened.is_ok() {
-            self.start_history().await;
+        match &opened {
+            Ok(_) => self.start_history().await,
+            Err(_) => self.seed_open_projects_symbols().await,
         }
         opened
     }
@@ -39,6 +40,20 @@ impl Backend {
     /// in `tune_path` if one is given, and open it. The project that was
     /// open is saved and closed; if any of it fails, it stays open.
     pub async fn create_project(
+        &self,
+        name: String,
+        ini_id: String,
+        tune_path: Option<String>,
+    ) -> BackendResult<CurrentProjectInfo> {
+        let _switch = self.project_switch.lock().await;
+        let created = self.create_project_inner(name, ini_id, tune_path).await;
+        if created.is_err() {
+            self.seed_open_projects_symbols().await;
+        }
+        created
+    }
+
+    async fn create_project_inner(
         &self,
         name: String,
         ini_id: String,
@@ -75,7 +90,6 @@ impl Backend {
             convert(&def, tune).map_err(|e| format!("Failed to load tune: {}", e))?;
         }
 
-        let _switch = self.project_switch.lock().await;
         self.save_open_project().await?;
 
         // Create the project with optional imported tune

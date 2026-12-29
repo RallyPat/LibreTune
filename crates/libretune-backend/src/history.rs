@@ -62,6 +62,9 @@ pub struct TuneHistory {
     pub entries: Vec<HistoryEntry>,
     pub can_undo: bool,
     pub can_redo: bool,
+    /// Changes to some settings aren't recorded, so they can't be undone:
+    /// see [`Backend::history_incomplete`].
+    pub incomplete: bool,
 }
 
 /// What a history belongs to: another definition, or the same one with
@@ -515,14 +518,37 @@ impl Backend {
         (pending || k.log.can_undo(), !pending && k.log.can_redo())
     }
 
+    /// Whether changes to some settings go unrecorded. The history compares
+    /// the ECU's pages, and a tune that came as named values, or whose
+    /// definition was changed, has them only once an ECU was read.
+    pub async fn history_incomplete(&self) -> bool {
+        if self.current_project.lock().await.is_none() {
+            return false;
+        }
+        let def = self.definition.lock().await;
+        let cache = self.tune_cache.lock().await;
+        let (Some(def), Some(cache)) = (def.as_ref(), cache.as_ref()) else {
+            return false;
+        };
+        def.constants.values().any(|c| {
+            let on_a_page = def
+                .page_sizes
+                .get(c.page as usize)
+                .is_some_and(|&size| size > 0);
+            on_a_page && bytes_of(c).is_some() && cache.get_page(c.page).is_none()
+        })
+    }
+
     /// The history, latest first.
     pub async fn tune_history(&self) -> TuneHistory {
+        let incomplete = self.history_incomplete().await;
         let kept = self.history.lock().await;
         let Some(k) = kept.as_ref() else {
             return TuneHistory {
                 entries: Vec::new(),
                 can_undo: false,
                 can_redo: false,
+                incomplete: false,
             };
         };
         let def_guard = self.definition.lock().await;
@@ -574,6 +600,7 @@ impl Backend {
             entries,
             can_undo: k.log.can_undo(),
             can_redo: k.log.can_redo(),
+            incomplete,
         }
     }
 }

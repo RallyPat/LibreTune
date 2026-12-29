@@ -5,7 +5,8 @@ use crate::signature::find_matching_inis_internal;
 use crate::tune_info::TuneInfo;
 use crate::types::{SignatureMatchType, SignatureMismatchInfo};
 use crate::{Backend, BackendResult};
-use libretune_core::tune::layout::fit_to;
+use libretune_core::ini::signature::is_same_firmware;
+use libretune_core::tune::layout::{fit_to, rename_options};
 use libretune_core::tune::{PageState, TuneCache, TuneFile};
 use std::path::PathBuf;
 
@@ -33,8 +34,15 @@ impl Backend {
         let mut tune = TuneFile::load(&path).map_err(|e| format!("Failed to load tune: {}", e))?;
         // Compared below; from here on the tune is the open definition's.
         let saved_manifest = tune.constant_manifest.clone();
+        let mut other_firmware = None;
         let mut converted = false;
+        let mut renamed = Vec::new();
         if let Some(def) = self.definition.lock().await.as_ref() {
+            let own = def.signature_prefix.as_deref();
+            if !is_same_firmware(&tune.signature, &def.signature, own) {
+                other_firmware = Some(tune.clone());
+            }
+            renamed = rename_options(def, &mut tune);
             converted = fit_to(def, &mut tune).map_err(|e| format!("Failed to load tune: {e}"))?;
         }
         let tune = tune;
@@ -118,7 +126,8 @@ impl Backend {
 
             let def_guard = self.definition.lock().await;
             if let (Some(saved_manifest), Some(def)) = (&saved_manifest, def_guard.as_ref()) {
-                let migration_report = compare_manifests(saved_manifest, def);
+                let mut migration_report = compare_manifests(saved_manifest, def);
+                migration_report.add_renamed_options(renamed);
 
                 // Only report if there are actual changes
                 if migration_report.severity != "none" {
@@ -285,6 +294,8 @@ impl Backend {
                 *self.current_tune_path.lock().await = Some(project_tune_path);
             }
         }
+
+        self.keep_loaded_file(other_firmware).await;
 
         // Emit event to notify UI that tune was loaded
         self.host.emit(Event::TuneLoaded(TuneSource::File));

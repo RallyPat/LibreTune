@@ -7,8 +7,10 @@
 //! when that worked (and whatever comes next is known to be readable) does
 //! [`Backend::let_project_go`] empty the session.
 
+use crate::events::Event;
 use crate::{Backend, BackendResult};
 use libretune_core::tune::history::Source;
+use std::sync::atomic::Ordering;
 
 impl Backend {
     /// Write the open project's unsaved changes, and its change history.
@@ -30,10 +32,16 @@ impl Backend {
     /// holds [`Backend::project_switch`] and
     /// [`Backend::connection_transition`].
     pub(crate) async fn let_project_go(&self) {
+        self.session_generation.fetch_add(1, Ordering::SeqCst);
         self.stop_recording_on_definition_change().await;
         self.stop_streaming_on_definition_change().await;
         self.stop_metrics_task().await;
         *self.connection.lock().await = None;
+        // Its simulator was that connection.
+        let was_demo = std::mem::take(&mut *self.demo_mode.lock().await);
+        if was_demo {
+            self.host.emit(Event::DemoChanged(false));
+        }
 
         // The history first: it records whatever it finds in the cache.
         *self.history.lock().await = None;
@@ -42,6 +50,7 @@ impl Backend {
         *self.current_tune.lock().await = None;
         *self.current_tune_path.lock().await = None;
         *self.tune_modified.lock().await = false;
+        *self.loaded_file.lock().await = None;
         *self.current_project.lock().await = None;
         *self.project_lock.lock().await = None;
 

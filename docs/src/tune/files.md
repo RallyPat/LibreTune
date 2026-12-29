@@ -13,7 +13,7 @@ With an ECU connected, LibreTune then asks whether to write the loaded tune to i
 If the tune was saved with another version of the definition, a report shows what that means:
 
 - **Moved**: found by name, nothing to do.
-- **Changed type or size** and **Changed scale or offset**: read as well as they could be. Check these.
+- **Changed type or size** and **Changed scale or offset**: read as well as they could be. Check these. An option the new definition calls something else is listed here too, with its old name and its new one.
 - **New in this definition**: these keep the values they had.
 - **Not in this definition**: left out.
 
