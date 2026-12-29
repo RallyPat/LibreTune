@@ -424,13 +424,26 @@ impl Project {
         if tune_path.exists() {
             self.current_tune = Some(TuneFile::load(&tune_path).map_err(|e| self.damaged_tune(e))?);
 
-            // Also load PC variables if they exist
+            // Also load PC variables if they exist. A tune LibreTune saved
+            // has its own, newer than an imported project's file of them:
+            // that one only adds what the tune lacks.
             let pc_path = self.pc_variables_path();
             if pc_path.exists() {
                 if let Some(ref mut tune) = self.current_tune {
-                    if let Err(e) = tune.load_pc_variables(&pc_path) {
+                    let own = tune
+                        .ini_metadata
+                        .is_some()
+                        .then(|| tune.pc_variables.clone());
+                    let read = tune.load_pc_variables(&pc_path);
+                    if let Some(own) = own {
+                        let named = &tune.constants;
+                        tune.pc_variables
+                            .retain(|name, _| !named.contains_key(name));
+                        tune.pc_variables.extend(own);
+                    }
+                    if let Err(e) = read {
                         tracing::warn!("{} can't be read: {e}", pc_path.display());
-                        // The next save writes this file anew. An empty one
+                        // Out of the way, so this is said once. An empty one
                         // has nothing to keep.
                         if e.kind() == io::ErrorKind::InvalidData
                             && fs::metadata(&pc_path).is_ok_and(|m| m.len() > 0)
