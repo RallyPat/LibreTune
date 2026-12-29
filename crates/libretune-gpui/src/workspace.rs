@@ -1651,6 +1651,16 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The project's tune is on the ECU, which refused to burn it: it waits
+    /// for a burn like any other change.
+    pub(crate) fn sent_but_not_burned(&mut self, message: String, cx: &mut Context<Self>) {
+        self.unburned = true;
+        self.burn_changed(cx);
+        self.reload_all(cx);
+        notify::error_dialog(self.window, "Sent, but not burned", message, None, cx);
+        cx.notify();
+    }
+
     /// ECU › Disconnect: ask about an unburned tune first.
     pub fn disconnect(&mut self, cx: &mut Context<Self>) {
         if !self.ecu_connected() || self.link != Link::Idle {
@@ -6556,10 +6566,14 @@ impl Workspace {
                         cx,
                     );
                 }
+                Err(e) if libretune_backend::ecu_write::sent_but_not_burned(&e) => {
+                    this.sent_but_not_burned(e, cx)
+                }
                 Err(e) => notify::error_dialog(
                     this.window,
                     "Couldn't send the tune",
-                    "The project has the loaded tune; the ECU still runs its own.",
+                    "The project has the loaded tune. The ECU may have got part of it: send it \
+                     again, or turn the ECU off and on to get its own tune back.",
                     Some(e),
                     cx,
                 ),

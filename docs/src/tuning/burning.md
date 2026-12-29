@@ -13,11 +13,13 @@ Turning the ignition off without burning loses nothing for good: the project has
 
 The first burn after connecting writes every part of the tune, because the ECU can't say what was burned before. With some ECUs that takes longer than the ones after it: up to half a minute if it has many pages.
 
+A Speeduino writes a burn a little at a time while the engine runs, so there it can take several seconds. LibreTune waits until all of it is written: leave the ignition on until it says "Burned to the ECU".
+
 If you connect again to an ECU that stayed on, "Not burned" comes back when it still runs changes you made before.
 
 ## If a burn fails
 
-LibreTune says "Burned to the ECU" only once the ECU has confirmed it. If the ECU reports an error or doesn't answer, you see that instead, and the tune stays marked as not burned. Check the connection and burn again. (Older firmware without a checksum on the link doesn't confirm a burn, so there LibreTune can't tell.)
+LibreTune says "Burned to the ECU" only once the ECU has confirmed it. If the ECU reports an error or doesn't answer, you see that instead, and the tune stays marked as not burned. The engine may well be running the change; it is lost when the ECU turns off. Check the connection and burn again. (Older firmware without a checksum on the link doesn't confirm a burn, so there LibreTune can't tell.)
 
 ## When to burn
 

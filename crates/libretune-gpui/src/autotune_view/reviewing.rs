@@ -14,6 +14,7 @@ use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use libretune_backend::autotune_misc::AutoTuneHeatEntry;
+use libretune_backend::ecu_write;
 use libretune_backend::table_internals::TableData;
 use libretune_core::autotune::review::{self, Proposal, Summary};
 use libretune_core::table_grid;
@@ -242,10 +243,17 @@ impl AutoTuneView {
         let name = table.clone();
         let taken = self.backend.run(move |b| async move {
             let taken = if cells.is_empty() {
-                0
+                Ok(0)
             } else {
-                b.accept_autotune_changes(name.clone(), cells, smoothed)
-                    .await?
+                match b
+                    .accept_autotune_changes(name.clone(), cells, smoothed)
+                    .await
+                    .map_err(|e| e.to_string())
+                {
+                    // Taken into the tune, but not on the ECU.
+                    Err(e) if ecu_write::kept(&e) => Err(e),
+                    taken => Ok(taken?),
+                }
             };
             if finish {
                 b.discard_autotune_proposals(name.clone()).await?;
@@ -256,11 +264,12 @@ impl AutoTuneView {
         let workspace = self.workspace.clone();
         cx.spawn(async move |this, cx| {
             let result = taken.await.and_then(|r| r.map_err(|e| e.to_string()));
-            let wrote = matches!(result, Ok((n, _)) if n > 0);
+            let wrote = matches!(&result, Ok((taken, _)) if *taken != Ok(0));
             let _ = this.update(cx, |this, cx| {
                 this.accepting = false;
                 match result {
-                    Ok((_, heat)) => {
+                    Ok((taken, heat)) => {
+                        this.problem = taken.err();
                         if finish {
                             this.rejected.remove(&table);
                             // The log's review is over too.
