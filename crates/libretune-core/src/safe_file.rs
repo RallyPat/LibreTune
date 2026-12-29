@@ -120,12 +120,17 @@ fn sync(file: &File) -> io::Result<()> {
 }
 
 /// Virus scanners and sync programs hold a file for a moment after it
-/// appears, and Windows refuses to rename over it meanwhile.
+/// appears, and Windows refuses to rename it, or over it, meanwhile.
 fn rename(from: &Path, to: &Path) -> io::Result<()> {
     let mut tries = if cfg!(windows) { 10 } else { 0 };
     loop {
         match fs::rename(from, to) {
-            Err(e) if tries > 0 && e.kind() == io::ErrorKind::PermissionDenied => {
+            // Sharing and lock violations have no `ErrorKind` of their own.
+            Err(e)
+                if tries > 0
+                    && (e.kind() == io::ErrorKind::PermissionDenied
+                        || matches!(e.raw_os_error(), Some(32 | 33))) =>
+            {
                 tries -= 1;
                 std::thread::sleep(std::time::Duration::from_millis(30));
             }
@@ -217,6 +222,32 @@ mod tests {
         #[allow(clippy::permissions_set_readonly_false)]
         protect.set_readonly(false);
         fs::set_permissions(&path, protect).unwrap();
+    }
+
+    /// As a virus scanner does with the file just written.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_by_another_program_is_renamed_when_it_lets_go() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        let dir = tempfile::tempdir().unwrap();
+        for held in ["new.msq", "tune.msq"] {
+            let (new, path) = (dir.path().join("new.msq"), dir.path().join("tune.msq"));
+            fs::write(&new, "new").unwrap();
+            fs::write(&path, "old").unwrap();
+            let scanner = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ)
+                .open(dir.path().join(held))
+                .unwrap();
+            let done = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                drop(scanner);
+            });
+            super::rename(&new, &path).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), "new", "{held}");
+            done.join().unwrap();
+        }
     }
 
     #[cfg(unix)]
