@@ -5,9 +5,9 @@
 //! it carries data. The loader does either only when it is then asked for its
 //! status, which says "busy", and asked again it says how it went.
 
-use super::image::DfuImage;
+use super::image::{DfuImage, BLANK};
 use super::layout::{FlashLayout, Sector};
-use crate::firmware_image::{is_stack, FLASH_START};
+use crate::firmware_image::{reset_handler, FLASH_START};
 use std::time::{Duration, Instant};
 use thiserror::Error;
 
@@ -42,6 +42,9 @@ const ERASE_ALL_MAX: Duration = Duration::from_secs(180);
 
 /// The loader says how long to wait before asking again. Some say hours.
 const WAIT_MAX: Duration = Duration::from_millis(500);
+
+/// How much of a program shows that it is one.
+const PROGRAM_START: usize = 32;
 
 /// Blocks are numbered from the address set last; start again after this many.
 const BLOCKS: usize = 1024;
@@ -99,6 +102,11 @@ pub enum DfuError {
          Choose the file that holds both, or use Recovery."
     )]
     NoBootloader,
+    #[error(
+        "This file is for a chip with smaller flash sectors: writing it at 0x{0:08X} would erase \
+         the bootloader too. Is the file for this board?"
+    )]
+    TakesBootloader(u32),
     #[error(
         "The chip's flash is protected against reading. Only erasing all of it removes that, \
          which STM32CubeProgrammer can do."
@@ -171,14 +179,34 @@ impl Loader<'_> {
             }
         }
         // Shows too that the chip answers and may be read.
-        let start = self.read(FLASH_START, 32)?;
-        let stack = start
-            .first_chunk()
-            .map_or(u32::MAX, |b| u32::from_le_bytes(*b));
-        if !image.starts_the_chip() && (erase_all || !is_stack(stack)) {
-            return Err(DfuError::NoBootloader);
+        let start = self.read(FLASH_START, PROGRAM_START)?;
+        if !image.starts_the_chip() {
+            let application = image.start();
+            if erase_all {
+                return Err(DfuError::NoBootloader);
+            }
+            if sectors.iter().any(|s| s.address < application) {
+                return Err(DfuError::TakesBootloader(application));
+            }
+            if !self.has_bootloader_for(application, &start)? {
+                return Err(DfuError::NoBootloader);
+            }
         }
         Ok(sectors)
+    }
+
+    /// Whether the program at the `start` of the flash is a bootloader for an
+    /// application at `application`. Firmware built without a bootloader
+    /// starts the same way, but it goes on at that address, where a
+    /// bootloader has its application, or nothing when it has none yet or
+    /// an update stopped.
+    fn has_bootloader_for(&mut self, application: u32, start: &[u8]) -> Result<bool, DfuError> {
+        if reset_handler(start).is_none_or(|r| r >= application) {
+            return Ok(false);
+        }
+        let there = self.read(application, PROGRAM_START)?;
+        Ok(there.iter().all(|b| *b == BLANK)
+            || reset_handler(&there).is_some_and(|r| r >= application))
     }
 
     fn replace(
@@ -446,6 +474,7 @@ mod tests {
     fn an_application_leaves_the_bootloader_and_the_rest_alone() {
         let chip = DfuSimulator::f4();
         chip.fill(START, &application(START, 0x8000));
+        chip.fill(APP, &application(APP, 50_000));
         // The last sector, where the ECU may keep its settings.
         chip.fill(0x080E_0000, &[0x5A; 64]);
         write(&chip, &image(APP, 100_000), false).unwrap();
@@ -498,6 +527,47 @@ mod tests {
         for chip in [chip, locked, odd] {
             assert!(chip.erased().is_empty() && !chip.started());
         }
+    }
+
+    #[test]
+    fn an_application_for_a_chip_with_smaller_sectors_is_refused() {
+        // An F4's or F7's: an H7's first sector is 128 kB, and erasing it
+        // takes the bootloader along.
+        let chip = DfuSimulator::h7();
+        chip.fill(START, &application(START, 0x8000));
+        chip.fill(APP, &application(APP, 64));
+        assert_eq!(
+            failure(&chip, &image(APP, 100_000)),
+            (DfuError::TakesBootloader(APP), false)
+        );
+        assert!(chip.erased().is_empty() && !chip.started());
+        // An H7's own goes after it.
+        let own = 0x0802_0000;
+        chip.fill(own, &application(own, 64));
+        write(&chip, &image(own, 100_000), false).unwrap();
+        assert_eq!(chip.erased(), [own]);
+        assert_eq!(chip.flash(START, 0x8000), application(START, 0x8000));
+    }
+
+    #[test]
+    fn an_application_never_goes_into_the_middle_of_another_program() {
+        // Firmware built without a bootloader is one program from the start.
+        let chip = DfuSimulator::f4();
+        chip.fill(START, &application(START, 500_000));
+        let app = image(APP, 100_000);
+        assert_eq!(failure(&chip, &app), (DfuError::NoBootloader, false));
+        assert!(chip.erased().is_empty() && !chip.started());
+
+        // A bootloader whose application was erased takes one, and takes it
+        // again after a write that stopped.
+        let chip = DfuSimulator::f4();
+        chip.fill(START, &application(START, 0x8000));
+        chip.fill(APP, &[0xFF; 64]);
+        chip.unplug_after(60);
+        assert!(write(&chip, &app, false).unwrap_err().flash_changed);
+        chip.plug_in();
+        write(&chip, &app, false).unwrap();
+        assert_eq!(chip.flash(APP, 100_000), application(APP, 100_000));
     }
 
     #[test]

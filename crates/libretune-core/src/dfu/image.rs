@@ -9,7 +9,7 @@ use thiserror::Error;
 const STEP: usize = 32;
 
 /// What erased flash reads as.
-const BLANK: u8 = 0xFF;
+pub(super) const BLANK: u8 = 0xFF;
 
 /// Why a file can't be written over DFU.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
