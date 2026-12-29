@@ -22,6 +22,11 @@ ECU unless they say otherwise.
 - [x] **Lua editor help** — type a misspelt function and `tostring(` .
   Look for: completion (Tab), hover cards, the underline, the signature.
 - [x] **Lua reference panel** — search "Timer"; hide and resize the panel.
+- [ ] **Lua functions of your version** — open the Lua tab with a FOME project
+  whose definition names a build (the note under the reference should say "Read
+  from FOME's source of …"), then with a rusEFI and an epicEFI one (epicEFI's
+  may take 15 seconds). Type `hasS` in each. Look for: FOME's takes a name,
+  the others an index; no underline on a function the ECU has.
 - [ ] **Another app writes Lua** (MCP, FOME or the demo, Config tier) — connect
   Claude Code with the copied command, open another tab, and ask it to read the
   ECU's Lua context and propose a small script. Look for: a "Review" note that
@@ -186,6 +191,11 @@ ECU unless they say otherwise.
   rail moving on through matching and reading; a held port says so and its
   help opens; Bluetooth ports are only asked when pressed; nothing connects
   by itself behind the dialog.
+- [ ] **Linux: a refused port** (for testers on Linux) — as a user outside
+  the port's group (`ls -l /dev/ttyACM0` shows it), use Find My ECU…, then
+  Connect. Run the command it shows, try again, then log out and in and try
+  once more. Look for: the group and the command fit your system; before the
+  new login it says to log in again; after it, it connects.
 - [x] **The manual's own pages** — Help › User Manual: read Your First
   Project, Tables and Reviewing the Changes with the app beside them;
   rebind a key, then Help › Keyboard Shortcuts. Look for: anything the

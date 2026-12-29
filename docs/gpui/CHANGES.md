@@ -285,6 +285,7 @@ installer with `scripts/package.sh`.
 
 ![Find my ECU: the ports, the one that answered, and the help for when none does.](screenshots/find-ecu.png)
 
+- **Linux: help with a refused port** — the message names the group that may use it (`dialout`, `uucp`) and the command to join it, or says to log in again when that is all that is left. Test: on Linux, as a user outside that group, use Find My ECU and Connect. Look for: the right group and command; after joining and before a new login, the message about logging in. ([how it looks](screenshots/linux-port-refused.png))
 - **Sensor check** — in Start Here: coolant, air, manifold pressure, throttle, battery and engine speed beside what each should be with the engine off, and what's wrong when one isn't, with a way to its settings. Test: ECU connected, ignition on, engine off; press the throttle once. Look for: a sensible verdict on each; none given while the engine runs.
 - **Open the last project at startup** — Settings › General. Test: turn it off, restart.
 - **Open another project while one is open** — no Close Project first.
@@ -309,10 +310,10 @@ installer with `scripts/package.sh`.
 
 ![The Lua editor: the reference beside it, completion and hover, and the assistant's lines marked green to accept or reject.](screenshots/lua.png)
 
-- **Editor help** — completion, hover cards, and underlines for syntax errors, functions FOME lacks and misspellings. Test: type a misspelt function and `tostring(x)`. Look for: both underlined.
-- **The assistant writes Lua** — it puts a checked script in the editor with Accept / Reject (Config tier; nothing runs until Send to ECU). Test: on a FOME board, ask for a small script, accept, send; then ask it to fix an ECU error. Look for: only real FOME functions.
+- **Editor help** — completion, hover cards, and underlines for syntax errors, functions the firmware lacks and misspellings. Test: type a misspelt function and `tostring(x)`. Look for: both underlined.
+- **The assistant writes Lua** — it puts a checked script in the editor with Accept / Reject (Config tier; nothing runs until Send to ECU). Test: on a FOME board, ask for a small script, accept, send; then ask it to fix an ECU error. Look for: only functions the firmware has.
 - **Other AI apps write Lua too** — over MCP they read the script, the ECU's sensors, channels, CAN settings and pins, check a script, and (Config tier) propose one into the editor with Accept / Reject; nothing runs until Send to ECU. Test: connect Claude Code (Settings › AI Assistant), choose "Propose configuration changes", ask it for a small script with another tab in front. Look for: a "Review" note, then the green lines; after Accept or Reject, the app knows which.
-- **Lua reference panel** — FOME's Lua functions, searchable, beside the editor. Test: search "Timer".
+- **Lua reference panel** — the ECU's Lua functions, searchable, beside the editor. For FOME, rusEFI and epicEFI the list is read from the firmware's source of the day it was built (downloaded once), so completion and the underlines fit that version. Test: open it on a rusEFI, a FOME and an epicEFI project, then offline. Look for: the note under the list saying where it came from.
 
 ### Math channels
 

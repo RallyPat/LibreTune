@@ -13,6 +13,24 @@ relevant.
 
 ## [Unreleased]
 
+### 2026-12-26 — Linux serial permissions
+
+#### Changed
+
+- **A serial port Linux won't let you use says how to fix it.** The message
+  names the group that may use the port and the command to join it, or says to
+  log in again when you already have. It shows in Connect, Find My ECU and the
+  CAN bus tab. Find My ECU no longer asks if the ECU is powered in that case.
+
+### 2026-12-25 — Lua functions of your firmware
+
+#### Changed
+
+- **The Lua function list matches the ECU's firmware.** For FOME, rusEFI and
+  epicEFI it is read from the source of the day the firmware was built, so
+  completion, the underlines, the reference and the assistant fit that version.
+  Offline, LibreTune's own list for that firmware is used.
+
 ### 2026-12-22 — A native app
 
 #### Changed

@@ -9,6 +9,7 @@ use libretune_core::action_scripting::Action;
 use libretune_core::agent::orchestrator::{ProposedAction, ValidationResult};
 use libretune_core::agent::tiers::ConstantSafetyTier;
 use libretune_core::agent::tools::tool_names;
+use libretune_core::lua_reference::LuaApi;
 use serde::Serialize;
 
 use crate::table_internals::TableData;
@@ -35,9 +36,10 @@ pub fn system_prompt(focus: Option<&str>) -> String {
 pub fn lua_prompt(ecu: &str, script: &str, output: &[String], can_write: bool) -> String {
     let mut out = format!(
         "The user is working on the {ecu} ECU's Lua script, in LibreTune's Lua editor.\n\
-         Use only the functions read_lua_reference lists: the firmware has no others, \
-         and its Lua may lack parts of the standard library. Run check_lua_script on \
-         a script before you propose it.\n"
+         Use only the functions read_lua_reference lists; its \"source\" says how surely \
+         the list fits this firmware, so tell the user when it may differ. The ECU's \
+         Lua may lack parts of the standard library. Run check_lua_script on a script \
+         before you propose it.\n"
     );
     if can_write {
         out.push_str(
@@ -68,11 +70,11 @@ pub fn lua_prompt(ecu: &str, script: &str, output: &[String], can_write: bool) -
 
 /// `read_lua_reference`'s answer: every function's call by group, or the
 /// named ones in full.
-pub fn lua_reference_json(ecu: libretune_core::ini::EcuType, names: Option<&[String]>) -> String {
-    let functions = libretune_core::lua_reference::lua_reference(ecu);
+pub fn lua_reference_json(api: &LuaApi, names: Option<&[String]>) -> String {
+    let functions = &api.functions;
     if functions.is_empty() {
         return serde_json::json!({
-            "error": format!("{} has no Lua reference in LibreTune", ecu.display_name())
+            "error": format!("{} has no Lua reference in LibreTune", api.ecu.display_name())
         })
         .to_string();
     }
@@ -80,12 +82,15 @@ pub fn lua_reference_json(ecu: libretune_core::ini::EcuType, names: Option<&[Str
         Some(names) => {
             let found: Vec<_> = names
                 .iter()
-                .map(|n| match functions.iter().find(|f| f.name == n.as_str()) {
+                .map(|n| match api.find(n) {
                     Some(f) => serde_json::json!({
                         "name": f.name, "call": f.call, "group": f.group,
                         "about": f.about, "example": f.example,
                     }),
-                    None => serde_json::json!({"name": n, "error": "no such function"}),
+                    None if api.is_whole() => {
+                        serde_json::json!({"name": n, "error": "no such function"})
+                    }
+                    None => serde_json::json!({"name": n, "error": "not in this list, which may differ"}),
                 })
                 .collect();
             serde_json::json!({ "functions": found }).to_string()
@@ -98,17 +103,22 @@ pub fn lua_reference_json(ecu: libretune_core::ini::EcuType, names: Option<&[Str
                     .or_insert_with(|| serde_json::Value::Array(Vec::new()))
                     .as_array_mut()
                     .expect("an array")
-                    .push(f.call.into());
+                    .push(serde_json::json!(f.call));
             }
-            serde_json::json!({ "firmware": ecu.display_name(), "groups": groups }).to_string()
+            serde_json::json!({
+                "firmware": api.ecu.display_name(),
+                "source": api.basis_text(),
+                "groups": groups,
+            })
+            .to_string()
         }
     }
 }
 
 /// `check_lua_script`'s answer: the editor's checks, by line, and its size
 /// against the most the ECU keeps (`max_len`, 0 when not known).
-pub fn lua_check_json(script: &str, ecu: libretune_core::ini::EcuType, max_len: usize) -> String {
-    let mut problems: Vec<_> = libretune_core::lua_assist::lua_check(script, ecu)
+pub fn lua_check_json(script: &str, api: &LuaApi, max_len: usize) -> String {
+    let mut problems: Vec<_> = libretune_core::lua_assist::lua_check(script, api)
         .into_iter()
         .map(|issue| {
             let line = script[..issue.range.start.min(script.len())]
@@ -514,6 +524,7 @@ mod tests {
     };
     use crate::table_internals::{TableData, ValueFormat};
     use libretune_core::ini::EcuType;
+    use libretune_core::lua_reference::LuaApi;
 
     fn format(units: &str, digits: u8) -> ValueFormat {
         ValueFormat {
@@ -673,40 +684,50 @@ mod tests {
     #[test]
     fn the_lua_tools_answer_from_the_firmwares_reference_and_checks() {
         let all: serde_json::Value =
-            serde_json::from_str(&lua_reference_json(EcuType::FOME, None)).unwrap();
+            serde_json::from_str(&lua_reference_json(&LuaApi::bundled(EcuType::FOME), None))
+                .unwrap();
         assert_eq!(all["firmware"], "FOME");
+        assert!(all["source"].as_str().unwrap().contains("may differ"));
         assert!(all["groups"]["Sensors"]
             .as_array()
             .unwrap()
             .iter()
             .any(|c| c.as_str().unwrap().starts_with("getSensor(")));
         let some: serde_json::Value = serde_json::from_str(&lua_reference_json(
-            EcuType::FOME,
+            &LuaApi::bundled(EcuType::FOME),
             Some(&["getSensor".to_string(), "nope".to_string()]),
         ))
         .unwrap();
         assert!(some["functions"][0]["about"].as_str().is_some());
         assert_eq!(some["functions"][1]["error"], "no such function");
-        assert!(lua_reference_json(EcuType::Speeduino, None).contains("error"));
+        assert!(lua_reference_json(&LuaApi::bundled(EcuType::Speeduino), None).contains("error"));
+        let epic = lua_reference_json(
+            &LuaApi::bundled(EcuType::EpicEFI),
+            Some(&["setEtb".to_string()]),
+        );
+        assert!(epic.contains("outright"), "{epic}");
 
         let good: serde_json::Value = serde_json::from_str(&lua_check_json(
             "function onTick()\n  local rpm = getSensor(\"Rpm\")\nend\n",
-            EcuType::FOME,
+            &LuaApi::bundled(EcuType::FOME),
             0,
         ))
         .unwrap();
         assert_eq!(good["ok"], true, "{good}");
         let bad: serde_json::Value = serde_json::from_str(&lua_check_json(
             "function onTick()\n  local x = (\nend\n",
-            EcuType::FOME,
+            &LuaApi::bundled(EcuType::FOME),
             0,
         ))
         .unwrap();
         assert_eq!(bad["ok"], false);
         assert_eq!(bad["problems"][0]["severity"], "error");
-        let long: serde_json::Value =
-            serde_json::from_str(&lua_check_json("function onTick() end", EcuType::FOME, 8))
-                .unwrap();
+        let long: serde_json::Value = serde_json::from_str(&lua_check_json(
+            "function onTick() end",
+            &LuaApi::bundled(EcuType::FOME),
+            8,
+        ))
+        .unwrap();
         assert_eq!(long["ok"], false, "{long}");
         assert_eq!(long["max_bytes"], 8);
     }

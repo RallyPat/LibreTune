@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use libretune_core::ini::{Constant, DataType, EcuDefinition, Shape};
-use libretune_core::lua_assist::{lua_sensors, LuaSeverity};
+use libretune_core::lua_assist::LuaSeverity;
 use libretune_core::pin_conflict::{is_pin_assignment_constant, is_unassigned_pin_label};
 use libretune_core::tune::{TuneCache, TuneFile, TuneValue};
 use serde_json::{json, Value};
@@ -219,7 +219,7 @@ impl Backend {
             "signature": def.signature,
             "connected": connected,
             "script_max_bytes": info.max_len,
-            "sensors": lua_sensors(info.kind),
+            "sensors": info.api.sensors,
             "output_channels": channels,
             "script_settings": settings,
             "script_arrays": arrays,
@@ -255,7 +255,7 @@ impl Backend {
             )
             .into());
         }
-        if let Some(error) = libretune_core::lua_assist::lua_check(&script, info.kind)
+        if let Some(error) = libretune_core::lua_assist::lua_check(&script, &info.api)
             .into_iter()
             .find(|i| i.severity == LuaSeverity::Error)
         {
