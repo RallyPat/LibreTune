@@ -10,7 +10,9 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use super::{ConstantManifestEntry, TuneFile};
+use super::migration::ConstantChange;
+use super::{ConstantManifestEntry, TuneFile, TuneValue};
+use crate::ini::signature::is_same_firmware;
 use crate::ini::{Constant, DataType, EcuDefinition, Shape};
 
 /// Two scales this close are the same number, written differently.
@@ -29,6 +31,84 @@ pub(crate) fn extent(constant: &Constant) -> Option<String> {
         (_, Shape::Array2D { rows, cols }) => Some(format!("{rows}x{cols}")),
         (_, Shape::Scalar) => None,
     }
+}
+
+/// The first bit and the length [`extent`] gives for a bit field.
+fn bits_of(extent: &str) -> Option<(usize, usize)> {
+    let (first, length) = extent
+        .strip_prefix("bit ")?
+        .strip_suffix(" long")?
+        .split_once(", ")?;
+    Some((first.parse().ok()?, length.parse().ok()?))
+}
+
+/// The number a bit field holds on its page.
+fn option_number(entry: &ConstantManifestEntry, page: &[u8]) -> Option<u32> {
+    let (first, length) = bits_of(entry.extent.as_deref()?)?;
+    (first..first + length.min(32))
+        .enumerate()
+        .try_fold(0, |number, (i, bit)| {
+            let byte = page.get(usize::from(entry.offset) + bit / 8)?;
+            Some(number | u32::from(byte >> (bit % 8) & 1) << i)
+        })
+}
+
+/// Before [`fit_to`]: the options on pages it will drop are carried over by
+/// name, and firmware renames them. One `def` has no such name for keeps its
+/// number, which nearly always means what it did. Returns those, and the
+/// ones that couldn't be kept, for the user to check.
+pub fn rename_options(def: &EcuDefinition, tune: &mut TuneFile) -> Vec<ConstantChange> {
+    let fit = pages_that_fit(def, tune);
+    let mut renamed = Vec::new();
+    for old in tune.constant_manifest.iter().flatten() {
+        let (Some(page), Some(new)) = (tune.pages.get(&old.page), def.constants.get(&old.name))
+        else {
+            continue;
+        };
+        let Some(TuneValue::String(name)) = tune.constants.get(&old.name) else {
+            continue;
+        };
+        if fit.contains(&old.page)
+            || new.data_type != DataType::Bits
+            || new.is_pc_variable
+            || new.bit_options.iter().any(|o| o.eq_ignore_ascii_case(name))
+        {
+            continue;
+        }
+        let number = option_number(old, page);
+        // A slot without a name is saved as its number.
+        if number.is_some_and(|n| name.trim() == n.to_string()) {
+            continue;
+        }
+        let kept = number.filter(|n| new.bit_size.is_none_or(|bits| bits >= 32 || n >> bits == 0));
+        let what = match kept {
+            Some(n) => {
+                let now = new.bit_label_for_value(n);
+                // Kept all the same: anything else would be another option,
+                // and look like one that was picked.
+                let gone = !new.bit_options.is_empty() && now == n.to_string();
+                let what = match gone {
+                    true => {
+                        format!("\"{name}\" (option {n}) isn't an option any more: set it again")
+                    }
+                    false => format!("\"{name}\" is option {n}, now \"{now}\""),
+                };
+                let value = match new.bit_value_for_label(&now) {
+                    Some(same) if same == n => TuneValue::String(now),
+                    _ => TuneValue::Scalar(f64::from(n)),
+                };
+                tune.constants.insert(old.name.clone(), value);
+                what
+            }
+            None => {
+                let what = format!("\"{name}\" isn't an option any more: set it again");
+                tune.constants.remove(&old.name);
+                what
+            }
+        };
+        renamed.push(ConstantChange::new(old, new, what));
+    }
+    renamed
 }
 
 fn by_page(
@@ -50,7 +130,11 @@ fn by_page(
 pub fn pages_that_fit(def: &EcuDefinition, tune: &TuneFile) -> HashSet<u8> {
     let known = |page: &u8| (*page as usize) < def.page_sizes.len();
     let Some(saved) = &tune.constant_manifest else {
-        let same = tune.signature.trim() == def.signature.trim();
+        let same = is_same_firmware(
+            &tune.signature,
+            &def.signature,
+            def.signature_prefix.as_deref(),
+        );
         return tune.pages.keys().copied().filter(|_| same).collect();
     };
     // The same firmware read in other units (`#if CELSIUS`) scales the same
@@ -137,7 +221,7 @@ pub fn fit_to(def: &EcuDefinition, tune: &mut TuneFile) -> Result<bool, String> 
 
 #[cfg(test)]
 mod tests {
-    use super::{fit_to, mark_layout, pages_that_fit};
+    use super::{fit_to, mark_layout, pages_that_fit, rename_options};
     use crate::ini::EcuDefinition;
     use crate::tune::{TuneFile, TuneValue};
 
@@ -232,6 +316,48 @@ other = scalar, U08, 0, "", 1, 0, 0, 255, 0
         tune.ini_metadata = None;
         assert_eq!(pages_that_fit(&ini(&[]), &tune).len(), 2);
         assert!(pages_that_fit(&ini(&[NEWER]), &tune).is_empty());
+        // As connecting tells it.
+        tune.signature = "Layout-1".into();
+        assert_eq!(pages_that_fit(&ini(&[]), &tune).len(), 2);
+    }
+
+    #[test]
+    fn a_renamed_option_is_found_by_its_number() {
+        let moved = ("reqFuel = scalar, U08, 0", "reqFuel = scalar, U08, 9");
+        let from = |stored: u8, name: &str, change: (&str, &str)| {
+            let mut tune = saved();
+            tune.pages.get_mut(&0).unwrap()[1] = stored;
+            tune.set_constant("flag", TuneValue::String(name.into()));
+            let renamed = rename_options(&ini(&[NEWER, moved, change]), &mut tune);
+            let said = renamed.first().map(|c| c.change_description.clone());
+            (tune.constants.remove("flag"), said)
+        };
+        let is = |text: &str| Some(TuneValue::String(text.into()));
+
+        let (value, said) = from(2, "c", ("\"c\"", "\"see\""));
+        assert_eq!(value, is("see"));
+        assert_eq!(said.unwrap(), "\"c\" is option 2, now \"see\"");
+        // Two options that share a name are told apart by the number only.
+        let (value, _) = from(2, "c", ("\"c\", \"d\"", "\"a\", \"d\""));
+        assert_eq!(value, Some(TuneValue::Scalar(2.0)));
+        // The new definition has nothing there.
+        let (value, said) = from(2, "c", ("\"c\"", "\"INVALID\""));
+        assert_eq!(value, is("2"));
+        assert!(said.unwrap().contains("set it again"));
+        // Found by name, wherever it went.
+        let (value, said) = from(2, "c", ("\"b\", \"c\"", "\"c\", \"b\""));
+        assert_eq!((value, said), (is("c"), None));
+        // A slot with no name, saved as its number.
+        let (value, said) = from(3, "3", ("\"d\"", "\"INVALID\""));
+        assert_eq!((value, said), (is("3"), None));
+        // No room for the number any more.
+        let (value, said) = from(
+            2,
+            "c",
+            ("[0:1], \"a\", \"b\", \"c\", \"d\"", "[0:0], \"a\", \"b\""),
+        );
+        assert_eq!(value, None);
+        assert!(said.unwrap().contains("set it again"));
     }
 
     #[test]

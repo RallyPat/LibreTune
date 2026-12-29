@@ -4,34 +4,7 @@ use crate::types::{ConnectResult, MatchingIniInfo, SignatureMatchType, Signature
 use crate::Backend;
 use libretune_core::protocol::ConnectionConfig;
 
-/// Normalize a signature string for robust comparison:
-/// - Lowercase
-/// - Replace non-alphanumeric characters with spaces
-/// - Collapse multiple spaces
-pub fn normalize_signature(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut last_was_space = false;
-
-    for ch in s.chars() {
-        if ch.is_ascii_alphanumeric() {
-            out.push(ch.to_ascii_lowercase());
-            last_was_space = false;
-        } else if ch.is_whitespace() {
-            if !last_was_space && !out.is_empty() {
-                out.push(' ');
-                last_was_space = true;
-            }
-        } else {
-            // Punctuation or other characters -> treat as separator
-            if !last_was_space && !out.is_empty() {
-                out.push(' ');
-                last_was_space = true;
-            }
-        }
-    }
-
-    out.trim().to_string()
-}
+pub use libretune_core::ini::signature::normalize_signature;
 
 /// Compare two signatures and determine match type using normalized strings
 pub fn compare_signatures(ecu_sig: &str, ini_sig: &str) -> SignatureMatchType {
@@ -47,47 +20,11 @@ pub fn compare_signatures_with_prefix(
     ini_sig: &str,
     ini_prefix: Option<&str>,
 ) -> SignatureMatchType {
-    let ecu_normalized = normalize_signature(ecu_sig);
-    let ini_normalized = normalize_signature(ini_sig);
-
-    if ecu_normalized == ini_normalized {
+    if libretune_core::ini::signature::is_same_firmware(ecu_sig, ini_sig, ini_prefix) {
         return SignatureMatchType::Exact;
     }
-
-    if let Some(prefix) = ini_prefix {
-        let prefix_normalized = normalize_signature(prefix);
-        if !prefix_normalized.is_empty() && ecu_normalized.starts_with(&prefix_normalized) {
-            return SignatureMatchType::Exact;
-        }
-    }
-
-    // Check for common suffixes (hashes)
-    // RusEFI signatures often end with a hash or unique ID (e.g. "rusEFI master 2024.02.24.simulator.12345678")
-    // If both end with the same alphanumeric string > 6 chars, treat as Exact.
-    if let (Some(ecu_suffix), Some(ini_suffix)) = (
-        ecu_normalized.split('.').next_back(),
-        ini_normalized.split('.').next_back(),
-    ) {
-        if ecu_suffix.len() > 6
-            && ecu_suffix.chars().all(|c| c.is_alphanumeric())
-            && ecu_suffix == ini_suffix
-        {
-            return SignatureMatchType::Exact;
-        }
-    }
-
-    // Also check split by whitespace just in case hash is separated by space
-    if let (Some(ecu_suffix), Some(ini_suffix)) = (
-        ecu_normalized.split_whitespace().last(),
-        ini_normalized.split_whitespace().last(),
-    ) {
-        if ecu_suffix.len() > 6
-            && ecu_suffix.chars().all(|c| c.is_alphanumeric())
-            && ecu_suffix == ini_suffix
-        {
-            return SignatureMatchType::Exact;
-        }
-    }
+    let ecu_normalized = normalize_signature(ecu_sig);
+    let ini_normalized = normalize_signature(ini_sig);
 
     if ecu_normalized.contains(&ini_normalized) || ini_normalized.contains(&ecu_normalized) {
         return SignatureMatchType::Partial;

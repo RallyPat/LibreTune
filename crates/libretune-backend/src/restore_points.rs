@@ -26,8 +26,10 @@ pub async fn create_restore_point_internal(
     //
     // Sync the project's tune from the authoritative in-memory tune before
     // snapshotting so the restore point reflects what the user actually has —
-    // the same source `save_tune` writes to CurrentTune.msq.
-    let current = state.current_tune.lock().await.clone();
+    // the same source `save_tune` writes to CurrentTune.msq. Right after
+    // connecting that is only the ECU's pages, which other firmware can't
+    // read: with the names, and how it is laid out.
+    let current = state.tune_as_it_is().await;
 
     let mut proj_guard = state.current_project.lock().await;
     let project = proj_guard
@@ -159,11 +161,6 @@ mod tests {
     use crate::BackendError;
     use libretune_core::tune::{TuneFile, TuneValue};
 
-    fn set_req_fuel(tune: &mut TuneFile, value: f64) {
-        tune.constants
-            .insert("reqFuel".into(), TuneValue::Scalar(value));
-    }
-
     fn req_fuel(tune: &TuneFile) -> Option<f64> {
         match tune.constants.get("reqFuel") {
             Some(TuneValue::Scalar(v)) => Some(*v),
@@ -196,6 +193,12 @@ mod tests {
         );
     }
 
+    async fn edit_req_fuel(session: &Backend, value: f64) {
+        crate::constant_update::update_constant_internal(session, "reqFuel".into(), value)
+            .await
+            .unwrap();
+    }
+
     /// Create, list, load and delete. The point holds the tune as edited
     /// (the in-memory tune, not the project's copy from when it opened), and
     /// loading it puts that tune back everywhere it is read from.
@@ -209,8 +212,7 @@ mod tests {
             .load_tune(msq.to_string_lossy().into_owned())
             .await
             .unwrap();
-        // An edit, as the edit commands make it: in `current_tune` only.
-        set_req_fuel(session.current_tune.lock().await.as_mut().unwrap(), 15.0);
+        edit_req_fuel(&session, 15.0).await;
 
         let point = session.create_restore_point().await.unwrap();
 
@@ -222,7 +224,7 @@ mod tests {
         assert_eq!(req_fuel(&TuneFile::load(&point.path).unwrap()), Some(15.0));
 
         // Move on, then restore.
-        set_req_fuel(session.current_tune.lock().await.as_mut().unwrap(), 20.0);
+        edit_req_fuel(&session, 20.0).await;
         session
             .load_restore_point(point.filename.clone())
             .await

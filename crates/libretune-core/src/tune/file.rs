@@ -114,7 +114,7 @@ pub enum AnnotationTag {
 }
 
 /// A value in a tune file
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum TuneValue {
     Scalar(f64),
     Array(Vec<f64>),

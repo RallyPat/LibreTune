@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::ConstantManifestEntry;
-use crate::ini::EcuDefinition;
+use crate::ini::{Constant, EcuDefinition};
 
 /// A report of differences between a tune's saved manifest and current INI
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -63,7 +63,38 @@ pub struct ConstantChange {
     pub change_description: String,
 }
 
+impl ConstantChange {
+    pub(crate) fn new(old: &ConstantManifestEntry, new: &Constant, what: String) -> Self {
+        Self {
+            name: old.name.clone(),
+            old_type: old.data_type.clone(),
+            old_page: old.page,
+            old_offset: old.offset,
+            old_scale: old.scale,
+            old_translate: old.translate,
+            new_type: format!("{:?}", new.data_type),
+            new_page: new.page,
+            new_offset: new.offset,
+            new_scale: new.scale,
+            new_translate: new.translate,
+            change_description: what,
+        }
+    }
+}
+
 impl MigrationReport {
+    /// Add options the definition calls something else now
+    /// ([`super::layout::rename_options`]), for the user to check.
+    pub fn add_renamed_options(&mut self, options: Vec<ConstantChange>) {
+        if options.is_empty() {
+            return;
+        }
+        self.type_changed.extend(options);
+        self.requires_user_review = true;
+        self.can_auto_migrate = false;
+        self.severity = "high".to_string();
+    }
+
     /// Create an empty report (no changes detected)
     pub fn empty() -> Self {
         Self {

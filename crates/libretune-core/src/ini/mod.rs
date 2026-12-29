@@ -19,6 +19,7 @@ pub mod inc_tables;
 pub mod include_dirs;
 mod output_channels;
 mod parser;
+pub mod signature;
 mod tables;
 mod types;
 
