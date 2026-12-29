@@ -113,6 +113,22 @@ impl PageMemory {
         }
     }
 
+    /// Write at most `left` of `page`'s changed bytes to flash; returns how
+    /// many more it could have written.
+    fn burn_some(&mut self, page: u8, mut left: usize) -> usize {
+        let Some(ram) = self.ram.get_page(page).map(<[u8]>::to_vec) else {
+            return left;
+        };
+        for (at, byte) in ram.into_iter().enumerate() {
+            let at = at as u16;
+            if left > 0 && self.flash.read_bytes(page, at, 1) != Some(&[byte]) {
+                self.flash.write_bytes(page, at, &[byte]);
+                left -= 1;
+            }
+        }
+        left
+    }
+
     fn reboot(&mut self) {
         for page in 0..self.flash.page_count() {
             if let Some(data) = self.flash.get_page(page) {
@@ -184,8 +200,17 @@ struct Pipe {
     /// Codes the coming burns are refused with. See
     /// [`EcuSimulator::refuse_burns`].
     burn_refusals: VecDeque<u8>,
+    /// Pages whose every burn is refused, and the code it is refused with.
+    never_burned: HashMap<u8, u8>,
+    /// Pages that can't be read. See [`EcuSimulator::set_page_unreadable`].
+    unreadable: std::collections::HashSet<u8>,
     /// Every page burned, in order.
     burned: Vec<u8>,
+    /// How many bytes one go writes to flash, when that isn't all of them.
+    /// See [`EcuSimulator::write_flash_slowly`].
+    flash_step: Option<usize>,
+    /// Speeduino's flag for a burn it hasn't finished: one for all pages.
+    burn_pending: bool,
     /// Which framing this ECU answers, taken from the definition.
     framing: Framing,
     /// Set once a frame has validated, which is what fixes [`Pipe::envelope`]
@@ -313,7 +338,11 @@ impl Pipe {
             fates: VecDeque::new(),
             held: Vec::new(),
             burn_refusals: VecDeque::new(),
+            never_burned: HashMap::new(),
+            unreadable: Default::default(),
             burned: Vec::new(),
+            flash_step: None,
+            burn_pending: false,
             framing: Framing::of(def),
             order_latched: false,
             partial_since: None,
@@ -394,6 +423,33 @@ impl Pipe {
             engine.reset_secl();
             self.och_block.clear();
             self.och_block.extend_from_slice(engine.och_block());
+        }
+    }
+
+    /// Show in the live data whether a burn is still being written, then do
+    /// the main loop's next go at it: Speeduino's `saveAllPages`.
+    fn show_and_carry_on_burning(&mut self) {
+        let Some(step) = self.flash_step else {
+            return;
+        };
+        let flag = self.definition.as_ref().and_then(|d| {
+            let c = d.output_channels.get("burnPending")?;
+            Some((usize::from(c.offset), c.bit_position?))
+        });
+        if let Some((byte, bit)) = flag {
+            if let Some(b) = self.och_block.get_mut(byte) {
+                *b = *b & !(1 << bit) | u8::from(self.burn_pending) << bit;
+            }
+        }
+        if self.burn_pending {
+            let mut left = step;
+            for page in 0..self.memory.ram.page_count() {
+                left = self.memory.burn_some(page, step);
+                if left == 0 {
+                    break;
+                }
+            }
+            self.burn_pending = left == 0;
         }
     }
 
@@ -628,6 +684,7 @@ fn respond(cmd: &[u8], pipe: &mut Pipe, enveloped: bool) -> Vec<u8> {
         b'A' => {
             pipe.on_och_request();
             pipe.auto_tick();
+            pipe.show_and_carry_on_burning();
             if pipe.och_block.is_empty() {
                 ok(vec![pipe.secl])
             } else {
@@ -635,6 +692,7 @@ fn respond(cmd: &[u8], pipe: &mut Pipe, enveloped: bool) -> Vec<u8> {
             }
         }
         b'p' | b'R' => match pipe.page_read(cmd) {
+            Some((page, ..)) if pipe.unreadable.contains(&page) => status(RC_RANGE_ERR),
             Some((page, offset, count)) => ok(pipe.memory.read(page, offset, count)),
             None => status(RC_RANGE_ERR),
         },
@@ -664,10 +722,20 @@ fn respond(cmd: &[u8], pipe: &mut Pipe, enveloped: bool) -> Vec<u8> {
             if let Some(code) = pipe.burn_refusals.pop_front() {
                 return status(code);
             }
-            let burned = pipe
-                .resolve_page(cmd)
+            let page = pipe.resolve_page(cmd);
+            if let Some(code) = page.and_then(|p| pipe.never_burned.get(&p)) {
+                return status(*code);
+            }
+            let burned = page
                 .map(|page| {
-                    pipe.memory.burn(page);
+                    match pipe.flash_step {
+                        // As Speeduino's `savePage`: the flag says whether
+                        // this page is done, whatever another one left.
+                        Some(step) => {
+                            pipe.burn_pending = pipe.memory.burn_some(page, step) == 0;
+                        }
+                        None => pipe.memory.burn(page),
+                    }
                     pipe.burned.push(page);
                 })
                 .is_some();
@@ -712,6 +780,7 @@ fn respond(cmd: &[u8], pipe: &mut Pipe, enveloped: bool) -> Vec<u8> {
             Some((offset, len)) => {
                 pipe.on_och_request();
                 pipe.auto_tick();
+                pipe.show_and_carry_on_burning();
                 ok(och_window(&pipe.och_block, offset, len))
             }
             None => ok(Vec::new()),
@@ -721,6 +790,7 @@ fn respond(cmd: &[u8], pipe: &mut Pipe, enveloped: bool) -> Vec<u8> {
             Some((offset, len)) => {
                 pipe.on_och_request();
                 pipe.auto_tick();
+                pipe.show_and_carry_on_burning();
                 ok(och_window(&pipe.och_block, offset, len))
             }
             None => ok(Vec::new()),
@@ -1078,6 +1148,30 @@ impl EcuSimulator {
     pub fn refuse_burns(&self, codes: &[u8]) {
         let mut p = self.pipe.lock().unwrap_or_else(|e| e.into_inner());
         p.burn_refusals = codes.iter().copied().collect();
+    }
+
+    /// Refuse every burn of `page` with `code`.
+    pub fn never_burn(&self, page: u8, code: u8) {
+        let mut p = self.pipe.lock().unwrap_or_else(|e| e.into_inner());
+        p.never_burned.insert(page, code);
+    }
+
+    /// Refuse to read `page`, or read it again.
+    pub fn set_page_unreadable(&self, page: u8, unreadable: bool) {
+        let mut p = self.pipe.lock().unwrap_or_else(|e| e.into_inner());
+        match unreadable {
+            true => p.unreadable.insert(page),
+            false => p.unreadable.remove(&page),
+        };
+    }
+
+    /// Write `bytes` changed bytes to flash at a time, as Speeduino does so
+    /// the engine isn't kept waiting: a burn is answered after the first go,
+    /// and the main loop does the rest (here: one go with each request for
+    /// live data, which has the `burnPending` flag).
+    pub fn write_flash_slowly(&self, bytes: usize) {
+        let mut p = self.pipe.lock().unwrap_or_else(|e| e.into_inner());
+        p.flash_step = Some(bytes);
     }
 
     /// Every page burned so far, in order.

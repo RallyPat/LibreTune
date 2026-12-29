@@ -37,6 +37,21 @@ const BURN_REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 /// [`Connection::catch_up`].
 const COMMAND_REPLY_TIMEOUT: Duration = Duration::from_millis(500);
 
+/// How long a burn the ECU has no room for yet is tried again, and how often.
+const BUSY_LIMIT: Duration = Duration::from_secs(3);
+const BUSY_RETRY: Duration = Duration::from_millis(200);
+
+/// How long Speeduino may take to write a page to its EEPROM. A page that
+/// changed as a whole takes 13 s at one byte in 33 ms, its slowest.
+const WRITING_LIMIT: Duration = Duration::from_secs(30);
+
+/// The wait after a page nobody is known to have changed, on a Speeduino
+/// (202202 and before) that doesn't say when it has finished.
+const UNCHANGED_PAGE_WAIT: Duration = Duration::from_secs(1);
+
+/// How long it may stay silent meanwhile.
+const WRITING_SILENCE: Duration = Duration::from_secs(3);
+
 /// Quiet time that says no more late answers are on their way.
 const QUIET_LINK: Duration = Duration::from_millis(100);
 
@@ -464,6 +479,9 @@ pub struct Connection {
     /// program), and a page whose write failed (it may have landed). A burn
     /// covers these too; a page leaves the set when it is burned.
     maybe_dirty_pages: std::collections::BTreeSet<u8>,
+    /// Pages of `maybe_dirty_pages` that are known to hold such changes: see
+    /// [`Connection::expect_unburned`].
+    known_unburned: std::collections::BTreeSet<u8>,
     /// An answer may still be on its way: a framed request went out and its
     /// reply didn't come in time, or came broken. Frames carry no number, so
     /// the next request would take that late answer for its own, and so on for
@@ -508,6 +526,7 @@ impl Connection {
             last_written_page: None,
             dirty_pages: std::collections::BTreeSet::new(),
             maybe_dirty_pages: std::collections::BTreeSet::new(),
+            known_unburned: std::collections::BTreeSet::new(),
             answer_owed: false,
             catch_up_unanswered: false,
             failed_pages: std::collections::BTreeSet::new(),
@@ -550,6 +569,7 @@ impl Connection {
             last_written_page: None,
             dirty_pages: std::collections::BTreeSet::new(),
             maybe_dirty_pages: std::collections::BTreeSet::new(),
+            known_unburned: std::collections::BTreeSet::new(),
             answer_owed: false,
             catch_up_unanswered: false,
             failed_pages: std::collections::BTreeSet::new(),
@@ -829,6 +849,7 @@ impl Connection {
                 self.answer_owed = false;
                 self.catch_up_unanswered = false;
                 self.maybe_dirty_pages = self.burnable_pages();
+                self.known_unburned.clear();
                 Ok(())
             }
             Err(e) => {
@@ -2468,6 +2489,7 @@ impl Connection {
     /// [`burn`](Self::burn); `last` is false when another page's burn follows
     /// straight away, which can shorten the wait after this one.
     fn burn_page(&mut self, page: u8, last: bool) -> Result<(), ProtocolError> {
+        self.check_not_cancelled()?;
         if !self.failed_pages.is_empty() {
             return Err(ProtocolError::ProtocolError(format!(
                 "refusing to burn: page(s) {:?} failed to write or verify; write the tune again or reconnect first",
@@ -2506,35 +2528,115 @@ impl Connection {
 
         if self.use_modern_protocol {
             let not_burned = |reason: String| ProtocolError::BurnFailed { page, reason };
-            let reply = self
-                .send_packet_within(
-                    Packet::new(cmd),
-                    BURN_REPLY_TIMEOUT.max(self.declared_timeout()),
-                )
-                .map_err(|e| match e {
-                    ProtocolError::Timeout => not_burned("it didn't answer".to_string()),
-                    ProtocolError::CrcMismatch { .. } => {
-                        not_burned("its answer came in damaged".to_string())
+            let give_up = Instant::now() + BUSY_LIMIT;
+            loop {
+                let reply = self
+                    .send_packet_within(
+                        Packet::new(cmd.clone()),
+                        BURN_REPLY_TIMEOUT.max(self.declared_timeout()),
+                    )
+                    .map_err(|e| match e {
+                        ProtocolError::Timeout => not_burned("it didn't answer".to_string()),
+                        ProtocolError::CrcMismatch { .. } => {
+                            not_burned("its answer came in damaged".to_string())
+                        }
+                        e => e,
+                    })?;
+                match check_write_response_status(&reply) {
+                    // rusEFI, while an earlier save waits: it has room soon.
+                    Err(ProtocolError::EcuStatusError { code, .. })
+                        if matches!(
+                            super::ResponseCode::from_byte(code),
+                            super::ResponseCode::Overrun | super::ResponseCode::Busy
+                        ) && Instant::now() < give_up =>
+                    {
+                        self.pause(BUSY_RETRY)?;
                     }
-                    e => e,
-                })?;
-            check_write_response_status(&reply).map_err(|e| match e {
-                ProtocolError::EcuStatusError { message, .. } => not_burned(message),
-                e => e,
-            })?;
+                    Err(ProtocolError::EcuStatusError { message, .. }) => {
+                        return Err(not_burned(message))
+                    }
+                    other => break other?,
+                }
+            }
         } else {
             // Legacy protocol: send raw command without expecting response
             self.send_raw_command_no_response(&cmd)?;
         }
 
-        self.wait_for_flash(last);
+        self.wait_for_flash(page, last)?;
         tracing::debug!("burn: flash write complete for page {}", page);
         self.page_burned(page);
         Ok(())
     }
 
-    /// Wait out the flash write a burn just started.
-    fn wait_for_flash(&mut self, last: bool) {
+    /// An error once [`Self::request_cancel`] was called: a disconnect waits
+    /// for whatever is running to stop.
+    fn check_not_cancelled(&self) -> Result<(), ProtocolError> {
+        match self.cancel.load(Ordering::Relaxed) {
+            true => Err(ProtocolError::ConnectionClosed),
+            false => Ok(()),
+        }
+    }
+
+    /// Sleep, but not past a disconnect.
+    fn pause(&self, time: Duration) -> Result<(), ProtocolError> {
+        let until = Instant::now() + time;
+        loop {
+            self.check_not_cancelled()?;
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(());
+            }
+            std::thread::sleep(left.min(Duration::from_millis(50)));
+        }
+    }
+
+    /// Wait until Speeduino has written all of `page`; false when its live
+    /// data doesn't say.
+    ///
+    /// It answers a burn after the first few bytes (as few as one, the faster
+    /// the engine turns) and writes the rest from its main loop. One flag
+    /// says that there is a rest, for all pages, and burning a page with
+    /// nothing to write clears it: the rest is then never written.
+    fn wait_until_written(&mut self, page: u8) -> Result<bool, ProtocolError> {
+        let Some((byte, bit)) = self.protocol_settings.as_ref().and_then(|p| p.burn_pending) else {
+            return Ok(false);
+        };
+        let started = Instant::now();
+        let mut heard = started;
+        loop {
+            match self.get_realtime_data() {
+                Ok(data) => match data.get(usize::from(byte)) {
+                    Some(b) if b >> bit & 1 == 0 => return Ok(true),
+                    Some(_) => heard = Instant::now(),
+                    None => return Ok(false),
+                },
+                // It may be deaf while it writes.
+                Err(ProtocolError::Timeout) if heard.elapsed() < WRITING_SILENCE => {}
+                Err(ProtocolError::Timeout) => {
+                    return Err(ProtocolError::BurnFailed {
+                        page,
+                        reason: "it stopped answering while it was writing".into(),
+                    })
+                }
+                Err(e) => return Err(e),
+            }
+            if started.elapsed() > WRITING_LIMIT {
+                return Err(ProtocolError::BurnFailed {
+                    page,
+                    reason: format!(
+                        "it is still writing after {} seconds. Burn again, with the engine off \
+                         if you can: it writes faster then",
+                        WRITING_LIMIT.as_secs()
+                    ),
+                });
+            }
+            self.pause(Duration::from_millis(100))?;
+        }
+    }
+
+    /// Wait out the flash write a burn of `page` just started.
+    fn wait_for_flash(&mut self, page: u8, last: bool) -> Result<(), ProtocolError> {
         let declared = self
             .protocol_settings
             .as_ref()
@@ -2545,19 +2647,20 @@ impl Connection {
             self.ecu_type,
             EcuType::RusEFI | EcuType::FOME | EcuType::EpicEFI
         );
-        let short = if self.use_modern_protocol {
-            // Speeduino has written the page when it answers. The rusEFI
-            // family answers first and writes after, and reads the next burn
-            // when it is ready to: only the last one needs the whole wait.
-            self.ecu_type == EcuType::Speeduino || (rusefi_family && !last)
-        } else {
-            // Between two burns the next thing sent is three bytes, which wait
-            // in Speeduino's buffer: once it answers again it is ready.
-            self.ecu_type == EcuType::Speeduino && !last && self.answers_again(declared)
-        };
-        if short {
-            std::thread::sleep(Duration::from_millis(declared));
-            return;
+        if self.ecu_type == EcuType::Speeduino {
+            self.pause(Duration::from_millis(declared))?;
+            if self.wait_until_written(page)? {
+                return Ok(());
+            }
+            // Nothing to write, as far as anyone knows: long enough for a
+            // whole page at idle, and not half a minute for all of them.
+            if !self.dirty_pages.contains(&page) && !self.known_unburned.contains(&page) {
+                return self.pause(UNCHANGED_PAGE_WAIT);
+            }
+        } else if rusefi_family && self.use_modern_protocol && !last {
+            // It answers first and writes after, and reads the next burn when
+            // it is ready to: only the last one needs the whole wait.
+            return self.pause(Duration::from_millis(declared));
         }
 
         // Flash writes typically take 1-3 seconds depending on ECU
@@ -2580,24 +2683,11 @@ impl Connection {
             declared,
             settle
         );
-        std::thread::sleep(Duration::from_millis(declared + settle));
+        self.pause(Duration::from_millis(declared + settle))?;
         // Anything that arrived while the ECU was deaf is noise to us and, more
         // importantly, may be a partial frame to it.
         self.clear_rx_buffer();
-    }
-
-    /// Whether a legacy ECU answers its signature query again after a burn.
-    fn answers_again(&mut self, delay_ms: u64) -> bool {
-        std::thread::sleep(Duration::from_millis(delay_ms));
-        let query = self
-            .protocol_settings
-            .as_ref()
-            .map(|p| parse_command_string(&p.query_command))
-            .and_then(|q| q.first().copied())
-            .unwrap_or(b'Q');
-        let expected = self.signature.clone().unwrap_or_default();
-        self.send_raw_command_expecting(&[query], Some(expected.len()))
-            .is_ok_and(|r| !expected.is_empty() && String::from_utf8_lossy(&r).trim() == expected)
+        Ok(())
     }
 
     /// `page` is in flash now (or can't be burned at all).
@@ -2607,7 +2697,20 @@ impl Connection {
             self.last_written_page = None;
         }
         self.dirty_pages.remove(&page);
+        self.forget_maybe_dirty(page);
+    }
+
+    fn forget_maybe_dirty(&mut self, page: u8) {
         self.maybe_dirty_pages.remove(&page);
+        self.known_unburned.remove(&page);
+    }
+
+    /// The ECU still runs changes to `page` that an earlier connection wrote
+    /// and nobody burned. A burn that can't store them must say so, while one
+    /// that can't store a page nobody is known to have changed needn't.
+    pub fn expect_unburned(&mut self, page: u8) {
+        self.maybe_dirty_pages.insert(page);
+        self.known_unburned.insert(page);
     }
 
     /// The pages the INI has a burn command for.
@@ -2665,25 +2768,39 @@ impl Connection {
         tracing::info!(?pages, "burn: committing every page that may have changed");
 
         let mut refused = None;
+        let mut unchanged = None;
+        let mut burned = false;
         let last = pages.len() - 1;
         for (i, page) in pages.into_iter().enumerate() {
             match self.burn_page(page, i == last) {
-                Ok(()) => {}
+                Ok(()) => burned = true,
+                // A page the ECU never burns (rusEFI has some, depending on
+                // the board) would otherwise fail every burn there is.
+                Err(e @ ProtocolError::BurnFailed { .. })
+                    if !self.answer_owed
+                        && self.maybe_dirty_pages.contains(&page)
+                        && !self.dirty_pages.contains(&page)
+                        && !self.known_unburned.contains(&page) =>
+                {
+                    tracing::warn!("{e}, and nothing is known to have changed on it");
+                    self.forget_maybe_dirty(page);
+                    unchanged.get_or_insert((page, e));
+                }
                 // The ECU answered, so the other pages can still be burned.
                 Err(e @ ProtocolError::BurnFailed { .. }) if !self.answer_owed => {
                     tracing::warn!("{e}");
-                    refused.get_or_insert(e);
+                    refused.get_or_insert((page, e));
                 }
-                Err(e) => return Err(refused.unwrap_or(e)),
+                Err(e) => return Err(refused.map_or(e, |(_, e)| e)),
             }
         }
-        match refused {
+        if let (true, Some((page, _))) = (burned, refused.as_ref().or(unchanged.as_ref())) {
+            // Pages burned before it may still be on their way to flash.
+            self.wait_for_flash(*page, true)?;
+        }
+        match refused.or(unchanged.filter(|_| !burned)) {
             None => Ok(()),
-            Some(e) => {
-                // Pages burned before it may still be on their way to flash.
-                self.wait_for_flash(true);
-                Err(e)
-            }
+            Some((_, e)) => Err(e),
         }
     }
 
@@ -2918,7 +3035,11 @@ impl Connection {
             self.use_modern_protocol
         );
         if self.use_modern_protocol {
-            self.catch_up()?;
+            // It goes out all the same: a reset is often what brings back an
+            // ECU that doesn't answer.
+            if let Err(e) = self.catch_up() {
+                tracing::debug!("send_raw_bytes: the ECU doesn't answer ({e})");
+            }
             self.write_frame(&Packet::new(bytes.to_vec()), self.get_effective_min_wait())?;
             match self.read_frame(Instant::now() + COMMAND_REPLY_TIMEOUT) {
                 Ok(reply) => check_write_response_status(&reply),

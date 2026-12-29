@@ -2183,6 +2183,12 @@ fn post_process_variable_substitution(def: &mut EcuDefinition) {
             .collect();
     }
 
+    def.protocol.burn_pending = def
+        .output_channels
+        .get("burnPending")
+        .filter(|c| c.bit_storage == DataType::U08)
+        .and_then(|c| Some((c.offset, c.bit_position.filter(|bit| *bit < 8)?)));
+
     // Handle och_get_command
     if let Some(ref cmd) = def.protocol.och_get_command {
         if cmd.contains('$') {

@@ -41,6 +41,7 @@ blockingFactor = 251
 ochGetCommand = "r\$tsCanId\x30%2o%2c"
 ochBlockSize = 16
 rpm = scalar, U16, 4, "rpm", 1, 0
+burnPending = bits, U08, 9, [4:4]
 "#;
 
 /// A big-endian INI in the shape MS3's have: the identifier is still the CAN
@@ -358,7 +359,7 @@ fn one_refused_page_doesnt_keep_the_others_out_of_flash() {
 fn a_refused_auto_burn_doesnt_drop_the_edit_that_set_it_off() {
     let mut link = Link::to(SPEEDUINO);
     link.write(1, 0, &[5]).unwrap();
-    link.sim.refuse_burns(&[0x85]);
+    link.sim.refuse_burns(&[0x84]);
     link.write(2, 0, &[6]).unwrap();
     assert_eq!(link.read(2, 0, 1).unwrap(), [6]);
     assert_eq!(link.conn.dirty_pages(), [1, 2]);
@@ -395,8 +396,8 @@ fn a_page_whose_write_got_no_answer_is_burned_too() {
     assert_eq!(link.read(1, 0, 1).unwrap(), [42], "it had landed");
 }
 
-/// Without an envelope nothing answers a burn, and that is no error. Between
-/// pages the wait ends once the ECU answers again.
+/// Without an envelope nothing answers a burn, and that is no error. The live
+/// data says when it is written.
 #[test]
 fn a_plain_protocol_burn_needs_no_answer() {
     let plain = SPEEDUINO.replace("messageEnvelopeFormat = msEnvelope_1.0\n", "");
@@ -441,8 +442,11 @@ fn page_commands_carry_the_identifier_as_the_ini_writes_it() {
     link.write(1, 0x0003, &[0xAA]).unwrap();
     link.read(1, 0x0003, 1).unwrap();
     link.conn.send_burn_command().unwrap();
+    let mut commands = link.commands();
+    // After each burn, whether it is written.
+    commands.retain(|c| c[0] != b'r');
     assert_eq!(
-        link.commands(),
+        commands,
         [
             b"M\x00\x02\x03\x00\x01\x00\xAA".to_vec(),
             b"p\x00\x02\x03\x00\x01\x00".to_vec(),
@@ -527,4 +531,97 @@ fn realtime_data_goes_in_parts_only_when_its_block_doesnt_fit() {
     let mut link = Link::to(&RUSEFI.replace("blockingFactor = 256", "blockingFactor = 600"));
     link.conn.get_realtime_data().unwrap();
     assert_eq!(link.commands(), [b"O\x00\x00\x58\x02".to_vec()]);
+}
+
+/// It answers a burn after the first few bytes, and its one "not finished"
+/// flag is cleared by the next page's burn when that has nothing to write.
+#[test]
+fn a_speeduino_burn_is_done_only_once_all_of_it_is_written() {
+    let plain = SPEEDUINO.replace("messageEnvelopeFormat = msEnvelope_1.0\n", "");
+    for ini in [SPEEDUINO, &plain] {
+        let mut link = Link::to(ini);
+        link.sim.write_flash_slowly(5);
+        link.write(1, 0, &[42; 16]).unwrap();
+
+        link.conn.send_burn_command().unwrap();
+
+        link.sim.reboot();
+        assert_eq!(link.read(1, 0, 16).unwrap(), [42; 16]);
+    }
+}
+
+/// Speeduino up to 202202 has no channel that says so. A page that did change
+/// gets the time it takes; the others don't hold the first burn up as long.
+#[test]
+fn a_speeduino_that_doesnt_say_when_it_is_done_is_waited_for() {
+    let old = SPEEDUINO.replace("burnPending", "somethingElse");
+    let mut link = Link::to(&old);
+    link.write(1, 0, &[42]).unwrap();
+    let started = Instant::now();
+    link.conn.send_burn_command().unwrap();
+    let took = started.elapsed().as_millis();
+    assert!((2600 + 2 * 1000..7000).contains(&took), "{took} ms");
+}
+
+/// Every page is burned the first time, also ones the ECU never burns.
+#[test]
+fn a_page_nobody_changed_cant_fail_a_burn() {
+    let mut link = Link::to(SPEEDUINO);
+    link.sim.never_burn(0, 0x84);
+    for value in [7, 8] {
+        link.write(2, 0, &[value]).unwrap();
+        link.conn.send_burn_command().unwrap();
+        assert!(link.conn.dirty_pages().is_empty());
+    }
+    link.sim.reboot();
+    assert_eq!(link.read(2, 0, 1).unwrap(), [8]);
+
+    link.write(0, 0, &[1]).unwrap();
+    let err = link.conn.send_burn_command().unwrap_err();
+    assert!(
+        matches!(err, ProtocolError::BurnFailed { page: 0, .. }),
+        "an edited page still does: {err}"
+    );
+}
+
+/// rusEFI answers "over-run" while its queue of saves is full.
+#[test]
+fn a_burn_the_ecu_has_no_room_for_yet_is_tried_again() {
+    let mut link = Link::to(RUSEFI);
+    link.write(1, 0, &[9]).unwrap();
+    link.sim.refuse_burns(&[0x81, 0x85]);
+    link.conn.send_burn_command().unwrap();
+    link.sim.reboot();
+    assert_eq!(link.read(1, 0, 1).unwrap(), [9]);
+}
+
+#[test]
+fn disconnecting_ends_the_wait_for_a_burn() {
+    let mut link = Link::to(MS3);
+    let cancel = link.conn.cancel_handle();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+    let started = Instant::now();
+
+    let err = link.conn.send_burn_command().unwrap_err();
+
+    assert!(matches!(err, ProtocolError::ConnectionClosed), "{err}");
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert_eq!(link.sim.burned_pages(), [0], "the next page isn't started");
+}
+
+/// A reset is what brings back an ECU that stopped answering.
+#[test]
+fn a_command_goes_out_to_an_ecu_that_doesnt_answer() {
+    let mut link = Link::to(SPEEDUINO);
+    link.sim.script_answers(&[AnswerFate::Lost; 3]);
+    assert!(link.write(0, 0, &[1]).is_err());
+    link.commands();
+
+    link.conn.send_raw_bytes(b"E\x02\x01").unwrap();
+
+    assert!(link.commands().contains(&b"E\x02\x01".to_vec()));
+    assert_eq!(link.conn.get_realtime_data().unwrap().len(), 16);
 }

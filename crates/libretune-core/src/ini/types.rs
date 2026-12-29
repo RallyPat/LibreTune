@@ -1102,6 +1102,11 @@ pub struct ProtocolSettings {
     /// Delay in ms after burn command
     pub page_activation_delay: u32,
 
+    /// Where the live data says that a burn isn't finished: the byte, and
+    /// the bit in it. Speeduino's `burnPending` channel.
+    #[serde(default)]
+    pub burn_pending: Option<(u16, u8)>,
+
     /// Max bytes per read/write chunk
     pub blocking_factor: u32,
 
@@ -1186,6 +1191,7 @@ impl Default for ProtocolSettings {
             burst_get_command: Some("A".to_string()),
             retrieve_config_error: None,
             page_activation_delay: 500,
+            burn_pending: None,
             blocking_factor: 256,
             inter_write_delay: 0,
             block_read_timeout: 1000,
