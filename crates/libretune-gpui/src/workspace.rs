@@ -874,7 +874,7 @@ impl Workspace {
                 self.check_tune_values(cx);
             }
             UiEvent::Backend(libretune_backend::Event::MigrationNeeded(report)) => {
-                let _ = self.window.update(cx, |_, window, cx| {
+                self.in_window(cx, move |window, cx| {
                     crate::tune_files::show_migration(report, window, cx)
                 });
             }
@@ -1096,7 +1096,7 @@ impl Workspace {
     pub fn start_here(&mut self, cx: &mut Context<Self>) {
         if self.guide.is_none() {
             let this = cx.entity().downgrade();
-            let _ = self.window.update(cx, |_, window, cx| {
+            self.in_window(cx, move |window, cx| {
                 crate::guide_view::greet(this, window, cx);
             });
             return;
@@ -2777,7 +2777,7 @@ impl Workspace {
             let backend = self.backend.clone();
             let handle = self.window;
             self.leave_settings_window(cx);
-            let _ = self.window.update(cx, |_, window, cx| {
+            self.in_window(cx, move |window, cx| {
                 crate::base_map_view::open(backend, handle, window, cx)
             });
             return;
@@ -3142,6 +3142,18 @@ impl Workspace {
             let field = field.to_string();
             view.update(cx, |v, cx| v.reveal(field, cx));
         }
+    }
+
+    /// Run `open` in the window, a moment later. A menu item, a shortcut or a
+    /// click arrives while the window is being updated, where updating it
+    /// again fails: a dialog opened there and then would never show.
+    fn in_window(&self, cx: &mut App, open: impl FnOnce(&mut Window, &mut App) + 'static) {
+        let handle = self.window;
+        cx.defer(move |cx| {
+            if let Err(e) = handle.update(cx, |_, window, cx| open(window, cx)) {
+                log::warn!("couldn't open that in the window: {e:#}");
+            }
+        });
     }
 
     /// ⌘K or the title bar's search: open the palette, or close it when
@@ -6434,7 +6446,7 @@ impl Workspace {
         }
         let backend = self.backend.clone();
         let this = cx.entity().downgrade();
-        let _ = self.window.update(cx, |_, window, cx| {
+        self.in_window(cx, move |window, cx| {
             crate::history_view::open(backend, this, window, cx)
         });
     }
@@ -6447,7 +6459,7 @@ impl Workspace {
         }
         let backend = self.backend.clone();
         let handle = self.window;
-        let _ = self.window.update(cx, |_, window, cx| {
+        self.in_window(cx, move |window, cx| {
             crate::history_view::add_checkpoint(backend, handle, window, cx)
         });
     }
@@ -6461,7 +6473,7 @@ impl Workspace {
         let open = Some(std::path::PathBuf::from(&project.path));
         let backend = self.backend.clone();
         let this = cx.entity().downgrade();
-        let _ = self.window.update(cx, |_, window, cx| {
+        self.in_window(cx, move |window, cx| {
             crate::tune_files::open_load(backend, this, open, window, cx)
         });
     }
@@ -7421,6 +7433,17 @@ mod tests {
         ConnectionSettingsResponse, ConnectionStatus, CurrentProjectInfo,
     };
     use libretune_core::protocol::ConnectionState;
+
+    /// The window can't be updated while it handles a menu item, a shortcut
+    /// or a click: Tune History, Load Tune and Add Checkpoint opened nothing
+    /// that way, without a word. `in_window` waits for that to be over.
+    #[test]
+    fn dialogs_wait_for_the_window() {
+        let code = include_str!("workspace.rs");
+        let code = code.split("#[cfg(test)]\nmod tests").next().unwrap();
+        let code: String = code.split_whitespace().collect();
+        assert!(!code.contains("self.window.update("));
+    }
 
     #[test]
     fn the_start_reopens_what_was_open() {
