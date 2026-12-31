@@ -68,6 +68,7 @@ impl Backend {
     }
 
     pub async fn new_tune(&self) -> BackendResult<()> {
+        *self.mcp_draft.lock().await = None;
         let def_guard = self.definition.lock().await;
         let signature = def_guard
             .as_ref()

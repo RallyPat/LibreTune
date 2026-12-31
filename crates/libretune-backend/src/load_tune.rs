@@ -19,6 +19,9 @@ impl Backend {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.clone());
         let loaded = self.load_tune_inner(path).await;
+        if loaded.is_ok() {
+            *self.mcp_draft.lock().await = None;
+        }
         self.record_history_as(Source::Loaded, name).await;
         loaded
     }

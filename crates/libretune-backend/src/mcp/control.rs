@@ -39,6 +39,9 @@ struct McpExecutor {
 #[async_trait::async_trait]
 impl ReadToolExecutor for McpExecutor {
     fn handles(&self, tool_name: &str) -> bool {
+        if super::tune::known(tool_name) {
+            return super::tune::allowed(&self.session, tool_name);
+        }
         if tool_name == PROPOSE_LUA_SCRIPT {
             let tier = CapabilityTier::parse(&self.session.load_settings().ai_capability_tier);
             return tier.allows(tool_name);
@@ -47,6 +50,12 @@ impl ReadToolExecutor for McpExecutor {
     }
 
     async fn execute(&self, tool_name: &str, arguments: &str) -> String {
+        if super::tune::known(tool_name) {
+            return super::tune::execute(&self.session, tool_name, arguments)
+                .await
+                .unwrap_or_else(|error| json!({"error": error}))
+                .to_string();
+        }
         if tool_name != PROPOSE_LUA_SCRIPT {
             return self.read.execute(tool_name, arguments).await;
         }
@@ -109,6 +118,9 @@ impl Backend {
     /// the same doomed bind on every launch, and show a checkbox that
     /// disagrees with the status line beside it.
     pub async fn mcp_set_enabled(self: &Arc<Self>, enabled: bool) -> BackendResult<McpStatus> {
+        if !enabled {
+            *self.mcp_draft.lock().await = None;
+        }
         let (previous, port) = self.with_settings(|s| {
             let previous = s.mcp_enabled;
             s.mcp_enabled = enabled;
@@ -165,6 +177,7 @@ impl Backend {
 
     /// Mint a fresh token, invalidating the old one immediately.
     pub async fn mcp_regenerate_token(self: &Arc<Self>) -> BackendResult<String> {
+        *self.mcp_draft.lock().await = None;
         Ok(regenerate_and_restart(
             &self.mcp_server,
             self.mcp_executor_factory(),
@@ -301,6 +314,8 @@ mod tests {
         assert_eq!(tables, json!({ "tables": [] }));
         let features = call_tool(status.port, &token, "list_features").await;
         assert_eq!(features["features"][0]["name"], "nCylinders");
+        let logs = call_tool(status.port, &token, "list_project_logs").await;
+        assert_eq!(logs, json!({"logs":[]}));
 
         // A new token turns the old one away.
         let fresh = session.mcp_regenerate_token().await.unwrap();
@@ -366,9 +381,18 @@ mod tests {
         let (session, host, _dir) = session_with_project(TEST_INI).await;
         let session = Arc::new(session);
         let executor = session.mcp_executor_factory()();
+        let server = crate::mcp::handler::LibreTuneMcp::new(session.mcp_executor_factory());
         for (tier, allowed) in [("read", false), ("tune", false), ("config", true)] {
             session.with_settings(|s| s.ai_capability_tier = tier.into());
             assert_eq!(executor.handles(PROPOSE_LUA_SCRIPT), allowed, "{tier}");
+            let offered = server.offered_tools();
+            let has = |name: &str| offered.iter().any(|t| t.name == name);
+            assert!(has("read_log_page") && has("read_live_channels") && has("read_tune_page"));
+            assert_eq!(has("stage_tune_edits"), tier != "read");
+            for name in ["approve", "enable_direct", "export", "write_to_ecu"] {
+                assert!(!has(name));
+                assert_eq!(server.dispatch(name, None).await.is_error, Some(true));
+            }
         }
         assert!(executor.handles("read_lua_context") && executor.handles("read_table"));
 

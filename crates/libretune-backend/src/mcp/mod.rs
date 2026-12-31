@@ -1,7 +1,7 @@
 //! Local MCP (Model Context Protocol) server.
 //!
 //! Lets external agents — Claude Code, Claude Desktop, any MCP client —
-//! call LibreTune's read-only tune tools over a loopback HTTP transport,
+//! call LibreTune's tune tools over a loopback HTTP transport,
 //! so a model outside the app can inspect the same tune the in-app
 //! assistant sees.
 //!
@@ -13,14 +13,15 @@
 //! - [`server`] — loopback socket, auth middleware, start/stop/reconcile.
 //! - [`control`] — the [`Backend`](crate::Backend) methods the Settings dialog drives.
 //!
-//! The server is **advisory and read-only**: it exposes no tool that can
-//! change a tune or touch the ECU. Off by default; the user turns it on in
+//! Edits are confined to a detached draft. Only the desktop can authorize
+//! direct draft edits or export a file. Off by default, enabled in
 //! Settings → AI Assistant → MCP server.
 
 pub mod control;
 pub mod handler;
 pub mod server;
 pub mod token;
+pub mod tune;
 
 #[cfg(test)]
 mod tests;

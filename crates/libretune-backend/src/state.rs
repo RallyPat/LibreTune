@@ -327,6 +327,7 @@ pub struct Backend {
     pub agent_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// The last Lua script another app proposed over MCP.
     pub(crate) lua_proposal: Mutex<Option<crate::lua_agent::LuaProposal>>,
+    pub(crate) mcp_draft: Mutex<Option<crate::mcp::tune::Draft>>,
     /// The local MCP server, while it runs.
     pub mcp_server: crate::mcp::server::McpServerState,
     /// The Discord Rich Presence task, while it runs, and the snapshot of
@@ -470,6 +471,7 @@ impl Backend {
             stream_stats: Mutex::new(StreamStats::default()),
             agent_task: Mutex::new(None),
             lua_proposal: Mutex::new(None),
+            mcp_draft: Mutex::new(None),
             mcp_server: Default::default(),
             discord_presence: Default::default(),
             app_start_epoch: Self::process_start_epoch(),

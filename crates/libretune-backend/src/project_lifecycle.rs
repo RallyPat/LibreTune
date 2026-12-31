@@ -12,6 +12,7 @@ impl Backend {
     pub async fn open_project(&self, path: String) -> BackendResult<CurrentProjectInfo> {
         let opened = self.open_project_inner(path).await;
         if opened.is_ok() {
+            *self.mcp_draft.lock().await = None;
             self.start_history().await;
         }
         opened
