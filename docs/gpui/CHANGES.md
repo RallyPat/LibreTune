@@ -295,6 +295,8 @@ installer with `scripts/package.sh`.
 - **Events found in a log** — pulls, knock, fuel cut and rev limiter, stepped through. Test: a log with a pull and a limiter hit.
 - **Compare two logs, or show them side by side** — Compare… overlays another log; or duplicate a Log tab into another pane. Test: compare runs before and after a change.
 
+![A log that just stopped](screenshots/log-save.png)
+
 ### AutoTune
 
 - **Smooth the changes** — a review toggle that evens changes with their neighbours. Test: toggle it on a noisy review. Look for: a smoother "After" line.
