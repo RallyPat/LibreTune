@@ -33,6 +33,25 @@ pub fn pages_with_complete_page_data(def: &EcuDefinition, tune: &TuneFile) -> Ha
     complete
 }
 
+/// Open `tune` under `def`: made to fit it ([`carry_over::fit_to`]), its page
+/// images and named values put into the cache, and the scales that depend on
+/// its values resolved. Opening a project, loading a tune file, changing or
+/// updating the INI, and importing a tune into a new project all go through
+/// it. Returns the tune as it fits, and what happened to each value.
+///
+/// [`carry_over::fit_to`]: crate::carry_over::fit_to
+pub fn open_tune(
+    cache: &mut TuneCache,
+    def: &mut EcuDefinition,
+    tune: TuneFile,
+) -> (TuneFile, ApplyStats) {
+    let tune = crate::carry_over::fit_to(def, tune);
+    load_msq_pages_into_cache(cache, &tune);
+    resolve_scales_for_tune(def, Some(&tune), Some(cache));
+    let stats = apply_tune_to_cache(cache, def, &tune);
+    (tune, stats)
+}
+
 /// Load MSQ `<pageData>` that is actually a real image (not a zero fill).
 pub fn load_msq_pages_into_cache(cache: &mut TuneCache, tune: &TuneFile) {
     for (page_num, page_data) in &tune.pages {
@@ -87,11 +106,13 @@ pub fn resolve_scales_for_tune(
 }
 
 /// Build full page images = `ecu_base` + optional complete MSQ page blobs + MSQ constants.
+/// A tune made for other firmware gives what fits (see `carry_over`).
 pub fn materialize_project_pages(
     def: &mut EcuDefinition,
     project_tune: &TuneFile,
     ecu_base: &HashMap<u8, Vec<u8>>,
 ) -> HashMap<u8, Vec<u8>> {
+    let project_tune = &crate::carry_over::fit_to(def, project_tune.clone());
     let mut cache = TuneCache::from_definition(def);
 
     for page in 0..def.n_pages {
@@ -142,9 +163,7 @@ pub struct ApplyStats {
 
 /// Apply `tune` onto a cache whose page images are already loaded: every
 /// named constant, except those on pages the tune carries a complete image
-/// for (see the module doc). This is the one way a loaded tune reaches the
-/// cache: opening a project, loading a tune file, changing or updating the
-/// INI, and importing a tune into a new project all go through it.
+/// for (see the module doc). [`open_tune`] is the way in for a whole tune.
 pub fn apply_tune_to_cache(
     cache: &mut TuneCache,
     def: &EcuDefinition,
@@ -338,7 +357,7 @@ impl crate::Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_fixtures::{parse, sample_tune, INI_SYMBOLS, TEST_INI};
+    use crate::test_fixtures::{parse, sample_tune, INI_SYMBOLS, NEWER_INI, TEST_INI};
     use libretune_core::ini::{Constant, DataType, EcuDefinition};
     use std::collections::HashMap;
 
@@ -408,6 +427,27 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_image_from_other_firmware_is_not_put_over_this_ones() {
+        let _symbols = INI_SYMBOLS.blocking_lock();
+        let old = parse(TEST_INI);
+        let mut def = parse(NEWER_INI);
+        let ecu = HashMap::from([(0, vec![0x77; 16])]);
+        let pages = materialize_project_pages(&mut def, &sample_tune(&old, Some(16)), &ecu);
+        // boostLimit is new: the ECU's. reqFuel and nCylinders by name.
+        assert_eq!(&pages[&0][..3], &[0x77, 120, 0x73]);
+    }
+
+    #[test]
+    fn a_table_that_changed_size_keeps_the_ecus_values() {
+        let _symbols = INI_SYMBOLS.blocking_lock();
+        let old = parse(TEST_INI);
+        let mut def = parse(NEWER_INI);
+        let ecu = HashMap::from([(0, vec![0x77; 16])]);
+        let pages = materialize_project_pages(&mut def, &sample_tune(&old, None), &ecu);
+        assert_eq!(&pages[&0][3..9], &[0x77; 6]);
+    }
+
     /// `update_project_ini` and the tune import in `create_project` used to
     /// skip bits constants (their byte size is 0), so an INI update or an
     /// imported tune lost every bits setting. They are written now, into
@@ -443,6 +483,7 @@ mod tests {
 
     fn tiny_def() -> EcuDefinition {
         let mut def = EcuDefinition {
+            signature: "test".into(),
             n_pages: 1,
             page_sizes: vec![4],
             ..EcuDefinition::default()

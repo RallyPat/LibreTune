@@ -163,6 +163,29 @@ impl Backend {
             has_tune: true,
         };
 
+        // Other firmware's page images say nothing without that firmware's
+        // definition, and there is nothing else in the file.
+        {
+            let def_guard = self.definition.lock().await;
+            if let Some(def) = def_guard.as_ref() {
+                if tune.constants.is_empty()
+                    && !tune.pages.is_empty()
+                    && crate::carry_over::carried_over(def, &tune).is_some()
+                {
+                    return Err(format!(
+                        "This tune was made for other firmware ({}) and has no settings by \
+                         name, so it can't be used with this one. Open it in a project for \
+                         that firmware and export it from there.",
+                        tune.signature
+                    )
+                    .into());
+                }
+            }
+        }
+
+        // The tune as it fits this definition; the project keeps the file's.
+        let mut open_as = tune.clone();
+
         // Populate TuneCache from loaded tune data
         // This allows table operations to use cached data instead of reading from ECU
         {
@@ -186,9 +209,8 @@ impl Backend {
 
             if let Some(cache) = cache_guard.as_mut() {
                 if let Some(def) = def {
-                    crate::tune_apply::load_msq_pages_into_cache(cache, &tune);
-                    crate::tune_apply::resolve_scales_for_tune(def, Some(&tune), Some(cache));
-                    let stats = crate::tune_apply::apply_tune_to_cache(cache, def, &tune);
+                    let (fitted, stats) = crate::tune_apply::open_tune(cache, def, tune.clone());
+                    open_as = fitted;
                     eprintln!(
                         "[INFO] load_tune: {} constants in the tune: {stats:?}",
                         tune.constants.len()
@@ -239,7 +261,7 @@ impl Backend {
             .into());
         }
 
-        *self.current_tune.lock().await = Some(tune.clone());
+        *self.current_tune.lock().await = Some(open_as);
         *self.current_tune_path.lock().await = Some(PathBuf::from(path));
         *self.tune_modified.lock().await = false;
 
@@ -429,8 +451,11 @@ mod tests {
         assert_eq!(offer.match_type, SignatureMatchType::Mismatch);
         assert_eq!(offer.matching_inis.len(), 1);
         assert_eq!(offer.matching_inis[0].signature, "other ecu 2");
-        // The tune still loads, by constant name.
-        assert!((req_fuel_in_cache(&session).await - 12.0).abs() < 1e-9);
+        // The tune still loads, by constant name. Its short page image is
+        // the other firmware's, so there is none to show the value from.
+        let tune = session.current_tune.lock().await.clone().unwrap();
+        assert_eq!(scalar(&tune, "reqFuel"), Some(12.0));
+        assert!(tune.pages.is_empty());
         assert_eq!(events.last(), Some(&Event::TuneLoaded(TuneSource::File)));
     }
 

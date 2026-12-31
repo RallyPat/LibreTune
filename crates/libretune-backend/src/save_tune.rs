@@ -195,6 +195,39 @@ pub(crate) fn copy_cache_into_tune(
     constants_saved
 }
 
+/// Bring `tune` up to date with the cache, and with the definition it is now
+/// a tune for: its metadata and list of constants.
+///
+/// A tune still waiting to be brought over from other firmware (see
+/// [`crate::carry_over`]) stays that firmware's. Its values are updated, but
+/// a setting it has no value for gets none: that one is the ECU's to say.
+pub(crate) fn write_down(
+    tune: &mut libretune_core::tune::TuneFile,
+    cache: Option<&libretune_core::tune::TuneCache>,
+    def: &libretune_core::ini::EcuDefinition,
+    ini_name: &str,
+) {
+    let had: std::collections::HashSet<String> = tune.constants.keys().cloned().collect();
+    if let Some(cache) = cache {
+        copy_cache_into_tune(tune, cache, def);
+    }
+    if tune.signature.trim().is_empty() {
+        tune.signature = def.signature.clone();
+    }
+    if crate::carry_over::is_for(def, tune) {
+        tune.ini_metadata = Some(def.generate_ini_metadata(ini_name));
+        tune.constant_manifest = Some(def.generate_constant_manifest());
+        return;
+    }
+    tune.constants.retain(|name, _| had.contains(name));
+    // The values it does have are this definition's now, edits included.
+    for entry in tune.constant_manifest.iter_mut().flatten() {
+        if let (true, Some(c)) = (had.contains(&entry.name), def.constants.get(&entry.name)) {
+            entry.data_type = format!("{:?}", c.data_type);
+        }
+    }
+}
+
 /// The body of [`save_tune`], apart so the lock order above is
 /// unit-testable.
 pub async fn save_tune_inner(
@@ -213,16 +246,9 @@ pub async fn save_tune_inner(
     let tune = tune_guard.as_mut().ok_or("No tune loaded")?;
     let def = def_guard.as_ref().ok_or("Definition not loaded")?;
 
-    // Write TuneCache data to TuneFile before saving (ensures offline changes are saved)
-    if let Some(cache) = cache_guard.as_ref() {
-        copy_cache_into_tune(tune, cache, def);
-    }
-
-    // Update modified timestamp
-    tune.touch();
-
-    // Populate INI metadata for version tracking (LibreTune 1.1+)
-    // This allows detecting when a tune was created with a different INI version
+    // Write TuneCache data to TuneFile before saving (ensures offline changes
+    // are saved), with the INI metadata that later tells which firmware
+    // version the tune was made for.
     let ini_name = state
         .current_project
         .lock()
@@ -230,8 +256,10 @@ pub async fn save_tune_inner(
         .as_ref()
         .map(|p| p.config.ecu_definition.clone())
         .unwrap_or_else(|| "unknown.ini".to_string());
-    tune.ini_metadata = Some(def.generate_ini_metadata(&ini_name));
-    tune.constant_manifest = Some(def.generate_constant_manifest());
+    write_down(tune, cache_guard.as_ref(), def, &ini_name);
+
+    // Update modified timestamp
+    tune.touch();
 
     // Use provided path, or current path, or generate default
     let save_path = if let Some(p) = path {
@@ -249,8 +277,12 @@ pub async fn save_tune_inner(
     // plus `TuneFile::save` is real disk I/O, and the realtime stream takes
     // `current_tune` (and the whole string context takes `definition`,
     // `current_tune` and `current_project`) on a 50 ms deadline.
-    let tune_to_write = tune.clone();
-    let saved = tune.clone();
+    let mut tune_to_write = tune.clone();
+    if !crate::carry_over::is_for(def, tune) {
+        // The images are of this firmware's pages, the tune is another's.
+        tune_to_write.pages.clear();
+    }
+    let saved = tune_to_write.clone();
     drop(tune_guard);
     drop(cache_guard);
     drop(def_guard);

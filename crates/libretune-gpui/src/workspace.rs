@@ -28,6 +28,7 @@ use gpui_kit::component::{h_flex, v_flex, Icon, Sizable as _, TitleBar};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use libretune_backend::channels::ChannelInfo;
+use libretune_backend::identify::firmware_name;
 use libretune_backend::ini_meta::GaugeInfo;
 use libretune_backend::types::{ConnectionStatus, CurrentProjectInfo, SignatureMatchType};
 use libretune_backend::update_install::ReadyUpdate;
@@ -72,6 +73,7 @@ use crate::tabs::{Content, Tab, Tabs};
 use crate::temp_cal_view::TempCalView;
 use crate::theme::text;
 use crate::tps_view::{TpsEvent, TpsView};
+use crate::tune_diff::Settled;
 use crate::ui::motion::{self, fade_in, sliding, Axis as MotionAxis};
 use crate::ui::{
     bar_button, bar_separator, button, dot, menu_heading, menu_item, menu_row, menu_row_keyed,
@@ -810,7 +812,7 @@ impl Workspace {
             UiEvent::Backend(libretune_backend::Event::TuneMismatch(pages)) => {
                 #[cfg(debug_assertions)]
                 eprintln!("[tune-diff] pages {:?}", pages.diff_pages);
-                let _ = pages;
+                let carried = pages.carried;
                 let backend = self.backend.clone();
                 let this = cx.entity().downgrade();
                 let w = self.window;
@@ -818,11 +820,14 @@ impl Workspace {
                 // A project just made for this ECU has only the definition's
                 // defaults: it takes the ECU's tune.
                 let new_project = std::mem::take(&mut self.take_ecu_tune);
-                // Debug: LIBRETUNE_DEBUG_TUNE_DIFF=ecu|project picks at once.
+                // Debug: LIBRETUNE_DEBUG_TUNE_DIFF=ecu|project picks at once,
+                // `left` shows what isn't brought over.
                 let pick = if new_project {
                     Some("ecu".to_string())
                 } else if cfg!(debug_assertions) {
-                    std::env::var("LIBRETUNE_DEBUG_TUNE_DIFF").ok()
+                    std::env::var("LIBRETUNE_DEBUG_TUNE_DIFF")
+                        .ok()
+                        .filter(|p| p != "left")
                 } else {
                     None
                 };
@@ -832,9 +837,10 @@ impl Workspace {
                         let r = backend
                             .run(move |b| async move {
                                 if ecu {
-                                    b.use_ecu_tune().await
+                                    b.use_ecu_tune().await.map(|()| Settled::Ecu)
                                 } else {
-                                    b.use_project_tune().await
+                                    let burned = b.use_project_tune().await?;
+                                    Ok(Settled::Project { burned })
                                 }
                             })
                             .await
@@ -842,7 +848,7 @@ impl Workspace {
                         #[cfg(debug_assertions)]
                         eprintln!("[tune-diff] use {pick}: {r:?}");
                         let _ = this.update(cx, |w, cx| match r {
-                            Ok(()) => w.tune_diff_settled(ecu, cx),
+                            Ok(settled) => w.tune_diff_settled(settled, cx),
                             Err(e) => notify::toast(
                                 w.window,
                                 Toast::Error,
@@ -856,7 +862,7 @@ impl Workspace {
                 }
                 cx.defer(move |cx| {
                     let _ = w.update(cx, |_, window, cx| {
-                        crate::tune_diff::open(backend, labels, this, window, cx)
+                        crate::tune_diff::open(backend, carried, labels, this, window, cx)
                     });
                 });
             }
@@ -1634,17 +1640,18 @@ impl Workspace {
     }
 
     /// The tune difference was settled: the open views read the tune again.
-    pub fn tune_diff_settled(&mut self, ecu: bool, cx: &mut Context<Self>) {
-        if !ecu {
-            // Written and burned.
-            self.unburned = false;
+    pub fn tune_diff_settled(&mut self, settled: Settled, cx: &mut Context<Self>) {
+        if let Settled::Project { burned } = settled {
+            self.unburned = !burned;
             self.burn_changed(cx);
         }
         self.reload_all(cx);
-        let message = if ecu {
-            "The project now has the ECU's tune"
-        } else {
-            "Wrote the project's tune to the ECU and burned it"
+        let message = match settled {
+            Settled::Ecu => "The project now has the ECU's tune",
+            Settled::Project { burned: true } => {
+                "Wrote the project's tune to the ECU and burned it"
+            }
+            Settled::Project { burned: false } => ON_THE_ECU,
         };
         notify::toast(self.window, Toast::Success, message, cx);
         cx.notify();
@@ -5951,6 +5958,9 @@ async fn load_session(
     })
 }
 
+/// Said once a tune from other firmware is written, which doesn't burn it.
+const ON_THE_ECU: &str = "Your tune is on the ECU. Look it over, then press Burn to keep it.";
+
 /// Ask what to do about an ECU whose firmware the project's definition isn't
 /// for. Debug runs answer at once with `LIBRETUNE_DEBUG_INI_MISMATCH=
 /// [backup,]continue|disconnect|use` (use: the first definition offered;
@@ -6517,12 +6527,31 @@ impl Workspace {
         let backend = self.backend.clone();
         let window = self.window;
         cx.spawn(async move |this, cx| {
+            // One for other firmware isn't burned with it.
+            let other = backend
+                .run(|b| async move { b.loaded_from_other_firmware().await })
+                .await
+                .ok()
+                .flatten();
+            let (detail, write) = match &other {
+                None => (detail.to_string(), "Write and Burn"),
+                Some(c) => (
+                    format!(
+                        "It was made for {}, and the ECU runs {}. LibreTune writes what fits \
+                         onto the ECU's pages without burning it, so you can look it over \
+                         first.",
+                        firmware_name(&c.from),
+                        firmware_name(&c.to),
+                    ),
+                    "Write",
+                ),
+            };
             let asked = window.update(cx, |_, window, cx| {
                 window.prompt(
                     PromptLevel::Info,
                     title,
-                    Some(detail),
-                    &["Write and Burn", "Not Now"],
+                    Some(&detail),
+                    &[write, "Not Now"],
                     cx,
                 )
             });
@@ -6538,16 +6567,16 @@ impl Workspace {
                 .await
                 .and_then(|r| r.map_err(String::from));
             let _ = this.update(cx, |this, cx| match written {
-                Ok(()) => {
-                    this.unburned = false;
+                Ok(burned) => {
+                    this.unburned = !burned;
                     this.burn_changed(cx);
                     this.reload_all(cx);
-                    notify::toast(
-                        this.window,
-                        Toast::Success,
-                        "Wrote the loaded tune to the ECU and burned it",
-                        cx,
-                    );
+                    let message = if burned {
+                        "Wrote the loaded tune to the ECU and burned it"
+                    } else {
+                        ON_THE_ECU
+                    };
+                    notify::toast(this.window, Toast::Success, message, cx);
                 }
                 Err(e) => notify::error_dialog(
                     this.window,

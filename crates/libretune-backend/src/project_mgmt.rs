@@ -35,6 +35,8 @@ impl Backend {
         // Clear tune
         let mut tune_guard = self.current_tune.lock().await;
         *tune_guard = None;
+        drop(tune_guard);
+        self.forget_mismatch_on_definition_change().await;
 
         Ok(())
     }

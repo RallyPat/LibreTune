@@ -16,6 +16,10 @@ impl Backend {
         let new_def = EcuDefinition::from_file(&ini_path)
             .map_err(|e| format!("Failed to parse INI file: {}", e))?;
 
+        // Other firmware than before: the tune is saved by name and kept as a
+        // restore point while the definition it belongs to is still loaded.
+        let other_firmware = self.keep_tune_of_old_firmware(&new_def).await?;
+
         // Update the project config if we have a project open
         let mut proj_guard = self.current_project.lock().await;
         if let Some(ref mut project) = *proj_guard {
@@ -39,6 +43,7 @@ impl Backend {
         drop(def_guard);
         self.stop_recording_on_definition_change().await;
         self.stop_streaming_on_definition_change().await;
+        self.forget_mismatch_on_definition_change().await;
 
         // Update settings with new INI path
         self.with_settings(|settings| settings.last_ini_path = Some(ini_path));
@@ -59,14 +64,10 @@ impl Backend {
         // Re-apply project tune constants with new definition
         if let Some(tune) = project_tune {
             if let Some(cache) = cache_guard.as_mut() {
-                crate::tune_apply::load_msq_pages_into_cache(cache, &tune);
-                crate::tune_apply::resolve_scales_for_tune(
-                    &mut def_clone,
-                    Some(&tune),
-                    Some(cache),
-                );
-
-                let stats = crate::tune_apply::apply_tune_to_cache(cache, &def_clone, &tune);
+                let (tune, stats) = crate::tune_apply::open_tune(cache, &mut def_clone, tune);
+                if other_firmware {
+                    *self.current_tune.lock().await = Some(tune);
+                }
                 eprintln!("[DEBUG] update_project_ini: re-applied tune constants: {stats:?}");
 
                 // Emit event to notify UI that tune data was re-applied
@@ -92,7 +93,7 @@ impl Backend {
 
 #[cfg(test)]
 mod tests {
-    use crate::cache_read::read_constant_from_cache;
+    use crate::cache_read::read_constant_from_cache_or_tune;
     use crate::events::{Event, TuneSource};
     use crate::test_fixtures::{session_with_project, INI_SYMBOLS, TEST_INI};
     use libretune_core::project::Project;
@@ -132,18 +133,13 @@ mod tests {
         assert_eq!(host.events().len(), before);
     }
 
-    /// Like `load_ini` and unlike `open_project`, this writes the named values
-    /// even over a full-size page image (pinned until the tune-apply copies are
-    /// merged).
+    /// By name: with no ECU connected there is no page to put it into, so it
+    /// is read from the tune.
     #[tokio::test]
     async fn the_projects_tune_is_reapplied_under_the_new_ini() {
         let _symbols = INI_SYMBOLS.lock().await;
         let (session, host, dir) = session_with_project(TEST_INI).await;
-        // The tune carries a page image, as an MSQ with `<pageData>` does;
-        // the cache refuses constant writes into a page it has no image of.
-        // A short one, so the named value is what lands (a full one wins).
         let mut tune = TuneFile::new("loader test 1");
-        tune.pages.insert(0, vec![0xAA; 8]);
         tune.constants
             .insert("reqFuel".into(), TuneValue::Scalar(12.0));
         session
@@ -162,10 +158,13 @@ mod tests {
         let def = session.definition.lock().await;
         let def = def.as_ref().unwrap();
         let cache = session.tune_cache.lock().await;
-        let req_fuel = read_constant_from_cache(
+        let tune = session.current_tune.lock().await;
+        let req_fuel = read_constant_from_cache_or_tune(
+            "reqFuel",
             &def.constants["reqFuel"],
             def.endianness,
-            cache.as_ref().unwrap(),
+            tune.as_ref(),
+            cache.as_ref(),
         );
         assert!((req_fuel - 12.0).abs() < 1e-9, "{req_fuel}");
         let events = host.events();

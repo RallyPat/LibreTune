@@ -10,12 +10,15 @@ With an ECU connected, LibreTune then asks whether to write the loaded tune to i
 
 ## A tune from another firmware version
 
-If the tune was saved with another version of the definition, a report shows what that means:
+If the tune was saved with another version of the definition, its settings are taken by name, and a report shows what that means:
 
 - **Moved**: found by name, nothing to do.
-- **Changed type or size** and **Changed scale or offset**: read as well as they could be. Check these.
+- **Changed type or size**: not brought over. Set these again.
+- **Changed scale or offset**: check these.
 - **New in this definition**: these keep the values they had.
 - **Not in this definition**: left out.
+
+With an ECU connected, LibreTune writes such a tune without burning it. Look it over, then press **Burn**.
 
 ## Exporting
 

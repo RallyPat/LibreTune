@@ -86,6 +86,10 @@ pub struct TuneMismatchPages {
     pub ecu_pages: Vec<u8>,
     pub project_pages: Vec<u8>,
     pub diff_pages: Vec<u8>,
+    /// Set when the project's tune was made for other firmware than the ECU's:
+    /// what bringing it over means.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub carried: Option<crate::carry_over::CarriedOver>,
 }
 
 /// Where a newly loaded tune came from (the `tune:loaded` payload).
@@ -390,6 +394,7 @@ mod tests {
                     ecu_pages: vec![0, 1],
                     project_pages: vec![0, 1],
                     diff_pages: vec![1],
+                    carried: None,
                 }),
                 "tune:mismatch",
                 json!({ "ecu_pages": [0, 1], "project_pages": [0, 1], "diff_pages": [1] }),

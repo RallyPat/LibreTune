@@ -32,17 +32,29 @@ pub(crate) async fn project_tune_target(
 }
 
 impl Backend {
-    /// Merge the project's tune onto the ECU's, write and burn it; an entry and a burn marker in the change history.
-    pub async fn use_project_tune(self: &Arc<Self>) -> BackendResult<()> {
+    /// Merge the project's tune onto the ECU's, write and burn it; an entry
+    /// and a burn marker in the change history.
+    ///
+    /// A tune made for other firmware (see [`crate::carry_over`]) is brought
+    /// over by name and written, but not burned: the user looks at it first.
+    ///
+    /// Returns: whether it was burned
+    pub async fn use_project_tune(self: &Arc<Self>) -> BackendResult<bool> {
         use libretune_core::tune::history::{Mark, Source};
         self.record_history(Source::You).await;
-        let done = self.use_project_tune_inner().await;
-        self.record_history_as(Source::Loaded, "The project's tune, sent to the ECU".into())
-            .await;
-        if done.is_ok() {
+        let mut carried = false;
+        let done = self.use_project_tune_inner(&mut carried).await;
+        let what = if carried {
+            "Your tune, brought over to the new firmware"
+        } else {
+            "The project's tune, sent to the ECU"
+        };
+        self.record_history_as(Source::Loaded, what.into()).await;
+        done?;
+        if !carried {
             self.mark_history(Mark::Burned).await;
         }
-        done
+        Ok(!carried)
     }
 
     /// Update a string-type constant
@@ -125,28 +137,41 @@ impl Backend {
     /// Use LibreTune / project settings: merge MSQ constants onto the ECU base, save, write, burn.
     ///
     /// Never bulk-writes zero-padded "project pages" from Load Tune — that corrupts the ECU.
-    async fn use_project_tune_inner(self: &Arc<Self>) -> BackendResult<()> {
-        let (tune_path, ini_signature) = project_tune_target(self).await?;
+    /// `carried` is set when the tune came from other firmware.
+    async fn use_project_tune_inner(self: &Arc<Self>, carried: &mut bool) -> BackendResult<()> {
+        let (tune_path, _) = project_tune_target(self).await?;
 
-        let mut project_msq = if tune_path.exists() {
+        let project_msq = if tune_path.exists() {
             TuneFile::load(&tune_path).map_err(|e| format!("Failed to load project tune: {}", e))?
         } else {
             return Err("Project tune file not found".into());
         };
-        project_msq.signature = ini_signature.clone();
 
         // Safe pages = ECU base (from mismatch snapshot) + MSQ constants / full pageData.
-        // Fall back to in-memory ECU tune pages if snapshot is gone.
-        let ecu_base = {
-            let snapshot_guard = self.tune_mismatch_snapshot.lock().await;
-            if let Some(snapshot) = snapshot_guard.as_ref() {
-                snapshot.ecu_pages.clone()
-            } else {
+        // Without one, the cache's: the ECU's pages since the sync, with a
+        // tune loaded from a file (which may have no images) written over them.
+        let snapshot = self
+            .tune_mismatch_snapshot
+            .lock()
+            .await
+            .as_ref()
+            .map(|s| s.ecu_pages.clone());
+        let ecu_base = match snapshot {
+            Some(pages) => pages,
+            None => {
+                let cache_guard = self.tune_cache.lock().await;
                 let tune_guard = self.current_tune.lock().await;
-                tune_guard
+                let mut pages = tune_guard
                     .as_ref()
                     .map(|t| t.pages.clone())
-                    .unwrap_or_default()
+                    .unwrap_or_default();
+                if let Some(cache) = cache_guard.as_ref() {
+                    pages.extend(
+                        (0..cache.page_count())
+                            .filter_map(|p| Some((p, cache.get_page(p)?.to_vec()))),
+                    );
+                }
+                pages
             }
         };
 
@@ -157,50 +182,64 @@ impl Backend {
             );
         }
 
-        let merged_pages = {
+        let (merged_pages, from_other_firmware) = {
             let mut def_guard = self.definition.lock().await;
             let def = def_guard.as_mut().ok_or("Definition not loaded")?;
-            materialize_project_pages(def, &project_msq, &ecu_base)
+            let other = crate::carry_over::carried_over(def, &project_msq).is_some();
+            (
+                materialize_project_pages(def, &project_msq, &ecu_base),
+                other,
+            )
         };
-
-        project_msq.pages = merged_pages;
+        if from_other_firmware {
+            self.keep_carried_tune(&project_msq).await?;
+            *carried = true;
+        }
 
         {
+            // Lock order: definition, cache, tune, path (see `save_tune`).
+            let def_guard = self.definition.lock().await;
+            let def = def_guard.as_ref().ok_or("Definition not loaded")?;
             let mut cache_guard = self.tune_cache.lock().await;
             if let Some(cache) = cache_guard.as_mut() {
-                for (page_num, page_data) in &project_msq.pages {
+                for (page_num, page_data) in &merged_pages {
                     cache.load_page(*page_num, page_data.clone());
                 }
             }
+            // From here on it's a tune for this firmware, with a value for
+            // every setting.
+            let mut tune = crate::carry_over::fit_to(def, project_msq);
+            tune.constants
+                .retain(|name, _| def.constants.contains_key(name));
+            tune.signature = def.signature.clone();
+            tune.pages = merged_pages;
+            *self.current_tune.lock().await = Some(tune);
         }
-
-        project_msq
-            .save(&tune_path)
-            .map_err(|e| format!("Failed to save project tune: {}", e))?;
-
-        *self.current_tune.lock().await = Some(project_msq);
-        *self.current_tune_path.lock().await = Some(tune_path);
-        *self.tune_modified.lock().await = false;
+        self.save_tune_to_project().await?;
         *self.tune_mismatch_snapshot.lock().await = None;
 
         self.host.emit(Event::TuneLoaded(TuneSource::Project));
 
-        if self.connection.lock().await.is_some() {
-            // write_project_tune_to_ecu writes every page, burns once, and
-            // restarts the realtime stream on both paths — do not burn again here.
-            //
-            // No pin-conflict scan runs on this path, matching the previous
-            // `burn_to_ecu(.., force = true)`: loading an existing tune is not a
-            // pin-assignment action, so the lint must not block persisting a tune
-            // the user already runs. Interactive conflict resolution lives in
-            // BurnDialog, which surfaces the same scan with an explicit
-            // acknowledge-and-force checkbox before its own burn.
-            self.write_project_tune_to_ecu().await.map_err(|e| {
-                format!("Saved CurrentTune.msq, but failed to write to ECU: {}", e).into()
-            })
-        } else {
-            Ok(())
+        if self.connection.lock().await.is_none() {
+            return Ok(());
         }
+        // Writes every page and restarts the realtime stream on both paths,
+        // and burns once unless the user is to look at the tune first — do
+        // not burn again here.
+        //
+        // No pin-conflict scan runs on this path, matching the previous
+        // `burn_to_ecu(.., force = true)`: loading an existing tune is not a
+        // pin-assignment action, so the lint must not block persisting a tune
+        // the user already runs. Interactive conflict resolution lives in
+        // BurnDialog, which surfaces the same scan with an explicit
+        // acknowledge-and-force checkbox before its own burn.
+        let written = if *carried {
+            self.write_project_tune_to_ecu_inner(false).await
+        } else {
+            self.write_project_tune_to_ecu().await
+        };
+        written
+            .map_err(|e| format!("Saved CurrentTune.msq, but failed to write to ECU: {}", e).into())
     }
 
     /// Use ECU settings: overwrite CurrentTune.msq on disk with the ECU tune.
@@ -248,6 +287,18 @@ impl Backend {
             let def = def_guard.as_ref().ok_or("Definition not loaded")?;
             (def.signature.clone(), def.page_sizes.clone())
         };
+
+        // The tune this replaces may be one for other firmware that was never
+        // brought over.
+        let replaced = TuneFile::load(&tune_path).ok();
+        let carried = {
+            let def_guard = self.definition.lock().await;
+            let def = def_guard.as_ref().ok_or("Definition not loaded")?;
+            replaced.filter(|t| crate::carry_over::carried_over(def, t).is_some())
+        };
+        if let Some(tune) = carried {
+            self.keep_carried_tune(&tune).await?;
+        }
 
         let mut normalized = std::collections::HashMap::new();
         for (page_num, mut page_data) in ecu_pages {

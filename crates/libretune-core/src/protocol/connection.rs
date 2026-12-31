@@ -437,6 +437,9 @@ pub struct Connection {
     /// Page targeted by the most recent successful write, used by the auto-burn-on-page-change
     /// safety policy (msEnvelope_1.0 spec §6.2). `None` after construction or after a burn.
     last_written_page: Option<u8>,
+    /// The ECU runs a tune the user hasn't decided to keep: no page is burned
+    /// by itself until they burn. See [`Connection::hold_auto_burn`].
+    auto_burn_held: bool,
     /// Every page written since it was last burned.
     ///
     /// `last_written_page` tracks only the most recent one, which is all the
@@ -479,6 +482,7 @@ impl Connection {
             tx_packets: 0,
             rx_packets: 0,
             last_written_page: None,
+            auto_burn_held: false,
             dirty_pages: std::collections::BTreeSet::new(),
             failed_pages: std::collections::BTreeSet::new(),
             ecu_type: EcuType::Unknown,
@@ -518,6 +522,7 @@ impl Connection {
             tx_packets: 0,
             rx_packets: 0,
             last_written_page: None,
+            auto_burn_held: false,
             dirty_pages: std::collections::BTreeSet::new(),
             failed_pages: std::collections::BTreeSet::new(),
             ecu_type: EcuType::Unknown,
@@ -1826,6 +1831,14 @@ impl Connection {
         self.config.auto_burn_on_page_change = enabled;
     }
 
+    /// From now until the next [`Self::send_burn_command`], don't burn a page
+    /// when a write moves on to another one. For a tune written to be looked
+    /// at first: burning one of its pages would make it permanent, on ECUs
+    /// that burn everything at once all of it.
+    pub fn hold_auto_burn(&mut self) {
+        self.auto_burn_held = true;
+    }
+
     /// Drop any unread RX bytes so the next framed command starts clean.
     pub fn clear_rx_buffer(&mut self) {
         if let Some(channel) = self.channel.as_mut() {
@@ -2094,7 +2107,7 @@ impl Connection {
         // Auto-burn safety policy (spec §6.2): if the previous write targeted a different
         // page, burn it to flash before writing to the new page. Prevents partial-flash
         // corruption on power loss.
-        if self.config.auto_burn_on_page_change {
+        if self.config.auto_burn_on_page_change && !self.auto_burn_held {
             if let Some(prev_page) = self.last_written_page {
                 if prev_page != params.page && !self.failed_pages.is_empty() {
                     // The burn would be refused; failing this write over it
@@ -2367,6 +2380,7 @@ impl Connection {
         for page in pages {
             self.burn(BurnParams { can_id: 0, page })?;
         }
+        self.auto_burn_held = false;
         Ok(())
     }
 

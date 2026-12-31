@@ -257,6 +257,16 @@ impl Backend {
             )
         };
 
+        // The project's tune was made for other firmware: the ECU keeps what
+        // changed, and the user decides (see `carry_over`).
+        let carried = {
+            let def_guard = self.definition.lock().await;
+            match (def_guard.as_ref(), project_msq.as_ref()) {
+                (Some(def), Some(msq)) => crate::carry_over::carried_over(def, msq),
+                _ => None,
+            }
+        };
+
         let project_pages = {
             let mut def_guard = self.definition.lock().await;
             if let (Some(def), Some(msq)) = (def_guard.as_mut(), project_msq.as_ref()) {
@@ -273,7 +283,13 @@ impl Backend {
             &page_sizes,
             has_project,
         );
-        let should_emit_mismatch = pages_failed == 0 && !diff_pages.is_empty();
+        // Settings that stay behind are news even when the rest is the same.
+        let leaves_values = carried.as_ref().is_some_and(|c| {
+            c.left
+                .iter()
+                .any(|l| l.why == crate::carry_over::WhyLeft::Changed)
+        });
+        let should_emit_mismatch = pages_failed == 0 && (!diff_pages.is_empty() || leaves_values);
 
         if should_emit_mismatch {
             let project_page_nums: Vec<u8> = project_pages.keys().copied().collect();
@@ -295,10 +311,13 @@ impl Backend {
                 }
             }
             {
-                let mut tune = TuneFile::new(&signature);
-                if let Some(msq) = &project_msq {
-                    tune.constants = msq.constants.clone();
-                }
+                // Until then it stays a tune for the firmware it was made for.
+                let def_guard = self.definition.lock().await;
+                let mut tune = match (def_guard.as_ref(), project_msq) {
+                    (Some(def), Some(msq)) => crate::carry_over::fit_to(def, msq),
+                    _ => TuneFile::new(&signature),
+                };
+                drop(def_guard);
                 for (page_num, page_data) in &project_pages {
                     tune.pages.insert(*page_num, page_data.clone());
                 }
@@ -308,6 +327,7 @@ impl Backend {
                 ecu_pages: ecu_page_nums,
                 project_pages: project_page_nums,
                 diff_pages,
+                carried,
             }));
         } else if pages_failed > 0 && !was_modified {
             // Partial read with no local edits — restore pre-sync cache instead of leaving drift.
@@ -532,6 +552,7 @@ mod tests {
                 ecu_pages: vec![0],
                 project_pages: vec![0],
                 diff_pages: vec![0],
+                carried: None,
             })
         );
         let snapshot = session.tune_mismatch_snapshot.lock().await.clone().unwrap();

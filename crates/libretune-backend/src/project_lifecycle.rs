@@ -48,6 +48,7 @@ impl Backend {
         drop(def_guard);
         self.stop_recording_on_definition_change().await;
         self.stop_streaming_on_definition_change().await;
+        self.forget_mismatch_on_definition_change().await;
 
         // Initialize TuneCache from definition
         let cache = TuneCache::from_definition(&def);
@@ -76,14 +77,8 @@ impl Backend {
                 {
                     let mut cache_guard = self.tune_cache.lock().await;
                     if let Some(cache) = cache_guard.as_mut() {
-                        crate::tune_apply::load_msq_pages_into_cache(cache, &tune);
-                        crate::tune_apply::resolve_scales_for_tune(
-                            &mut def,
-                            Some(&tune),
-                            Some(cache),
-                        );
-
-                        let stats = crate::tune_apply::apply_tune_to_cache(cache, &def, &tune);
+                        let (_, stats) =
+                            crate::tune_apply::open_tune(cache, &mut def, tune.clone());
                         eprintln!("[DEBUG] create_project: applied the imported tune: {stats:?}");
                     }
                 }
@@ -220,6 +215,7 @@ impl Backend {
         drop(def_guard);
         self.stop_recording_on_definition_change().await;
         self.stop_streaming_on_definition_change().await;
+        self.forget_mismatch_on_definition_change().await;
 
         // Save project path before moving project into mutex
         let project_path = project.path.clone();
@@ -257,7 +253,7 @@ impl Backend {
         };
 
         // Initialize TuneCache and load project tune
-        if let Some(tune) = tune_to_load {
+        if let Some(mut tune) = tune_to_load {
             // Create TuneCache from definition
             let cache = TuneCache::from_definition(&def_clone);
             let mut cache_guard = self.tune_cache.lock().await;
@@ -265,14 +261,8 @@ impl Backend {
 
             // Populate cache from project tune
             if let Some(cache) = cache_guard.as_mut() {
-                crate::tune_apply::load_msq_pages_into_cache(cache, &tune);
-                crate::tune_apply::resolve_scales_for_tune(
-                    &mut def_clone,
-                    Some(&tune),
-                    Some(cache),
-                );
-
-                let stats = crate::tune_apply::apply_tune_to_cache(cache, &def_clone, &tune);
+                let (fitted, stats) = crate::tune_apply::open_tune(cache, &mut def_clone, tune);
+                tune = fitted;
                 eprintln!(
                     "[INFO] open_project: applied {} of {} tune constants: {stats:?}",
                     stats.applied + stats.pc_variables,

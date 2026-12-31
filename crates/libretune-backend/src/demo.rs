@@ -231,6 +231,7 @@ impl Backend {
         }
         self.stop_recording_on_definition_change().await;
         self.stop_streaming_on_definition_change().await;
+        self.forget_mismatch_on_definition_change().await;
 
         // Set demo mode flag
         {
