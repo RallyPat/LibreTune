@@ -354,18 +354,33 @@ impl LogView {
         let field = field.get_or_insert_with(|| cx.new(|cx| InputState::new(window, cx)));
         let focused = field.read(cx).focus_handle(cx).is_focused(window);
         let label = source.file_name()?.to_string_lossy();
-        Some(v_flex().gap(px(8.))
-            .child(note(format!("Experimental STAG-300 import · {label}. Check channel values against Digitronic DGI. Enter the recording's sample interval to set the CSV time scale."), lt))
-            .child(h_flex().flex_wrap().gap(px(10.))
-                .child("Sample interval")
-                .child(div().w(px(130.)).child(crate::ui::number_field(field,"ms",focused,lt)))
-                .child(crate::ui::tool_button("osc-save",icon::IMPORT,"Save CSV and open…")
-                    .on_click(cx.listener(|this, _, _, cx| this.save_stag_csv(cx))))
-                .child(crate::ui::button("osc-cancel","Cancel").on_click(cx.listener(|this, _, _, cx|{
-                    this.stag_import = None;
-                    this.error = None;
-                    cx.notify();
-                })))))
+        let hint = format!(
+            "Experimental STAG-300 import · {label}. Check channel values against Digitronic DGI. \
+             Enter the recording's sample interval to set the CSV time scale."
+        );
+        let controls = h_flex()
+            .flex_wrap()
+            .gap(px(10.))
+            .child("Sample interval")
+            .child(
+                div()
+                    .w(px(130.))
+                    .child(crate::ui::number_field(field, "ms", focused, lt)),
+            )
+            .child(
+                crate::ui::tool_button("osc-save", icon::IMPORT, "Save CSV and open…")
+                    .on_click(cx.listener(|this, _, _, cx| this.save_stag_csv(cx))),
+            )
+            .child(
+                crate::ui::button("osc-cancel", "Cancel").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.stag_import = None;
+                        this.error = None;
+                        cx.notify();
+                    },
+                )),
+            );
+        Some(v_flex().gap(px(8.)).child(note(hint, lt)).child(controls))
     }
 
     /// Asks, then deletes a log for good.

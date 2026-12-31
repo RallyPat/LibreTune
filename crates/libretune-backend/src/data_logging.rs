@@ -857,7 +857,7 @@ impl Backend {
         Ok(())
     }
 
-    /// Create a new CSV next to a user-selected destination. Never replace a
+    /// Create a new CSV at the selected destination. Never replace a
     /// file or expose a partial log if the last OSC record is incomplete.
     pub async fn import_stag_osc(
         &self,
