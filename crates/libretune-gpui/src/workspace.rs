@@ -7440,8 +7440,9 @@ mod tests {
     #[test]
     fn dialogs_wait_for_the_window() {
         let code = include_str!("workspace.rs");
-        let code = code.split("#[cfg(test)]\nmod tests").next().unwrap();
+        // Without the spaces first: the line endings differ on Windows.
         let code: String = code.split_whitespace().collect();
+        let (code, _) = code.split_once("#[cfg(test)]modtests{").unwrap();
         assert!(!code.contains("self.window.update("));
     }
 
