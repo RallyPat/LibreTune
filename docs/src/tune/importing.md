@@ -11,7 +11,7 @@ Everything is copied into a new LibreTune project. The folder you picked isn't c
 ## What else can come along
 
 - **Dashboards**: ⋯ › **Import Dashboards…** on the Dashboard takes `.dash` files, several at once.
-- **Logs**: **Open a log file…** on the Log page takes `.mlg`, `.msl` and `.csv`.
+- **Logs**: **Open a log file…** on the Log page takes `.mlg`, `.msl` and `.csv`. It can also [convert a STAG-300 recording to CSV](../watching/logging.md#stag-300-recordings-experimental).
 - **Single tables**: a table's ⋯ menu takes `.table` files.
 
 ## Both programs and one ECU

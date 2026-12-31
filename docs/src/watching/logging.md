@@ -25,3 +25,18 @@ Press **Space**, or **ECU › Add Marker**, while recording to mark a moment: a 
 ## Opening logs from elsewhere
 
 **Open a log file…** reads LibreTune's own `.ltlog`, and `.csv`, `.mlg`, `.msl` and `.log` files from other programs.
+
+### STAG-300 recordings (experimental)
+
+Choose a Digitronic DGI 3D Power `.osc` file with **Open a log file…**.
+Enter the interval between samples in whole milliseconds, then choose
+**Save CSV and open…** and give the copy a new name. The original stays
+unchanged. If you don't know the interval, check the recording in DGI first.
+The CSV assumes evenly spaced samples. Its time axis depends on the interval
+you enter.
+
+This importer targets StagOscV2 revisions 4 through 14. It reads engine
+speed, pressure, voltage, temperatures, load and eight injection times
+per fuel. The `stag_` names include the units. Compare the readings with
+DGI before relying on them. Other OSC formats, maps, adaptation data,
+controller settings and live communication are outside this import.

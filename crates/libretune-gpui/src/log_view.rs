@@ -4,6 +4,7 @@
 
 use std::time::{Duration, SystemTime};
 
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -33,6 +34,9 @@ pub struct LogView {
     /// Whether the engine counts as running (above the key-on rpm).
     engine_on: bool,
     error: Option<String>,
+    // Never carry timing from one recording over to the next. An import
+    // in progress, like a native file picker, isn't part of saved tab state.
+    stag_import: Option<(std::path::PathBuf, Option<Entity<InputState>>)>,
     /// The log on the timeline, if one is open (else the list of logs).
     opened: Option<(Entity<Timeline>, Subscription)>,
     /// How the tab was last left, for the next log it opens: its lanes
@@ -67,6 +71,7 @@ impl LogView {
             folder: None,
             engine_on: false,
             error: None,
+            stag_import: None,
             opened: None,
             left: LogTab::default(),
             scroll: Default::default(),
@@ -138,6 +143,7 @@ impl LogView {
     /// Opens a log with the lanes and panel the tab was left with.
     /// A log left with lanes of its own opens with them.
     pub fn open(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        self.stag_import = None;
         // A log picked: the tab stays on it.
         self.show_live = false;
         let mut left = self.left.clone();
@@ -274,12 +280,17 @@ impl LogView {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                if libretune_core::datalog::LogFormat::from_extension(&path).is_some() {
+                this.stag_import = None;
+                if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("osc")) {
+                    this.error = None;
+                    this.stag_import = Some((path, None));
+                    cx.notify();
+                } else if libretune_core::datalog::LogFormat::from_extension(&path).is_some() {
                     this.error = None;
                     this.open(path, cx);
                 } else {
                     this.error = Some(format!(
-                        "{} isn't a log LibreTune reads (.ltlog, .csv, .mlg, .msl or .log).",
+                        "{} isn't a log LibreTune reads (.ltlog, .csv, .mlg, .msl, .log or STAG .osc).",
                         path.display()
                     ));
                     cx.notify();
@@ -287,6 +298,74 @@ impl LogView {
             });
         })
         .detach();
+    }
+
+    fn save_stag_csv(&mut self, cx: &mut Context<Self>) {
+        let Some((source, Some(field))) = &self.stag_import else {
+            return;
+        };
+        let Ok(ms @ 1..) = field.read(cx).value().trim().parse::<u32>() else {
+            self.error = Some(
+                "Enter the time between samples in whole milliseconds, greater than zero.".into(),
+            );
+            cx.notify();
+            return;
+        };
+        let source = source.clone();
+        let Some(folder) = source.parent() else {
+            return;
+        };
+        let name = source.with_extension("csv");
+        let result = cx.prompt_for_new_path(folder, name.file_name().and_then(|n| n.to_str()));
+        let backend = self.backend.clone();
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(mut csv))) = result.await else {
+                return;
+            };
+            if csv.extension().is_none() {
+                csv.set_extension("csv");
+            }
+            let dest = csv.clone();
+            let input = source.clone();
+            let done = backend
+                .run(move |b| async move { b.import_stag_osc(input, dest, ms).await })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                // Don't replace a different log opened while conversion ran.
+                if this.stag_import.as_ref().map(|(p, _)| p) != Some(&source) {
+                    return;
+                }
+                match done {
+                    Ok(Ok(())) => {
+                        this.error = None;
+                        this.open(csv, cx);
+                    }
+                    Ok(Err(e)) => this.error = Some(e.to_string()),
+                    Err(e) => this.error = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn stag_panel(&mut self, window: &mut Window, lt: &Lt, cx: &mut Context<Self>) -> Option<Div> {
+        let (source, field) = self.stag_import.as_mut()?;
+        let field = field.get_or_insert_with(|| cx.new(|cx| InputState::new(window, cx)));
+        let focused = field.read(cx).focus_handle(cx).is_focused(window);
+        let label = source.file_name()?.to_string_lossy();
+        Some(v_flex().gap(px(8.))
+            .child(note(format!("Experimental STAG-300 import · {label}. Check channel values against Digitronic DGI. Enter the recording's sample interval to set the CSV time scale."), lt))
+            .child(h_flex().flex_wrap().gap(px(10.))
+                .child("Sample interval")
+                .child(div().w(px(130.)).child(crate::ui::number_field(field,"ms",focused,lt)))
+                .child(crate::ui::tool_button("osc-save",icon::IMPORT,"Save CSV and open…")
+                    .on_click(cx.listener(|this, _, _, cx| this.save_stag_csv(cx))))
+                .child(crate::ui::button("osc-cancel","Cancel").on_click(cx.listener(|this, _, _, cx|{
+                    this.stag_import = None;
+                    this.error = None;
+                    cx.notify();
+                })))))
     }
 
     /// Asks, then deletes a log for good.
@@ -832,7 +911,7 @@ impl Render for LogView {
                                         "log-open",
                                         icon::OPEN,
                                         "Open a log file…",
-                                        "A log from this app, or a CSV, MLG or MSL from elsewhere.",
+                                        "A LibreTune log, CSV, MLG, MSL or STAG-300 OSC recording.",
                                         true,
                                         &lt,
                                     )
@@ -858,9 +937,8 @@ impl Render for LogView {
                             })
                         })),
                 )
-                .when_some(self.error.clone(), |p, e| {
-                    p.child(note(format!("Couldn't start: {e}"), &lt))
-                })
+                .children(self.stag_panel(window, &lt, cx))
+                .when_some(self.error.clone(), |p, e| p.child(note(e, &lt)))
                 .child(
                     columns()
                         .items_start()
