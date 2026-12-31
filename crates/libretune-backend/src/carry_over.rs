@@ -584,6 +584,37 @@ mod tests {
         );
     }
 
+    /// The link burns a page by itself when a write moves on to another one.
+    /// Not while a tune that was brought over waits for the user's Burn.
+    #[tokio::test]
+    async fn an_edit_after_bringing_a_tune_over_burns_nothing() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let ini = NEWER_INI
+            .replace("nPages = 1\npageSize = 16", "nPages = 2\npageSize = 16, 4")
+            .replace(
+                "\n[PcVariables]",
+                "\npage = 2\nidleRpm = scalar, U08, 0, \"rpm\", 10, 0, 0, 2550, 0\n\n[PcVariables]",
+            );
+        let (session, _host, _dir) = session_with_project(&ini).await;
+        let session = Arc::new(session);
+        let path = tune_path(&session).await;
+        old_tune(&parse(TEST_INI)).save(&path).unwrap();
+        let simulator = updated_ecu(&session).await;
+        let before = (ecu_page(&session, 0).await, ecu_page(&session, 1).await);
+        session.sync_ecu_data().await.unwrap();
+        assert!(!session.use_project_tune().await.unwrap());
+        session.stop_realtime_stream().await.unwrap();
+
+        for (name, value) in [("reqFuel", 9.0), ("idleRpm", 900.0), ("reqFuel", 8.0)] {
+            session.update_constant(name.into(), value).await.unwrap();
+        }
+        assert_eq!(ecu_page(&session, 0).await[1], 80);
+
+        simulator.reboot();
+        assert_eq!(ecu_page(&session, 0).await, before.0);
+        assert_eq!(ecu_page(&session, 1).await, before.1);
+    }
+
     /// Between the update and the choice the tune may be edited and saved,
     /// with the ECU or without it. It stays the old firmware's: what it has
     /// no value for must not be saved as a value.

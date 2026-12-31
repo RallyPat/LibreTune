@@ -22,6 +22,7 @@ async fn pause_realtime_stream(session: &Backend) {
 /// without a live ECU.
 pub trait PageWriteTarget {
     fn set_auto_burn_on_page_change(&mut self, enabled: bool);
+    fn hold_auto_burn(&mut self);
     fn clear_rx_buffer(&mut self);
     fn write_page(&mut self, page: u8, data: &[u8]) -> Result<(), String>;
     fn send_burn_command(&mut self) -> Result<(), String>;
@@ -30,6 +31,9 @@ pub trait PageWriteTarget {
 impl PageWriteTarget for libretune_core::protocol::Connection {
     fn set_auto_burn_on_page_change(&mut self, enabled: bool) {
         libretune_core::protocol::Connection::set_auto_burn_on_page_change(self, enabled)
+    }
+    fn hold_auto_burn(&mut self) {
+        libretune_core::protocol::Connection::hold_auto_burn(self)
     }
     fn clear_rx_buffer(&mut self) {
         libretune_core::protocol::Connection::clear_rx_buffer(self)
@@ -67,7 +71,10 @@ pub fn write_pages<C: PageWriteTarget + ?Sized>(
 
     // A partial write is never committed to flash — leaving it in RAM lets a
     // power cycle restore the last good tune.
-    if burn && result.is_ok() {
+    if !burn {
+        // Nor by a later edit on another page.
+        conn.hold_auto_burn();
+    } else if result.is_ok() {
         result = conn
             .send_burn_command()
             .map_err(|e| format!("Failed to burn tune to ECU: {}", e));
@@ -207,6 +214,7 @@ mod write_pages_tests {
     #[derive(Debug, PartialEq, Eq)]
     enum Op {
         AutoBurn(bool),
+        HoldAutoBurn,
         ClearRx,
         Write(u8),
         Burn,
@@ -221,6 +229,9 @@ mod write_pages_tests {
     impl PageWriteTarget for MockConn {
         fn set_auto_burn_on_page_change(&mut self, enabled: bool) {
             self.ops.push(Op::AutoBurn(enabled));
+        }
+        fn hold_auto_burn(&mut self) {
+            self.ops.push(Op::HoldAutoBurn);
         }
         fn clear_rx_buffer(&mut self) {
             self.ops.push(Op::ClearRx);
@@ -272,7 +283,7 @@ mod write_pages_tests {
 
         assert!(conn.ops.contains(&Op::Write(2)));
         assert!(!conn.ops.contains(&Op::Burn));
-        assert_eq!(conn.ops.last(), Some(&Op::AutoBurn(true)));
+        assert!(conn.ops.contains(&Op::HoldAutoBurn));
     }
 
     #[test]
