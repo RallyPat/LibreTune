@@ -417,6 +417,17 @@ impl LogView {
         self.refresh_logs(cx);
     }
 
+    /// The log that was just recorded was thrown away: back to the list if
+    /// it was open.
+    pub fn log_discarded(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        let shown = self.opened.as_ref();
+        if shown.is_some_and(|(timeline, _)| timeline.read(cx).path == path) {
+            self.opened = None;
+        }
+        self.refresh_logs(cx);
+        cx.notify();
+    }
+
     /// Start or stop, as the Start/Stop tile says (stopping goes through
     /// the workspace, which may ask for the log's name).
     pub fn toggle(&mut self, cx: &mut Context<Self>) {

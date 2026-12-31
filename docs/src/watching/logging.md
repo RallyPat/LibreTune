@@ -20,7 +20,7 @@ Press **Space**, or **ECU › Add Marker**, while recording to mark a moment: a 
 
 20 samples a second is a good rate for tuning. Higher rates catch quicker changes and make bigger files.
 
-**Settings › Data logging** chooses which channels are recorded, saves a CSV beside each log if you want one, and can ask for a name when a log stops.
+**Settings › Data logging** chooses which channels are recorded, saves a CSV beside each log if you want one, and can ask for a name when a log stops. That question also lets you **Discard** a log you don't want; if you close it, the log is kept under its date and time.
 
 ## Opening logs from elsewhere
 

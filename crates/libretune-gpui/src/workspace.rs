@@ -673,6 +673,16 @@ impl Workspace {
         }
     }
 
+    /// What says whether a log is being recorded: the ECU menu's Add Marker
+    /// and Start Here's button.
+    fn recording_changed(&self, cx: &mut Context<Self>) {
+        let recording = self.recording();
+        cx.defer(move |cx| crate::app_menus::set_recording(recording, cx));
+        if let Some(view) = &self.views.guide {
+            view.update(cx, |v, cx| v.set_recording(recording, cx));
+        }
+    }
+
     /// Whether a data log is recording, and for how long: asked once a
     /// second for the status bar.
     fn poll_logging(backend: BackendHandle, cx: &mut Context<Self>) {
@@ -687,6 +697,7 @@ impl Workspace {
             let updated = this.update(cx, |w, cx| {
                 if w.logging != logging {
                     w.logging = logging;
+                    w.recording_changed(cx);
                     w.check_busy(cx);
                     cx.notify();
                 }
@@ -2685,6 +2696,7 @@ impl Workspace {
                         if let Some((recording, _)) = &mut w.logging {
                             *recording = false;
                         }
+                        w.recording_changed(cx);
                         w.check_busy(cx);
                         for view in w.views.logs.values() {
                             view.update(cx, |v, cx| v.recording_stopped(cx));
@@ -2727,7 +2739,9 @@ impl Workspace {
                         view.update(cx, |v, cx| v.marker_added(marker.clone(), cx));
                     }
                 }
-                Err(e) => notify::toast(w.window, Toast::Info, e, cx),
+                Err(e) if w.recording() => notify::toast(w.window, Toast::Warning, e, cx),
+                // Space, pressed for something else: nothing to mark.
+                Err(_) => {}
             });
         })
         .detach();
@@ -2764,6 +2778,14 @@ impl Workspace {
             .rename(from, to);
         for view in self.views.logs.values() {
             view.update(cx, |v, cx| v.log_renamed(from, to, cx));
+        }
+        self.log_tabs_changed(cx);
+    }
+
+    /// The log that was just recorded was thrown away.
+    pub fn log_discarded(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        for view in self.views.logs.values() {
+            view.update(cx, |v, cx| v.log_discarded(path, cx));
         }
         self.log_tabs_changed(cx);
     }

@@ -236,6 +236,15 @@ ECU unless they say otherwise.
   question about unburned changes; the new version running with everything as
   it was.
 
+## Fixes since the first hand tests
+
+- [ ] **Stopping a log** (the demo will do) — Help › Start Here, the log step,
+  Start Logging, then stop it there. Save one under a name, close the question
+  for the second, discard the third. Look for: the button turning into Stop
+  Logging within a second; the second kept under its date and time; the third
+  gone from the Log page. Then press Space with nothing recording: nothing
+  should happen, and ECU › Add Marker is grey.
+
 ## Hardware
 
 - [ ] **CAN bus on a real SLCAN adapter** (from about 2026-12-31) — the CAN

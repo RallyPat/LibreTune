@@ -172,7 +172,8 @@ pub fn commands(window: &Window, cx: &App) -> Vec<Entry> {
         .try_global::<crate::app_menus::ToolsMenu>()
         .map(|t| t.0.clone())
         .unwrap_or_default();
-    let menus = crate::app_menus::menus(os, &tools, crate::i18n::language(cx));
+    let recording = crate::app_menus::recording(cx);
+    let menus = crate::app_menus::menus(os, &tools, recording, crate::i18n::language(cx));
     let mut out = Vec::new();
     for menu in &menus {
         walk(&menu.items, &clean(&menu.name), window, cx, &mut out);

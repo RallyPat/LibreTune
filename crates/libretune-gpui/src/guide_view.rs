@@ -203,6 +203,8 @@ pub struct GuideView {
     guide: Option<Guide>,
     picked: Option<GuideStep>,
     checking: bool,
+    /// A log is being recorded: its step's button stops it.
+    recording: bool,
     readings: HashMap<Sensor, Reading>,
     /// The most the throttle has read while the check is open, in %.
     widest: Option<f64>,
@@ -223,6 +225,7 @@ impl GuideView {
             guide,
             picked: saved.step,
             checking: saved.sensors,
+            recording: false,
             readings: HashMap::new(),
             widest: None,
             scroll: ScrollHandle::new(),
@@ -249,6 +252,13 @@ impl GuideView {
         }
         self.guide = guide;
         cx.notify();
+    }
+
+    pub fn set_recording(&mut self, now: bool, cx: &mut Context<Self>) {
+        if self.recording != now {
+            self.recording = now;
+            cx.notify();
+        }
     }
 
     /// Show `step` (the status bar's chip, a debug run).
@@ -708,7 +718,14 @@ impl GuideView {
                 ),
             ),
             GuideStep::Log => row
-                .child(main("guide-log", icon::RECORD, "Start Logging").on_click(go(Act::Record)))
+                .child(
+                    if self.recording {
+                        main("guide-log", icon::STOP, "Stop Logging")
+                    } else {
+                        main("guide-log", icon::RECORD, "Start Logging")
+                    }
+                    .on_click(go(Act::Record)),
+                )
                 .child(
                     tool_button("guide-log-tab", icon::LOG, "Open the Log Tab")
                         .on_click(go(Act::OpenLog)),

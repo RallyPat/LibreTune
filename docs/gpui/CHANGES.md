@@ -288,7 +288,7 @@ installer with `scripts/package.sh`.
 ### Logging
 
 - **Log markers** — Space or the Marker button while recording. Test: add markers, open the log.
-- **Rename logs** — from the row, or asked after Stop. Test: rename a log that has a CSV copy.
+- **Rename logs** — from the row, or asked after Stop, where Discard throws the log away. Test: rename a log that has a CSV copy; stop one and discard it.
 - **Crash-safe recordings** — a power cut loses a couple of seconds at most. Test: kill the app mid-recording, open the log.
 - **Channels to log** — a switch per channel, kept per ECU signature. Test: turn off half, record, open the log.
 - **Settings › Data logging and CSV copy** — start mode, rate and folder; "Also save a CSV". Test: record with it on, open the CSV.

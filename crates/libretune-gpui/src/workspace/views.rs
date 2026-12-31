@@ -422,8 +422,12 @@ impl Workspace {
                 .and_then(|v| v.guide);
             let (backend, guide) = (backend.clone(), self.guide.clone());
             let this = cx.entity().downgrade();
-            self.views.guide =
-                Some(cx.new(|_| crate::guide_view::GuideView::new(backend, this, guide, saved)));
+            let recording = self.recording();
+            self.views.guide = Some(cx.new(|cx| {
+                let mut view = crate::guide_view::GuideView::new(backend, this, guide, saved);
+                view.set_recording(recording, cx);
+                view
+            }));
         }
         if !wanted.manual {
             self.views.manual = None;

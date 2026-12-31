@@ -45,6 +45,24 @@ pub fn set_tools(entries: Vec<Entry>, cx: &mut App) {
     crate::keys::refresh_menus(cx);
 }
 
+/// Whether a log is being recorded: a marker can go into it.
+#[derive(Default)]
+struct Recording(bool);
+
+impl Global for Recording {}
+
+pub fn recording(cx: &App) -> bool {
+    cx.try_global::<Recording>().is_some_and(|r| r.0)
+}
+
+/// The workspace says when a recording starts or stops.
+pub fn set_recording(now: bool, cx: &mut App) {
+    if recording(cx) != now {
+        cx.set_global(Recording(now));
+        crate::keys::refresh_menus(cx);
+    }
+}
+
 /// A Tools entry's label key, by the tool's id (`libretune_core::tools_menu`).
 fn tool_key(id: &str) -> Option<&'static str> {
     Some(match id {
@@ -244,7 +262,12 @@ pub fn system_bindings(os: OperatingSystem) -> Vec<KeyBinding> {
 /// The app menus for `os`. macOS gets its app menu (About, Settings,
 /// Services, Hide, Quit) and Window menu; Windows and Linux keep Settings
 /// and Exit in File and About in Help, as their apps do.
-pub fn menus(os: OperatingSystem, tool_entries: &[Entry], lang: &str) -> Vec<Menu> {
+pub fn menus(
+    os: OperatingSystem,
+    tool_entries: &[Entry],
+    recording: bool,
+    lang: &str,
+) -> Vec<Menu> {
     let mac = os == OperatingSystem::Mac;
     let l = |key: &str| crate::i18n::tr(lang, key);
     let mut out = Vec::new();
@@ -346,7 +369,7 @@ pub fn menus(os: OperatingSystem, tool_entries: &[Entry], lang: &str) -> Vec<Men
             MenuItem::action(l("menu:ecu.disconnect"), Disconnect),
             MenuItem::separator(),
             MenuItem::action(l("menu:ecu.toggleLogging"), ToggleLogging),
-            MenuItem::action(l("menu:ecu.addMarker"), AddMarker),
+            MenuItem::action(l("menu:ecu.addMarker"), AddMarker).disabled(!recording),
         ]),
     ]);
     if mac {
@@ -418,10 +441,20 @@ mod tests {
             }
         }
         for os in [OperatingSystem::Mac, OperatingSystem::Linux] {
-            assert!(menus(os, &[], "en").iter().all(|m| !m.items.is_empty()));
+            assert!(menus(os, &[], false, "en")
+                .iter()
+                .all(|m| !m.items.is_empty()));
         }
+        let marker_off = |recording| {
+            let menus = menus(OperatingSystem::Mac, &[], recording, "en");
+            let ecu = menus.iter().find(|m| m.name == "ECU").unwrap();
+            let last = ecu.items.last().unwrap();
+            matches!(last, gpui_kit::MenuItem::Action { disabled, .. } if *disabled)
+        };
+        assert!(marker_off(false), "nothing to put a marker in");
+        assert!(!marker_off(true));
         let names = |os| {
-            menus(os, &[], "en")
+            menus(os, &[], false, "en")
                 .iter()
                 .map(|m| m.name.to_string())
                 .collect::<Vec<_>>()
