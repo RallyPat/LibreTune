@@ -13,6 +13,15 @@ relevant.
 
 ## [Unreleased]
 
+### 2026-12-31 — Menu items that opened nothing
+
+#### Fixed
+
+- **Tune History, Load Tune and Add Checkpoint open from the menu again.**
+  Chosen from the menu or with their shortcut they did nothing, without a
+  word. Generate Base Map, the Load Tune File button of a project without a
+  tune, and Start Here with no project open had the same fault.
+
 ### 2026-12-26 — Linux serial permissions
 
 #### Changed
