@@ -34,6 +34,36 @@ veRow = array, U08, 2, [4], "%", 1, 0, 0, 255, 0
 rpmwarn = scalar, U16, "rpm", 1, 0, 0, 30000, 0
 "#;
 
+/// [`TEST_INI`]'s firmware one version on. A setting was put in front, so
+/// every other one moved; the VE row grew from 4 cells to 6. The page is as
+/// big as before, so nothing but the signature tells the two apart.
+pub const NEWER_INI: &str = r#"
+[MegaTune]
+signature = "loader test 2"
+
+[TunerStudio]
+signature = "loader test 2"
+
+[Constants]
+endianness = little
+nPages = 1
+pageSize = 16
+
+page = 1
+boostLimit = scalar, U08, 0, "kPa", 1, 0, 0, 255, 0
+reqFuel = scalar, U08, 1, "ms", 0.1, 0, 0, 25.5, 1
+nCylinders = bits, U08, 2, [0:3], "1", "2", "3", "4", "5", "6", "7", "8"
+veRow = array, U08, 3, [6], "%", 1, 0, 0, 255, 0
+
+[PcVariables]
+rpmwarn = scalar, U16, "rpm", 1, 0, 0, 30000, 0
+
+[UserDefined]
+dialog = engine, "Engine"
+    field = "VE by load:", veRow
+    field = "Required Fuel", reqFuel
+"#;
+
 /// An INI that branches on `CELSIUS`, like the Speeduino and MS INIs do.
 pub const CELSIUS_INI: &str = r#"
 [MegaTune]

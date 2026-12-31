@@ -43,15 +43,16 @@ impl PageWriteTarget for libretune_core::protocol::Connection {
     }
 }
 
-/// Write every page to ECU RAM, then commit them with a single burn.
+/// Write every page to ECU RAM, then commit them with a single burn if `burn`.
 ///
 /// Auto-burn is off for the duration: a burn between each page costs a 2 s
 /// sleep per page change and freezes the link. The one burn at the end walks
 /// the connection's dirty-page set, so it covers every page written here —
 /// without it the tune lives in RAM only and a power cycle reverts it.
-pub fn write_pages_and_burn<C: PageWriteTarget + ?Sized>(
+pub fn write_pages<C: PageWriteTarget + ?Sized>(
     conn: &mut C,
     pages: &[(u8, Vec<u8>)],
+    burn: bool,
 ) -> Result<(), String> {
     conn.set_auto_burn_on_page_change(false);
     conn.clear_rx_buffer();
@@ -66,7 +67,7 @@ pub fn write_pages_and_burn<C: PageWriteTarget + ?Sized>(
 
     // A partial write is never committed to flash — leaving it in RAM lets a
     // power cycle restore the last good tune.
-    if result.is_ok() {
+    if burn && result.is_ok() {
         result = conn
             .send_burn_command()
             .map_err(|e| format!("Failed to burn tune to ECU: {}", e));
@@ -82,7 +83,7 @@ impl Backend {
     pub async fn write_project_tune_to_ecu(self: &Arc<Self>) -> BackendResult<()> {
         use libretune_core::tune::history::{Mark, Source};
         self.record_history(Source::You).await;
-        let done = self.write_project_tune_to_ecu_inner().await;
+        let done = self.write_project_tune_to_ecu_inner(true).await;
         self.record_history_as(Source::Loaded, "The project's tune, sent to the ECU".into())
             .await;
         if done.is_ok() {
@@ -103,7 +104,13 @@ impl Backend {
     /// once, and restarts the realtime stream it paused — on the failure path too,
     /// so a failed write never leaves the app without realtime data. Callers must
     /// not burn or restart the stream again.
-    async fn write_project_tune_to_ecu_inner(self: &Arc<Self>) -> BackendResult<()> {
+    ///
+    /// Without `burn` the ECU runs the tune, and loses it at power-off until
+    /// the user burns it.
+    pub(crate) async fn write_project_tune_to_ecu_inner(
+        self: &Arc<Self>,
+        burn: bool,
+    ) -> BackendResult<()> {
         // Lock order: definition before current_project, matching apply_base_map —
         // avoids an AB-BA deadlock against it.
         let def_guard = self.definition.lock().await;
@@ -140,7 +147,7 @@ impl Backend {
         let write_result = {
             let mut conn_guard = self.connection.lock().await;
             match conn_guard.as_mut() {
-                Some(conn) => write_pages_and_burn(conn, &pages),
+                Some(conn) => write_pages(conn, &pages, burn),
                 None => Err("Not connected to ECU".to_string()),
             }
         };
@@ -177,55 +184,25 @@ impl Backend {
         Ok(())
     }
 
-    /// Save the current tune to the project's tune file: sync the cache into
-    /// the in-memory tune, stamp the INI signature, write the project's tune
-    /// file and clear the modified flag. The AI assistant's apply path uses
-    /// it too.
+    /// Save the current tune to the project's tune file, as [`Self::save_tune`]
+    /// does. The AI assistant's apply path uses it too.
     pub async fn save_tune_to_project(&self) -> BackendResult<()> {
-        let project_guard = self.current_project.lock().await;
-        let project = project_guard.as_ref().ok_or("No project open")?;
-        let tune_path = project.current_tune_path();
-        drop(project_guard);
-
-        let ini_signature = {
-            let def_guard = self.definition.lock().await;
-            def_guard.as_ref().map(|d| d.signature.clone())
+        let tune_path = {
+            let project = self.current_project.lock().await;
+            project
+                .as_ref()
+                .ok_or("No project open")?
+                .current_tune_path()
         };
-
-        // Sync cache pages into the in-memory tune before writing disk.
-        let mut tune = {
-            let tune_guard = self.current_tune.lock().await;
-            tune_guard.as_ref().ok_or("No tune loaded")?.clone()
-        };
-        {
-            let cache_guard = self.tune_cache.lock().await;
-            if let Some(cache) = cache_guard.as_ref() {
-                for page_num in 0..cache.page_count() {
-                    if let Some(page_data) = cache.get_page(page_num) {
-                        tune.pages.insert(page_num, page_data.to_vec());
-                    }
-                }
-            }
-        }
-        if let Some(sig) = ini_signature {
-            tune.signature = sig;
-        }
-
-        tune.save(&tune_path)
-            .map_err(|e| format!("Failed to save tune to project: {}", e))?;
-
-        crate::save_tune::keep_project_copy(self, &tune_path, tune.clone()).await;
-        *self.current_tune.lock().await = Some(tune);
-        *self.current_tune_path.lock().await = Some(tune_path);
-        *self.tune_modified.lock().await = false;
-
+        let path = tune_path.to_string_lossy().into_owned();
+        crate::save_tune::save_tune_inner(self, Some(path)).await?;
         Ok(())
     }
 }
 
 #[cfg(test)]
-mod write_pages_and_burn_tests {
-    use super::{write_pages_and_burn, PageWriteTarget};
+mod write_pages_tests {
+    use super::{write_pages, PageWriteTarget};
 
     #[derive(Debug, PartialEq, Eq)]
     enum Op {
@@ -269,7 +246,7 @@ mod write_pages_and_burn_tests {
     fn burns_once_after_every_page_is_written() {
         let mut conn = MockConn::default();
 
-        write_pages_and_burn(&mut conn, &pages()).expect("write succeeds");
+        write_pages(&mut conn, &pages(), true).expect("write succeeds");
 
         assert_eq!(
             conn.ops,
@@ -288,13 +265,24 @@ mod write_pages_and_burn_tests {
     }
 
     #[test]
+    fn leaves_the_burn_to_the_user_when_asked_to() {
+        let mut conn = MockConn::default();
+
+        write_pages(&mut conn, &pages(), false).expect("write succeeds");
+
+        assert!(conn.ops.contains(&Op::Write(2)));
+        assert!(!conn.ops.contains(&Op::Burn));
+        assert_eq!(conn.ops.last(), Some(&Op::AutoBurn(true)));
+    }
+
+    #[test]
     fn does_not_burn_when_a_page_write_fails() {
         let mut conn = MockConn {
             fail_on_page: Some(1),
             ..MockConn::default()
         };
 
-        let err = write_pages_and_burn(&mut conn, &pages()).expect_err("write fails");
+        let err = write_pages(&mut conn, &pages(), true).expect_err("write fails");
 
         assert!(err.contains("page 1"), "unexpected error: {err}");
         assert!(
@@ -361,13 +349,13 @@ mod tests {
         assert_eq!(err.to_string(), "No tune loaded");
     }
 
-    /// The saved file carries the cache's pages (where edits land) and the
-    /// loaded INI's signature, and the tune is no longer flagged as modified.
+    /// The saved file carries the cache's pages (where edits land), and the
+    /// tune is no longer flagged as modified.
     #[tokio::test]
-    async fn saving_writes_the_cache_pages_and_the_ini_signature() {
+    async fn saving_writes_the_cache_pages() {
         let _symbols = INI_SYMBOLS.lock().await;
         let (session, _host, _dir) = session_with_project(TEST_INI).await;
-        let mut tune = TuneFile::new("an older signature");
+        let mut tune = TuneFile::new("loader test 1");
         tune.pages.insert(0, page_of(0x00));
         *session.current_tune.lock().await = Some(tune);
         session

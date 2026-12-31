@@ -63,6 +63,18 @@ impl Backend {
             );
         }
     }
+
+    /// Forgets a difference between the project's tune and the ECU's that
+    /// nobody decided about. Call this from every place that overwrites
+    /// `self.definition`, and when a project closes.
+    ///
+    /// Its pages are in the old definition's layout. While it is there, values
+    /// are read from the cache's pages only (`skip_live_ecu_read`), and the
+    /// next project has none loaded without an ECU: every value would show
+    /// as 0. The next sync finds the difference again if there still is one.
+    pub async fn forget_mismatch_on_definition_change(&self) {
+        *self.tune_mismatch_snapshot.lock().await = None;
+    }
 }
 
 #[cfg(test)]

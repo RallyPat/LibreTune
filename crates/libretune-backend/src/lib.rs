@@ -27,6 +27,7 @@ pub mod available_inis;
 pub mod base_map;
 pub mod cache_read;
 pub mod cache_status;
+pub mod carry_over;
 pub mod channels;
 pub mod chatgpt;
 pub mod connect_to_ecu;

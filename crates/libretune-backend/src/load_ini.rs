@@ -37,6 +37,10 @@ impl Backend {
                     def.n_pages
                 );
 
+                // Other firmware than before: the open tune is written down by
+                // name while the definition it belongs to is still here.
+                self.keep_tune_of_old_firmware(&def).await?;
+
                 // Get current tune before updating definition (if any)
                 let current_tune = {
                     let tune_guard = self.current_tune.lock().await;
@@ -72,6 +76,7 @@ impl Backend {
                 // output-channel layout/endianness would go stale. See
                 // stop_streaming_on_definition_change for details.
                 self.stop_streaming_on_definition_change().await;
+                self.forget_mismatch_on_definition_change().await;
 
                 // Cache output channels to avoid repeated cloning in realtime streaming loop
                 let mut channels_cache_guard = self.cached_output_channels.lock().await;
@@ -92,20 +97,12 @@ impl Backend {
                 // Re-apply current tune to new cache if we have one
                 if let Some(tune) = current_tune {
                     eprintln!("[DEBUG] load_ini: Re-applying tune data to new INI definition");
-                    crate::tune_apply::load_msq_pages_into_cache(
+                    let (tune, stats) = crate::tune_apply::open_tune(
                         cache_guard.as_mut().unwrap(),
-                        &tune,
-                    );
-                    crate::tune_apply::resolve_scales_for_tune(
                         &mut def_clone,
-                        Some(&tune),
-                        cache_guard.as_ref(),
+                        tune,
                     );
-                    let stats = crate::tune_apply::apply_tune_to_cache(
-                        cache_guard.as_mut().unwrap(),
-                        &def_clone,
-                        &tune,
-                    );
+                    *self.current_tune.lock().await = Some(tune);
                     eprintln!("[DEBUG] load_ini: re-applied tune constants: {stats:?}");
 
                     // Emit event to notify UI that tune was re-applied
