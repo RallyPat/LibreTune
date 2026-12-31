@@ -114,13 +114,20 @@ fn fits(constant: &Constant, value: &TuneValue) -> bool {
         let choices = 1u64 << constant.bit_size.unwrap_or(1).min(32);
         let in_range = |v: f64| v >= 0.0 && v < choices as f64;
         return match value {
-            // By name only: "4" that is no longer a choice would otherwise be
-            // read as the number of one, which is another choice.
-            TuneValue::String(label) if !constant.bit_options.is_empty() => constant
-                .bit_options
-                .iter()
-                .any(|o| o.eq_ignore_ascii_case(label)),
-            TuneValue::String(number) => constant.bit_value_for_label(number).is_some(),
+            // By name. A number is one LibreTune wrote for a value without a
+            // name (`bit_label_for_value`), and fits while it still has none:
+            // "4" that is no longer a choice must not be read as the number of
+            // one, which is another choice.
+            TuneValue::String(label) => {
+                constant
+                    .bit_options
+                    .iter()
+                    .any(|o| o != "INVALID" && o.eq_ignore_ascii_case(label))
+                    || label.trim().parse::<u32>().is_ok_and(|number| {
+                        in_range(number.into())
+                            && constant.bit_label_for_value(number) == label.trim()
+                    })
+            }
             TuneValue::Scalar(v) => in_range(*v),
             TuneValue::Array(a) => a.first().copied().is_some_and(in_range),
             TuneValue::Bool(_) => true,
@@ -288,6 +295,14 @@ impl Backend {
             })
     }
 
+    /// The project's tune, when it was made for other firmware than the
+    /// definition describes and hasn't been brought over.
+    pub async fn loaded_from_other_firmware(&self) -> Option<CarriedOver> {
+        let def = self.definition.lock().await;
+        let project = self.current_project.lock().await;
+        carried_over(def.as_ref()?, project.as_ref()?.current_tune.as_ref()?)
+    }
+
     /// Before the project's `tune` for other firmware is replaced: make sure
     /// a restore point holds it. The update to the new definition made one
     /// (see [`Self::keep_tune_of_old_firmware`]); a definition that was
@@ -423,6 +438,31 @@ mod tests {
         );
     }
 
+    /// LibreTune saves the number of a choice the definition gives no name.
+    #[test]
+    fn a_number_for_an_unnamed_choice_is_not_a_missing_choice() {
+        let _symbols = INI_SYMBOLS.blocking_lock();
+        let tune = {
+            let mut tune = old_tune(&parse(TEST_INI));
+            tune.constants
+                .insert("nCylinders".into(), TuneValue::String("5".into()));
+            tune
+        };
+        let left_with = |options: &str| {
+            let options = format!("[0:3], {options}\n");
+            let def = parse(&NEWER_INI.replace(
+                "[0:3], \"1\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\", \"8\"\n",
+                &options,
+            ));
+            assert_eq!(def.constants["nCylinders"].bit_size, Some(4));
+            let left = carried_over(&def, &tune).unwrap().left;
+            left.iter().any(|l| l.label == "nCylinders")
+        };
+        assert!(!left_with(r#""a", "b""#), "past the end of the names");
+        assert!(!left_with(r#""a", "b", "c", "d", "e", "INVALID""#));
+        assert!(left_with(r#""a", "b", "c", "d", "e", "f""#), "now it's f");
+    }
+
     #[test]
     fn another_projects_firmware_is_told_apart_from_a_newer_version() {
         let _symbols = INI_SYMBOLS.blocking_lock();
@@ -520,7 +560,8 @@ mod tests {
         assert_eq!(carried.left, [left(WhyLeft::Changed, "VE by load")]);
         assert_eq!(ecu_page(&session, 0).await, NEW_DEFAULTS, "not touched yet");
 
-        session.use_project_tune().await.unwrap();
+        let burned = session.use_project_tune().await.unwrap();
+        assert!(!burned);
         session.stop_realtime_stream().await.unwrap();
 
         // Boost limit is new and VE changed size: the ECU's. The rest moved.
@@ -638,6 +679,62 @@ mod tests {
         let kept = TuneFile::load(&points[0].path).unwrap();
         assert_eq!(kept.signature, "loader test 1");
         assert_eq!(kept.pages[&0], OLD_PAGE);
+    }
+
+    /// File › Load Tune… with an ECU connected: a tune by name only, as
+    /// registered TS saves one, goes onto the ECU's own pages.
+    #[tokio::test]
+    async fn a_loaded_tune_goes_onto_the_connected_ecus_pages() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, dir) = session_with_project(NEWER_INI).await;
+        let session = Arc::new(session);
+        updated_ecu(&session).await;
+        session.sync_ecu_data().await.unwrap();
+        let mut expected = NEW_DEFAULTS;
+        expected[1] = 120;
+        expected[2] = 3;
+        for (signature, burned) in [("loader test 2", true), ("loader test 1", false)] {
+            let mut tune = sample_tune(&parse(TEST_INI), None);
+            tune.signature = signature.into();
+            tune.constants.remove("veRow");
+            let msq = dir.path().join("theirs.msq");
+            tune.save(&msq).unwrap();
+            session
+                .load_tune(msq.to_string_lossy().into_owned())
+                .await
+                .unwrap();
+            assert_eq!(
+                session.loaded_from_other_firmware().await.is_some(),
+                !burned
+            );
+
+            assert_eq!(session.use_project_tune().await.unwrap(), burned);
+            session.stop_realtime_stream().await.unwrap();
+
+            assert_eq!(ecu_page(&session, 0).await, expected, "{signature}");
+            assert!(session.loaded_from_other_firmware().await.is_none());
+        }
+    }
+
+    /// Without values by name there is nothing to bring over.
+    #[tokio::test]
+    async fn a_page_image_alone_from_other_firmware_is_refused() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, dir) = session_with_project(NEWER_INI).await;
+        let mut tune = TuneFile::new("loader test 1");
+        tune.pages.insert(0, OLD_PAGE.to_vec());
+        let msq = dir.path().join("image.msq");
+        tune.save(&msq).unwrap();
+        let err = session
+            .load_tune(msq.to_string_lossy().into_owned())
+            .await
+            .err()
+            .expect("refused");
+        assert!(err.to_string().contains("other firmware"), "{err}");
+        assert!(
+            !tune_path(&session).await.exists(),
+            "the project is as it was"
+        );
     }
 
     /// A new project has nothing to keep.

@@ -13,6 +13,27 @@ relevant.
 
 ## [Unreleased]
 
+### 2026-12-31 — Your tune after a firmware update
+
+#### Added
+
+- **Bring My Tune Over.** After a firmware update LibreTune keeps the old tune
+  in the project's `restorePoints` folder and offers to move its settings to the
+  new firmware by name. It lists those that changed or no longer exist, and
+  writes the tune without burning it. For other firmware (rusEFI to FOME, say)
+  it recommends the ECU's own tune and warns about the old one.
+
+#### Fixed
+
+- **A tune from other firmware no longer lands in the wrong places.** When both
+  firmwares' pages had the same length, the old one's bytes were used as they
+  were, so every setting that had moved got another one's value. A table that
+  changed size was filled up with its last value.
+- **A loaded tune without page data can be sent to the ECU.** Tunes saved by
+  registered TS have none, and "Write and Burn" failed for them.
+- **Values no longer all read 0** in a project opened without an ECU after
+  "Decide Later" in another one.
+
 ### 2026-12-26 — Linux serial permissions
 
 #### Changed

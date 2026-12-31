@@ -163,6 +163,26 @@ impl Backend {
             has_tune: true,
         };
 
+        // Other firmware's page images say nothing without that firmware's
+        // definition, and there is nothing else in the file.
+        {
+            let def_guard = self.definition.lock().await;
+            if let Some(def) = def_guard.as_ref() {
+                if tune.constants.is_empty()
+                    && !tune.pages.is_empty()
+                    && crate::carry_over::carried_over(def, &tune).is_some()
+                {
+                    return Err(format!(
+                        "This tune was made for other firmware ({}) and has no settings by \
+                         name, so it can't be used with this one. Open it in a project for \
+                         that firmware and export it from there.",
+                        tune.signature
+                    )
+                    .into());
+                }
+            }
+        }
+
         // The tune as it fits this definition; the project keeps the file's.
         let mut open_as = tune.clone();
 

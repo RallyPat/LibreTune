@@ -11,6 +11,25 @@ use crate::signature::compare_signatures_with_prefix;
 use crate::types::SignatureMatchType;
 use crate::{Backend, BackendResult};
 
+/// What to call the firmware with this signature in a sentence: its name and
+/// date for the rusEFI family ("FOME 2026.06.03"), whose signatures also hold
+/// the branch, the board and a hash. Else the signature itself.
+pub fn firmware_name(signature: &str) -> String {
+    let kind = EcuType::detect(signature, None);
+    if matches!(kind, EcuType::RusEFI | EcuType::FOME | EcuType::EpicEFI) {
+        let parts: Vec<&str> = signature.split(['.', ' ']).collect();
+        let date = parts.windows(3).find(|w| {
+            let digits = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
+            digits(w[0], 4) && digits(w[1], 2) && digits(w[2], 2)
+        });
+        return match date {
+            Some(d) => format!("{} {}", kind.display_name(), d.join(".")),
+            None => kind.display_name().to_string(),
+        };
+    }
+    signature.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The signature as an ECU sends it, ready to compare and to build a URL
 /// from: control characters (a trailing NUL some firmwares pad with) dropped
 /// and the ends trimmed.
@@ -316,13 +335,30 @@ impl Backend {
 #[cfg(test)]
 mod tests {
     use super::{
-        clean_signature, looks_like_signature, probe_error, published_ini_url, FoundIn, Probe,
+        clean_signature, firmware_name, looks_like_signature, probe_error, published_ini_url,
+        FoundIn, Probe,
     };
     use crate::test_fixtures::{parse, INI_SYMBOLS, TEST_INI};
     use crate::types::SignatureMatchType;
     use crate::Backend;
     use libretune_core::protocol::{Connection, ConnectionConfig, ProtocolError};
     use libretune_core::simulator::EcuSimulator;
+
+    #[test]
+    fn firmware_is_called_by_its_name_and_date() {
+        let name = firmware_name;
+        assert_eq!(
+            name("rusEFI master.2026.05.01.proteus_f7.7654321"),
+            "rusEFI 2026.05.01"
+        );
+        // A build without a branch name has two dots there.
+        assert_eq!(
+            name("rusEFI (FOME) .2026.06.03.uaefi.11"),
+            "FOME 2026.06.03"
+        );
+        assert_eq!(name("speeduino 202501"), "speeduino 202501");
+        assert_eq!(name("MS2Extra  comms342hU"), "MS2Extra comms342hU");
+    }
 
     #[test]
     fn a_signature_loses_its_padding() {

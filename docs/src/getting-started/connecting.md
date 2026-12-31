@@ -36,6 +36,19 @@ After connecting, LibreTune compares the ECU's tune with the project's. If they 
 
 If you aren't sure, use the ECU's: it is what the engine has been running on.
 
+## After a firmware update
+
+Your tune was made for the firmware the ECU had before. LibreTune saves it in the project's `restorePoints` folder, then asks what to do with it when the ECU is connected again.
+
+![Bringing a tune over to newer firmware.](../screenshots/tune-carry-over.png)
+
+- **A newer version of the same firmware**: press **Bring My Tune Over**. Your settings move by name.
+- **Other firmware**, such as from rusEFI to FOME: press **Use the ECU's** and set the engine up from there. The two use some of the same names for settings that don't work the same way. You can still bring your tune over, after a warning.
+
+**Not Brought Over** lists the settings that can't move. Those marked **Changed** have another type, size or list of choices now, and the ECU keeps its own value. Set them again. Those marked **Doesn't exist** aren't in the new firmware.
+
+A tune that was brought over runs on the ECU but isn't burned. Look it over, above all the pins, sensors, injectors and ignition, then press **Burn**. To go back, turn the ECU off and on without burning.
+
 ## When the firmware is different
 
 If the ECU's firmware isn't the one the definition describes, a dialog shows both and lists definitions that fit. Pick one, or search online. **Back Up the ECU's Tune** saves what is in the ECU before you change anything. **Continue Anyway** is for when you know the two are compatible: read with the wrong definition, settings show wrong values, and writing them can damage the tune.

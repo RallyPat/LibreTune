@@ -238,5 +238,12 @@ ECU unless they say otherwise.
 
 ## Hardware
 
+- [ ] **Your tune after a firmware update** — a project with a few changed
+  settings; update the ECU to a newer version of the same firmware and connect.
+  Look for: "Bring My Tune Over" and the changed settings listed; after it,
+  "Not burned"; switching the ECU off and on without Burn gives its old values
+  back; the old tune in the project's `restorePoints` folder. Then once with
+  other firmware (rusEFI to FOME): "Use the ECU's" recommended, a warning before
+  the other choice.
 - [ ] **CAN bus on a real SLCAN adapter** (from about 2026-12-31) — the CAN
   bus tab with an adapter plugged in: connect, see frames, filter.

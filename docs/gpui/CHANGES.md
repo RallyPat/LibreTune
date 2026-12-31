@@ -109,6 +109,7 @@ installer with `scripts/package.sh`.
 - **Auto-connect** — when the port appears or comes back, not after a manual Disconnect. Test: unplug and replug the ECU. Look for: "Waiting for the ECU on <port>".
 - **Firmware/definition mismatch** — "Back Up the ECU's Tune" saves the ECU's pages in the project. Test: connect with a definition from another firmware version. Look for: the backup file in the project.
 - **Tune difference after connecting** — the dialogs that differ, project beside ECU. Test: change a value offline, then connect. Look for: only that dialog listed.
+- **Your tune after a firmware update** — kept in `restorePoints`, then brought over by name, with a list of what couldn't be, and not burned until you press Burn; for other firmware the ECU's tune is recommended. Test: open a project for one firmware version, connect an ECU with another and pick its definition. Look for: "Bring My Tune Over", "Not Brought Over", then "Not burned". ([how it looks](screenshots/tune-carry-over.png))
 - **Load audit as a toast** — with Review, instead of a modal. Test: open a project on a large INI. Look for: file:line per issue.
 - **INI migration report** — one dialog, only sections with entries. Test: load a tune from an older definition version (not yet seen on screen).
 - **Generate Base Map** — one form, one history entry. Test: Tools › Generate Base Map… on a rusEFI or Speeduino project, then Undo.

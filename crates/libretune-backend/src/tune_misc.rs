@@ -37,7 +37,9 @@ impl Backend {
     ///
     /// A tune made for other firmware (see [`crate::carry_over`]) is brought
     /// over by name and written, but not burned: the user looks at it first.
-    pub async fn use_project_tune(self: &Arc<Self>) -> BackendResult<()> {
+    ///
+    /// Returns: whether it was burned
+    pub async fn use_project_tune(self: &Arc<Self>) -> BackendResult<bool> {
         use libretune_core::tune::history::{Mark, Source};
         self.record_history(Source::You).await;
         let mut carried = false;
@@ -48,10 +50,11 @@ impl Backend {
             "The project's tune, sent to the ECU"
         };
         self.record_history_as(Source::Loaded, what.into()).await;
-        if done.is_ok() && !carried {
+        done?;
+        if !carried {
             self.mark_history(Mark::Burned).await;
         }
-        done
+        Ok(!carried)
     }
 
     /// Update a string-type constant
@@ -145,17 +148,30 @@ impl Backend {
         };
 
         // Safe pages = ECU base (from mismatch snapshot) + MSQ constants / full pageData.
-        // Fall back to in-memory ECU tune pages if snapshot is gone.
-        let ecu_base = {
-            let snapshot_guard = self.tune_mismatch_snapshot.lock().await;
-            if let Some(snapshot) = snapshot_guard.as_ref() {
-                snapshot.ecu_pages.clone()
-            } else {
+        // Without one, the cache's: the ECU's pages since the sync, with a
+        // tune loaded from a file (which may have no images) written over them.
+        let snapshot = self
+            .tune_mismatch_snapshot
+            .lock()
+            .await
+            .as_ref()
+            .map(|s| s.ecu_pages.clone());
+        let ecu_base = match snapshot {
+            Some(pages) => pages,
+            None => {
+                let cache_guard = self.tune_cache.lock().await;
                 let tune_guard = self.current_tune.lock().await;
-                tune_guard
+                let mut pages = tune_guard
                     .as_ref()
                     .map(|t| t.pages.clone())
-                    .unwrap_or_default()
+                    .unwrap_or_default();
+                if let Some(cache) = cache_guard.as_ref() {
+                    pages.extend(
+                        (0..cache.page_count())
+                            .filter_map(|p| Some((p, cache.get_page(p)?.to_vec()))),
+                    );
+                }
+                pages
             }
         };
 

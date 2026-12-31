@@ -391,7 +391,7 @@ pub fn migration_sections(r: &MigrationReport) -> Vec<(&'static str, &'static st
     [
         (
             "Changed type or size",
-            "Read as well as they could be; check them.",
+            "Not brought over. Set them again.",
             described(&r.type_changed),
         ),
         (
