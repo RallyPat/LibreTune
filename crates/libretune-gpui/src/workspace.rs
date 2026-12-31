@@ -6841,11 +6841,18 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
     on::<crate::app_menus::OpenDigitronic>(&workspace, cx, |w, cx| {
         let backend = w.backend.clone();
         let me = cx.entity().downgrade();
-        let _ = w.window.update(cx, |_, window, cx| {
-            let editor = w.digitronic.get_or_insert_with(|| {
-                cx.new(|cx| crate::digitronic::Editor::new(backend, me, window, cx))
+        let handle = w.window;
+        // A menu or palette action may be dispatched while the window is
+        // updating. Wait until it can be borrowed to build the inputs.
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = me.update(cx, |w, cx| {
+                    let editor = w.digitronic.get_or_insert_with(|| {
+                        cx.new(|cx| crate::digitronic::Editor::new(backend, me.clone(), window, cx))
+                    });
+                    crate::digitronic::show(editor.clone(), window, cx);
+                });
             });
-            crate::digitronic::show(editor.clone(), window, cx);
         });
     });
     on::<Undo>(&workspace, cx, |w, cx| {

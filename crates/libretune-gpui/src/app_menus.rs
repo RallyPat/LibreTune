@@ -277,7 +277,7 @@ pub fn menus(os: OperatingSystem, tool_entries: &[Entry], lang: &str) -> Vec<Men
         MenuItem::separator(),
         MenuItem::action(l("menu:file.loadTune"), LoadTune),
         MenuItem::action(l("menu:file.exportTune"), ExportTune),
-        MenuItem::action("Digitronic DGI…", OpenDigitronic),
+        MenuItem::action(l("menu:file.digitronic"), OpenDigitronic),
         MenuItem::separator(),
         MenuItem::action(l("menu:file.burnToEcu"), BurnTune),
         MenuItem::separator(),

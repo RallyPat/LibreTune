@@ -868,6 +868,15 @@ Comments on the draft PR, in the order they are taken:
 - **gpui-kit's table**: if it can't do a cell-editable heatmap grid, M2 draws
   its own grid with GPUI directly.
 
+## Digitronic DGI offline editor
+
+The workspace owns one editor so a draft survives closing and reopening
+the dialog. Opening another file prompts before replacing unsaved edits.
+The editor keeps its document, undo history, selection and sample interval
+in memory only. Quitting discards them. An OSC file has no verified time base,
+so opening another recording clears the interval. Demo data cannot be saved.
+The active project, ECU session and normal tune history are independent.
+
 ## Testing
 
 - Logic and view state: GPUI's headless test context, against the backend's

@@ -28,6 +28,17 @@ Press **Space**, or **ECU › Add Marker**, while recording to mark a moment: a 
 
 ### STAG-300 recordings (experimental)
 
+For an overview without entering a sample interval, choose
+**File › Digitronic DGI…** and then **Open UST or OSC…**.
+The OSC overview shows sample count, signal ranges
+and mean injection times per injector. Each mean excludes zero pulses and
+shows its own count. The two embedded 256-point curves are labelled A and B
+in file order. Verify their fuel assignment in DGI. **Maps CSV…** saves the
+curves and B minus A by index. These curves have no time axis.
+
+Select **Save CSV and open timeline…** after entering the sample interval.
+You can also convert directly from the Log page.
+
 Choose a Digitronic DGI 3D Power `.osc` file with **Open a log file…**.
 Enter the interval between samples in whole milliseconds, then choose
 **Save CSV and open…** and give the copy a new name. The original stays
@@ -38,5 +49,6 @@ you enter.
 This importer targets StagOscV2 revisions 4 through 14. It reads engine
 speed, pressure, voltage, temperatures, load and eight injection times
 per fuel. The `stag_` names include the units. Compare the readings with
-DGI before relying on them. Other OSC formats, maps, adaptation data,
-controller settings and live communication are outside this import.
+DGI before relying on them. The timeline omits the curves and
+revision-specific fields. The [backup editor](../tune/importing.md#digitronic-dgi-backups-experimental)
+works offline. There is no live DGI connection.
