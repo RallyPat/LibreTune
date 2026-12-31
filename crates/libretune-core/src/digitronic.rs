@@ -86,7 +86,19 @@ impl Field {
             Encoding::Word => f64::from(u16::from_le_bytes([v, bytes[self.at + 1]])),
             Encoding::Rpm { hundreds } => f64::from(v) + 100.0 * f64::from(bytes[hundreds]),
         };
-        raw * self.step + self.bias
+        let value = raw * self.step + self.bias;
+        // A decoded endpoint (e.g. 255 × 0.01) can land one ULP beyond
+        // its decimal limit. Keep it editable and undoable without
+        // clamping unknown, out-of-range values into the supported set.
+        if let Some((lo, hi)) = self.limits {
+            if (value - lo).abs() < 1e-10 {
+                return lo;
+            }
+            if (value - hi).abs() < 1e-10 {
+                return hi;
+            }
+        }
+        value
     }
 
     fn write(&self, data: &mut [u8], value: f64) -> Result<(), String> {
@@ -234,14 +246,14 @@ impl Settings {
         if f.limits.is_none() {
             return Err("Read-only controller field".into());
         }
-        if (value - before).abs() < 1e-10 {
-            return Ok(());
-        }
         // Do not change values outside our known representation, even to
         // repair them. This also keeps every edit reversible.
         let (lo, hi) = f.limits.unwrap();
         if !(lo..=hi).contains(&before) {
             return Err("Unrecognized original value. Keeping the original bytes.".into());
+        }
+        if (value - before).abs() < 1e-10 {
+            return Ok(());
         }
         f.write(&mut self.data, value)?;
         self.history.push((id, before));
@@ -513,7 +525,6 @@ fn add_fields(fields: &mut Vec<Field>, offsets: &[usize; COUNT], legacy: bool) {
     for (i, name) in [
         (29, "Injector open/close time"),
         (46, "Start of current limiting"),
-        (65, "Injector heating time"),
     ] {
         fields.push(scalar(
             i,
@@ -525,6 +536,16 @@ fn add_fields(fields: &mut Vec<Field>, offsets: &[usize; COUNT], legacy: bool) {
             Some((0.0, 25.5)),
         ));
     }
+    // The unit of the heater setting still needs confirmation.
+    fields.push(scalar(
+        65,
+        Injectors,
+        "Injector heating time",
+        "raw",
+        Raw,
+        1.0,
+        None,
+    ));
     for i in 0..10 {
         fields.push(scalar(
             31 + i,

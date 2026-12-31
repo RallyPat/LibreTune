@@ -1,7 +1,7 @@
 //! Experimental offline import for STAG-300 / Digitronic 3D Power.
 //!
 //! Layout inferred from the StagOscV2 reader and writer in Digitronic DGI
-//! 11.2.25. Only the common measurement fields are decoded. These are
+//! 11.2.25. Only the common measurements and two curves are decoded. These are
 //! application files, not packets sent to a controller. The format does
 //! not give us a verified time base, so the caller supplies the interval.
 //! Keep this out of automatic LogFormat dispatch and AutoTune matching.
@@ -15,9 +15,7 @@ fn invalid(reason: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason)
 }
 
-fn record_width(input: &mut impl Read) -> io::Result<usize> {
-    let mut header = [0; HEADER];
-    input.read_exact(&mut header)?;
+fn record_width(header: &[u8; HEADER]) -> io::Result<usize> {
     if &header[..11] != b"\x09StagOscV2\0" {
         return Err(invalid(
             "Expected a StagOscV2 recording from Digitronic DGI",
@@ -51,7 +49,9 @@ pub fn convert_to_csv(
     if interval_ms == 0 {
         return Err(invalid("Enter the sample interval in milliseconds"));
     }
-    let width = record_width(&mut input)?;
+    let mut header = [0; HEADER];
+    input.read_exact(&mut header)?;
+    let width = record_width(&header)?;
     write!(output, "Time (ms),stag_sample,stag_rpm,stag_gas_bar,stag_map_bar,stag_lambda1_v,stag_lambda2_v,stag_battery_v,stag_gas_c,stag_reducer_c,stag_load_pct")?;
     for fuel in ["petrol", "gas"] {
         for cyl in 1..=8 {
@@ -60,25 +60,7 @@ pub fn convert_to_csv(
     }
     writeln!(output)?;
 
-    let mut record = [0_u8; MAX_RECORD];
-    let mut index = 0_u64;
-    loop {
-        // Only EOF between complete records is normal. read_exact retries
-        // short reads and interrupted operations.
-        match input.read_exact(&mut record[..1]) {
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof && index > 0 => break,
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
-                return Err(invalid("The OSC file contains no samples"))
-            }
-            result => result?,
-        }
-        input.read_exact(&mut record[1..width]).map_err(|e| {
-            if e.kind() == io::ErrorKind::UnexpectedEof {
-                invalid(&format!("Incomplete OSC sample at index {index}"))
-            } else {
-                e
-            }
-        })?;
+    visit_samples(input, width, |index, record| {
         let word = |i: usize| u16::from_le_bytes([record[i], record[i + 1]]);
         let hundredths = |i| f64::from(word(i)) / 100.0;
         let time = index
@@ -107,10 +89,39 @@ pub fn convert_to_csv(
                 u32::from_le_bytes([record[i], record[i + 1], record[i + 2], record[i + 3]]);
             write!(output, ",{}", f64::from(ticks) / 10.0)?;
         }
-        writeln!(output)?;
+        writeln!(output)
+    })?;
+    output.flush()
+}
+
+fn visit_samples(
+    mut input: impl Read,
+    width: usize,
+    mut visit: impl FnMut(u64, &[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut record = [0_u8; MAX_RECORD];
+    let mut index = 0_u64;
+    loop {
+        // Only EOF between complete records is normal. read_exact retries
+        // short reads and interrupted operations.
+        match input.read_exact(&mut record[..1]) {
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof && index > 0 => break,
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
+                return Err(invalid("The OSC file contains no samples"))
+            }
+            result => result?,
+        }
+        input.read_exact(&mut record[1..width]).map_err(|e| {
+            if e.kind() == io::ErrorKind::UnexpectedEof {
+                invalid(&format!("Incomplete OSC sample at index {index}"))
+            } else {
+                e
+            }
+        })?;
+        visit(index, &record[..width])?;
         index += 1;
     }
-    output.flush()
+    Ok(())
 }
 
 /// A recording carries two additional curves outside the timed samples.
@@ -172,7 +183,7 @@ fn observe<T: PartialOrd + Copy>(range: &mut (T, T), x: T) {
 pub fn inspect(mut input: impl Read) -> io::Result<Recording> {
     let mut header = [0; HEADER];
     input.read_exact(&mut header)?;
-    let width = record_width(&mut header.as_slice())?;
+    let width = record_width(&header)?;
     let mut summary = Recording {
         version: u16::from_le_bytes([header[11], header[12]]),
         samples: 0,
@@ -186,18 +197,7 @@ pub fn inspect(mut input: impl Read) -> io::Result<Recording> {
         reducer_temp: (i8::MAX, i8::MIN),
         injectors: [Injector::default(); 8],
     };
-    let mut record = [0; MAX_RECORD];
-    loop {
-        match input.read_exact(&mut record[..1]) {
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof && summary.samples > 0 => {
-                return Ok(summary)
-            }
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
-                return Err(invalid("The OSC file contains no samples"))
-            }
-            result => result?,
-        }
-        input.read_exact(&mut record[1..width])?;
+    visit_samples(input, width, |_, record| {
         summary.samples += 1;
         let word = |i: usize| u16::from_le_bytes([record[i], record[i + 1]]);
         observe(&mut summary.rpm, word(1));
@@ -209,5 +209,7 @@ pub fn inspect(mut input: impl Read) -> io::Result<Recording> {
             let gas = u32::from_le_bytes(record[27 + i * 4..31 + i * 4].try_into().unwrap());
             injector.observe(f64::from(word(11 + i * 2)) / 10.0, f64::from(gas) / 10.0);
         }
-    }
+        Ok(())
+    })?;
+    Ok(summary)
 }

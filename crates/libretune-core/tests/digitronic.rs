@@ -147,6 +147,18 @@ fn modern_changes_round_trip_in_both_maps_and_leave_the_tail_alone() {
 }
 
 #[test]
+fn decimal_endpoint_can_be_edited_and_undone() {
+    let mut s = Settings::parse(fixed()).unwrap();
+    let id = field(&s, "Multiplier", Some(0));
+    s.set(id, 2.55).unwrap();
+    s.set(id, 2.54).unwrap();
+    s.undo();
+    assert_eq!(s.value(id), Some(2.55));
+    s.undo();
+    assert_eq!(s.bytes(), fixed());
+}
+
+#[test]
 fn invalid_inputs_or_edits_never_mutate_the_backup() {
     let mut s = Settings::parse(fixed()).unwrap();
     for (i, f) in s.fields().to_vec().iter().enumerate() {
