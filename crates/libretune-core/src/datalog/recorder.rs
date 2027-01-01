@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::ltlog::{LogMarker, LtlogChannel, LtlogSchema, LtlogWriter};
+use super::pace::Pacer;
 use super::LogEntry;
 
 /// Samples kept in RAM for the live graph. The file is the log.
@@ -25,8 +26,8 @@ pub struct DataLogger {
     is_recording: bool,
     /// Target sample rate in Hz
     sample_rate: f64,
-    /// Last sample time
-    last_sample: Option<Instant>,
+    /// Which readings the rate keeps
+    pace: Pacer,
     /// Timestamp of the last accepted sample in this file
     last_timestamp: Duration,
     /// Continuous stream-to-disk writer. `None` = not streaming.
@@ -63,7 +64,7 @@ impl DataLogger {
             start_time: None,
             is_recording: false,
             sample_rate: 10.0, // Default 10 Hz
-            last_sample: None,
+            pace: Pacer::new(Duration::from_millis(100)),
             last_timestamp: Duration::ZERO,
             stream: None,
             markers: 0,
@@ -158,6 +159,11 @@ impl DataLogger {
     /// Set the target sample rate in Hz
     pub fn set_sample_rate(&mut self, rate: f64) {
         self.sample_rate = rate.clamp(1.0, 200.0);
+        self.restart_pace();
+    }
+
+    fn restart_pace(&mut self) {
+        self.pace = Pacer::new(Duration::from_secs_f64(1.0 / self.sample_rate));
     }
 
     /// Get the sample rate
@@ -165,11 +171,16 @@ impl DataLogger {
         self.sample_rate
     }
 
+    /// How often a sample is wanted while recording; `None` when not.
+    pub fn wants_every(&self) -> Option<Duration> {
+        self.is_recording.then(|| self.pace.period())
+    }
+
     /// Start recording into the current stream file (timeline from zero).
     pub fn start(&mut self) {
         self.start_time = Some(Instant::now());
         self.is_recording = true;
-        self.last_sample = None;
+        self.restart_pace();
         self.last_timestamp = Duration::ZERO;
         self.rows_written = 0;
         self.markers = 0;
@@ -218,7 +229,7 @@ impl DataLogger {
     /// Test helper: record ignoring the sample-rate limiter.
     #[cfg(test)]
     fn record_unthrottled(&mut self, values: Vec<f64>) {
-        self.last_sample = None;
+        self.restart_pace();
         self.record(values);
     }
 
@@ -245,20 +256,13 @@ impl DataLogger {
             return;
         }
 
-        let now = Instant::now();
-
-        // Check sample rate
-        let min_interval = Duration::from_secs_f64(1.0 / self.sample_rate);
-        if let Some(last) = self.last_sample {
-            if now.duration_since(last) < min_interval {
-                return;
-            }
-        }
-
         let timestamp = self
             .start_time
-            .map(|start| now.duration_since(start))
+            .map(|start| start.elapsed())
             .unwrap_or_default();
+        if !self.pace.take(timestamp) {
+            return;
+        }
 
         let entry = LogEntry::new(timestamp, values);
 
@@ -285,7 +289,6 @@ impl DataLogger {
             self.tail.pop_front();
         }
         self.tail.push_back(entry);
-        self.last_sample = Some(now);
     }
 
     /// Rows dropped for having the wrong column count (a torn serial read).
@@ -339,12 +342,12 @@ impl DataLogger {
                 let path = dir.join(format!("{name}.ltlog"));
                 if self.start_streaming(&path).is_ok() {
                     self.start_time = Some(Instant::now());
-                    self.last_sample = None;
+                    self.restart_pace();
                     return;
                 }
             }
             self.start_time = Some(Instant::now());
-            self.last_sample = None;
+            self.restart_pace();
         } else {
             self.start_time = None;
         }
@@ -457,6 +460,18 @@ mod tests {
         if let Some(dir) = path.parent() {
             let _ = std::fs::remove_dir_all(dir);
         }
+    }
+
+    /// The default 20 Hz of a 20 Hz stream: a reading a hair early is kept.
+    #[test]
+    fn a_reading_a_little_early_is_still_recorded() {
+        let mut logger = DataLogger::new(vec!["rpm".into()]);
+        logger.set_sample_rate(5.0);
+        logger.start();
+        logger.record(vec![1.0]);
+        std::thread::sleep(Duration::from_millis(150));
+        logger.record(vec![2.0]);
+        assert_eq!(logger.entry_count(), 2);
     }
 
     #[test]

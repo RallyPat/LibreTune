@@ -5,10 +5,12 @@
 pub mod analysis;
 pub mod dyno;
 pub mod events;
+mod fields;
 pub mod format;
 pub mod lens;
 pub mod ltlog;
 pub mod mlg;
+pub mod pace;
 mod playback;
 mod recorder;
 pub mod view;

@@ -3,6 +3,7 @@
 //! Parses dynamometer run data from CSV files and computes power/torque curves.
 //! Supports overlay on VE table views for visual correlation.
 
+use super::fields::{number, separator, split};
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::Path;
@@ -12,9 +13,9 @@ use std::path::Path;
 pub struct DynoDataPoint {
     /// Engine RPM at this sample
     pub rpm: f64,
-    /// Horsepower (if available)
+    /// Horsepower (if available), whatever unit the file had it in
     pub hp: Option<f64>,
-    /// Torque in ft-lbs (if available)
+    /// Torque in lb·ft (if available), whatever unit the file had it in
     pub torque: Option<f64>,
     /// AFR at this point (if available)
     pub afr: Option<f64>,
@@ -115,94 +116,7 @@ impl DynoRun {
 
     /// Parse a dyno CSV file with auto-detection of columns
     pub fn from_csv<P: AsRef<Path>>(path: P, name: impl Into<String>) -> io::Result<Self> {
-        let content = std::fs::read_to_string(path.as_ref())?;
-        let name = name.into();
-
-        // Try to auto-detect column mapping from headers
-        let lines: Vec<&str> = content.lines().collect();
-        if lines.is_empty() {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "Empty CSV file"));
-        }
-
-        // Parse header line
-        let headers: Vec<String> = parse_csv_line(lines[0])
-            .iter()
-            .map(|s| s.to_lowercase().trim().to_string())
-            .collect();
-
-        let col_map = auto_detect_columns(&headers)?;
-
-        // Parse data lines
-        let mut run = DynoRun::new(name, "#4fc3f7");
-        run.source_file = Some(path.as_ref().to_string_lossy().to_string());
-
-        for line in &lines[1..] {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-
-            let fields = parse_csv_line(line);
-            if fields.len() <= col_map.rpm_col {
-                continue;
-            }
-
-            let rpm: f64 = match fields[col_map.rpm_col].trim().parse() {
-                Ok(v) => v,
-                Err(_) => continue,
-            };
-
-            // Skip unreasonable RPM values
-            if !(100.0..=20000.0).contains(&rpm) {
-                continue;
-            }
-
-            let hp = col_map
-                .hp_col
-                .and_then(|c| fields.get(c))
-                .and_then(|s| s.trim().parse().ok());
-
-            let torque = col_map
-                .torque_col
-                .and_then(|c| fields.get(c))
-                .and_then(|s| s.trim().parse().ok());
-
-            let afr = col_map
-                .afr_col
-                .and_then(|c| fields.get(c))
-                .and_then(|s| s.trim().parse().ok());
-
-            let boost = col_map
-                .boost_col
-                .and_then(|c| fields.get(c))
-                .and_then(|s| s.trim().parse().ok());
-
-            let time = col_map
-                .time_col
-                .and_then(|c| fields.get(c))
-                .and_then(|s| s.trim().parse().ok());
-
-            run.data.push(DynoDataPoint {
-                rpm,
-                hp,
-                torque,
-                afr,
-                boost,
-                time,
-            });
-        }
-
-        // Sort by RPM
-        run.data.sort_by(|a, b| {
-            a.rpm
-                .partial_cmp(&b.rpm)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-
-        // Compute peaks
-        run.compute_peaks();
-
-        Ok(run)
+        Self::read(path.as_ref(), name.into(), None)
     }
 
     /// Parse from pre-mapped CSV with explicit column mapping
@@ -211,51 +125,60 @@ impl DynoRun {
         name: impl Into<String>,
         col_map: &DynoColumnMap,
     ) -> io::Result<Self> {
-        let content = std::fs::read_to_string(path.as_ref())?;
-        let lines: Vec<&str> = content.lines().collect();
+        Self::read(path.as_ref(), name.into(), Some(col_map))
+    }
+
+    fn read(path: &Path, name: String, col_map: Option<&DynoColumnMap>) -> io::Result<Self> {
+        let content = read_text(path)?;
+        let mut lines = content.lines();
+        let header = lines
+            .next()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Empty CSV file"))?;
+        let sep = separator(header, lines.clone());
+        let headers = split(header, sep);
+        let found;
+        let col_map = match col_map {
+            Some(map) => map,
+            None => {
+                found = auto_detect_columns(&headers)?;
+                &found
+            }
+        };
 
         let mut run = DynoRun::new(name, "#4fc3f7");
-        run.source_file = Some(path.as_ref().to_string_lossy().to_string());
+        run.source_file = Some(path.to_string_lossy().to_string());
 
-        // Skip header line
-        for line in lines.iter().skip(1) {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
+        // The unit is in the column's name, or in a row of units under it.
+        let unit = |fields: &[String], col: Option<usize>, find: fn(&str) -> Option<f64>| {
+            col.and_then(|c| fields.get(c)).and_then(|f| find(f))
+        };
+        let mut to_hp = unit(&headers, col_map.hp_col, power_unit);
+        let mut to_lb_ft = unit(&headers, col_map.torque_col, torque_unit);
+
+        for line in lines {
+            if line.trim().is_empty() || line.trim_start().starts_with('#') {
                 continue;
             }
-
-            let fields = parse_csv_line(line);
-            if fields.len() <= col_map.rpm_col {
+            let fields = split(line, sep);
+            let value = |col: Option<usize>| fields.get(col?).and_then(|f| number(f, sep));
+            let Some(rpm) = value(Some(col_map.rpm_col)) else {
+                if run.data.is_empty() {
+                    to_hp = to_hp.or_else(|| unit(&fields, col_map.hp_col, power_unit));
+                    to_lb_ft = to_lb_ft.or_else(|| unit(&fields, col_map.torque_col, torque_unit));
+                }
                 continue;
-            }
-
-            let rpm: f64 = match fields[col_map.rpm_col].trim().parse() {
-                Ok(v) if (100.0..=20000.0).contains(&v) => v,
-                _ => continue,
             };
-
+            // Skip unreasonable RPM values
+            if !(100.0..=20000.0).contains(&rpm) {
+                continue;
+            }
             run.data.push(DynoDataPoint {
                 rpm,
-                hp: col_map
-                    .hp_col
-                    .and_then(|c| fields.get(c))
-                    .and_then(|s| s.trim().parse().ok()),
-                torque: col_map
-                    .torque_col
-                    .and_then(|c| fields.get(c))
-                    .and_then(|s| s.trim().parse().ok()),
-                afr: col_map
-                    .afr_col
-                    .and_then(|c| fields.get(c))
-                    .and_then(|s| s.trim().parse().ok()),
-                boost: col_map
-                    .boost_col
-                    .and_then(|c| fields.get(c))
-                    .and_then(|s| s.trim().parse().ok()),
-                time: col_map
-                    .time_col
-                    .and_then(|c| fields.get(c))
-                    .and_then(|s| s.trim().parse().ok()),
+                hp: value(col_map.hp_col).map(|v| v * to_hp.unwrap_or(1.0)),
+                torque: value(col_map.torque_col).map(|v| v * to_lb_ft.unwrap_or(1.0)),
+                afr: value(col_map.afr_col),
+                boost: value(col_map.boost_col),
+                time: value(col_map.time_col),
             });
         }
 
@@ -434,7 +357,11 @@ impl DynoComparison {
 
 // ===== The chart =====
 
-/// The units a dyno chart is drawn in. Files are read as hp and lb·ft.
+/// kW in one hp, and Nm in one lb·ft.
+const KW_PER_HP: f64 = 0.745_699_9;
+const NM_PER_LB_FT: f64 = 1.355_818;
+
+/// The units a dyno chart is drawn in. Runs are kept in hp and lb·ft.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DynoUnits {
@@ -452,19 +379,19 @@ impl DynoUnits {
         }
     }
 
-    /// Power read from a file (hp) in these units.
+    /// A run's power (hp) in these units.
     pub fn power(self, hp: f64) -> f64 {
         match self {
             DynoUnits::HpLbFt => hp,
-            DynoUnits::KwNm => hp * 0.745_699_9,
+            DynoUnits::KwNm => hp * KW_PER_HP,
         }
     }
 
-    /// Torque read from a file (lb·ft) in these units.
+    /// A run's torque (lb·ft) in these units.
     pub fn torque(self, lb_ft: f64) -> f64 {
         match self {
             DynoUnits::HpLbFt => lb_ft,
-            DynoUnits::KwNm => lb_ft * 1.355_818,
+            DynoUnits::KwNm => lb_ft * NM_PER_LB_FT,
         }
     }
 }
@@ -598,24 +525,60 @@ pub fn difference_chart(cmp: &DynoComparison, units: DynoUnits) -> DifferenceCha
 
 // ===== Helpers =====
 
-/// Parse a CSV line handling quoted fields
-fn parse_csv_line(line: &str) -> Vec<String> {
-    let mut fields = Vec::new();
-    let mut current = String::new();
-    let mut in_quotes = false;
+/// A file's text; not every dyno's software writes UTF-8.
+fn read_text(path: &Path) -> io::Result<String> {
+    let text = String::from_utf8_lossy(&std::fs::read(path)?).into_owned();
+    Ok(match text.strip_prefix('\u{feff}') {
+        Some(rest) => rest.to_string(),
+        None => text,
+    })
+}
 
-    for ch in line.chars() {
-        match ch {
-            '"' => in_quotes = !in_quotes,
-            ',' | '\t' if !in_quotes => {
-                fields.push(current.clone());
-                current.clear();
-            }
-            _ => current.push(ch),
-        }
+/// The words of a column's name or unit: "Power_kW (SAE)" is power, kw, sae.
+fn words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// What turns a column's power into hp, when its name or unit says one:
+/// kW, or the metric horsepower (PS, CV) of 735.5 W.
+fn power_unit(text: &str) -> Option<f64> {
+    let words = words(text);
+    let any = |f: &dyn Fn(&str) -> bool| words.iter().any(|w| f(w));
+    let hp = any(&|w| w.ends_with("hp") || w == "horsepower");
+    if any(&|w| w.ends_with("kw") || w.starts_with("kilowatt")) {
+        Some(1.0 / KW_PER_HP)
+    } else if hp && !any(&|w| w == "metric") {
+        Some(1.0)
+    } else if hp || any(&|w| matches!(w, "ps" | "cv")) {
+        Some(0.735_498_75 / KW_PER_HP)
+    } else {
+        None
     }
-    fields.push(current);
-    fields
+}
+
+/// What turns a column's torque into lb·ft, when its name or unit says one:
+/// Nm, or kg·m.
+fn torque_unit(text: &str) -> Option<f64> {
+    let words = words(text);
+    let pair = |a: &str, b: &str| words.windows(2).any(|w| w[0] == a && w[1] == b);
+    let any = |f: &dyn Fn(&str) -> bool| words.iter().any(|w| f(w));
+    if any(&|w| w.ends_with("nm") || w.starts_with("newton")) || pair("n", "m") {
+        Some(1.0 / NM_PER_LB_FT)
+    } else if any(&|w| matches!(w, "kgm" | "kgfm" | "mkg")) || pair("kg", "m") || pair("kgf", "m") {
+        Some(9.806_65 / NM_PER_LB_FT)
+    } else if any(&|w| matches!(w, "ftlb" | "ftlbs" | "lbft" | "lbsft"))
+        || ["lb", "lbs", "lbf"]
+            .iter()
+            .any(|lb| pair("ft", lb) || pair(lb, "ft"))
+    {
+        Some(1.0)
+    } else {
+        None
+    }
 }
 
 /// Auto-detect CSV columns from header names
@@ -636,7 +599,8 @@ fn auto_detect_columns(headers: &[String]) -> io::Result<DynoColumnMap> {
                 || h.contains("horsepower")
                 || h.contains("power")
                 || h.contains("whp")
-                || h.contains("bhp"))
+                || h.contains("bhp")
+                || power_unit(&h).is_some())
         {
             hp_col = Some(i);
         } else if torque_col.is_none()
@@ -644,7 +608,7 @@ fn auto_detect_columns(headers: &[String]) -> io::Result<DynoColumnMap> {
                 || h.contains("tq")
                 || h.contains("ft-lb")
                 || h.contains("ftlb")
-                || h.contains("nm"))
+                || torque_unit(&h).is_some())
         {
             torque_col = Some(i);
         } else if afr_col.is_none()
@@ -743,12 +707,12 @@ where
 
 /// Detect CSV headers from file content without parsing all data
 pub fn detect_csv_headers<P: AsRef<Path>>(path: P) -> io::Result<Vec<String>> {
-    let content = std::fs::read_to_string(path)?;
-    let first_line = content
-        .lines()
+    let content = read_text(path.as_ref())?;
+    let mut lines = content.lines();
+    let header = lines
         .next()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Empty file"))?;
-    Ok(parse_csv_line(first_line))
+    Ok(split(header, separator(header, lines)))
 }
 
 #[cfg(test)]
@@ -1082,12 +1046,55 @@ mod tests {
         }
     }
 
+    fn read(text: &str) -> DynoRun {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("run.csv");
+        std::fs::write(&path, text).unwrap();
+        DynoRun::from_csv(&path, "run").unwrap()
+    }
+
+    /// The same 100 kW and 200 Nm pull, as different dynos write it.
     #[test]
-    fn test_parse_csv_line() {
-        let line = "1000,50.5,\"quoted,value\",14.7";
-        let fields = parse_csv_line(line);
-        assert_eq!(fields.len(), 4);
-        assert_eq!(fields[0], "1000");
-        assert_eq!(fields[2], "quoted,value");
+    fn a_files_units_are_respected_wherever_it_says_them() {
+        for text in [
+            "RPM,Power (kW),Torque (Nm)\n5000,100,200\n",
+            "rpm,kW,Nm\n5000,100,200\n",
+            "Engine_RPM,Wheel_kW,Torque_N-m\n5000,100,200\n",
+            "RPM;Leistung [kW];Drehmoment [N·m]\n5000;100,0;200,0\n",
+            "RPM\tPower\tTorque\n1/min\tkW\tNm\n5000\t100\t200\n",
+            "RPM,PS,Torque kgf.m\n5000,135.962,20.394\n",
+            "RPM,WHP,Torque (ft-lbs)\n5000,134.102,147.512\n",
+            "RPM,Power,Torque\n5000,134.102,147.512\n",
+        ] {
+            let run = read(text);
+            let p = &run.data[0];
+            let (hp, tq) = (p.hp.expect(text), p.torque.expect(text));
+            assert!((hp - 134.102).abs() < 0.01, "{hp} hp from {text}");
+            assert!((tq - 147.512).abs() < 0.01, "{tq} lb·ft from {text}");
+            assert_eq!(run.peak_hp.unwrap().0, hp);
+            // Drawn in kW and Nm, it is what the file said.
+            assert!((DynoUnits::KwNm.power(hp) - 100.0).abs() < 0.01);
+            assert!((DynoUnits::KwNm.torque(tq) - 200.0).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn a_missing_value_leaves_the_others_in_their_columns() {
+        let run = read("RPM,HP,Torque,AFR\n3000,,150,12.5\n4000,120,,12.6\n");
+        assert_eq!(run.data.len(), 2);
+        assert_eq!((run.data[0].hp, run.data[0].torque), (None, Some(150.0)));
+        assert_eq!((run.data[1].hp, run.data[1].torque), (Some(120.0), None));
+        assert_eq!(run.data[1].afr, Some(12.6));
+    }
+
+    #[test]
+    fn psi_and_plain_words_are_no_power_or_torque_unit() {
+        for text in ["Boost (psi)", "Environment", "Power", "RPM", "Time"] {
+            assert_eq!(
+                (power_unit(text), torque_unit(text)),
+                (None, None),
+                "{text}"
+            );
+        }
     }
 }

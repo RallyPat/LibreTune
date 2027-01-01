@@ -5,12 +5,14 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::connection::{get_conn_lock_holder, set_conn_lock_holder};
 use crate::events::Event;
 use crate::state::{AutoTuneLoadSource, StreamStats};
 use crate::{Backend, BackendResult};
 use libretune_core::autotune::{TuneTableKind, VEDataPoint};
+use libretune_core::datalog::pace::Pacer;
 use libretune_core::demo::DemoSimulator;
 
 /// Canonical dashboard channel names → ECU-specific output channel names.
@@ -216,6 +218,16 @@ pub async fn feed_data_logger(app_state: &Backend, data: &HashMap<String, f64>) 
         })
         .collect();
     logger.record(values);
+}
+
+/// How often the stream reads: every `usual`, or as often as a recording
+/// faster than that asks. `now`: how often it reads now, kept while the
+/// logger is busy.
+fn reading_period(app_state: &Backend, usual: Duration, now: Duration) -> Duration {
+    match app_state.data_logger.try_lock() {
+        Ok(logger) => logger.wants_every().map_or(usual, |p| p.min(usual)),
+        Err(_) => now,
+    }
 }
 
 /// Every channel name [`take_sample`] looks a reading up by, besides the
@@ -741,7 +753,10 @@ impl Backend {
         let app_state = Arc::clone(self);
 
         let handle = tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(tokio::time::Duration::from_millis(interval));
+            let usual = Duration::from_millis(interval);
+            let mut ticker = tokio::time::interval(usual);
+            let mut period = usual;
+            let mut frames = Pacer::new(usual);
 
             // For demo mode, create a simulator
             let mut demo_simulator: Option<DemoSimulator> = None;
@@ -845,9 +860,26 @@ impl Backend {
             let mut local_ticks_error: u64 = 0;
             loop {
                 ticker.tick().await;
-                tick_count += 1;
-                local_ticks_total += 1;
-                if tick_count.is_multiple_of(20) {
+                let wanted = reading_period(&app_state, usual, period);
+                if wanted != period {
+                    period = wanted;
+                    ticker = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+                    if period < usual {
+                        // A link too slow for it leaves room for the other
+                        // commands instead of being read without a pause.
+                        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    }
+                    frames = Pacer::new(usual);
+                }
+                // Recording faster than the stream: the readings in between
+                // are the log's alone. The screen, AutoTune and the counters
+                // keep their pace.
+                let log_only = period < usual && !frames.take(start_time.elapsed());
+                if !log_only {
+                    tick_count += 1;
+                    local_ticks_total += 1;
+                }
+                if !log_only && tick_count.is_multiple_of(20) {
                     // Math channels are user-editable mid-session, so the filter is
                     // recomputed here too - it is a few dozen short strings against
                     // the hundreds of clones the unfiltered build would do.
@@ -938,6 +970,11 @@ impl Backend {
                             }
                         }
 
+                        if log_only {
+                            feed_data_logger(&app_state, &data).await;
+                            continue;
+                        }
+
                         app_state.host.emit(Event::RealtimeUpdate(data.clone()));
 
                         // Hand the tick to Discord Rich Presence (a cheap
@@ -991,6 +1028,7 @@ impl Backend {
                                 }
                                 set_conn_lock_holder("(none)");
                             }
+                            Err(_) if log_only => continue,
                             Err(_) => {
                                 // Connection lock is busy (another command is using it) — skip this tick
                                 if tick_count <= 25 || tick_count.is_multiple_of(20) {
@@ -1014,6 +1052,9 @@ impl Backend {
                             }
                         }
                     } // conn lock released via try_lock drop
+                    if log_only && raw_result.is_err() {
+                        continue; // the next frame says so
+                    }
 
                     // Diagnostic logging for raw result
                     match &raw_result {
@@ -1131,6 +1172,11 @@ impl Backend {
                             }
 
                             apply_channel_aliases(&mut data);
+
+                            if log_only {
+                                feed_data_logger(&app_state, &data).await;
+                                continue;
+                            }
 
                             // Sanitize NaN/Infinity for the emit only — serde_json cannot
                             // serialize these. `data` stays untouched so AutoTune and the
@@ -1439,6 +1485,40 @@ mod stream_tests {
         assert_eq!(stats.interval_ms, 10);
         assert_ne!(stats.transfer_mode, "Demo");
         assert!(stats.started_at_ms > 0);
+    }
+
+    /// A log at 50 or 100 Hz used to get only the stream's own 20 readings a
+    /// second. The screen and AutoTune still get those, no more.
+    #[tokio::test]
+    async fn a_fast_recording_reads_the_ecu_faster_than_the_screen_is_fed() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, host, _dir) = stream_session().await;
+        let simulator = connect_simulator(&session).await;
+        idle(&simulator);
+        {
+            let mut logger = session.data_logger.lock().await;
+            *logger = DataLogger::new(vec!["rpm".into()]);
+            logger.set_sample_rate(50.0);
+            logger.start();
+        }
+        session.start_realtime_stream(Some(200)).await.unwrap();
+        wait_for_event(&host, frame).await;
+        // Until ten frames, however slow the machine.
+        for _ in 0..1000 {
+            if frames(&host) >= 10 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        session.stop_realtime_stream().await.unwrap();
+
+        let shown = frames(&host);
+        let logged = session.data_logger.lock().await.entry_count();
+        assert!(shown >= 10, "{shown} frames");
+        assert!(
+            logged >= shown * 3,
+            "{logged} samples logged over {shown} frames"
+        );
     }
 
     #[tokio::test]

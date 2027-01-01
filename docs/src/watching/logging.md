@@ -18,10 +18,10 @@ Press **Space**, or **ECU › Add Marker**, while recording to mark a moment: a 
 
 ## Sample rate and channels
 
-20 samples a second is a good rate for tuning. Higher rates catch quicker changes and make bigger files.
+20 samples a second is a good rate for tuning. Higher rates catch quicker changes and make bigger files: the ECU is then asked that often while you record. A slow link may not keep up, and the log has fewer samples than asked for.
 
 **Settings › Data logging** chooses which channels are recorded, saves a CSV beside each log if you want one, and can ask for a name when a log stops.
 
 ## Opening logs from elsewhere
 
-**Open a log file…** reads LibreTune's own `.ltlog`, and `.csv`, `.mlg`, `.msl` and `.log` files from other programs.
+**Open a log file…** reads LibreTune's own `.ltlog`, and `.csv`, `.mlg`, `.msl` and `.log` files from other programs. A `.csv` starts with a `Time` column; its columns can be separated by commas, semicolons or tabs, with a decimal point or comma. An empty field shows as a gap.

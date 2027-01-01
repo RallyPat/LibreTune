@@ -232,16 +232,23 @@ pub fn read_ltlog_schema<P: AsRef<Path>>(path: P) -> io::Result<LtlogSchema> {
 
 /// Visit every sample without accumulating the log. RAM is one compressed
 /// block (~128 rows) plus whatever the callback keeps.
-pub fn visit_ltlog<P, F>(path: P, mut visit: F) -> io::Result<LtlogSchema>
+pub fn visit_ltlog<P, F>(path: P, visit: F) -> io::Result<LtlogSchema>
 where
     P: AsRef<Path>,
     F: FnMut(&LogEntry) -> io::Result<()>,
 {
-    let mut r = BufReader::new(File::open(path)?);
-    let schema = read_header(&mut r)?;
+    visit_samples(&mut BufReader::new(File::open(path)?), visit)
+}
+
+fn visit_samples<R, F>(r: &mut R, mut visit: F) -> io::Result<LtlogSchema>
+where
+    R: Read + Seek,
+    F: FnMut(&LogEntry) -> io::Result<()>,
+{
+    let schema = read_header(r)?;
     let n_channels = schema.channels.len();
     loop {
-        match read_next_block(&mut r, n_channels) {
+        match read_next_block(r, n_channels) {
             Ok(Some(block)) => {
                 for e in &block {
                     visit(e)?;
@@ -518,49 +525,55 @@ fn unpack_samples(n_channels: usize, raw: &[u8]) -> io::Result<Vec<LogEntry>> {
 
 /// Read one sample block, skipping junk until the next `LTBK` (or EOF / footer).
 ///
-/// On a bad CRC or decompress, seek one byte past the false sync and scan
-/// again so a corrupt length field cannot swallow the next real block.
+/// A block that doesn't check out (its lengths, checksum or contents) is
+/// scanned again from just past its sync, so a corrupt length can't swallow
+/// the good blocks after it.
 fn read_next_block<R: Read + Seek>(
     r: &mut R,
     n_channels: usize,
 ) -> io::Result<Option<Vec<LogEntry>>> {
     loop {
-        match find_sync(r, BLOCK_SYNC, FOOTER_SYNC)? {
+        match find_sync(r)? {
             SyncFound::Block => {}
             SyncFound::Footer | SyncFound::Eof => return Ok(None),
         }
         let after_sync = r.stream_position()?;
-        let raw_len = match r.read_u32::<LittleEndian>() {
-            Ok(v) => v as usize,
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
-            Err(e) => return Err(e),
-        };
-        let zlen = match r.read_u32::<LittleEndian>() {
-            Ok(v) => v as usize,
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
-            Err(e) => return Err(e),
-        };
-        let crc = match r.read_u32::<LittleEndian>() {
-            Ok(v) => v,
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
-            Err(e) => return Err(e),
-        };
-        if zlen > 64 * 1024 * 1024 || raw_len > 128 * 1024 * 1024 {
-            r.seek(SeekFrom::Start(after_sync.saturating_sub(3)))?;
-            continue;
+        if let Some(block) = read_block_body(r, n_channels)? {
+            return Ok(Some(block));
         }
-        let mut compressed = vec![0u8; zlen];
-        if r.read_exact(&mut compressed).is_err() {
-            return Ok(None);
-        }
-        if crc32fast::hash(&compressed) != crc {
-            continue;
-        }
-        let raw = match zstd::decode_all(compressed.as_slice()) {
-            Ok(v) if v.len() == raw_len => v,
-            _ => continue,
-        };
-        return Ok(Some(unpack_samples(n_channels, &raw)?));
+        r.seek(SeekFrom::Start(after_sync))?;
+    }
+}
+
+/// A block after its sync; `None` when it is damaged or cut off.
+fn read_block_body<R: Read>(r: &mut R, n_channels: usize) -> io::Result<Option<Vec<LogEntry>>> {
+    let mut head = [0u8; 12];
+    if !read_whole(r, &mut head)? {
+        return Ok(None);
+    }
+    let field = |i: usize| u32::from_le_bytes([head[i], head[i + 1], head[i + 2], head[i + 3]]);
+    let (raw_len, zlen, crc) = (field(0) as usize, field(4) as usize, field(8));
+    if zlen > 64 * 1024 * 1024 || raw_len > 128 * 1024 * 1024 {
+        return Ok(None);
+    }
+    let mut compressed = vec![0u8; zlen];
+    if !read_whole(r, &mut compressed)? || crc32fast::hash(&compressed) != crc {
+        return Ok(None);
+    }
+    match zstd::decode_all(compressed.as_slice()) {
+        Ok(raw) if raw.len() == raw_len => Ok(unpack_samples(n_channels, &raw).ok()),
+        _ => Ok(None),
+    }
+}
+
+/// Fill `buf`; `false` when the file ends first. One `read` may give fewer
+/// bytes than asked for in the middle of a file, so a short one is not the
+/// end of it.
+fn read_whole<R: Read>(r: &mut R, buf: &mut [u8]) -> io::Result<bool> {
+    match r.read_exact(buf) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
+        Err(e) => Err(e),
     }
 }
 
@@ -570,27 +583,34 @@ enum SyncFound {
     Eof,
 }
 
-fn find_sync<R: Read>(r: &mut R, block: &[u8; 4], footer: &[u8; 4]) -> io::Result<SyncFound> {
+/// Scan to the next block, or to a footer whose checksum is right (its four
+/// letters may also turn up inside a damaged block or a marker's text).
+fn find_sync<R: Read + Seek>(r: &mut R) -> io::Result<SyncFound> {
     let mut window = [0u8; 4];
-    match r.read(&mut window)? {
-        0 => return Ok(SyncFound::Eof),
-        1..=3 => return Ok(SyncFound::Eof),
-        _ => {}
+    if !read_whole(r, &mut window)? {
+        return Ok(SyncFound::Eof);
     }
     loop {
-        if &window == block {
+        if &window == BLOCK_SYNC {
             return Ok(SyncFound::Block);
         }
-        if &window == footer {
+        if &window == FOOTER_SYNC && footer_follows(r)? {
             return Ok(SyncFound::Footer);
         }
         window.copy_within(1.., 0);
-        let mut b = [0u8; 1];
-        match r.read(&mut b)? {
-            0 => return Ok(SyncFound::Eof),
-            _ => window[3] = b[0],
+        if !read_whole(r, &mut window[3..])? {
+            return Ok(SyncFound::Eof);
         }
     }
+}
+
+/// Whether a real footer follows its sync. Leaves `r` where it was.
+fn footer_follows<R: Read + Seek>(r: &mut R) -> io::Result<bool> {
+    let at = r.stream_position()?;
+    let mut rest = [0u8; 24];
+    let whole = read_whole(r, &mut rest)?;
+    r.seek(SeekFrom::Start(at))?;
+    Ok(whole && crc32fast::hash(&rest[..20]).to_le_bytes() == rest[20..])
 }
 
 fn write_marker<W: Write>(w: &mut W, time: Duration, text: &str) -> io::Result<()> {
@@ -621,7 +641,7 @@ pub fn read_ltlog_markers<P: AsRef<Path>>(path: P) -> io::Result<Vec<LogMarker>>
     }
     loop {
         let mut step = true;
-        if &window == FOOTER_SYNC {
+        if &window == FOOTER_SYNC && footer_follows(&mut r)? {
             break;
         }
         if &window == BLOCK_SYNC {
@@ -633,8 +653,13 @@ pub fn read_ltlog_markers<P: AsRef<Path>>(path: P) -> io::Result<Vec<LogMarker>>
                 Ok((raw, z))
             })();
             match lens {
-                Ok((raw, z)) if z <= 64 * 1024 * 1024 && raw <= 128 * 1024 * 1024 => {
-                    r.seek_relative(i64::from(z))?;
+                // Stepped over only when something of ours follows it: a
+                // damaged length would jump over the markers after it.
+                Ok((raw, z))
+                    if z <= 64 * 1024 * 1024
+                        && raw <= 128 * 1024 * 1024
+                        && sync_follows(&mut r, z)? =>
+                {
                     step = false;
                 }
                 // Not a real block: on from the byte after its sync.
@@ -658,16 +683,27 @@ pub fn read_ltlog_markers<P: AsRef<Path>>(path: P) -> io::Result<Vec<LogMarker>>
         }
         if step {
             window.copy_within(1.., 0);
-            let mut b = [0u8; 1];
-            if r.read(&mut b)? == 0 {
+            if !read_whole(&mut r, &mut window[3..])? {
                 break;
             }
-            window[3] = b[0];
         } else if r.read_exact(&mut window).is_err() {
             break;
         }
     }
     Ok(out)
+}
+
+/// Step over `len` bytes; whether a block, marker or footer starts there.
+/// Ends up at its start when one does.
+fn sync_follows(r: &mut BufReader<File>, len: u32) -> io::Result<bool> {
+    r.seek_relative(i64::from(len))?;
+    let mut next = [0u8; 4];
+    let found =
+        read_whole(r, &mut next)? && [BLOCK_SYNC, MARKER_SYNC, FOOTER_SYNC].contains(&&next);
+    if found {
+        r.seek_relative(-4)?;
+    }
+    Ok(found)
 }
 
 /// A marker after its sync; `None` when its checksum is wrong.
@@ -846,6 +882,97 @@ mod tests {
             read[BLOCK_SAMPLES - 1].values[0],
             (BLOCK_SAMPLES - 1) as f64
         );
+    }
+
+    /// Reads hand back as little as one byte, as a buffered file may anywhere.
+    struct OneByte<R>(R);
+    impl<R: Read> Read for OneByte<R> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = buf.len().min(1);
+            self.0.read(&mut buf[..n])
+        }
+    }
+    impl<R: Seek> Seek for OneByte<R> {
+        fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+            self.0.seek(to)
+        }
+    }
+
+    /// A read shorter than asked for was once taken for the end of the
+    /// file, so whether a long log opened whole was down to where its
+    /// blocks fell.
+    #[test]
+    fn short_reads_do_not_end_a_log_early() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("short.ltlog");
+        let entries: Vec<_> = (0..600).map(|i| sample(i * 10, vec![i as f64])).collect();
+        write_ltlog(&path, &schema(&["rpm"]), &entries).unwrap();
+        let mut n = 0;
+        let mut r = OneByte(File::open(&path).unwrap());
+        visit_samples(&mut r, |_| {
+            n += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(n, 600);
+    }
+
+    /// The same with a real file: a block's sync laid across the end of the
+    /// reader's buffer, at each place it can be split.
+    #[test]
+    fn a_block_across_the_read_buffers_end_is_read() {
+        const BUFFER: usize = 8 * 1024; // BufReader's own
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("split.ltlog");
+        let entries: Vec<_> = (0..4000)
+            .map(|i| sample(i * 50, vec![(i * 7919 % 6000) as f64]))
+            .collect();
+        let write = |pad: usize| {
+            let mut sch = schema(&["rpm"]);
+            sch.created_utc = "x".repeat(pad);
+            write_ltlog(&path, &sch, &entries).unwrap();
+            std::fs::read(&path).unwrap()
+        };
+        let bytes = write(0);
+        let mut at = 0;
+        while let Some(next) = find_nth(&bytes, BLOCK_SYNC, at + 1).filter(|n| *n < BUFFER - 3) {
+            at = next;
+        }
+        for split in 1..4 {
+            let pad = BUFFER - split - at;
+            let bytes = write(pad);
+            assert_eq!(&bytes[at + pad..][..4], BLOCK_SYNC);
+            assert_eq!(read_ltlog(&path).unwrap().1.len(), 4000, "{split} before");
+        }
+    }
+
+    /// A block with its length damaged loses only itself, even when the
+    /// length then points past the end of the file.
+    #[test]
+    fn a_corrupt_length_loses_only_its_own_block() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("len.ltlog");
+        let mut w = LtlogWriter::create(&path, &schema(&["rpm"])).unwrap();
+        for i in 0..5 * BLOCK_SAMPLES as u64 {
+            w.push(&sample(i * 10, vec![i as f64])).unwrap();
+        }
+        // Text that looks like the file's own marks ends nothing.
+        w.push_marker(Duration::from_secs(9), "LTFT LTBK").unwrap();
+        w.push(&sample(10_000, vec![1.0])).unwrap();
+        w.finish().unwrap();
+        let good = std::fs::read(&path).unwrap();
+        let second = {
+            let first = find_nth(&good, BLOCK_SYNC, 0).unwrap();
+            find_nth(&good, BLOCK_SYNC, first + 4).unwrap()
+        };
+        for zlen in [2_000u32, 60_000_000, u32::MAX] {
+            let mut bytes = good.clone();
+            bytes[second + 8..second + 12].copy_from_slice(&zlen.to_le_bytes());
+            std::fs::write(&path, &bytes).unwrap();
+            let (_, read) = read_ltlog(&path).unwrap();
+            assert_eq!(read.len(), 4 * BLOCK_SAMPLES + 1, "length {zlen}");
+            assert_eq!(read_ltlog_markers(&path).unwrap().len(), 1, "length {zlen}");
+        }
     }
 
     fn find_nth(hay: &[u8], needle: &[u8], start: usize) -> Option<usize> {
