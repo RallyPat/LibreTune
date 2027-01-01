@@ -50,6 +50,17 @@ relevant.
   completion, the underlines, the reference and the assistant fit that version.
   Offline, LibreTune's own list for that firmware is used.
 
+### 2026-12-25 — Resizing tables
+
+#### Fixed
+
+- **Set Table Size… is refused while the engine runs.** The cells, the axes
+  and the size reach the ECU one write at a time, so a running engine could
+  have been fuelled from the wrong cells in between. Undo and Redo are refused
+  too when they would change a table's size.
+- **Resizing needs the definition of the ECU's own firmware.** Another version
+  of the same firmware was enough, but it may not support the size.
+
 ### 2026-12-22 — A native app
 
 #### Changed
