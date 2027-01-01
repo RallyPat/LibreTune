@@ -69,6 +69,8 @@
     "burnWhy": "Not burned yet. Your changes are in the ECU's memory: they work now, but are lost when the ECU powers off. Burn keeps them.",
     "burnNothing": "Burn: nothing to burn. The ECU keeps every change so far.",
     "notBurned": "Not burned",
+    "tunesDiffer": "Different tune",
+    "tunesDifferWhy": "The ECU runs a different tune than this project. Click to pick which one to keep. Until then, nothing is changed in the ECU or burned.",
     "dashboard": "Dashboard",
     "dashboardTip": "Show the dashboard",
     "autotune": "AutoTune",

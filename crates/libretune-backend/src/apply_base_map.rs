@@ -1,8 +1,10 @@
 //! Apply base map command (extracted from lib.rs).
 
 use crate::events::{Event, TuneSource};
+use crate::history::final_writes;
 use crate::{Backend, BackendResult};
 use libretune_core::tune::{TuneCache, TuneFile};
+use std::collections::HashMap;
 
 impl Backend {
     /// Write a generated base map over the tune; one entry in the change
@@ -12,11 +14,52 @@ impl Backend {
         base_map: serde_json::Value,
     ) -> BackendResult<serde_json::Value> {
         use libretune_core::tune::history::Source;
+        self.check_in_step().await?;
         self.record_history(Source::You).await;
-        let applied = self.apply_base_map_inner(base_map).await;
+        let before = self.pages_now().await;
+        let mut applied = self.apply_base_map_inner(base_map).await;
+        let wrote = applied
+            .as_ref()
+            .is_ok_and(|a| a["applied"].as_array().is_some_and(|a| !a.is_empty()));
+        if wrote {
+            if let Err(e) = self.send_base_map(before).await {
+                applied = Err(format!(
+                    "The base map is in the project, but the ECU didn't take it: {e}"
+                )
+                .into());
+            }
+            // The UI reads the open tables and curves again.
+            self.host.emit(Event::TuneLoaded(TuneSource::BaseMap));
+        }
         self.record_history_as(Source::Reset, "Base map".into())
             .await;
         applied
+    }
+
+    /// With an ECU connected, write there what the base map changed since
+    /// `before`, as any edit does.
+    async fn send_base_map(&self, before: HashMap<u8, Vec<u8>>) -> BackendResult<()> {
+        use libretune_core::tune::history::{diff, Write};
+        if self.connection.lock().await.is_none() {
+            return Ok(());
+        }
+        let (old, new) = (
+            before.clone().into_iter().collect(),
+            self.pages_now().await.into_iter().collect(),
+        );
+        let writes: Vec<Write> = diff(&old, &new)
+            .into_iter()
+            .map(|c| Write {
+                page: c.page,
+                offset: c.offset,
+                bytes: c.after,
+            })
+            .collect();
+        let sent = self.put_bytes(&final_writes(&writes)).await;
+        if sent.is_err() {
+            self.tune_replaced(before).await;
+        }
+        sent
     }
 
     async fn apply_base_map_inner(
@@ -440,10 +483,6 @@ impl Backend {
 
         if applied.is_empty() {
             errors.push("No matching tables found in the loaded INI definition".to_string());
-        } else {
-            // Tell the frontend to re-fetch open tables/curves — `tune:loaded` is
-            // the established refresh signal (consumed by useTableCurveRefresh).
-            self.host.emit(Event::TuneLoaded(TuneSource::BaseMap));
         }
 
         let mut result = serde_json::Map::new();

@@ -380,7 +380,8 @@ impl Render for TuneDiff {
             .child(note(
                 "The ECU runs a tune that differs from this project's. LibreTune shows the \
                  project's until you pick. Use the ECU's: the project takes the ECU's \
-                 tune. Use the project's: LibreTune writes it to the ECU and burns it.",
+                 tune. Use the project's: LibreTune writes it to the ECU and burns it. Until \
+                 then, nothing is changed in the ECU or burned.",
                 &lt,
             ))
             .child(

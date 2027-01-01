@@ -47,6 +47,7 @@ impl Backend {
 
     /// Update a string-type constant
     pub async fn update_constant_string(&self, name: String, value: String) -> BackendResult<()> {
+        self.check_in_step().await?;
         // Snapshot only what we need from the definition, then drop the lock
         // before doing any ECU I/O below — holding it across a blocking
         // conn.write_memory() call starves every other command that needs the
@@ -181,7 +182,6 @@ impl Backend {
         *self.current_tune.lock().await = Some(project_msq);
         *self.current_tune_path.lock().await = Some(tune_path);
         *self.tune_modified.lock().await = false;
-        *self.tune_mismatch_snapshot.lock().await = None;
 
         self.host.emit(Event::TuneLoaded(TuneSource::Project));
 
@@ -195,12 +195,14 @@ impl Backend {
             // the user already runs. Interactive conflict resolution lives in
             // BurnDialog, which surfaces the same scan with an explicit
             // acknowledge-and-force checkbox before its own burn.
-            self.write_project_tune_to_ecu().await.map_err(|e| {
-                format!("Saved CurrentTune.msq, but failed to write to ECU: {}", e).into()
-            })
-        } else {
-            Ok(())
+            //
+            // Settled only once the ECU has it: until then the two differ.
+            self.write_project_tune_to_ecu()
+                .await
+                .map_err(|e| format!("Saved CurrentTune.msq, but failed to write to ECU: {}", e))?;
         }
+        *self.tune_mismatch_snapshot.lock().await = None;
+        Ok(())
     }
 
     /// Use ECU settings: overwrite CurrentTune.msq on disk with the ECU tune.

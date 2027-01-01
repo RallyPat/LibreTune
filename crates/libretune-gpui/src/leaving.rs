@@ -41,9 +41,10 @@ impl Question {
     }
 }
 
+/// Before quitting (`verb` "Quit") or closing the project (`verb` "Close").
 /// Only a connected ECU is asked about: the tune itself is kept in the
 /// project as it changes, so offline there is nothing to lose.
-pub fn question(state: TuneState) -> Option<Question> {
+pub fn question(state: TuneState, verb: &str) -> Option<Question> {
     if !state.unburned || !state.connected {
         return None;
     }
@@ -52,11 +53,19 @@ pub fn question(state: TuneState) -> Option<Question> {
         detail: "The ECU loses changes that aren't burned when it powers off. They are \
                  kept in the project either way."
             .into(),
-        answers: vec![
-            ("Burn and Quit", Answer::BurnAndQuit),
-            ("Quit Without Burning", Answer::Quit),
-            ("Cancel", Answer::Stay),
-        ],
+        answers: if verb == "Quit" {
+            vec![
+                ("Burn and Quit", Answer::BurnAndQuit),
+                ("Quit Without Burning", Answer::Quit),
+                ("Cancel", Answer::Stay),
+            ]
+        } else {
+            vec![
+                ("Burn and Close", Answer::BurnAndQuit),
+                ("Close Without Burning", Answer::Quit),
+                ("Cancel", Answer::Stay),
+            ]
+        },
     })
 }
 
@@ -65,6 +74,8 @@ pub fn question(state: TuneState) -> Option<Question> {
 pub enum Busy {
     /// Writing the ECU's flash: never left half done.
     Burning,
+    /// Writing new firmware: neither is that.
+    Flashing,
     AutoTune,
     Recording,
     Capturing,
@@ -78,6 +89,7 @@ impl Busy {
     pub fn what(self) -> &'static str {
         match self {
             Busy::Burning => "A burn is in progress",
+            Busy::Flashing => "Firmware is being written",
             Busy::AutoTune => "AutoTune is watching the engine",
             Busy::Recording => "A log is recording",
             Busy::Capturing => "A trigger capture is running",
@@ -90,6 +102,7 @@ impl Busy {
     pub fn badge(self) -> &'static str {
         match self {
             Busy::Burning => "Burning",
+            Busy::Flashing => "Writing firmware",
             Busy::AutoTune => "AutoTune is watching the engine",
             Busy::Recording => "Recording a log",
             Busy::Capturing => "Capturing",
@@ -103,7 +116,7 @@ impl Busy {
     pub fn ends_with_tab(self) -> bool {
         matches!(
             self,
-            Busy::AutoTune | Busy::Capturing | Busy::Listening | Busy::DelayTest
+            Busy::Flashing | Busy::AutoTune | Busy::Capturing | Busy::Listening | Busy::DelayTest
         )
     }
 
@@ -114,6 +127,7 @@ impl Busy {
                 "Wait for it to finish: a burn cut short can leave the ECU's \
                               settings half written."
             }
+            Busy::Flashing => "Wait for it to finish: an ECU with half its firmware doesn't start.",
             Busy::AutoTune => "Its proposals you haven't reviewed are lost.",
             Busy::Recording => "The log is kept up to now.",
             Busy::Capturing => "The capture is cut short and not saved.",
@@ -124,13 +138,14 @@ impl Busy {
 }
 
 /// Before quitting (`verb` "Quit") or closing a tab (`verb` "Close"):
-/// what is running, and whether to keep it or stop it. A burn running
-/// only lets you wait. `None` with nothing running.
+/// what is running, and whether to keep it or stop it. A burn or a firmware
+/// write only lets you wait. `None` with nothing running.
 pub fn busy_question(busy: &[Busy], verb: &str) -> Option<Question> {
-    if busy.contains(&Busy::Burning) {
+    let waited_for = [Busy::Flashing, Busy::Burning];
+    if let Some(work) = waited_for.into_iter().find(|w| busy.contains(w)) {
         return Some(Question {
-            message: Busy::Burning.what().into(),
-            detail: Busy::Burning.loses().into(),
+            message: work.what().into(),
+            detail: work.loses().into(),
             answers: vec![("OK", Answer::Stay)],
         });
     }
@@ -173,18 +188,23 @@ mod tests {
 
     #[test]
     fn leaving_asks_only_when_the_tune_is_not_burned() {
-        assert_eq!(question(TuneState::default()), None);
+        assert_eq!(question(TuneState::default(), "Quit"), None);
         let connected = TuneState {
             connected: true,
             unburned: false,
         };
-        assert_eq!(question(connected), None, "burned: just go");
+        assert_eq!(question(connected, "Quit"), None, "burned: just go");
 
-        let q = question(TuneState {
+        let changed = TuneState {
             connected: true,
             unburned: true,
-        })
-        .expect("asks");
+        };
+        let close = question(changed, "Close").expect("asks");
+        assert_eq!(
+            close.labels(),
+            ["Burn and Close", "Close Without Burning", "Cancel"]
+        );
+        let q = question(changed, "Quit").expect("asks");
         assert_eq!(
             q.labels(),
             ["Burn and Quit", "Quit Without Burning", "Cancel"]
@@ -194,10 +214,13 @@ mod tests {
         assert_eq!(q.answer(2), Answer::Stay);
         assert_eq!(q.answer(9), Answer::Stay, "a dismissed prompt stays");
 
-        let offline = question(TuneState {
-            connected: false,
-            unburned: true,
-        });
+        let offline = question(
+            TuneState {
+                connected: false,
+                unburned: true,
+            },
+            "Quit",
+        );
         assert_eq!(offline, None, "kept in the project, nothing to burn to");
     }
 
@@ -222,5 +245,13 @@ mod tests {
         assert_eq!(burn.message, "A burn is in progress");
         assert_eq!(burn.labels(), ["OK"], "no way to quit mid-burn");
         assert_eq!(burn.answer(0), Answer::Stay);
+
+        // Nor out of its tab, or the project.
+        for verb in ["Quit", "Close"] {
+            let flash = busy_question(&[Busy::Flashing], verb).expect("asks");
+            assert_eq!(flash.message, "Firmware is being written");
+            assert_eq!(flash.labels(), ["OK"]);
+        }
+        assert!(Busy::Flashing.ends_with_tab());
     }
 }

@@ -206,7 +206,7 @@ pub fn label(def: &EcuDefinition, changes: &[Change]) -> String {
 }
 
 /// `writes` as the bytes they leave, one write per run.
-fn final_writes(writes: &[Write]) -> Vec<Write> {
+pub(crate) fn final_writes(writes: &[Write]) -> Vec<Write> {
     let mut bytes = std::collections::BTreeMap::new();
     for w in writes {
         for (i, b) in w.bytes.iter().enumerate() {
@@ -411,6 +411,7 @@ impl Backend {
         &self,
         step: impl FnOnce(&mut History) -> Option<Vec<Write>>,
     ) -> BackendResult<bool> {
+        self.check_in_step().await?;
         self.record_history(Source::You).await;
         let writes = {
             let mut kept = self.history.lock().await;
@@ -430,7 +431,7 @@ impl Backend {
 
     /// Put bytes on the tune's pages: the cache, the tune file's pages and
     /// named values, and the ECU when one is connected.
-    async fn put_bytes(&self, writes: &[Write]) -> BackendResult<()> {
+    pub(crate) async fn put_bytes(&self, writes: &[Write]) -> BackendResult<()> {
         if writes.is_empty() {
             return Ok(());
         }

@@ -28,6 +28,7 @@ use gpui_kit::component::{h_flex, v_flex, Icon, Sizable as _, TitleBar};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use libretune_backend::channels::ChannelInfo;
+use libretune_backend::events::TuneSource;
 use libretune_backend::ini_meta::GaugeInfo;
 use libretune_backend::types::{ConnectionStatus, CurrentProjectInfo, SignatureMatchType};
 use libretune_backend::update_install::ReadyUpdate;
@@ -266,6 +267,9 @@ pub struct Workspace {
     /// Changes written to the ECU since the last burn: they go at
     /// key-off unless burned. The Burn button fills with the accent.
     unburned: bool,
+    /// The connected ECU runs a different tune than the project's, and the
+    /// user hasn't picked one: edits and burns wait for that.
+    tunes_differ: bool,
     menu_bar: Option<Entity<gpui_kit::component::menu::AppMenuBar>>,
 }
 
@@ -449,6 +453,7 @@ impl Workspace {
             leaving: false,
             burning: false,
             unburned: false,
+            tunes_differ: false,
             leave_confirmed: false,
             menu_bar: crate::keys::menu_bar(cx),
         }
@@ -534,6 +539,9 @@ impl Workspace {
                 .as_ref()
                 .filter(|v| v.read(cx).listening())
                 .map(|_| Busy::Listening),
+            Content::Tool { id } if id == views::FIRMWARE_TAB => {
+                self.flashing(cx).then_some(Busy::Flashing)
+            }
             Content::Log if self.recording() && self.views.logs.keys().min() == Some(&tab.copy) => {
                 Some(Busy::Recording)
             }
@@ -545,9 +553,20 @@ impl Workspace {
         self.logging.is_some_and(|(recording, _)| recording)
     }
 
+    /// Whether firmware is being written.
+    fn flashing(&self, cx: &App) -> bool {
+        self.views
+            .firmware
+            .as_ref()
+            .is_some_and(|(v, _)| v.read(cx).writing())
+    }
+
     /// Everything going on that quitting would cut short.
     fn work_running(&self, cx: &App) -> Vec<Busy> {
         let mut busy = Vec::new();
+        if self.flashing(cx) {
+            busy.push(Busy::Flashing);
+        }
         if self.burning {
             busy.push(Busy::Burning);
         }
@@ -602,7 +621,7 @@ impl Workspace {
                         v.update(cx, |v, cx| v.stop(cx));
                     }
                 }
-                Busy::Recording | Busy::Burning => {}
+                Busy::Recording | Busy::Burning | Busy::Flashing => {}
             }
         }
     }
@@ -819,9 +838,6 @@ impl Workspace {
                 eprintln!("[tune-diff] pages {:?}", pages.diff_pages);
                 let _ = pages;
                 let backend = self.backend.clone();
-                let this = cx.entity().downgrade();
-                let w = self.window;
-                let labels = menu_tree::target_labels(&self.nodes);
                 // A project just made for this ECU has only the definition's
                 // defaults: it takes the ECU's tune.
                 let new_project = std::mem::take(&mut self.take_ecu_tune);
@@ -861,11 +877,8 @@ impl Workspace {
                     .detach();
                     return;
                 }
-                cx.defer(move |cx| {
-                    let _ = w.update(cx, |_, window, cx| {
-                        crate::tune_diff::open(backend, labels, this, window, cx)
-                    });
-                });
+                self.check_tunes(cx);
+                self.open_tune_diff(cx);
             }
             UiEvent::Backend(libretune_backend::Event::SyncProgress(p)) => {
                 if !p.complete && self.link != Link::Idle {
@@ -873,9 +886,15 @@ impl Workspace {
                 }
             }
             UiEvent::Backend(
-                libretune_backend::Event::TuneLoaded(_)
-                | libretune_backend::Event::PageLoadingComplete,
+                event @ (libretune_backend::Event::TuneLoaded(_)
+                | libretune_backend::Event::PageLoadingComplete),
             ) => {
+                // Written to the ECU as any edit is.
+                if let libretune_backend::Event::TuneLoaded(TuneSource::BaseMap) = event {
+                    self.unburned |= self.ecu_connected();
+                    self.burn_changed(cx);
+                }
+                self.check_tunes(cx);
                 self.reload_all(cx);
                 self.refresh_undo(cx);
                 self.check_tune_values(cx);
@@ -934,8 +953,13 @@ impl Workspace {
     }
 
     /// Open the demo ECU or a project in place of whatever is open now.
-    /// If it fails, the welcome screen says why.
+    /// If it fails, the welcome screen says why. Asks first about work going
+    /// on and a tune that isn't burned.
     pub fn open(&mut self, opening: Opening, cx: &mut Context<Self>) {
+        self.before_closing(cx, |this, cx| this.open_now(opening, cx));
+    }
+
+    fn open_now(&mut self, opening: Opening, cx: &mut Context<Self>) {
         self.clear_session(cx);
         let message = match &opening {
             Opening::Demo => "Starting the demo ECU…",
@@ -1007,6 +1031,10 @@ impl Workspace {
         if self.welcome.is_some() || self.busy.is_some() {
             return;
         }
+        self.before_closing(cx, |this, cx| this.close_now(cx));
+    }
+
+    fn close_now(&mut self, cx: &mut Context<Self>) {
         let backend = self.backend.clone();
         self.clear_session(cx);
         if self.layout.demo {
@@ -1647,6 +1675,7 @@ impl Workspace {
             self.unburned = false;
             self.burn_changed(cx);
         }
+        self.check_tunes(cx);
         self.reload_all(cx);
         let message = if ecu {
             "The project now has the ECU's tune"
@@ -1657,6 +1686,93 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Whether the ECU runs a different tune than the project's, with
+    /// neither picked: for the status bar.
+    fn check_tunes(&mut self, cx: &mut Context<Self>) {
+        let differ = self
+            .backend
+            .run(|b| async move { b.ecu_tune_differs().await });
+        cx.spawn(async move |this, cx| {
+            if let Ok(differ) = differ.await {
+                let _ = this.update(cx, |this, cx| {
+                    if this.tunes_differ != differ {
+                        this.tunes_differ = differ;
+                        this.burn_changed(cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// What differs between the ECU's tune and the project's, to pick one.
+    fn open_tune_diff(&mut self, cx: &mut Context<Self>) {
+        let backend = self.backend.clone();
+        let labels = menu_tree::target_labels(&self.nodes);
+        let this = cx.entity().downgrade();
+        let w = self.window;
+        cx.defer(move |cx| {
+            let _ = w.update(cx, |_, window, cx| {
+                crate::tune_diff::open(backend, labels, this, window, cx)
+            });
+        });
+    }
+
+    /// Ask about what leaving the open project would cut short or lose: work
+    /// going on, then a tune that isn't burned. `then` runs once it's settled.
+    fn before_closing(
+        &mut self,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
+        let busy = self.work_running(cx);
+        let state = self.tune_state();
+        let work = leaving::busy_question(&busy, "Close");
+        let tune = leaving::question(state, "Close");
+        if work.is_none() && tune.is_none() {
+            then(self, cx);
+            return;
+        }
+        if self.leaving {
+            return;
+        }
+        self.leaving = true;
+        let backend = self.backend.clone();
+        let window = self.window;
+        cx.spawn(async move |this, cx| {
+            let mut go = true;
+            if let Some(question) = work {
+                go = ask(window, &question, cx).await == Answer::Quit;
+                if go {
+                    let _ = this.update(cx, |this, cx| this.stop_work(&busy, cx));
+                    if busy.contains(&Busy::Recording) {
+                        let _ = backend.run(|b| async move { b.stop_logging().await }).await;
+                    }
+                }
+            }
+            if let Some(question) = tune.filter(|_| go) {
+                go = burn_or_leave(&backend, window, &question, cx).await;
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.leaving = false;
+                if go {
+                    this.unburned = false;
+                    then(this, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// What leaving asks about the tune. While it differs from the ECU's
+    /// there is nothing of ours in the ECU to burn.
+    fn tune_state(&self) -> TuneState {
+        TuneState {
+            connected: self.ecu_connected(),
+            unburned: self.unburned && !self.tunes_differ,
+        }
+    }
+
     /// ECU › Disconnect: ask about an unburned tune first.
     pub fn disconnect(&mut self, cx: &mut Context<Self>) {
         if !self.ecu_connected() || self.link != Link::Idle {
@@ -1664,7 +1780,7 @@ impl Workspace {
         }
         let backend = self.backend.clone();
         let window = self.window;
-        let unburned = self.unburned;
+        let unburned = self.tune_state().unburned;
         cx.spawn(async move |this, cx| {
             if unburned {
                 let asked = window.update(cx, |_, window, cx| {
@@ -3901,10 +4017,7 @@ impl Workspace {
         self.leaving = true;
         let backend = self.backend.clone();
         let window = self.window;
-        let state = TuneState {
-            connected: self.ecu_connected(),
-            unburned: self.unburned,
-        };
+        let state = self.tune_state();
         let busy = self.work_running(cx);
         cx.spawn(async move |this, cx| {
             let mut go = true;
@@ -3916,35 +4029,8 @@ impl Workspace {
                     let _ = this.update(cx, |this, cx| this.stop_work(&busy, cx));
                 }
             }
-            if let Some(question) = leaving::question(state).filter(|_| go) {
-                go = match ask(window, &question, cx).await {
-                    Answer::Quit => true,
-                    Answer::Stay => false,
-                    Answer::BurnAndQuit => {
-                        let burned = backend
-                            .run(|b| async move { b.burn_to_ecu(None).await })
-                            .await
-                            .and_then(|r| r.map_err(String::from));
-                        match burned {
-                            Ok(()) => true,
-                            Err(e) => {
-                                let shown = window.update(cx, |_, window, cx| {
-                                    window.prompt(
-                                        PromptLevel::Critical,
-                                        "Burn failed",
-                                        Some(&e),
-                                        &["OK"],
-                                        cx,
-                                    )
-                                });
-                                if let Ok(answer) = shown {
-                                    let _ = answer.await;
-                                }
-                                false
-                            }
-                        }
-                    }
-                };
+            if let Some(question) = leaving::question(state, "Quit").filter(|_| go) {
+                go = burn_or_leave(&backend, window, &question, cx).await;
             }
             if go {
                 // Edits since the last autosave, and a recording finished
@@ -4005,6 +4091,11 @@ impl Workspace {
         let w = self.window;
         if !self.connected() {
             notify::toast(w, Toast::Warning, "Connect to an ECU to burn", cx);
+            return;
+        }
+        // It would keep a mix of two tunes: pick one first.
+        if self.tunes_differ {
+            self.open_tune_diff(cx);
             return;
         }
         self.burning = true;
@@ -5573,9 +5664,29 @@ impl Workspace {
                     .font_family(text::NUM_FONT)
                     .child(format!("{rate} Hz")),
             )
+            // The ECU has another tune: said until one is picked.
+            .when(self.tunes_differ && self.ecu_connected(), |bar| {
+                bar.child(
+                    pill(
+                        colors.warn,
+                        crate::i18n::t(cx, "common:bar.tunesDiffer"),
+                        true,
+                        &lt,
+                    )
+                    .text_color(colors.text)
+                    .id("status-tunes-differ")
+                    .cursor_pointer()
+                    .hover(|s| s.bg(colors.raised))
+                    .tooltip(|window, cx| {
+                        Tooltip::new(crate::i18n::t(cx, "common:bar.tunesDifferWhy"))
+                            .build(window, cx)
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.open_tune_diff(cx))),
+                )
+            })
             // Changes the ECU would lose at power-off: said where it's
             // seen, with why to burn on hover.
-            .when(self.unburned && self.ecu_connected(), |bar| {
+            .when(self.tune_state().unburned && self.ecu_connected(), |bar| {
                 bar.child(
                     pill(
                         colors.warn,
@@ -6605,6 +6716,7 @@ impl Workspace {
                 Ok(()) => {
                     this.unburned = false;
                     this.burn_changed(cx);
+                    this.check_tunes(cx);
                     this.reload_all(cx);
                     notify::toast(
                         this.window,
@@ -7453,6 +7565,35 @@ pub(crate) enum Closing {
     One(usize),
     /// Every tab but this one that isn't pinned.
     Others(usize),
+}
+
+/// Ask `question` about the unburned tune, and burn it if that's the answer.
+/// Whether to go on: not when the burn failed, which is said.
+async fn burn_or_leave(
+    backend: &BackendHandle,
+    window: AnyWindowHandle,
+    question: &Question,
+    cx: &mut AsyncApp,
+) -> bool {
+    match ask(window, question, cx).await {
+        Answer::Quit => return true,
+        Answer::Stay => return false,
+        Answer::BurnAndQuit => {}
+    }
+    let burned = backend
+        .run(|b| async move { b.burn_to_ecu(None).await })
+        .await
+        .and_then(|r| r.map_err(String::from));
+    let Err(e) = burned else {
+        return true;
+    };
+    let shown = window.update(cx, |_, window, cx| {
+        window.prompt(PromptLevel::Critical, "Burn failed", Some(&e), &["OK"], cx)
+    });
+    if let Ok(answer) = shown {
+        let _ = answer.await;
+    }
+    false
 }
 
 /// Ask `question` in the window; a dismissed prompt is its last answer

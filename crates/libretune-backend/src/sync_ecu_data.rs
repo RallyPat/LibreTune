@@ -10,7 +10,7 @@ use crate::{Backend, BackendResult};
 use libretune_core::tune::TuneFile;
 use std::collections::HashMap;
 
-async fn snapshot_baseline_pages(state: &Backend) -> HashMap<u8, Vec<u8>> {
+pub(crate) async fn snapshot_baseline_pages(state: &Backend) -> HashMap<u8, Vec<u8>> {
     let cache_guard = state.tune_cache.lock().await;
     if let Some(cache) = cache_guard.as_ref() {
         let mut snapshot = HashMap::new();

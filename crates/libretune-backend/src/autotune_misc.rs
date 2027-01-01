@@ -275,6 +275,7 @@ impl Backend {
     ///
     /// Returns: Nothing on success
     async fn send_autotune_recommendations_inner(&self, table_name: String) -> BackendResult<()> {
+        self.check_in_step().await?;
         let session_signature = {
             let config_guard = self.autotune_config.lock().await;
             config_guard
@@ -447,6 +448,7 @@ impl Backend {
     ///
     /// Returns: Nothing on success
     async fn burn_autotune_recommendations_inner(&self, table_name: String) -> BackendResult<()> {
+        self.check_in_step().await?;
         let session_signature = self
             .autotune_config
             .lock()

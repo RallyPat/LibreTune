@@ -39,6 +39,8 @@ impl Backend {
         table_name: String,
         second: Option<String>,
     ) -> BackendResult<()> {
+        // It corrects the values on screen from what the ECU's do.
+        self.check_in_step().await?;
         let setup = self.autotune_setup(table_name.clone()).await?;
         let second_locked = match &second {
             Some(s) => self.autotune_setup(s.clone()).await?.locked,

@@ -10,6 +10,8 @@ Cylinders, displacement and injector size; the fuel; natural, turbo or superchar
 
 The VE, ignition and AFR target tables, over the bins they have now, and the required fuel. It is one entry in [the history](../tune/history.md), so one Undo takes it all back.
 
+With an ECU connected they go to it as well, like any change. Burn to keep them.
+
 ## Afterwards
 
 1. Check that the ignition timing the ECU says is the timing at the crank, with a timing light.

@@ -163,6 +163,7 @@ impl Backend {
             has_tune: true,
         };
 
+        let before = self.pages_now().await;
         // Populate TuneCache from loaded tune data
         // This allows table operations to use cached data instead of reading from ECU
         {
@@ -273,6 +274,8 @@ impl Backend {
                 *self.current_tune_path.lock().await = Some(project_tune_path);
             }
         }
+
+        self.tune_replaced(before).await;
 
         // Emit event to notify UI that tune was loaded
         self.host.emit(Event::TuneLoaded(TuneSource::File));

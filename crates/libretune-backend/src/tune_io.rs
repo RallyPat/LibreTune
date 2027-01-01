@@ -216,6 +216,7 @@ impl Backend {
     ///
     /// Returns: Nothing on success
     async fn burn_to_ecu_inner(&self, force: Option<bool>) -> BackendResult<()> {
+        self.check_in_step().await?;
         if !force.unwrap_or(false) {
             let report = crate::pin_conflicts::scan_pin_conflicts(self).await?;
             if report.has_conflicts() {

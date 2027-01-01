@@ -56,6 +56,11 @@ pub async fn update_constant_internal(
     let endianness = def.endianness;
     drop(def_guard);
 
+    // PC variables stay in the project; the rest goes to the ECU.
+    if !constant.is_pc_variable {
+        state.check_in_step().await?;
+    }
+
     // Block assigning a pin that another output already uses (rusEFI Settings Error).
     if constant.data_type == libretune_core::ini::DataType::Bits {
         crate::pin_conflicts::deny_if_pin_conflict(state, &name, value).await?;

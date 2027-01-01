@@ -381,6 +381,7 @@ impl Backend {
             return Err("No curve values provided".to_string().into());
         }
 
+        self.check_in_step().await?;
         // Snapshot only what we need from the definition, then drop the lock
         // before doing any ECU I/O below — holding it across a blocking
         // conn.write_memory() call starves every other command that needs the

@@ -2,7 +2,7 @@
 
 ## Loading a tune
 
-**File › Load Tune…** (⌘O, Ctrl+O) replaces the project's tune with one from another project or from a file (`.msq` or `.json`). The tune you had is kept in the project's restore points first, and Undo brings it back.
+**File › Load Tune…** (⌘O, Ctrl+O) replaces the project's tune with one from another project or from a file (`.msq` or `.json`). The tune you had is kept in the project's restore points first, and Undo brings it back. With an ECU connected, LibreTune offers to write and burn the loaded tune. After **Not Now** the ECU still runs its own, and changes wait until you [pick one of the two](../getting-started/connecting.md#when-the-ecus-tune-is-different).
 
 With an ECU connected, LibreTune then asks whether to write the loaded tune to it.
 

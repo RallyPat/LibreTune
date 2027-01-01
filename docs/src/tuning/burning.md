@@ -17,4 +17,4 @@ Turning the ignition off without burning loses nothing for good: the project has
 - With the engine off, if you can. Some ECUs stop for a moment while they write.
 - Always before you turn the ignition off after a session.
 
-LibreTune asks if you quit or disconnect with changes that aren't burned.
+LibreTune asks if you quit, disconnect or close the project with changes that aren't burned.
