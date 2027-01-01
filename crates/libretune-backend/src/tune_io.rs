@@ -1,5 +1,6 @@
 //! Listing tune files, burning to the ECU, and the INI's controller commands.
 
+use crate::firmware_update::release_ecu;
 use crate::{Backend, BackendResult};
 use libretune_core::ini::{CommandPart, EcuDefinition};
 
@@ -238,9 +239,21 @@ impl Backend {
 
     /// Execute a controller command by name
     /// Resolves command chains and sends raw bytes to ECU
+    ///
+    /// The connection is closed after one that restarts the ECU into its
+    /// bootloader: over WiFi or a serial adapter no port goes away to tell,
+    /// and an update would take the ECU for running, and the board in DFU
+    /// mode for another one.
     pub async fn execute_controller_command(&self, command_name: String) -> BackendResult<()> {
         let bytes = resolve_controller_command(self, &command_name).await?;
-        Ok(send_controller_command_bytes(self, &bytes).await?)
+        send_controller_command_bytes(self, &bytes).await?;
+        if ["cmd_dfu", "cmd_openblt"]
+            .iter()
+            .any(|c| command_name.eq_ignore_ascii_case(c))
+        {
+            release_ecu(self).await;
+        }
+        Ok(())
     }
 }
 

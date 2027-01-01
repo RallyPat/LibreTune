@@ -25,6 +25,9 @@ pub enum Event {
     SettingsChanged(String),
     /// A line of a firmware update's progress log, as it happens.
     FirmwareUpdateLog(String),
+    /// The ECU was told to restart into its bootloader, and its connection
+    /// was closed.
+    EcuReleased,
     /// How far the AI assistant's turn has got.
     AgentProgress(crate::agent::AgentProgress),
     /// Another app proposed a Lua script over MCP: it waits for the Lua tab
@@ -156,6 +159,7 @@ impl Event {
             Event::HotkeysChanged => "settings:hotkeys_changed",
             Event::SettingsChanged(_) => "settings:changed",
             Event::FirmwareUpdateLog(_) => "firmware-update:log",
+            Event::EcuReleased => "ecu-released",
             Event::AgentProgress(_) => "agent:progress",
             Event::LuaProposed => "lua:proposed",
             Event::LoadAudit(_) => "project:load_audit",
@@ -187,6 +191,7 @@ impl Event {
             Event::HotkeysChanged => Value::Null,
             Event::SettingsChanged(key) => Value::from(key.as_str()),
             Event::FirmwareUpdateLog(line) => serde_json::json!({ "line": line }),
+            Event::EcuReleased => Value::Null,
             Event::AgentProgress(progress) => serde_json::to_value(progress).unwrap_or_default(),
             Event::LuaProposed => Value::Null,
             Event::LoadAudit(summary) => to_value(summary),
@@ -247,6 +252,7 @@ mod tests {
                 json!(null),
             ),
             (Event::LuaProposed, "lua:proposed", json!(null)),
+            (Event::EcuReleased, "ecu-released", json!(null)),
             (
                 Event::LoadAudit(LoadAuditSummary {
                     errors: 2,

@@ -118,6 +118,9 @@ impl Backend {
         // the store, or tear this connection down having already decided
         // demo mode was off.
         let _transition = self.connection_transition.lock().await;
+        // Asked once it is this connect's turn: an update may have started
+        // while it waited, and none starts now.
+        self.ports_free()?;
         let generation = self.connection_generation.load(Ordering::SeqCst);
 
         let has_factory = self.connection_factory.lock().await.is_some();

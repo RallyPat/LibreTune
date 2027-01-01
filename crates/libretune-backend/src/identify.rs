@@ -159,6 +159,7 @@ impl Backend {
     where
         F: FnOnce(&mut Connection) -> Result<(), ProtocolError> + Send + 'static,
     {
+        self.ports_free()?;
         let mut conn = crate::connect_to_ecu::handshake_on_thread(
             config,
             None,
@@ -213,6 +214,10 @@ impl Backend {
         };
         let mut outcome = Probe::Silent;
         for baud in speeds {
+            // The bootloader would take the question for a part of its update.
+            if let Err(why) = self.ports_free() {
+                return Probe::Failed(why);
+            }
             let (config, open) = reach(baud);
             let answer = crate::connect_to_ecu::handshake_on_thread(
                 config,
