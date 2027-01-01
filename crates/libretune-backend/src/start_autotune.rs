@@ -1,6 +1,7 @@
 //! Starting an AutoTune session, and reading the table axes and reference
 //! tables it is tuned against.
 
+use crate::autotune_mixture::MixtureSource;
 use crate::cache_read::read_raw_value;
 use crate::state::{
     algorithm_selects_tps_load, is_maf_channel_name, is_tps_channel_name, AutoTuneConfig,
@@ -416,6 +417,7 @@ pub fn resolve_reference_tables(
             ve_table: ve_table
                 .and_then(|t| read_table_z_values(def, cache, t.map.as_str(), t.x_size, t.y_size))
                 .unwrap_or_default(),
+            stoich: None,
         },
         target_afr_source,
     )
@@ -488,6 +490,11 @@ fn resolve_named_table(
         }
     }
     None
+}
+
+/// The tables of a session, the first and the second.
+pub(crate) fn session_tables<'a>(first: &'a str, second: &'a Option<String>) -> Vec<&'a str> {
+    std::iter::once(first).chain(second.as_deref()).collect()
 }
 
 /// Read a table's X and Y axis values.
@@ -1564,6 +1571,12 @@ impl Backend {
         lambda_delay_table_name: Option<String>,
         strict_lambda_match: Option<bool>,
     ) -> BackendResult<()> {
+        // A session that goes on keeps its proposals: those still standing.
+        self.settle_autotune().await;
+        // Before the tables are read: a cell changed in between is then seen.
+        let made_for = self
+            .autotune_owner_now(&session_tables(&table_name, &secondary_table_name))
+            .await;
         let config = self
             .autotune_session_config(
                 table_name,
@@ -1580,6 +1593,7 @@ impl Backend {
         let table_name = config.table_name.clone();
         let secondary_table_name = config.secondary_table_name.clone();
         let reference_tables = config.reference_tables.clone();
+        let secondary_reference_tables = config.secondary_reference_tables.clone();
         let strict = config.strict_lambda_match;
         let table_kind = config.table_kind;
 
@@ -1619,10 +1633,12 @@ impl Backend {
             config.secondary_y_bins.as_deref().unwrap_or(&[]),
         );
 
+        let mut owner = self.autotune_owner.lock().await;
+        *owner = made_for;
         *self.autotune_config.lock().await = Some(config);
 
         let mut guard = self.autotune_state.lock().await;
-        guard.set_reference_tables(reference_tables.clone());
+        guard.set_reference_tables(reference_tables);
         guard.set_strict_lambda_match(strict);
         let primary_continues = primary_same && guard.is_running;
         guard.table_name = Some(table_name.clone());
@@ -1640,7 +1656,7 @@ impl Backend {
         }
 
         let mut secondary_guard = self.autotune_secondary_state.lock().await;
-        secondary_guard.set_reference_tables(reference_tables);
+        secondary_guard.set_reference_tables(secondary_reference_tables);
         secondary_guard.set_strict_lambda_match(strict);
         let secondary_continues = secondary_same && secondary_guard.is_running;
         secondary_guard.table_name = secondary_table_name.clone();
@@ -1781,7 +1797,7 @@ impl Backend {
                             self.current_tune.lock().await.as_ref(),
                             cache,
                         );
-                        if algorithm_selects_tps_load(value) {
+                        if algorithm_selects_tps_load(value, &algorithm.bit_options) {
                             tracing::info!(
                                 value,
                                 "start_autotune: algorithm constant selects TPS load"
@@ -1910,6 +1926,14 @@ impl Backend {
             lambda_delay_table_name.as_deref(),
         );
 
+        let mixture = MixtureSource::new(
+            def,
+            cache,
+            self.current_tune.lock().await.as_ref(),
+            &reference_tables.target_afr_table,
+        );
+        reference_tables.stoich = mixture.scale(&reference_tables.target_afr_table);
+
         // Say which target the corrections are actually chasing. A flat target is a
         // legitimate mode, but silently substituting one for a table the tuner
         // believed was auto-discovered is how a session ends up leaning every
@@ -1932,22 +1956,55 @@ impl Backend {
         // synthesise one from the VE table. Transport delay ≈ exhaust volume /
         // flow, and flow ∝ rpm·load·VE, so the delay is long at idle and short at
         // high load. lambda_delay_ms anchors the low-flow end.
-        if settings.lambda_delay_flow_scaled && reference_tables.lambda_delay_table.is_empty() {
-            if let Some(table) = def.get_table_by_name_or_map(&table_name) {
-                if let Some(ve_z) =
-                    read_table_z_values(def, cache, table.map.as_str(), table.x_size, table.y_size)
-                {
-                    reference_tables.lambda_delay_table =
-                        libretune_core::autotune::compute_flow_scaled_delay_table(
-                            &ve_z,
-                            &x_bins,
-                            &y_bins,
-                            settings.lambda_delay_ms,
-                            settings.lambda_delay_floor_ms,
-                        );
-                }
+        let flow_scaled = |tables: &mut AutoTuneReferenceTables, x: &[f64], y: &[f64]| {
+            if settings.lambda_delay_flow_scaled
+                && tables.lambda_delay_table.is_empty()
+                && !tables.ve_table.is_empty()
+            {
+                tables.lambda_delay_table =
+                    libretune_core::autotune::compute_flow_scaled_delay_table(
+                        &tables.ve_table,
+                        x,
+                        y,
+                        settings.lambda_delay_ms,
+                        settings.lambda_delay_floor_ms,
+                    );
             }
-        }
+        };
+        flow_scaled(&mut reference_tables, &x_bins, &y_bins);
+
+        // The second table is corrected from its own cells, toward the target
+        // on its own axes: the first's would start its proposals from the
+        // first table's values.
+        let secondary_reference_tables = match (
+            secondary_table_name.as_deref(),
+            &secondary_x_bins,
+            &secondary_y_bins,
+        ) {
+            (Some(name), Some(x), Some(y)) => {
+                let (mut tables, _) = resolve_reference_tables(
+                    def,
+                    cache,
+                    name,
+                    target_afr_table_name.as_deref(),
+                    lambda_delay_table_name.as_deref(),
+                );
+                flow_scaled(&mut tables, x, y);
+                tables.stoich = reference_tables.stoich;
+                tables
+            }
+            _ => Default::default(),
+        };
+
+        // The caller's own choice of load source stands; otherwise the axis
+        // is read by the channel the definition names for it.
+        let axis_channel = |name: &str| {
+            def.get_table_by_name_or_map(name)
+                .filter(|_| load_source.is_none())
+                .and_then(|t| t.y_output_channel.clone())
+        };
+        let load_channel = axis_channel(&table_name);
+        let secondary_load_channel = secondary_table_name.as_deref().and_then(axis_channel);
 
         tracing::info!(
             resolved_load_source = ?resolved_load_source,
@@ -1974,6 +2031,8 @@ impl Backend {
             filters: filters.clone(),
             authority_limits: authority_limits.clone(),
             load_source: resolved_load_source,
+            load_channel,
+            secondary_load_channel,
             x_bins,
             y_bins,
             secondary_x_bins,
@@ -1981,8 +2040,10 @@ impl Backend {
             last_tps: None,
             last_timestamp_ms: None,
             reference_tables,
+            secondary_reference_tables,
             strict_lambda_match: strict,
             afr_channel,
+            mixture,
             table_kind,
         })
     }
@@ -2070,6 +2131,7 @@ mod session_tests {
     use crate::test_fixtures::{autotune_session, INI_SYMBOLS};
     use crate::Backend;
     use libretune_core::autotune::{AutoTuneFilters, AutoTuneSettings, TuneTableKind};
+    use std::collections::HashMap;
 
     async fn start_with(
         session: &Backend,
@@ -2255,5 +2317,102 @@ mod session_tests {
             .unwrap()
             .write_bytes(0, 79, &[1]);
         assert_eq!(load_source(&session).await, AutoTuneLoadSource::Tps);
+    }
+
+    /// Sixty samples of the engine at 3000 rpm and 60 kPa, 5 % lean, and
+    /// `extra`, as the stream feeds them.
+    async fn drive(session: &Backend, extra: &[(&str, f64)]) {
+        let mut data: HashMap<String, f64> = [
+            ("rpm", 3000.0),
+            ("map", 60.0),
+            ("tps", 20.0),
+            ("afr", 15.4),
+            ("coolant", 90.0),
+            ("ve", 50.0),
+        ]
+        .into_iter()
+        .chain(extra.iter().copied())
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        crate::realtime_stream::apply_channel_aliases(&mut data);
+        for i in 0..60 {
+            crate::realtime_stream::feed_autotune_data(session, &data, 1_000 + i * 50).await;
+        }
+    }
+
+    /// The cell each proposal is for, and the value it starts from.
+    async fn proposed(session: &Backend, table: &str) -> Vec<((usize, usize), f64)> {
+        let heat = session
+            .get_autotune_heatmap(Some(table.into()))
+            .await
+            .unwrap();
+        heat.iter()
+            .map(|e| ((e.cell_x, e.cell_y), e.beginning_value))
+            .collect()
+    }
+
+    /// The second table was given the first one's cells to correct: its
+    /// proposals started from the first table's values.
+    #[tokio::test]
+    async fn the_second_table_is_corrected_from_its_own_cells() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, _simulator, _dir) = autotune_session().await;
+        let settings = AutoTuneSettings {
+            lambda_delay_flow_scaled: true,
+            lambda_delay_ms: 200.0,
+            ..Default::default()
+        };
+        start_with(
+            &session,
+            "veTable1Tbl",
+            Some("veTable2Tbl"),
+            None,
+            settings,
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        drive(&session, &[]).await;
+        assert_eq!(proposed(&session, "veTable1Tbl").await, [((1, 1), 50.0)]);
+        assert_eq!(proposed(&session, "veTable2Tbl").await, [((1, 1), 60.0)]);
+        let config = session.autotune_config.lock().await;
+        let tables = &config.as_ref().unwrap().secondary_reference_tables;
+        assert_eq!(tables.ve_table, vec![vec![60.0; 4]; 4]);
+        assert_eq!(tables.lambda_delay_table.len(), 4, "its own delays");
+    }
+
+    /// Each table's load is the channel its own axis names, whatever that
+    /// comes from; without it (some logs) it is the guessed one.
+    #[tokio::test]
+    async fn each_tables_load_is_its_own_axis_channel() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, _host, _simulator, _dir) = autotune_session().await;
+        {
+            let mut def = session.definition.lock().await;
+            let tables = &mut def.as_mut().unwrap().tables;
+            for (table, channel) in [("veTable1Tbl", "fuelLoad"), ("veTable2Tbl", "fuelLoad2")] {
+                tables.get_mut(table).unwrap().y_output_channel = Some(channel.into());
+            }
+        }
+        let start = || {
+            start_with(
+                &session,
+                "veTable1Tbl",
+                Some("veTable2Tbl"),
+                None,
+                Default::default(),
+                Default::default(),
+            )
+        };
+        start().await.unwrap();
+        drive(&session, &[("fuelLoad", 90.0), ("fuelLoad2", 30.0)]).await;
+        assert_eq!(proposed(&session, "veTable1Tbl").await, [((1, 2), 50.0)]);
+        assert_eq!(proposed(&session, "veTable2Tbl").await, [((1, 0), 60.0)]);
+
+        session.stop_autotune().await.unwrap();
+        start().await.unwrap();
+        drive(&session, &[]).await;
+        assert_eq!(proposed(&session, "veTable1Tbl").await, [((1, 1), 50.0)]);
+        assert_eq!(proposed(&session, "veTable2Tbl").await, [((1, 1), 60.0)]);
     }
 }

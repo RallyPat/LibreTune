@@ -190,7 +190,8 @@ impl AutoTuneView {
                     cx.background_executor().timer(POLL).await;
                     continue;
                 };
-                // Proposals change only while it runs, or when it stops.
+                // Not only while it runs: a cell changed by hand loses its
+                // proposal, and another tune loaded loses them all.
                 let asked = this
                     .update(cx, |this, cx| (this.take_status(status, cx), this.heat_gen))
                     .ok();
@@ -427,13 +428,9 @@ impl AutoTuneView {
             // The tables may have been sent to: read them again.
             self.read_tables(cx);
         }
-        let read_heat = status.running || was_running || self.heat.is_empty();
         if self.status.as_ref() != Some(&status) {
             self.status = Some(status);
             cx.notify();
-        }
-        if !read_heat {
-            return Vec::new();
         }
         self.table
             .iter()
@@ -1491,10 +1488,16 @@ impl AutoTuneView {
         // The load in the unit of the table's own load axis, so it reads
         // like the cell it lands in.
         let load_units = table.map(|d| d.y_format.units.clone());
+        // On petrol's scale where the ECU gives it, as the targets and the
+        // proposals are: its own AFR is the fuel's (9 on E85).
+        let mixture = ["afrGasolineScale", "afr"]
+            .into_iter()
+            .find(|c| self.values.get(*c).is_some_and(|v| *v > 0.0))
+            .unwrap_or("afr");
         let lines = [
             ("RPM", "rpm".to_string(), None),
             ("Load", load_channel, load_units),
-            ("AFR", "afr".to_string(), None),
+            ("AFR", mixture.to_string(), None),
             ("Coolant", "coolant".to_string(), None),
         ];
         let rows = lines.into_iter().map(|(label, channel, unit)| {

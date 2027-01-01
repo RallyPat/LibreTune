@@ -48,6 +48,7 @@ impl Backend {
         drop(def_guard);
         self.stop_recording_on_definition_change().await;
         self.stop_streaming_on_definition_change().await;
+        self.drop_autotune().await;
 
         // Initialize TuneCache from definition
         let cache = TuneCache::from_definition(&def);
@@ -220,6 +221,7 @@ impl Backend {
         drop(def_guard);
         self.stop_recording_on_definition_change().await;
         self.stop_streaming_on_definition_change().await;
+        self.drop_autotune().await;
 
         // Save project path before moving project into mutex
         let project_path = project.path.clone();

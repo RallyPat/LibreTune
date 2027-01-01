@@ -19,7 +19,8 @@
 
 use super::{
     AutoTuneAuthorityLimits, AutoTuneFilters, AutoTuneReferenceTables, AutoTuneSettings,
-    AutoTuneState, TuneTableKind, VEDataPoint, STEADY_LOAD_TOLERANCE, STEADY_RPM_TOLERANCE,
+    AutoTuneState, Outcome, TuneTableKind, VEDataPoint, STEADY_LOAD_TOLERANCE,
+    STEADY_RPM_TOLERANCE,
 };
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -183,7 +184,8 @@ pub struct CellResult {
 pub struct SampleVerdict {
     /// `None` when the sample was accepted.
     pub rejected_because: Option<Cow<'static, str>>,
-    /// Cell the sample was attributed to, once accepted.
+    /// Cell the sample was attributed to, once accepted: the one the engine
+    /// was in when the gas it read was burned.
     pub cell: Option<(usize, usize)>,
 }
 
@@ -270,29 +272,23 @@ pub fn replay_session(
     let mut cells: Vec<CellResult> = state
         .get_recommendations()
         .into_iter()
-        .map(|r| {
-            // `hit_count`, not the coverage map: coverage bins a sample by the
-            // conditions it was read at, while the recommendation was built
-            // from samples attributed through the transport delay. The count
-            // shown beside a number must be the count that produced it.
-            CellResult {
-                x: r.cell_x,
-                y: r.cell_y,
-                rpm: x_bins.get(r.cell_x).copied().unwrap_or(0.0),
-                load: y_bins.get(r.cell_y).copied().unwrap_or(0.0),
-                current_ve: r.beginning_value,
-                proposed_ve: r.recommended_value,
-                delta: r.recommended_value - r.beginning_value,
-                hits: r.hit_count,
-                weight: r.hit_weighting,
-                confidence: if config.settings.base_weight > 0.0 {
-                    (r.hit_weighting / config.settings.base_weight).min(1.0)
-                } else {
-                    1.0
-                },
-                target_afr: r.target_afr,
-                mean_afr: mean_afr.get(&(r.cell_x, r.cell_y)).copied().unwrap_or(0.0),
-            }
+        .map(|r| CellResult {
+            x: r.cell_x,
+            y: r.cell_y,
+            rpm: x_bins.get(r.cell_x).copied().unwrap_or(0.0),
+            load: y_bins.get(r.cell_y).copied().unwrap_or(0.0),
+            current_ve: r.beginning_value,
+            proposed_ve: r.recommended_value,
+            delta: r.recommended_value - r.beginning_value,
+            hits: r.hit_count,
+            weight: r.hit_weighting,
+            confidence: if config.settings.base_weight > 0.0 {
+                (r.hit_weighting / config.settings.base_weight).min(1.0)
+            } else {
+                1.0
+            },
+            target_afr: r.target_afr,
+            mean_afr: mean_afr.get(&(r.cell_x, r.cell_y)).copied().unwrap_or(0.0),
         })
         .collect();
     cells.sort_by_key(|c| (c.y, c.x));
@@ -342,41 +338,34 @@ fn run(
             continue;
         }
         let point = log.point(i);
-        if let Some(Some(reason)) = log.declared.get(i) {
-            verdicts.push(SampleVerdict {
-                rejected_because: Some(Cow::Owned(reason.clone())),
-                cell: None,
-            });
-            state.reject_data_point(point, reason, &config.settings, &config.filters);
-            continue;
-        }
-        // Ask before adding: `classify` reads the same buffer `add_data_point`
-        // is about to push onto, and a sample is not evidence of its own
-        // steadiness.
-        let verdict = state.classify(&point, &config.filters);
-        let cell = verdict
-            .is_ok()
-            .then(|| (nearest(x_bins, point.rpm), nearest(y_bins, point.load)));
-        if let Some((cx, cy)) = cell {
-            if let Some(row) = coverage.get_mut(cy) {
-                if let Some(c) = row.get_mut(cx) {
+        let outcome = match log.declared.get(i) {
+            Some(Some(reason)) => {
+                state.reject_data_point(point, reason, &config.settings, &config.filters)
+            }
+            _ => state.add_data_point(
+                point,
+                x_bins,
+                y_bins,
+                &config.settings,
+                &config.filters,
+                &config.authority,
+            ),
+        };
+        verdicts.push(match outcome {
+            Outcome::Used((cx, cy)) => {
+                if let Some(c) = coverage.get_mut(cy).and_then(|row| row.get_mut(cx)) {
                     *c += 1;
                 }
+                SampleVerdict {
+                    rejected_because: None,
+                    cell: Some((cx, cy)),
+                }
             }
-        }
-        verdicts.push(SampleVerdict {
-            rejected_because: verdict.err().map(Cow::Borrowed),
-            cell,
+            Outcome::LeftOut(reason) => SampleVerdict {
+                rejected_because: Some(reason),
+                cell: None,
+            },
         });
-
-        state.add_data_point(
-            point,
-            x_bins,
-            y_bins,
-            &config.settings,
-            &config.filters,
-            &config.authority,
-        );
     }
 
     (state, verdicts, coverage)
@@ -395,7 +384,7 @@ pub const FOLDS: u64 = 5;
 ///
 /// For each held-out sample, ask what the mixture would have been had the
 /// proposal been in the table: fuel scales with VE and AFR inversely with fuel,
-/// so `afr_after = afr * current / proposed`. Then compare the distance to
+/// so `afr_after = afr * current / proposed` (for a trim, `100 +` each). Then compare the distance to
 /// target before and after. On the training data that would be circular; on
 /// held-out samples it is not, because a configuration that chased noise cannot
 /// have fitted these.
@@ -423,7 +412,7 @@ pub fn validate(
         return None;
     }
     let block = |i: usize| (log.time_ms[i].max(0.0) as u64) / BLOCK_MS;
-    let steady_flags = steady_mask(log);
+    let steady_flags = steady_mask(log, tables);
 
     let (mut before, mut after, mut scored, mut worse) = (0.0, 0.0, 0usize, 0usize);
     let mut per_cell: HashMap<(usize, usize), (f64, f64, usize)> = HashMap::new();
@@ -452,7 +441,14 @@ pub fn validate(
             let Some(&(current, proposed)) = by_cell.get(&(x, y)) else {
                 continue;
             };
-            if current <= 0.0 || proposed <= 0.0 {
+            // What the fuel would have been multiplied by: a VE cell is the
+            // fuel, a trim cell is percent added to it (0 is no change, and
+            // negative cells are ordinary).
+            let (was, would_be) = match config.table_kind {
+                TuneTableKind::Ve => (current, proposed),
+                TuneTableKind::FuelTrim { .. } => (100.0 + current, 100.0 + proposed),
+            };
+            if was <= 0.0 || would_be <= 0.0 {
                 continue;
             }
             let target = tables
@@ -464,7 +460,7 @@ pub fn validate(
                 .map_or(config.settings.target_afr, super::normalise_to_afr);
 
             let e0 = (afr - target).abs();
-            let e1 = (afr * current / proposed - target).abs();
+            let e1 = (afr * was / would_be - target).abs();
             before += e0;
             after += e1;
             scored += 1;
@@ -523,12 +519,13 @@ const MAX_STEADY_LOOKBACK: usize = 512;
 /// Independent of [`AutoTuneFilters::min_steady_ms`] on purpose: the score must
 /// mean the same thing whether or not the configuration being judged filters on
 /// steadiness itself.
-fn steady_mask(log: &LogChannels) -> Vec<bool> {
+fn steady_mask(log: &LogChannels, tables: &AutoTuneReferenceTables) -> Vec<bool> {
+    let rails = tables.afr_rails();
     let n = log.len();
     let mut out = vec![false; n];
     for (i, flag) in out.iter_mut().enumerate() {
         let (rpm, load, afr) = (log.rpm[i], log.load[i], log.afr[i]);
-        if rpm < 1.0 || !(super::AFR_RAIL_LOW..=super::AFR_RAIL_HIGH).contains(&afr) {
+        if rpm < 1.0 || !rails.contains(&afr) {
             continue;
         }
         let start = log.time_ms[i] - VALIDATION_STEADY_MS;
@@ -670,7 +667,7 @@ mod tests {
         AutoTuneReferenceTables {
             ve_table: vec![vec![50.0; 3]; 3],
             target_afr_table: vec![vec![14.0; 3]; 3],
-            lambda_delay_table: Vec::new(),
+            ..Default::default()
         }
     }
 
@@ -737,6 +734,31 @@ mod tests {
         assert!(report.validation.is_none());
     }
 
+    /// A trim is percent added to the fuel: scored as a VE value, a cell at 0
+    /// was never scored, and 5 to 10 counted as twice the fuel.
+    #[test]
+    fn a_trims_held_back_score_is_in_percent_of_fuel() {
+        let trim = ReplayConfig {
+            table_kind: TuneTableKind::FuelTrim {
+                min: -50.0,
+                max: 50.0,
+            },
+            ..config()
+        };
+        for start in [-8.0, 0.0, 5.0] {
+            let tables = AutoTuneReferenceTables {
+                ve_table: vec![vec![start; 3]; 3],
+                ..tables()
+            };
+            // 5 % lean everywhere: 5 % more fuel puts it right.
+            let score = replay(&steady_lean_log(600), &X, &Y, &tables, &trim)
+                .validation
+                .expect("the held-back samples are scored");
+            assert!(score.gain_pct > 90.0, "from {start}: {score:?}");
+            assert_eq!(score.worsened_pct, 0.0, "from {start}");
+        }
+    }
+
     fn verdict(reason: Option<&'static str>, cell: Option<(usize, usize)>) -> SampleVerdict {
         SampleVerdict {
             rejected_because: reason.map(Cow::Borrowed),
@@ -760,7 +782,8 @@ mod tests {
         assert!(report
             .rejections
             .iter()
-            .any(|(r, n)| r == "Accel Flag" && *n == 50));
+            // More than the 50: the readings just after are of that gas too.
+            .any(|(r, n)| r == "Accel Flag" && (51..55).contains(n)));
 
         let locked = ReplayConfig {
             locked: vec![(1, 1)],
@@ -855,7 +878,7 @@ mod audit_regression_tests {
         };
 
         let began = std::time::Instant::now();
-        let mask = steady_mask(&log);
+        let mask = steady_mask(&log, &AutoTuneReferenceTables::default());
         let elapsed = began.elapsed();
 
         assert_eq!(mask.len(), n);
@@ -889,7 +912,7 @@ mod audit_regression_tests {
             declared: Vec::new(),
         };
 
-        let mask = steady_mask(&log);
+        let mask = steady_mask(&log, &AutoTuneReferenceTables::default());
         // The first 800ms cannot reach back; everything after it is steady.
         assert!(!mask[0], "the start of the log has no history");
         assert!(mask[100], "a long steady hold must be marked steady");

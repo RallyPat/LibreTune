@@ -37,6 +37,9 @@ impl Backend {
         use libretune_core::tune::history::{Mark, Source};
         self.record_history(Source::You).await;
         let done = self.use_project_tune_inner().await;
+        if done.is_ok() {
+            self.drop_autotune().await;
+        }
         self.record_history_as(Source::Loaded, "The project's tune, sent to the ECU".into())
             .await;
         if done.is_ok() {

@@ -219,7 +219,8 @@ pub async fn feed_data_logger(app_state: &Backend, data: &HashMap<String, f64>) 
 }
 
 /// Every channel name [`take_sample`] looks a reading up by, besides the
-/// definition's own filters' channels and a trim's cylinder sensor: the
+/// mixture's (`autotune_mixture::channels`), the definition's own filters'
+/// and load axes' channels and a trim's cylinder sensor: the
 /// channels a log replayed through AutoTune is read for. Kept beside it, so
 /// a name added there is added here.
 pub(crate) const SAMPLE_CHANNELS: &[&str] = &[
@@ -240,12 +241,6 @@ pub(crate) const SAMPLE_CHANNELS: &[&str] = &[
     "tps",
     "TPS",
     "tpsValue",
-    "afr",
-    "AFR",
-    "afr1",
-    "AFRValue",
-    "lambda",
-    "lambda1",
     "ve",
     "VE",
     "veValue",
@@ -267,8 +262,10 @@ pub(crate) struct TakenSample {
     /// The point for the table tuned; `None` when a trim session's
     /// cylinder has no reading this tick.
     pub primary: Option<VEDataPoint>,
-    /// The engine's point, for the second table.
+    /// The engine's point, at the first table's load.
     pub base: VEDataPoint,
+    /// The engine's point for the second table, at that table's load.
+    pub second: VEDataPoint,
     /// The definition's own filter that leaves it out, by its label.
     pub declared: Option<String>,
 }
@@ -307,7 +304,8 @@ pub(crate) fn take_sample(
         .or_else(|| data.get("mapValue"))
         .or_else(|| data.get("fuelingLoad"))
         .copied();
-    if map_opt.is_none() && config.load_source == AutoTuneLoadSource::Map {
+    let own_load = config.load_channel.as_ref().and_then(|c| data.get(c));
+    if map_opt.is_none() && own_load.is_none() && config.load_source == AutoTuneLoadSource::Map {
         missing_channel_warning("MAP");
         return None;
     }
@@ -352,17 +350,20 @@ pub(crate) fn take_sample(
     // airflow; for TPS (Alpha-N / ITB) it's throttle opening %. Using the wrong
     // source here mismatches live data against the table's Y bins — the root
     // cause of "AutoTune isn't working" on TPS-based tunes (issue #132).
-    let load_value = match config.load_source {
-        AutoTuneLoadSource::Map => map,
-        AutoTuneLoadSource::Maf => {
-            if maf_value > 0.0 {
-                maf_value
-            } else {
-                map
-            }
-        }
-        AutoTuneLoadSource::Tps => tps,
+    //
+    // The channel the definition reads the axis by is the load; the source is
+    // the guess for a sample (a log's) without it.
+    let load_value = match (own_load, config.load_source) {
+        (Some(load), _) => *load,
+        (None, AutoTuneLoadSource::Maf) if maf_value > 0.0 => maf_value,
+        (None, AutoTuneLoadSource::Map | AutoTuneLoadSource::Maf) => map,
+        (None, AutoTuneLoadSource::Tps) => tps,
     };
+    let second_load = config
+        .secondary_load_channel
+        .as_ref()
+        .and_then(|c| data.get(c))
+        .map_or(load_value, |v| *v);
 
     // No AFR channel means no measurement, and a sample without a measurement
     // must be dropped rather than invented. The old fallback was 14.7, which is
@@ -371,49 +372,17 @@ pub(crate) fn take_sample(
     // target that is a standing request for ~16% more fuel, derived from a
     // reading that never happened.
     //
-    // `lambda` is included alongside `lambda1` because `apply_channel_aliases`
-    // publishes the canonical name; looking only for `lambda1` sent a
-    // lambda-only INI to the fabricated default.
-    // No AFR channel means no measurement, and a sample without a measurement
-    // must be dropped rather than invented. The old fallback was 14.7, which is
-    // uniquely bad: it is a *physically valid* mixture, so it sails through the
-    // sensor-rail filter and looks like data. Against a 12.7 wide-open-throttle
-    // target that is a standing request for ~16% more fuel, derived from a
-    // reading that never happened.
-    //
-    // `lambda` is included alongside `lambda1` because `apply_channel_aliases`
-    // publishes the canonical name; looking only for `lambda1` sent a
-    // lambda-only INI to the fabricated default.
-    //
     // For a trim session the engine AFR is not what corrects the table, so it
     // is optional: the cylinder's own reading is substituted into the point
     // further down, and a missing engine reading is left as NaN, which that
     // substitution replaces before it can reach a recommendation.
-    let afr = if is_trim_session {
-        data.get("afr")
-            .or_else(|| data.get("AFR"))
-            .or_else(|| data.get("afr1"))
-            .or_else(|| data.get("AFRValue"))
-            .or_else(|| data.get("lambda"))
-            .or_else(|| data.get("lambda1"))
-            .map(|v| libretune_core::autotune::normalise_to_afr(*v))
-            .unwrap_or(f64::NAN)
-    } else {
-        let Some(afr) = data
-            .get("afr")
-            .or_else(|| data.get("AFR"))
-            .or_else(|| data.get("afr1"))
-            .or_else(|| data.get("AFRValue"))
-            .or_else(|| data.get("lambda"))
-            .or_else(|| data.get("lambda1"))
-            // Shared with the target side (`resolve_target_afr`) so a lambda target
-            // table and a lambda sensor reading cannot end up on different scales.
-            .map(|v| libretune_core::autotune::normalise_to_afr(*v))
-        else {
+    let afr = match config.mixture.read(data) {
+        Some(afr) => afr,
+        None if is_trim_session => f64::NAN,
+        None => {
             missing_channel_warning("AFR");
             return None;
-        };
-        afr
+        }
     };
 
     // Same reasoning, sharper consequence for VE: VE 0 proposes a zero-fuel
@@ -460,11 +429,11 @@ pub(crate) fn take_sample(
     // because that session is corrected from the cylinder's own sensor, which
     // is checked when it is substituted into the point further down.
     let non_finite = if is_trim_session {
-        [rpm, load_value, ve, clt, tps]
+        [rpm, load_value, second_load, ve, clt, tps]
             .iter()
             .any(|v| !v.is_finite())
     } else {
-        [rpm, load_value, afr, ve, clt, tps]
+        [rpm, load_value, second_load, afr, ve, clt, tps]
             .iter()
             .any(|v| !v.is_finite())
     };
@@ -533,6 +502,7 @@ pub(crate) fn take_sample(
         accel_enrich_active,
         fuel_cut_active,
         timestamp_ms: current_time_ms,
+        declared: None,
     };
 
     // A trim session is corrected from its own cylinder's sensor, not the
@@ -543,7 +513,7 @@ pub(crate) fn take_sample(
     let primary = match &config.afr_channel {
         Some(channel) => match data.get(channel).copied() {
             Some(v) if v.is_finite() => Some(VEDataPoint {
-                afr: v,
+                afr: config.mixture.convert(channel, v, data),
                 ..data_point.clone()
             }),
             _ => None,
@@ -562,6 +532,10 @@ pub(crate) fn take_sample(
 
     Some(TakenSample {
         primary,
+        second: VEDataPoint {
+            load: second_load,
+            ..data_point.clone()
+        },
         base: data_point,
         declared,
     })
@@ -578,6 +552,7 @@ pub async fn feed_autotune_data(
         return;
     }
     drop(autotune_guard);
+    app_state.settle_autotune_unless_busy().await;
 
     // Get the config
     let mut config_guard = app_state.autotune_config.lock().await;
@@ -605,8 +580,9 @@ pub async fn feed_autotune_data(
     drop(config_guard);
     let TakenSample {
         primary: primary_point,
-        base: data_point,
+        second: second_point,
         declared,
+        ..
     } = taken;
 
     // Feed to AutoTune
@@ -616,24 +592,24 @@ pub async fn feed_autotune_data(
             Some(reason) => autotune_guard.reject_data_point(point, reason, &settings, &filters),
             None => autotune_guard
                 .add_data_point(point, &x_bins, &y_bins, &settings, &filters, &authority),
-        }
+        };
     }
 
     if let (Some(sec_x_bins), Some(sec_y_bins)) = (secondary_x_bins, secondary_y_bins) {
         let mut secondary_guard = app_state.autotune_secondary_state.lock().await;
         match &declared {
             Some(reason) => {
-                secondary_guard.reject_data_point(data_point, reason, &settings, &filters)
+                secondary_guard.reject_data_point(second_point, reason, &settings, &filters)
             }
             None => secondary_guard.add_data_point(
-                data_point,
+                second_point,
                 &sec_x_bins,
                 &sec_y_bins,
                 &settings,
                 &filters,
                 &authority,
             ),
-        }
+        };
     }
 }
 
@@ -1633,6 +1609,8 @@ mod autotune_feed_tests {
             },
             authority_limits: Default::default(),
             load_source,
+            load_channel: None,
+            secondary_load_channel: None,
             x_bins: vec![500.0, 3500.0, 6500.0],
             y_bins: vec![20.0, 60.0, 100.0],
             secondary_x_bins: None,
@@ -1640,11 +1618,18 @@ mod autotune_feed_tests {
             last_tps: None,
             last_timestamp_ms: None,
             reference_tables: Default::default(),
+            secondary_reference_tables: Default::default(),
             strict_lambda_match: false,
             afr_channel: None,
+            mixture: Default::default(),
             table_kind: TuneTableKind::Ve,
         });
-        session.autotune_state.lock().await.start();
+        {
+            // One sample at a time here: there is no earlier one to match.
+            let mut state = session.autotune_state.lock().await;
+            state.set_strict_lambda_match(false);
+            state.start();
+        }
         session
     }
 

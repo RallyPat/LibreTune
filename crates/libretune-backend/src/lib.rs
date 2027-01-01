@@ -20,6 +20,8 @@ pub mod autosave;
 pub mod autotune_export;
 pub mod autotune_log;
 pub mod autotune_misc;
+pub mod autotune_mixture;
+pub mod autotune_owner;
 pub mod autotune_preflight;
 pub mod autotune_review;
 pub mod autotune_setup;

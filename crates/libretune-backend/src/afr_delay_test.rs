@@ -786,17 +786,11 @@ impl Backend {
             settling.unusable = unusable;
             match measurement {
                 Some(Ok(m)) => {
-                    let (rpm, load) = point;
-                    if let (Some(rpm), Some(load)) = (rpm, load) {
-                        self.add_delay_measurement(rpm, load, m.delay_ms).await;
-                    }
-                    settling.measured_delay_ms = Some(m.delay_ms);
-                    settling.measured_rpm = rpm;
-                    settling.measured_load = load;
                     settling.message = format!(
                         "step {step}/{repeats}: delay {:.0} ms (AFR moved {:.2}), settling",
                         m.delay_ms, m.excursion
                     );
+                    self.take_step(&mut settling, m.delay_ms, point).await;
                 }
                 Some(Err(rej)) => {
                     settling.rejection = Some(rej.label().to_string());
@@ -954,6 +948,25 @@ impl Backend {
             kept.of = project;
         }
         kept
+    }
+
+    /// Shows a step's delay, and keeps it unless the step is marked
+    /// unusable: with the throttle moving or the fuel cut, the mixture moved
+    /// for that and not for the step.
+    async fn take_step(
+        &self,
+        step: &mut DelayTestProgress,
+        delay_ms: f64,
+        (rpm, load): (Option<f64>, Option<f64>),
+    ) {
+        step.measured_delay_ms = Some(delay_ms);
+        step.measured_rpm = rpm;
+        step.measured_load = load;
+        if step.unusable {
+            step.message = "left out: throttle moved or fuel cut, settling".into();
+        } else if let (Some(rpm), Some(load)) = (rpm, load) {
+            self.add_delay_measurement(rpm, load, delay_ms).await;
+        }
     }
 
     /// Keep one test's measurement, in the project's folder too.
@@ -1571,6 +1584,22 @@ mod tests {
             session.clear_afr_delay_samples().await.unwrap();
             *session.delay_measurements.lock().await = Default::default();
             assert!(session.delay_measurements().await.is_empty());
+        }
+
+        /// Steps the page shows as left out used to be fitted all the same.
+        #[tokio::test]
+        async fn a_step_marked_unusable_is_not_kept() {
+            let session = Backend::for_test();
+            let mut step = DelayTestProgress::plain("settling", 1, 2, 100.0, 100.0, String::new());
+            step.unusable = true;
+            let at = (Some(3000.0), Some(60.0));
+            session.take_step(&mut step, 900.0, at).await;
+            assert_eq!(step.measured_delay_ms, Some(900.0), "still shown");
+            assert!(session.delay_measurements().await.is_empty());
+
+            step.unusable = false;
+            session.take_step(&mut step, 120.0, at).await;
+            assert_eq!(session.delay_measurements().await, [(3000.0, 60.0, 120.0)]);
         }
 
         #[tokio::test]

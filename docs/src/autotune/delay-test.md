@@ -10,7 +10,7 @@ It adds a little fuel for a moment, never takes any away, and times the wideband
 
 1. Warm the engine up fully.
 2. Hold a steady speed, on a dyno or a closed road.
-3. Press **Start the Test** and keep holding. A step during which the throttle moved is left out.
+3. Press **Start the Test** and keep holding. A step during which the throttle moved or the fuel was cut is drawn but left out: it isn't counted or used for the delay.
 4. Do the same at another speed and load. More exhaust flow gives a shorter delay.
 5. With four tests or more, in different places, press **Use in AutoTune**.
 

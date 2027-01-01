@@ -13,6 +13,10 @@ When a session stops with changes, the tab shows them for you to take or turn do
 
 Accepting writes the cells to the ECU's working memory. All of them together are one step in the history, so one Undo takes them back. Nothing is burned until you press Burn.
 
+## What ends a review
+
+The changes are worked out from the tune they were driven on. Change a cell yourself, or undo one, and its proposal goes. While AutoTune runs, it carries on from the cell's new value. Open or close a project, load another tune or change the table's RPM or load axis, and AutoTune stops and all its proposals go. Reconnecting to the ECU keeps them.
+
 ## What to be wary of
 
 - **A cell far from its neighbours.** A fuel table is smooth. A single spike is usually a bad sample, not a real need.
