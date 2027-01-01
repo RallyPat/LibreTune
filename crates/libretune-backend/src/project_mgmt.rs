@@ -6,6 +6,7 @@ use crate::{Backend, BackendResult};
 impl Backend {
     /// Close the project, keeping its change history.
     pub async fn close_project(&self) -> BackendResult<()> {
+        *self.mcp_draft.lock().await = None;
         self.stop_history().await?;
         self.close_project_inner().await
     }

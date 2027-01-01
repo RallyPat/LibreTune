@@ -506,8 +506,8 @@ pub const TOPICS: &[Topic] = &[
     ),
     topic(
         S::Assistant,
-        "Let other AI apps read this tune",
-        "Claude Code, Claude Desktop, editors and other MCP clients on this computer can use the assistant's read tools. They can't change anything. With \"Propose configuration changes\" above, they can also put a Lua script in the editor for you to accept.",
+        "Let other AI apps inspect this tune",
+        "Local MCP clients can read settings, live channels and complete project logs. With proposal permissions they can suggest edits to an offline copy for review. Only you can save the copy. Configuration permission also enables Lua proposals.",
         "ai mcp server claude code agent",
         T::McpOn,
     )

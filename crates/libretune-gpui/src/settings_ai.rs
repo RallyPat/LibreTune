@@ -18,6 +18,7 @@ use gpui_kit::*;
 use libretune_backend::ai_setup::{AiChoice, AiSetup, AiTier};
 use libretune_backend::chatgpt::{ChatGptStatus, PlanModel};
 use libretune_backend::mcp::control::McpStatus;
+use libretune_backend::mcp::tune::{DraftAction, DraftView};
 
 use crate::assets::icon;
 use crate::bridge::BackendHandle;
@@ -47,6 +48,8 @@ pub struct AiSettings {
     backend: BackendHandle,
     setup: Option<AiSetup>,
     mcp: Option<McpStatus>,
+    draft: DraftView,
+    draft_error: Option<String>,
     token: Option<String>,
     token_shown: bool,
     chatgpt: Option<ChatGptStatus>,
@@ -111,6 +114,8 @@ impl AiSettings {
             backend,
             setup: None,
             mcp: None,
+            draft: DraftView::default(),
+            draft_error: None,
             token: None,
             token_shown: false,
             chatgpt: None,
@@ -153,6 +158,11 @@ impl AiSettings {
                     .as_ref()
                     .is_some_and(|c| c.accounts.iter().any(|a| a.connected));
                 this.setup = Some(setup);
+                if mcp.running && this.allows_draft_edits() {
+                    this.draft_action(DraftAction::Refresh, cx);
+                } else {
+                    this.draft = DraftView::default();
+                }
                 this.mcp = Some(mcp);
                 this.chatgpt = chatgpt;
                 if plan && signed_in && this.plan_models.is_none() {
@@ -378,7 +388,10 @@ impl AiSettings {
             let result = make.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(Ok(token)) => this.token = Some(token),
+                    Ok(Ok(token)) => {
+                        this.token = Some(token);
+                        this.draft_action(DraftAction::Refresh, cx);
+                    }
                     Ok(Err(e)) => this.problem = Some(String::from(e)),
                     Err(e) => this.problem = Some(e),
                 }
@@ -745,6 +758,65 @@ impl AiSettings {
         )
     }
 
+    fn allows_draft_edits(&self) -> bool {
+        self.setup.as_ref().is_some_and(|s| s.tier != AiTier::Read)
+    }
+
+    fn draft_action(&mut self, action: DraftAction, cx: &mut Context<Self>) {
+        let revision = self.draft.revision.clone();
+        let work = self
+            .backend
+            .run(move |b| async move { b.mcp_draft_action(action, revision).await });
+        cx.spawn(async move |this, cx| {
+            let result = work.await.and_then(|v| v);
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(view) => {
+                        this.draft = view;
+                        this.draft_error = None;
+                    }
+                    Err(e) => this.draft_error = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn draft_controls(&self, lt: &Lt, cx: &mut Context<Self>) -> AnyElement {
+        let me = cx.entity().downgrade();
+        let pending = !self.draft.changes.is_empty();
+        v_flex()
+            .gap(px(8.))
+            .text_size(lt.text(text::CONTROL))
+            .child(h_flex().gap(px(8.))
+                .child(tool_button("mcp-refresh", icon::REFRESH, "Refresh draft")
+                    .on_click(cx.listener(|this, _, _, cx| this.draft_action(DraftAction::Refresh, cx))))
+                .child(self.draft.status.clone()))
+            .children(self.draft_error.clone().map(|message| warn_note(message, lt)))
+            .when(!self.draft.revision.is_empty(), |panel| panel
+                .child(h_flex().gap(px(8.))
+                    .child(switch("mcp-direct", self.draft.direct, pending, lt, move |on, _, cx| {
+                        let action = if on { DraftAction::EnableDirect } else { DraftAction::ReviewOnly };
+                        let _ = me.update(cx, |this, cx| this.draft_action(action, cx));
+                    }))
+                    .child("Allow edits without review on this offline copy"))
+                .child(div().text_color(lt.colors.muted)
+                    .child("Export before changing the active tune, stopping MCP or renewing the token. These reset the copy."))
+                .children(self.draft.changes.iter().cloned().map(|line| div().font_family(text::NUM_FONT).child(line)))
+                .when(pending, |p| p.child(h_flex().gap(px(8.))
+                    .child(tool_button("mcp-accept", icon::CHECK, "Accept in copy")
+                        .on_click(cx.listener(|this, _, _, cx| this.draft_action(DraftAction::Approve, cx))))
+                    .child(button("mcp-reject", "Reject")
+                        .on_click(cx.listener(|this, _, _, cx| this.draft_action(DraftAction::Reject, cx))))))
+                .when(self.draft.dirty && !pending, |p| p.child(h_flex().gap(px(8.))
+                    .child(tool_button("mcp-export", icon::DOWNLOAD, "Save new MSQ")
+                        .on_click(cx.listener(|this, _, _, cx| this.draft_action(DraftAction::Export, cx))))
+                    .child(tool_button("mcp-discard", icon::DELETE, "Discard copy")
+                        .on_click(cx.listener(|this, _, _, cx| this.draft_action(DraftAction::Discard, cx)))))))
+            .into_any_element()
+    }
+
     fn mcp_control(&mut self, setting: Setting, lt: &Lt, cx: &mut Context<Self>) -> Control {
         let colors = lt.colors;
         let running = self.mcp.as_ref().is_some_and(|m| m.running);
@@ -759,7 +831,7 @@ impl AiSettings {
                             let _ = me.update(cx, |this, cx| this.set_mcp(on, cx));
                         }))
                         .into_any_element(),
-                    None,
+                    (running && self.allows_draft_edits()).then(|| self.draft_controls(lt, cx)),
                 )
             }
             Setting::McpPort => {
