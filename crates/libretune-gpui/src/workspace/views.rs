@@ -410,6 +410,7 @@ impl Workspace {
                     crate::firmware_view::FirmwareEvent::Reconnect => {
                         this.reconnect_after_firmware(cx)
                     }
+                    crate::firmware_view::FirmwareEvent::Stopped => this.firmware_stopped(cx),
                 },
             );
             self.views.firmware = Some((view, events));

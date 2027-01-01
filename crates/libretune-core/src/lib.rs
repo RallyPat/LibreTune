@@ -66,6 +66,7 @@ pub mod lua_bundle;
 pub mod lua_reference;
 pub mod lua_source;
 pub mod manual;
+pub mod openblt;
 pub mod pin_conflict;
 pub mod plugin_api;
 pub mod plugin_system;
