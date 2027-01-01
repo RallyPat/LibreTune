@@ -13,6 +13,88 @@ relevant.
 
 ## [Unreleased]
 
+### 2026-12-28 — Fixes on the way to 1.0
+
+#### Added
+
+- **A log file.** Each run writes one; Help › Show Log Files opens the folder.
+  The last ten are kept. The home folder is written as `~`.
+- **Crashes in the background are reported** right away, with Copy for Bug
+  Report. Before, only a crash that ended the app was.
+
+#### Changed
+
+- **MegaSquirt is marked experimental.** Nobody has tried it on hardware yet.
+- **A project opens in one copy of LibreTune at a time.** Two copies saved over
+  each other's changes.
+- **Tables that share a size are resized together**, each over the range of its
+  own axes.
+- **The assistant's limits work.** They never took effect. One proposal changes
+  a value by at most 10 units or 20 %, whichever is less, also when it changes
+  many cells, and those are listed one by one. Dangerous settings are found by
+  what the definition says about them, and Accept All leaves them to you.
+
+#### Fixed
+
+- **ECU and burning**
+  - "Burned" means that the ECU said so. An error or no answer is shown, and
+    the tune stays marked "Not burned".
+  - The first burn after connecting covers every page. An edit from before a
+    reconnect was never burned.
+  - An edit the ECU missed is sent again with the next edit or burn.
+  - The answer to a test button or other command was taken for the answer to
+    the next request.
+  - Edits and burns wait while the ECU and the project hold different tunes,
+    until you pick one. They mixed the two before.
+  - Generate Base Map writes to the connected ECU, not only to the project.
+  - Long reads keep to the definition's `blockingFactor`, and MegaSquirt's page
+    identifiers have their bytes the right way round.
+  - Two edits at once could stop the app from answering.
+- **Projects and tunes**
+  - Starting, importing or opening a project no longer carries the tune or the
+    history of the last one into it.
+  - After a definition change, a tune's raw pages are used only where nothing
+    moved. Values could land in other settings.
+  - Files are replaced in one step, so a crash or a full disk can't leave half
+    of one. A damaged file is kept under another name.
+  - If the tune can't be saved, LibreTune asks before it quits, closes or opens
+    another project.
+  - A change burned within two seconds is saved in the project too.
+  - An ECU read that fails partway leaves the project's tune as it was.
+  - Two projects named in another alphabet could share tabs and locked cells.
+- **Values from the definition**
+  - PC variables saved by registered TS are read, and array and text ones are
+    no longer sent to the ECU.
+  - Units that depend on an option follow the option that is picked.
+  - An option changed offline is saved as its label.
+  - Cells of a table that was made smaller can be edited again.
+- **AutoTune**
+  - The second table is corrected from its own cells, load and sensor delay.
+  - On fuels other than petrol, a wideband in petrol AFR is compared with the
+    target as lambda. E85 cells were pushed the wrong way.
+  - Filters judge the moment the measured gas was burned.
+  - Proposals from another tune, project or table axis are dropped.
+  - Load is read from the channel the table's own axis names.
+  - The delay test leaves out the steps it marked as unusable.
+- **Logs**
+  - A long recording opens to its end.
+  - 50 and 100 Hz are really recorded, as far as the link keeps up, and 20 Hz
+    has no holes.
+  - CSV files with semicolons, tabs, decimal commas or empty fields open right.
+  - Dyno files in kW, PS, Nm or kg·m are read in those units.
+- **Firmware update** checks the board, the flash program and that the engine
+  is stopped before the ECU is restarted for writing.
+- **Assistant**: reading the tune works with OpenAI and Anthropic keys, and
+  Google's requests have the format it documents.
+- Downloading a definition no longer waits forever on a silent server.
+
+#### Security
+
+- The assistant's API key no longer shows in error messages or saved chats. If
+  you shared a project whose chat shows an error with your key, replace the key.
+- On Linux the key is kept in the desktop's keyring and survives a restart.
+  Settings says so when a computer has no keychain and the key is in a file.
+
 ### 2026-12-26 — Linux serial permissions
 
 #### Changed

@@ -246,6 +246,53 @@ ECU unless they say otherwise.
   app again; `LibreTune….old` beside the portable `.exe` gone after the next
   start.
 
+## Fixes before 1.0 (2026-12-28)
+
+Tests against the simulated ECU cover these; what's here needs a real ECU, a
+real engine or an account.
+
+- [ ] **First burn after connecting** — connect, change one value, Burn. Look
+  for: "Burned" only after the ECU answered; how long it takes, above all on a
+  Speeduino (it writes every page the first time); a second burn right after.
+- [ ] **Unburned changes after a reconnect** — change a value, don't burn,
+  disconnect, connect again without turning the ECU off. Look for: "Not
+  burned" coming back, and Burn keeping the value over a power cycle.
+- [ ] **A cable pulled during an edit** — pull it, change a cell, plug it in,
+  change another. Look for: the message about the first; both in the ECU after.
+- [ ] **Decide Later** — connect with a changed offline tune, pick Decide
+  Later, then edit and burn. Look for: both refused with the reason; "Different
+  tune" in the status bar opening the question again.
+- [ ] **Base map on a connected ECU** — Tools › Generate Base Map…, then Undo.
+  Look for: the ECU following both.
+- [ ] **Test buttons** — press an output's Test, then edit a value and read
+  live data. Look for: gauges staying right.
+- [ ] **One project in two copies** — open it in a second copy of LibreTune,
+  on Windows and Linux too. Look for: "already open in another copy".
+- [ ] **A tune that can't be saved** — make `CurrentTune.msq` read-only, change
+  a value, quit. Look for: the question; Cancel keeping everything.
+- [ ] **A new firmware version on an old project** — connect after an update,
+  take the new definition. Look for: the report of what reads differently;
+  values in the right settings.
+- [ ] **AutoTune on E85 or flex fuel** — a wideband in petrol AFR. Look for:
+  lean cells proposed richer.
+- [ ] **AutoTune with Alpha-N** — Look for: samples landing in the row of the
+  throttle position.
+- [ ] **AutoTune with two tables** — with different axes. Look for: proposals
+  that fit each table's own cells.
+- [ ] **Recording at 50 and 100 Hz** — Settings › Data logging, record a
+  minute over USB and over Bluetooth. Look for: the rate the link reaches, no
+  holes.
+- [ ] **The assistant with a key** — OpenAI, Anthropic and Google, each: ask
+  about the VE table and for a small change. Look for: an answer after "Read
+  VE Table"; cells listed one by one.
+- [ ] **The assistant's key on Linux** — enter it, restart the computer. Look
+  for: the key still there.
+- [ ] **Log files** — Help › Show Log Files on Windows and Linux. Look for: the
+  folder opening; no home folder name inside.
+- [ ] **Firmware checks** — with the flashing tests: pick a file of another
+  board, and try with the engine running. Look for: both refused, the ECU
+  still running.
+
 ## Hardware
 
 - [ ] **CAN bus on a real SLCAN adapter** (from about 2026-12-31) — the CAN
