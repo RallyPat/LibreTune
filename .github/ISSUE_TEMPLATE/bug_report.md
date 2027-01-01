@@ -31,8 +31,12 @@ If applicable, add screenshots to help explain the problem.
 
 ## Error Messages
 ```
-Paste any error messages or console output here
+Paste any error messages here
 ```
+
+## Log File
+Drag in the newest file from Help › Show Log Files (0.2 and newer). It has the
+names of your projects in it, so have a look first.
 
 ## Additional Context
 Add any other context about the problem here.

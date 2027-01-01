@@ -5,31 +5,96 @@
 //! per-tab error boundary to catch it in. Instead the panic hook writes what
 //! happened (message, where, backtrace) to `last-crash.txt` in the app data
 //! folder, and the next start shows it in the error dialog, with "Copy for
-//! Bug Report". Panics on other threads (the backend's tasks) don't end
-//! the app, so they aren't kept.
+//! Bug Report".
+//!
+//! A panic on another thread (the backend's tasks) usually leaves the app
+//! running, with that task gone: it is shown right away ([`show_background`]).
+//! Some still end it (a panic on a system worker thread), so it is kept in
+//! the file as well, until it has been shown.
 
 use std::backtrace::Backtrace;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
+use futures::StreamExt as _;
+use gpui_kit::{AnyWindowHandle, App};
+use libretune_backend::log_file::without_home;
 
 const FILE: &str = "last-crash.txt";
 
-/// Keep the report of a main-thread panic in `dir`, then let the default
-/// hook print it as usual.
-pub fn install(dir: PathBuf) {
+/// Panics on other threads, on their way to the window.
+static BACKGROUND: OnceLock<UnboundedSender<Background>> = OnceLock::new();
+
+/// A panic that didn't end the app.
+pub struct Background {
+    /// Where in the code, to show each only once.
+    place: String,
+    report: String,
+}
+
+/// Keep the report of a panic in `dir`, then let the default hook print it
+/// as usual. The panics on other threads come out of the receiver.
+pub fn install(dir: PathBuf) -> UnboundedReceiver<Background> {
+    let (sender, receiver) = unbounded();
+    let _ = BACKGROUND.set(sender);
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        if std::thread::current().name() == Some("main") {
-            let message = info.payload_as_str().unwrap_or("(no message)");
-            let place = info
-                .location()
-                .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
-                .unwrap_or_else(|| "(unknown)".into());
-            let trace = from_the_panic(&Backtrace::force_capture().to_string());
-            keep(&dir, &report(message, &place, &trace));
+        let thread = std::thread::current().name().map(str::to_string);
+        let message = info.payload_as_str().unwrap_or("(no message)");
+        let place = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "(unknown)".into());
+        let trace = from_the_panic(&Backtrace::force_capture().to_string());
+        let report = without_home(&report(message, &place, &trace));
+        keep(&dir, &report);
+        log::error!(
+            "crash on thread {}\n{report}",
+            thread.as_deref().unwrap_or("(unnamed)")
+        );
+        if thread.as_deref() != Some("main") {
+            if let Some(sender) = BACKGROUND.get() {
+                let _ = sender.unbounded_send(Background { place, report });
+            }
         }
         default(info);
     }));
+    receiver
+}
+
+/// Show the panics on other threads as they happen, each place in the code
+/// once: a task that is started again can fail the same way every second.
+pub fn show_background(
+    mut panics: UnboundedReceiver<Background>,
+    dir: PathBuf,
+    window: AnyWindowHandle,
+    cx: &mut App,
+) {
+    cx.spawn(async move |cx| {
+        let mut shown = HashSet::new();
+        while let Some(panic) = panics.next().await {
+            // The app is still running, so the next start has nothing to say.
+            let _ = take(&dir);
+            if !shown.insert(panic.place) {
+                continue;
+            }
+            cx.update(|cx| {
+                crate::notify::error_dialog(
+                    window,
+                    "Something went wrong in the background",
+                    "A part of LibreTune stopped because of a bug. The rest keeps running, \
+                     but what you were doing may not have finished. Restart LibreTune when \
+                     you can.",
+                    Some(panic.report),
+                    cx,
+                );
+            });
+        }
+    })
+    .detach();
 }
 
 /// What a crash report says.
@@ -55,7 +120,7 @@ pub fn from_the_panic(trace: &str) -> String {
             "core::",
             "alloc::",
             "__rustc::",
-            "libretune_gpui::crash::",
+            "libretune::crash::",
         ]
         .iter()
         .any(|p| n.starts_with(p))
@@ -96,19 +161,18 @@ mod tests {
     fn the_backtrace_starts_where_the_panic_happened() {
         let trace = "   0: std::backtrace_rs::backtrace::libunwind::trace\n\
                      \x20            at /rustc/library/backtrace.rs:1\n\
-                     \x20  1: libretune_gpui::crash::install::{{closure}}\n\
+                     \x20  1: libretune::crash::install::{{closure}}\n\
                      \x20  2: <alloc::boxed::Box<dyn Fn(&PanicHookInfo)> as Fn>::call\n\
                      \x20  3: std::panicking::panic_with_hook\n\
                      \x20  4: __rustc::rust_begin_unwind\n\
                      \x20  5: core::panicking::panic_fmt\n\
-                     \x20  6: libretune_gpui::table::edit\n\
+                     \x20  6: libretune::table::edit\n\
                      \x20            at src/table.rs:10:5\n\
                      \x20  7: std::panicking::catch_unwind::do_call\n\
                      \x20  8: main";
         let kept = from_the_panic(trace);
         assert!(
-            kept.trim_start()
-                .starts_with("6: libretune_gpui::table::edit"),
+            kept.trim_start().starts_with("6: libretune::table::edit"),
             "{kept}"
         );
         assert!(kept.contains("src/table.rs:10:5") && kept.contains("8: main"));

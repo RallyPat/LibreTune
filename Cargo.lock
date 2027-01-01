@@ -4444,6 +4444,7 @@ dependencies = [
  "evalexpr",
  "git2",
  "libc",
+ "log",
  "mlua",
  "pretty_assertions",
  "quick-xml",

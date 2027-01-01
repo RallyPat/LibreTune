@@ -6933,6 +6933,11 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
             v.update(cx, |v, cx| v.open("reference/shortcuts", None, cx));
         }
     });
+    cx.on_action(|_: &crate::app_menus::ShowLogFiles, cx| {
+        if let Some(AppData(dir)) = cx.try_global::<AppData>() {
+            cx.open_with_system(&libretune_backend::log_file::folder(dir));
+        }
+    });
     on::<MoveTabLeft>(&workspace, cx, |w, cx| w.shift_tab(false, cx));
     on::<MoveTabRight>(&workspace, cx, |w, cx| w.shift_tab(true, cx));
     {

@@ -7,6 +7,21 @@
 //! something changed. The desktop app (`libretune-gpui`) draws it, and
 //! implements [`Host`].
 
+// What is printed goes to the log: a packaged app has no console.
+// Tests print as usual.
+#[cfg(not(test))]
+macro_rules! eprintln {
+    ($($arg:tt)*) => {
+        libretune_core::printed::line(module_path!(), format_args!($($arg)*))
+    };
+}
+#[cfg(not(test))]
+macro_rules! println {
+    ($($arg:tt)*) => {
+        eprintln!($($arg)*)
+    };
+}
+
 pub mod adaptive_timing;
 pub mod afr_delay_test;
 pub mod agent;
@@ -70,6 +85,7 @@ pub mod load_ini;
 pub mod load_pages;
 pub mod load_tune;
 pub mod log_analysis;
+pub mod log_file;
 pub mod log_lens;
 pub mod lua;
 pub mod lua_agent;
