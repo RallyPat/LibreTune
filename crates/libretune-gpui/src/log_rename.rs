@@ -1,6 +1,7 @@
 //! Renaming a log: from its row on the Log page, its name above the
 //! timeline, or when a recording stops (Settings › Data logging, "Name
-//! each log when it stops"). The backend renames the file and its CSV copy;
+//! each log when it stops"), where it can also be thrown away. The backend
+//! renames or deletes the file and its CSV copy;
 //! the workspace tells the Log tabs where it went.
 
 use std::path::PathBuf;
@@ -10,19 +11,59 @@ use gpui_kit::component::input::{InputEvent, InputState, SelectAll};
 use gpui_kit::component::{h_flex, v_flex, WindowExt as _};
 use gpui_kit::*;
 
+use crate::assets::icon;
 use crate::bridge::BackendHandle;
 use crate::look::Lt;
 use crate::theme::text;
-use crate::ui::{button, primary_button, text_field};
+use crate::ui::{button, primary_button, text_field, tool_button};
 use crate::workspace::Workspace;
 
-/// Why the name is asked for: the dialog's title and its Cancel.
+/// Why the name is asked for: it decides the dialog's words, and whether the
+/// log can be thrown away.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Asked {
     /// Rename… on a log.
     Rename,
     /// A recording just stopped.
     Stopped,
+}
+
+/// Delete the log that was just recorded, once the user is sure.
+fn discard(
+    backend: BackendHandle,
+    workspace: WeakEntity<Workspace>,
+    log: PathBuf,
+    error: Entity<Option<String>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let answer = window.prompt(
+        PromptLevel::Warning,
+        "Discard this log?",
+        Some("It is deleted for good: it doesn't go to the Trash."),
+        &["Discard", "Cancel"],
+        cx,
+    );
+    let handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        if answer.await != Ok(0) {
+            return;
+        }
+        let path = log.clone();
+        let done = backend.run(move |b| async move { b.discard_log(path).await });
+        let result = done.await.and_then(|r| r.map_err(String::from));
+        let _ = handle.update(cx, |_, window, cx| match result {
+            Ok(()) => {
+                window.close_dialog(cx);
+                let _ = workspace.update(cx, |w, cx| w.log_discarded(&log, cx));
+            }
+            Err(e) => {
+                error.update(cx, |error, _| *error = Some(e));
+                window.refresh();
+            }
+        });
+    })
+    .detach();
 }
 
 /// Ask for a new name for the log at `path`, then rename it.
@@ -50,8 +91,10 @@ pub fn ask(
         window.dispatch_action(Box::new(SelectAll), cx)
     });
     let error: Entity<Option<String>> = cx.new(|_| None);
+    let log = path.clone();
     let save = {
         let (name, error) = (name.clone(), error.clone());
+        let (backend, workspace) = (backend.clone(), workspace.clone());
         move |window: &mut Window, cx: &mut App| {
             let text = name.read(cx).value().to_string();
             let from = path.clone();
@@ -80,6 +123,19 @@ pub fn ask(
         }
     };
     let save = Rc::new(save);
+    let discard = Rc::new({
+        let (log, error) = (log, error.clone());
+        move |window: &mut Window, cx: &mut App| {
+            discard(
+                backend.clone(),
+                workspace.clone(),
+                log.clone(),
+                error.clone(),
+                window,
+                cx,
+            )
+        }
+    });
     let on_enter = save.clone();
     cx.subscribe(&name, move |_, event: &InputEvent, cx| {
         if matches!(event, InputEvent::PressEnter { .. }) {
@@ -88,19 +144,28 @@ pub fn ask(
         }
     })
     .detach();
-    let (title, detail, keep) = match asked {
-        Asked::Rename => ("Rename Log", None, "Cancel"),
-        Asked::Stopped => (
-            "Name This Log",
-            Some("Settings › Data logging can stop asking."),
-            "Keep Date and Time",
-        ),
+    let stopped = asked == Asked::Stopped;
+    let (title, yes) = if stopped {
+        ("Save This Log?", "Save")
+    } else {
+        ("Rename Log", "Rename")
     };
+    // Closing the dialog throws nothing away.
+    let detail = stopped.then_some(
+        "It is kept under its date and time if you close this. Settings › Data logging can stop \
+         asking.",
+    );
     window.open_dialog(cx, move |dialog, window, cx| {
         let lt = Lt::get(cx).clone();
         let focused = name.read(cx).focus_handle(cx).is_focused(window);
         let failed = error.read(cx).clone();
-        let s2 = save.clone();
+        let (save, discard) = (save.clone(), discard.clone());
+        let no = if stopped {
+            tool_button("log-rename-discard", icon::DELETE, "Discard…")
+                .on_click(move |_, window, cx| discard(window, cx))
+        } else {
+            button("log-rename-cancel", "Cancel").on_click(|_, window, cx| window.close_dialog(cx))
+        };
         dialog
             .w(px(440.))
             .title(title)
@@ -126,13 +191,10 @@ pub fn ask(
                     .w_full()
                     .gap(px(8.))
                     .child(div().flex_1())
+                    .child(no)
                     .child(
-                        button("log-rename-cancel", keep)
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        primary_button("log-rename-save", "Rename")
-                            .on_click(move |_, window, cx| s2(window, cx)),
+                        primary_button("log-rename-save", yes)
+                            .on_click(move |_, window, cx| save(window, cx)),
                     ),
             )
     });

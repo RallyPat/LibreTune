@@ -765,6 +765,18 @@ impl Backend {
         LiveColumns::More(out)
     }
 
+    /// Deletes a recording nobody wants, for good, with its CSV copy.
+    pub async fn discard_log(&self, path: PathBuf) -> BackendResult<()> {
+        self.delete_log(path.clone()).await?;
+        let csv = csv_copy_path(&path);
+        if csv.is_file() {
+            if let Err(e) = std::fs::remove_file(&csv) {
+                tracing::warn!("deleting the log's csv copy: {e}");
+            }
+        }
+        Ok(())
+    }
+
     /// Deletes a log in the logs folder, for good (see [`may_delete_log`]).
     pub async fn delete_log(&self, path: PathBuf) -> BackendResult<()> {
         let folder = self.log_folder().await;
@@ -1207,11 +1219,15 @@ mod tests {
             super::csv_copy_path(&to).is_file(),
             "its csv copy came along"
         );
-        let markers = session.log_markers(to).await.unwrap();
+        let markers = session.log_markers(to.clone()).await.unwrap();
         assert_eq!(
             markers.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
             ["Marker 1", "Pull"]
         );
+
+        session.discard_log(to.clone()).await.unwrap();
+        assert!(!to.exists());
+        assert!(!super::csv_copy_path(&to).exists(), "nor its csv copy");
     }
 
     #[tokio::test]

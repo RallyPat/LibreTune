@@ -290,12 +290,14 @@ installer with `scripts/package.sh`.
 ### Logging
 
 - **Log markers** — Space or the Marker button while recording. Test: add markers, open the log.
-- **Rename logs** — from the row, or asked after Stop. Test: rename a log that has a CSV copy.
+- **Rename logs** — from the row, or asked after Stop, where Discard throws the log away. Test: rename a log that has a CSV copy; stop one and discard it.
 - **Crash-safe recordings** — a power cut loses a couple of seconds at most. Test: kill the app mid-recording, open the log.
 - **Channels to log** — a switch per channel, kept per ECU signature. Test: turn off half, record, open the log.
 - **Settings › Data logging and CSV copy** — start mode, rate and folder; "Also save a CSV". Test: record with it on, open the CSV.
 - **Events found in a log** — pulls, knock, fuel cut and rev limiter, stepped through. Test: a log with a pull and a limiter hit.
 - **Compare two logs, or show them side by side** — Compare… overlays another log; or duplicate a Log tab into another pane. Test: compare runs before and after a change.
+
+![A log that just stopped](screenshots/log-save.png)
 
 ### AutoTune
 

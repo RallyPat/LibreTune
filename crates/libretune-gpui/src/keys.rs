@@ -192,12 +192,13 @@ pub fn refresh_menus(cx: &mut App) {
         .map(|t| t.0.clone())
         .unwrap_or_default();
     let lang = crate::i18n::language(cx);
-    cx.set_menus(menus(os, &tools, lang));
+    let recording = crate::app_menus::recording(cx);
+    cx.set_menus(menus(os, &tools, recording, lang));
     if !menus_in_window() {
         return;
     }
     gpui_kit::component::GlobalState::global_mut(cx).set_app_menus(
-        menus(os, &tools, lang)
+        menus(os, &tools, recording, lang)
             .into_iter()
             .map(|m| m.owned())
             .collect(),

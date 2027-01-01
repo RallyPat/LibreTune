@@ -13,6 +13,22 @@ relevant.
 
 ## [Unreleased]
 
+### 2026-12-31 — Stopping a log
+
+#### Changed
+
+- **When a log stops you can save it under a name or discard it.** The two
+  buttons before did the same. Closing the question keeps the log under its date
+  and time.
+- Add Marker is greyed out while nothing is being recorded, and Space does
+  nothing then instead of showing a message.
+
+#### Fixed
+
+- Start Here's **Start Logging** turns into **Stop Logging** while a log is
+  being recorded. It and the status bar show a start at once, not up to a second
+  later.
+
 ### 2026-12-26 — Linux serial permissions
 
 #### Changed
