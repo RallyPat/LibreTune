@@ -210,6 +210,9 @@ impl Backend {
         // its own install.
         let _transition = self.connection_transition.lock().await;
         let mut conn_guard = self.connection.lock().await;
+        if let Some(conn) = conn_guard.as_mut() {
+            self.note_unburned(conn).await;
+        }
         *conn_guard = None;
         drop(conn_guard);
 

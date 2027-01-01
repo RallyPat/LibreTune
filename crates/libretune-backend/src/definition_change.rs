@@ -54,6 +54,8 @@ impl Backend {
     /// calling `start_realtime_stream` again, which re-caches against whatever
     /// definition is current at that point.
     pub async fn stop_streaming_on_definition_change(&self) {
+        // Edits that wait for the ECU are bytes at places in the old layout.
+        self.ecu_unsent.lock().await.clear();
         let mut task_guard = self.streaming_task.lock().await;
         if let Some(handle) = task_guard.take() {
             handle.abort();

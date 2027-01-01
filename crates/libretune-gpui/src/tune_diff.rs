@@ -12,6 +12,7 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::{h_flex, v_flex, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use libretune_backend::ecu_write;
 use libretune_backend::table_internals::TableData;
 use libretune_backend::tune_mismatch_view::{TuneMismatchDialogIndexEntry, TuneMismatchDialogView};
 
@@ -272,6 +273,10 @@ impl TuneDiff {
                     Ok(()) => {
                         let _ = handle.update(cx, |_, window, cx| window.close_dialog(cx));
                         let _ = workspace.update(cx, |w, cx| w.tune_diff_settled(ecu, cx));
+                    }
+                    Err(e) if ecu_write::sent_but_not_burned(&e) => {
+                        let _ = handle.update(cx, |_, window, cx| window.close_dialog(cx));
+                        let _ = workspace.update(cx, |w, cx| w.sent_but_not_burned(e, cx));
                     }
                     Err(e) => this.problem = Some(e),
                 }

@@ -1004,6 +1004,18 @@ fn ai_commit_message(actions: &[Action]) -> String {
     )
 }
 
+/// A change the ECU missed is in the tune all the same, and goes to the ECU
+/// with the next one: it is applied, with that as a warning.
+fn keep_going(written: Result<(), String>, warnings: &mut Vec<String>) -> Result<(), String> {
+    match written {
+        Err(e) if crate::ecu_write::kept(&e) => {
+            warnings.push(e);
+            Ok(())
+        }
+        written => written,
+    }
+}
+
 /// Append a warning when the accepted TableEdits for one table shift the
 /// mean of the edited cells by more than 10% of their current mean.
 /// Pure helper (unit-testable): takes the current grid, not app state.
@@ -1411,6 +1423,7 @@ impl Backend {
             }
             .await;
 
+            let outcome = keep_going(outcome, &mut batch_warnings);
             if let Err(e) = outcome {
                 for &i in indexes {
                     results[i] = ApplyResult {
@@ -1434,13 +1447,13 @@ impl Backend {
                 ..
             } = action
             {
-                if let Err(e) = crate::constant_update::update_constant_internal(
+                let written = crate::constant_update::update_constant_internal(
                     self,
                     constant_name.clone(),
                     *new_value,
                 )
-                .await
-                {
+                .await;
+                if let Err(e) = keep_going(written, &mut batch_warnings) {
                     results[i] = ApplyResult {
                         applied: false,
                         error: Some(e),
@@ -1860,6 +1873,35 @@ zBins = veTable
         let response = apply(&session, vec![edit("noSuchTable", 0, 0, 1.0)]).await;
         assert_eq!(response.restore_point, None);
         assert_eq!(response.suggest_commit, None);
+    }
+
+    /// It is in the tune and goes out with the next edit: saying "not
+    /// applied" would leave the user with a change they think isn't there.
+    #[tokio::test]
+    async fn a_change_the_ecu_missed_is_applied_with_a_warning() {
+        let _lock = INI_SYMBOLS.lock().await;
+        let (session, _host, _dir, ecu) = tuned_session().await;
+        ecu.set_link_dropped(true);
+
+        let response = apply(
+            &session,
+            vec![edit("veTbl", 0, 0, 80.0), constant("reqFuel", 12.0)],
+        )
+        .await;
+
+        assert!(response
+            .results
+            .iter()
+            .all(|r| r.applied && r.error.is_none()));
+        let missed = |w: &&String| crate::ecu_write::kept(w);
+        assert_eq!(response.batch_warnings.iter().filter(missed).count(), 2);
+        ecu.set_link_dropped(false);
+        session
+            .update_constant("cltWarn".into(), 90.0)
+            .await
+            .unwrap();
+        let page = crate::test_fixtures::ecu_page(&session, 0).await;
+        assert_eq!((page[0], page[3]), (120, 80));
     }
 
     #[tokio::test]

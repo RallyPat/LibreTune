@@ -95,8 +95,9 @@ impl Backend {
             .find(|c| def.output_channels.contains_key(*c))
             .map(|c| c.to_string());
 
-        let tune_guard = self.current_tune.lock().await;
+        // The cache before the tune, as every edit takes them.
         let cache_guard = self.tune_cache.lock().await;
+        let tune_guard = self.current_tune.lock().await;
         let read_scalar = |name: &str| -> Option<f64> {
             let named = tune_guard
                 .as_ref()
@@ -182,11 +183,15 @@ impl Backend {
         };
         validate_span(min_value, max_value, min_allowed, max_allowed)?;
 
-        crate::constant_update::update_constant_internal(self, min_constant, min_value.round())
-            .await?;
-        crate::constant_update::update_constant_internal(self, max_constant, max_value.round())
-            .await?;
-        Ok(())
+        // Both, also when the ECU misses the first: a new low end with the
+        // old high one is no span at all.
+        let mut both = crate::ecu_write::Together::default();
+        for (name, value) in [(min_constant, min_value), (max_constant, max_value)] {
+            both.step(
+                crate::constant_update::update_constant_internal(self, name, value.round()).await,
+            )?;
+        }
+        Ok(both.done(self).await?)
     }
 }
 
@@ -334,6 +339,33 @@ mod tests {
                     .await
             ),
             "Definition not loaded"
+        );
+    }
+
+    /// Half of it would be the new low end with the old high one.
+    #[tokio::test]
+    async fn both_ends_are_kept_when_the_ecu_misses_the_first() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = Arc::new(Backend::for_test());
+        let def = parse(CALIBRATION_INI);
+        *session.tune_cache.lock().await =
+            Some(libretune_core::tune::TuneCache::from_definition(&def));
+        *session.definition.lock().await = Some(def);
+        let ecu = connect_simulator(&session).await;
+        session.sync_ecu_data().await.unwrap();
+        ecu.set_link_dropped(true);
+
+        let err = message(
+            session
+                .write_tps_calibration("tpsMin".into(), 210.0, "tpsMax".into(), 250.0)
+                .await,
+        );
+
+        assert!(crate::ecu_write::kept(&err), "{err}");
+        let cache = session.tune_cache.lock().await;
+        assert_eq!(
+            cache.as_ref().unwrap().read_bytes(0, 0, 2).unwrap(),
+            [210, 250]
         );
     }
 }

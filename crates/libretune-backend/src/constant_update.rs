@@ -202,8 +202,9 @@ pub async fn update_constant_internal(
             // `current_tune` and `tune_modified` are already committed here, so
             // swallowing the error leaves the app's copy silently diverged from
             // the ECU. Offline editing is the `conn_guard == None` case, not this.
-            conn.write_memory(params)
-                .map_err(|e| format!("Failed to write bits constant '{name}' to ECU: {e}"))?;
+            let mut unsent = state.ecu_unsent.lock().await;
+            crate::ecu_write::send_edit(conn, &mut unsent, params, false)
+                .map_err(|e| crate::ecu_write::not_sent(&format!("'{name}'"), &e))?;
         }
 
         eprintln!(
@@ -263,8 +264,9 @@ pub async fn update_constant_internal(
         // connection exists, a failed write is a real failure: the cache and
         // `current_tune` already hold the new value, so returning Ok here would
         // leave the app showing a value the ECU never took.
-        conn.write_memory(params)
-            .map_err(|e| format!("Failed to write constant '{name}' to ECU: {e}"))?;
+        let mut unsent = state.ecu_unsent.lock().await;
+        crate::ecu_write::send_edit(conn, &mut unsent, params, false)
+            .map_err(|e| crate::ecu_write::not_sent(&format!("'{name}'"), &e))?;
     }
 
     Ok(())
@@ -722,17 +724,14 @@ mod tests {
             .await
             .unwrap_err()
             .to_string();
-        assert!(
-            err.starts_with("Failed to write constant 'reqFuel' to ECU"),
-            "{err}"
-        );
+        assert!(err.starts_with("'reqFuel' didn't reach the ECU"), "{err}");
         let err = session
             .update_constant("nCylinders".into(), 5.0)
             .await
             .unwrap_err()
             .to_string();
         assert!(
-            err.starts_with("Failed to write bits constant 'nCylinders' to ECU"),
+            err.starts_with("'nCylinders' didn't reach the ECU"),
             "{err}"
         );
 

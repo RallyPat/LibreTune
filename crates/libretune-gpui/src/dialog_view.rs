@@ -21,6 +21,7 @@ use libretune_backend::dialog_page::{
     wideband, Control, DialogPage, Field, GraphLine, Item, Light, Panel, TextStyle,
     Tone as LightTone,
 };
+use libretune_backend::ecu_write;
 use libretune_backend::ini_meta::GaugeInfo;
 use libretune_core::display_units::UnitPrefs;
 use libretune_core::ini::expression::{evaluate, identifiers, Expr, Parser};
@@ -970,6 +971,11 @@ impl DialogView {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(()) => cx.emit(DialogEvent::Written),
+                    // In the tune, but not on the ECU.
+                    Err(e) if ecu_write::kept(&e) => {
+                        this.problem = Some(e);
+                        cx.emit(DialogEvent::Written);
+                    }
                     Err(e) => this.problem = Some(format!("Couldn't write it: {e}")),
                 }
                 this.load(cx);

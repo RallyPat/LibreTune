@@ -201,6 +201,9 @@ impl Backend {
                 conn.disconnect();
                 return Err("Connection was cancelled by a disconnect".into());
             }
+            if let Some(old) = guard.as_mut() {
+                self.note_unburned(old).await;
+            }
             *guard = Some(conn);
         }
 

@@ -341,6 +341,19 @@ impl Backend {
             return Err("Table has zero length".to_string().into());
         }
 
+        // The corrections go on top of the table the ECU has. With an edit it
+        // missed not in there, they would undo that edit for good.
+        let resent = self.ecu_unsent.lock().await.resend(conn);
+        if let Err(e) = resent {
+            drop(conn_guard);
+            let what = self.unsent_label().await;
+            return Err(format!(
+                "The change to {what} hasn't reached the ECU, so AutoTune's values weren't \
+                 sent: {e}"
+            )
+            .into());
+        }
+
         let params = libretune_core::protocol::commands::ReadMemoryParams {
             can_id: 0,
             page: constant.page,
@@ -397,18 +410,7 @@ impl Backend {
                 .write_to_bytes(&mut raw_out, offset, raw_val, endianness);
         }
 
-        // Write back to ECU
-        let write_params = libretune_core::protocol::commands::WriteMemoryParams {
-            can_id: 0,
-            page: constant.page,
-            offset: constant.offset,
-            data: raw_out.clone(),
-        };
-
-        conn.write_memory(write_params).map_err(|e| e.to_string())?;
-        drop(conn_guard);
-
-        // The ECU is now running these values, so the app has to be showing them.
+        // The ECU runs these values from here on, so the app has to be showing them.
         // This used to stop at the write: the engine took the new VE table while
         // every table view, the AFR-target resolver and the next AutoTune session
         // all kept serving the pre-apply numbers out of the cache until something
@@ -428,6 +430,18 @@ impl Backend {
             )
             .await;
         }
+
+        // Write back to ECU. An answer that got lost doesn't say whether it has them:
+        // they stay in the tune and go out again, like any other edit.
+        let write_params = libretune_core::protocol::commands::WriteMemoryParams {
+            can_id: 0,
+            page: constant.page,
+            offset: constant.offset,
+            data: raw_out,
+        };
+        let mut unsent = self.ecu_unsent.lock().await;
+        crate::ecu_write::send_edit(conn, &mut unsent, write_params, false)
+            .map_err(|e| crate::ecu_write::not_sent(&format!("Table {table_name}"), &e))?;
 
         tracing::info!(
             table = %table_name,
@@ -478,6 +492,12 @@ impl Backend {
         check_definition_matches(&session_signature, &current_signature, "burning")?;
 
         let params = libretune_core::protocol::commands::BurnParams { can_id: 0, page };
+
+        self.ecu_unsent
+            .lock()
+            .await
+            .resend(conn)
+            .map_err(|e| format!("A change hasn't reached the ECU, so nothing was burned: {e}"))?;
 
         tracing::info!(table = %table_name, page, "burn_autotune_recommendations: burning page to ECU flash");
         conn.burn(params).map_err(|e| e.to_string())?;
@@ -749,6 +769,36 @@ mod tests {
                 [55]
             );
             assert_eq!(cache.read_bytes(0, 50, 1).unwrap(), [57]);
+        }
+
+        #[tokio::test]
+        async fn sending_keeps_an_edit_the_ecu_missed_and_its_own_values() {
+            let _symbols = INI_SYMBOLS.lock().await;
+            let (session, _host, simulator, _dir) = autotune_session().await;
+            start_autotune_on(&session, "veTable1Tbl", None).await;
+            seed_recommendation(&session, false, recommendation(1, 2, 50.0, 55.0)).await;
+            let table = crate::table_internals::get_table_data_internal(&session, "veTable1Tbl")
+                .await
+                .unwrap();
+            let edited = |value: f64| {
+                let mut z = table.z_values.clone();
+                z[0][0] = value;
+                session.update_table_data("veTable1Tbl".into(), z)
+            };
+            let send = || session.send_autotune_recommendations("veTable1Tbl".into());
+            simulator.set_link_dropped(true);
+            edited(70.0).await.unwrap_err();
+
+            let err = send().await.unwrap_err().to_string();
+            assert!(err.contains("weren't sent"), "{err}");
+            simulator.set_link_dropped(false);
+            send().await.unwrap();
+
+            let page = ecu_page(&session, 0).await;
+            assert_eq!(
+                (page[primary_cell(0, 0)], page[primary_cell(1, 2)]),
+                (70, 55)
+            );
         }
 
         #[tokio::test]

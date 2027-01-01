@@ -24,6 +24,17 @@ impl CommandBuilder {
         Self { little_endian }
     }
 
+    /// The number that `%2i` turns back into an INI's `pageIdentifier` bytes,
+    /// as they are written. One byte is a plain number; none is `None`.
+    pub fn page_identifier(&self, bytes: &[u8]) -> Option<u16> {
+        match *bytes {
+            [] => None,
+            [id] => Some(u16::from(id)),
+            [first, second, ..] if self.little_endian => Some(u16::from_le_bytes([first, second])),
+            [first, second, ..] => Some(u16::from_be_bytes([first, second])),
+        }
+    }
+
     /// Build a read command from format string
     /// e.g., "R%2i%2o%2c" with page=0, offset=0, count=256
     pub fn build_read_command(
@@ -68,8 +79,13 @@ impl CommandBuilder {
 
     /// Build an OCH (Output Channel) command from format string
     /// e.g., "O%2o%2c" with offset=0, count=ochBlockSize
-    pub fn build_och_command(&self, format: &str, count: u16) -> Result<Vec<u8>, ProtocolError> {
-        self.build_command(format, 0, 0, count, &[])
+    pub fn build_och_command(
+        &self,
+        format: &str,
+        offset: u16,
+        count: u16,
+    ) -> Result<Vec<u8>, ProtocolError> {
+        self.build_command(format, 0, offset, count, &[])
     }
 
     /// Generic command builder that parses format string and substitutes values
@@ -204,7 +220,7 @@ mod tests {
     fn hex_escapes_become_single_bytes() {
         let builder = CommandBuilder::new(true); // Speeduino: little-endian fields
         let cmd = builder
-            .build_och_command("r\0\\x30%2o%2c", 130)
+            .build_och_command("r\0\\x30%2o%2c", 0, 130)
             .expect("builds");
         assert_eq!(
             cmd,

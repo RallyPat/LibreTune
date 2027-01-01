@@ -113,6 +113,7 @@ impl Backend {
         // Compare against the in-memory tune cache (authoritative editing state),
         // not the raw TuneFile which may have empty pages for MSQ-based projects.
         let baseline_pages = snapshot_baseline_pages(self).await;
+        let unsent = self.ecu_unsent.lock().await.clone();
 
         // Create new tune file
         let mut tune = TuneFile::new(&signature);
@@ -176,6 +177,7 @@ impl Backend {
                         if let Some(cache) = cache_guard.as_mut() {
                             cache.load_page(page_num, page_data);
                         }
+                        self.ecu_unsent.lock().await.forget_page(page_num);
                     }
                 }
                 Err(e) => {
@@ -200,6 +202,15 @@ impl Backend {
             drop(conn_guard);
             set_conn_lock_holder("(none)");
         }
+
+        let still_unburned = match self.connection.lock().await.as_mut() {
+            Some(conn) => self
+                .ecu_unburned
+                .lock()
+                .await
+                .still_there(conn, &tune.pages),
+            None => false,
+        };
 
         // Uninitialized resizable-table size scalars (0 / below INI min) → INI defaultValue.
         // Without this, connected VE opens as 1×1 while TunerStudio shows the full default square.
@@ -309,9 +320,11 @@ impl Backend {
                 project_pages: project_page_nums,
                 diff_pages,
             }));
-        } else if pages_failed > 0 && !was_modified {
-            // Partial read with no local edits — restore pre-sync cache instead of leaving drift.
+        } else if pages_failed > 0 && (!was_modified || !unsent.is_empty()) {
+            // Partial read with no local edits, or with edits the ECU missed and the
+            // pages just read don't have — restore pre-sync cache instead of leaving drift.
             restore_baseline_pages(self, &baseline_pages).await;
+            self.ecu_unsent.lock().await.put_back(unsent);
             *self.tune_mismatch_snapshot.lock().await = None;
         } else if pages_failed == 0 {
             // Keep dirty if we repaired size scalars — user should burn once to persist.
@@ -358,6 +371,7 @@ impl Backend {
             pages_failed,
             total_pages: n_pages,
             errors,
+            still_unburned,
         })
     }
 }

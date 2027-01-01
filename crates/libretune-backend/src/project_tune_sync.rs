@@ -67,9 +67,9 @@ pub fn write_pages_and_burn<C: PageWriteTarget + ?Sized>(
     // A partial write is never committed to flash — leaving it in RAM lets a
     // power cycle restore the last good tune.
     if result.is_ok() {
-        result = conn
-            .send_burn_command()
-            .map_err(|e| format!("Failed to burn tune to ECU: {}", e));
+        result = conn.send_burn_command().map_err(|e| {
+            crate::ecu_write::not_burned(&format!("Failed to burn tune to ECU: {}", e))
+        });
     }
 
     conn.clear_rx_buffer();
@@ -145,11 +145,16 @@ impl Backend {
             }
         };
 
-        if let Err(e) = write_result {
-            // The stream was paused for the write; bring it back before surfacing
-            // the failure.
-            let _ = self.start_realtime_stream(Some(50)).await;
-            return Err(e.into());
+        match &write_result {
+            // The ECU runs the project's tune, so that is the tune here too.
+            Err(e) if crate::ecu_write::sent_but_not_burned(e) => {}
+            Err(e) => {
+                // The stream was paused for the write; bring it back before surfacing
+                // the failure.
+                let _ = self.start_realtime_stream(Some(50)).await;
+                return Err(e.clone().into());
+            }
+            Ok(()) => {}
         }
 
         // Update cache and current_tune with project tune
@@ -161,6 +166,7 @@ impl Backend {
                 }
             }
         }
+        self.ecu_unsent.lock().await.clear();
 
         let mut tune_guard = self.current_tune.lock().await;
         *tune_guard = Some(tune);
@@ -174,7 +180,7 @@ impl Backend {
 
         let _ = self.start_realtime_stream(Some(50)).await;
 
-        Ok(())
+        Ok(write_result?)
     }
 
     /// Save the current tune to the project's tune file: sync the cache into

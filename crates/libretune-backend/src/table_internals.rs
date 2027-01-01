@@ -561,8 +561,9 @@ pub async fn update_table_z_values_internal(
             offset: constant.offset,
             data: raw_data,
         };
-        conn.write_memory(params)
-            .map_err(|e| format!("Failed to write to ECU: {e}"))?;
+        let mut unsent = state.ecu_unsent.lock().await;
+        crate::ecu_write::send_edit(conn, &mut unsent, params, false)
+            .map_err(|e| crate::ecu_write::not_sent(&format!("Table {table_name}"), &e))?;
     }
 
     Ok(())
@@ -670,8 +671,9 @@ pub async fn update_constant_array_internal(
             offset: constant.offset,
             data: raw_data.clone(),
         };
-        conn.write_memory(params)
-            .map_err(|e| format!("Failed to write axis bins '{constant_name}' to ECU: {e}"))?;
+        let mut unsent = state.ecu_unsent.lock().await;
+        crate::ecu_write::send_edit(conn, &mut unsent, params, false)
+            .map_err(|e| crate::ecu_write::not_sent(&format!("'{constant_name}'"), &e))?;
     }
 
     Ok(())
@@ -1360,7 +1362,7 @@ table = veTbl, veMap, "VE Table", 1
             .await
             .unwrap_err();
 
-        assert!(err.starts_with("Failed to write to ECU"), "{err}");
+        assert!(err.starts_with("Table veTbl didn't reach the ECU"), "{err}");
         // The cache and the tune already took the edit; the error is what
         // tells the user the ECU did not.
         assert_eq!(cache_page(&session).await[8..20], [120; 12]);
@@ -1392,10 +1394,7 @@ table = veTbl, veMap, "VE Table", 1
         let err = update_constant_array_internal(&session, "mapBins", vec![20.0, 40.0, 60.0])
             .await
             .unwrap_err();
-        assert!(
-            err.starts_with("Failed to write axis bins 'mapBins' to ECU"),
-            "{err}"
-        );
+        assert!(err.starts_with("'mapBins' didn't reach the ECU"), "{err}");
         ecu.set_link_dropped(false);
         assert_eq!(
             ecu_page(&session, 0).await,

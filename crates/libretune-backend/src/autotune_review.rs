@@ -71,6 +71,8 @@ impl Backend {
     /// (or the tune, offline) as one step of the change history, and gone
     /// from the proposals. `smoothed` takes them as smoothed. Locked cells
     /// and cells with no proposal are skipped. Returns how many were taken.
+    /// When the ECU missed them they are taken all the same, and the error
+    /// is a [`kept`](crate::ecu_write::kept) one.
     pub async fn accept_autotune_changes(
         &self,
         table_name: String,
@@ -107,7 +109,10 @@ impl Backend {
         self.record_history(Source::You).await;
         let written = self.update_table_data(table_name, values).await;
         self.record_history(Source::AutoTune).await;
-        written?;
+        let missed = match written {
+            Err(e) if !crate::ecu_write::kept(&e.to_string()) => return Err(e),
+            written => written,
+        };
         // The demo has no change history to see it in.
         let _ = self.guide_done(crate::guide::GuideStep::AutoTune).await;
         {
@@ -120,7 +125,7 @@ impl Backend {
         self.host.emit(crate::events::Event::TuneLoaded(
             crate::events::TuneSource::AutoTune,
         ));
-        Ok(taken)
+        missed.map(|()| taken)
     }
 
     /// Lets `table_name`'s proposals go: the review is over.
@@ -192,6 +197,32 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ecu_page(&session, 0).await[50], 57);
+    }
+
+    /// They are in the tune: offering them again would add them twice.
+    #[tokio::test]
+    async fn changes_the_ecu_missed_are_taken_all_the_same() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let (session, host, simulator, _dir) = autotune_session().await;
+        start_autotune_on(&session, "veTable1Tbl", None).await;
+        seed_recommendation(&session, false, change(1, 2, 50.0, 55.0)).await;
+        session.stop_autotune().await.unwrap();
+        simulator.set_link_dropped(true);
+
+        let err = session
+            .accept_autotune_changes("veTable1Tbl".into(), vec![(1, 2)], false)
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(crate::ecu_write::kept(&err), "{err}");
+        assert!(session.get_autotune_heatmap(None).await.unwrap().is_empty());
+        let told = crate::events::Event::TuneLoaded(crate::events::TuneSource::AutoTune);
+        assert!(host.events().contains(&told));
+        let table = crate::table_internals::get_table_data_internal(&session, "veTable1Tbl")
+            .await
+            .unwrap();
+        assert_eq!(table.z_values[2][1], 55.0);
     }
 
     #[tokio::test]

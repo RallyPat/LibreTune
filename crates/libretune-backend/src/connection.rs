@@ -143,6 +143,7 @@ impl Backend {
             tokio::time::sleep(Duration::from_millis(20)).await;
         };
         if let Some(conn) = guard.as_mut() {
+            self.note_unburned(conn).await;
             conn.disconnect();
         }
         *guard = None;

@@ -107,7 +107,7 @@ For full documentation, open the manual (**Help → User Manual**, no internet n
 | **rusEFI** | ✅ | ✅ |
 | **FOME** | ✅ | ✅ |
 | **epicEFI** | ✅ | ✅ |
-| **MegaSquirt MS2/MS3** | ✅ | Partial |
+| **MegaSquirt MS2/MS3** | ✅ | Experimental, untested on hardware |
 
 Any ECU using the standard INI definition format should be compatible.
 

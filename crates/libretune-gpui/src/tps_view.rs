@@ -178,7 +178,13 @@ impl TpsView {
                         cx.emit(TpsEvent::Written);
                         this.load(cx);
                     }
-                    Err(e) => this.problem = Some(e),
+                    Err(e) => {
+                        if libretune_backend::ecu_write::kept(&e) {
+                            cx.emit(TpsEvent::Written);
+                            this.load(cx);
+                        }
+                        this.problem = Some(e);
+                    }
                 }
                 cx.notify();
             });

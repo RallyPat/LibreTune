@@ -13,5 +13,5 @@ mod starting_tune;
 mod trigger;
 mod ve_model;
 
-pub use ecu::{EcuSimulator, SimulatorChannel};
+pub use ecu::{AnswerFate, EcuSimulator, SimulatorChannel};
 pub use engine::EngineMode;

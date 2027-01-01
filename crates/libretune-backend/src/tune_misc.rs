@@ -81,6 +81,10 @@ impl Backend {
         raw_data[..copy_len].copy_from_slice(&value.as_bytes()[..copy_len]);
         // Remaining bytes are already 0 (null padding)
 
+        // The connection first, as every other edit takes it: taken last, this
+        // and an edit running beside it waited for each other for good.
+        let mut conn_guard = self.connection.lock().await;
+
         // Write to TuneCache if available
         let mut cache_guard = self.tune_cache.lock().await;
         if let Some(cache) = cache_guard.as_mut() {
@@ -101,7 +105,6 @@ impl Backend {
         *self.tune_modified.lock().await = true;
 
         // Write to ECU if connected
-        let mut conn_guard = self.connection.lock().await;
         if let Some(conn) = conn_guard.as_mut() {
             let params = libretune_core::protocol::commands::WriteMemoryParams {
                 can_id: 0,
@@ -113,8 +116,9 @@ impl Backend {
             // and `tune_modified` are already committed at this point, so swallowing
             // the error leaves the app's copy silently diverged from the ECU.
             // Offline editing is the `conn_guard == None` case above, not this one.
-            conn.write_memory(params)
-                .map_err(|e| format!("Failed to write string constant '{name}' to ECU: {e}"))?;
+            let mut unsent = self.ecu_unsent.lock().await;
+            crate::ecu_write::send_edit(conn, &mut unsent, params, false)
+                .map_err(|e| crate::ecu_write::not_sent(&format!("'{name}'"), &e))?;
         }
 
         tracing::debug!("Updated string constant '{}' ({} bytes)", name, value.len());
@@ -173,6 +177,8 @@ impl Backend {
                 }
             }
         }
+        // They were made to the tune this one replaces.
+        self.ecu_unsent.lock().await.clear();
 
         project_msq
             .save(&tune_path)
@@ -196,7 +202,12 @@ impl Backend {
             // BurnDialog, which surfaces the same scan with an explicit
             // acknowledge-and-force checkbox before its own burn.
             self.write_project_tune_to_ecu().await.map_err(|e| {
-                format!("Saved CurrentTune.msq, but failed to write to ECU: {}", e).into()
+                match crate::ecu_write::sent_but_not_burned(&e.to_string()) {
+                    true => e,
+                    false => {
+                        format!("Saved CurrentTune.msq, but failed to write to ECU: {}", e).into()
+                    }
+                }
             })
         } else {
             Ok(())
@@ -269,6 +280,8 @@ impl Backend {
                 }
             }
         }
+        // The user picked the ECU's tune, which is without them.
+        self.ecu_unsent.lock().await.clear();
 
         {
             let mut tune_guard = self.current_tune.lock().await;
@@ -417,8 +430,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            err.to_string()
-                .starts_with("Failed to write string constant 'label' to ECU"),
+            err.to_string().starts_with("'label' didn't reach the ECU"),
             "{err}"
         );
     }
@@ -478,6 +490,40 @@ mod tests {
         assert!(host
             .events()
             .contains(&Event::TuneLoaded(TuneSource::Project)));
+    }
+
+    /// All of it is on the ECU then, so it is the tune, waiting for a burn.
+    #[tokio::test]
+    async fn a_project_tune_the_ecu_took_but_didnt_burn_is_said_to_run() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let ini = TEST_INI.replace(
+            "[Constants]",
+            "[Constants]\nmessageEnvelopeFormat = msEnvelope_1.0",
+        );
+        let (session, _host, _dir) = session_with_project(&ini).await;
+        let session = Arc::new(session);
+        let ecu = connect_simulator(&session).await;
+        let mut project = TuneFile::new("loader test 1");
+        project
+            .constants
+            .insert("reqFuel".into(), TuneValue::Scalar(2.5));
+        project.save(tune_path(&session).await).unwrap();
+        *session.tune_mismatch_snapshot.lock().await = Some(TuneMismatchSnapshot {
+            project_pages: HashMap::new(),
+            ecu_pages: HashMap::from([(0, vec![0x11; 16])]),
+        });
+        ecu.never_burn(0, 0x84);
+
+        let err = session.use_project_tune().await.unwrap_err().to_string();
+        session.stop_realtime_stream().await.unwrap();
+
+        assert!(crate::ecu_write::sent_but_not_burned(&err), "{err}");
+        assert_eq!(ecu_page(&session, 0).await[0], 25);
+        assert_eq!(cache_bytes(&session, 0, 1), [25]);
+
+        ecu.set_link_dropped(true);
+        let err = session.use_project_tune().await.unwrap_err().to_string();
+        assert!(!crate::ecu_write::sent_but_not_burned(&err), "{err}");
     }
 
     #[tokio::test]

@@ -13,7 +13,7 @@ use super::starting_tune;
 use super::ve_model::{self, VeContext};
 use crate::ecu::EcuMemory;
 use crate::ini::{EcuDefinition, Endianness};
-use crate::protocol::{CommunicationChannel, EnvelopeOrder, Packet, ResponseCode};
+use crate::protocol::{CommandBuilder, CommunicationChannel, EnvelopeOrder, Packet, ResponseCode};
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::sync::{Arc, Mutex};
@@ -42,7 +42,7 @@ const RC_UNKNOWN_ERR: u8 = ResponseCode::UnrecognizedCommand.as_byte();
 /// timeout rather than a budget for the whole frame: a large frame arriving
 /// in steady chunks is not a stalled one, however long it takes in total.
 const FRAME_TIMEOUT: Duration = Duration::from_millis(400);
-/// The only `r` sub-command understood: "send output channels".
+/// Speeduino's `r` sub-command for "send output channels".
 const SUBCMD_OUTPUT_CHANNELS: u8 = 0x30;
 
 /// Page RAM plus its flash image.
@@ -113,6 +113,22 @@ impl PageMemory {
         }
     }
 
+    /// Write at most `left` of `page`'s changed bytes to flash; returns how
+    /// many more it could have written.
+    fn burn_some(&mut self, page: u8, mut left: usize) -> usize {
+        let Some(ram) = self.ram.get_page(page).map(<[u8]>::to_vec) else {
+            return left;
+        };
+        for (at, byte) in ram.into_iter().enumerate() {
+            let at = at as u16;
+            if left > 0 && self.flash.read_bytes(page, at, 1) != Some(&[byte]) {
+                self.flash.write_bytes(page, at, &[byte]);
+                left -= 1;
+            }
+        }
+        left
+    }
+
     fn reboot(&mut self) {
         for page in 0..self.flash.page_count() {
             if let Some(data) = self.flash.get_page(page) {
@@ -164,10 +180,37 @@ struct Pipe {
     ///
     /// An INI's `pageIdentifier` entries are literal byte strings, not
     /// numbers — the bundled demo declares `\x00\x00`, `\x00\x01`,
-    /// `\x00\x02`. The client turns each into a `u16` and sends it as a
-    /// `%2i` parameter, so the simulator has to reverse the same mapping
-    /// rather than assume the identifier equals the page index.
-    page_ids: Vec<u16>,
+    /// `\x00\x02`, an MS3 `\$tsCanId\x04` — so the bytes on the wire are
+    /// compared with the INI's as they are, whatever its `endianness`.
+    page_ids: Vec<Vec<u8>>,
+    /// The most bytes one read may ask for (the INI's `blockingFactor`); the
+    /// firmwares refuse a longer one.
+    read_limit: u16,
+    /// Whether pages are read with `r` and written with `w`, as MegaSquirt's
+    /// INIs declare it.
+    ms_pages: bool,
+    /// The table number `r` asks realtime data with: Speeduino's 0x30, or
+    /// what the INI's `ochGetCommand` has in its place.
+    och_table: u8,
+    /// What happens to the coming framed answers, for tests. See
+    /// [`EcuSimulator::script_answers`].
+    fates: VecDeque<AnswerFate>,
+    /// An answer held back by [`AnswerFate::Late`].
+    held: Vec<u8>,
+    /// Codes the coming burns are refused with. See
+    /// [`EcuSimulator::refuse_burns`].
+    burn_refusals: VecDeque<u8>,
+    /// Pages whose every burn is refused, and the code it is refused with.
+    never_burned: HashMap<u8, u8>,
+    /// Pages that can't be read. See [`EcuSimulator::set_page_unreadable`].
+    unreadable: std::collections::HashSet<u8>,
+    /// Every page burned, in order.
+    burned: Vec<u8>,
+    /// How many bytes one go writes to flash, when that isn't all of them.
+    /// See [`EcuSimulator::write_flash_slowly`].
+    flash_step: Option<usize>,
+    /// Speeduino's flag for a burn it hasn't finished: one for all pages.
+    burn_pending: bool,
     /// Which framing this ECU answers, taken from the definition.
     framing: Framing,
     /// Set once a frame has validated, which is what fixes [`Pipe::envelope`]
@@ -195,6 +238,18 @@ struct Pipe {
     /// Sensor calibration tables uploaded with `t`, by table id (0 coolant,
     /// 1 intake air, 2 O2), as the wire bytes the firmware stores.
     calibration: HashMap<u8, Vec<u8>>,
+}
+
+/// What becomes of one framed answer. See [`EcuSimulator::script_answers`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnswerFate {
+    /// It arrives, as it normally does.
+    Sent,
+    /// It never arrives. The command itself was carried out.
+    Lost,
+    /// It arrives only once the next command is in, right before that
+    /// command's own answer.
+    Late,
 }
 
 /// The rusEFI family's text console: `E` runs a command, and its output
@@ -261,7 +316,33 @@ impl Pipe {
                 .unwrap_or_else(|| EcuSimulator::DEFAULT_VERSION.to_string()),
             auto_tick: true,
             last_auto_tick: None,
-            page_ids: def.map(page_identifiers).unwrap_or_default(),
+            page_ids: def
+                .map(|d| d.protocol.page_identifiers.clone())
+                .unwrap_or_default(),
+            read_limit: def
+                .map(|d| d.protocol.blocking_factor.min(u32::from(u16::MAX)) as u16)
+                .filter(|n| *n > 0)
+                .unwrap_or(u16::MAX),
+            ms_pages: def.is_some_and(|d| {
+                d.protocol
+                    .page_read_commands
+                    .iter()
+                    .any(|c| c.starts_with("r%2i"))
+            }),
+            och_table: def
+                .and_then(|d| d.protocol.och_get_command.as_deref())
+                .and_then(|c| CommandBuilder::new(true).build_och_command(c, 0, 0).ok())
+                .filter(|c| c.first() == Some(&b'r'))
+                .and_then(|c| c.get(2).copied())
+                .unwrap_or(SUBCMD_OUTPUT_CHANNELS),
+            fates: VecDeque::new(),
+            held: Vec::new(),
+            burn_refusals: VecDeque::new(),
+            never_burned: HashMap::new(),
+            unreadable: Default::default(),
+            burned: Vec::new(),
+            flash_step: None,
+            burn_pending: false,
             framing: Framing::of(def),
             order_latched: false,
             partial_since: None,
@@ -279,17 +360,39 @@ impl Pipe {
         }
     }
 
-    /// Logical page for a wire identifier, or `None` when the dialect
-    /// declares identifiers and this is not one of them.
-    fn resolve_page(&self, id: u16) -> Option<u8> {
-        if let Some(index) = self.page_ids.iter().position(|known| *known == id) {
-            return u8::try_from(index).ok();
-        }
+    /// Logical page for the identifier in a command's second and third byte,
+    /// or `None` when the dialect declares identifiers and this is not one
+    /// of them.
+    fn resolve_page(&self, cmd: &[u8]) -> Option<u8> {
         // An INI that declares no identifiers addresses pages by index.
         if self.page_ids.is_empty() {
-            return u8::try_from(id).ok();
+            return u8::try_from(param_u16(cmd, 1, self.cmd_le)?).ok();
         }
-        None
+        let id = cmd.get(1..3)?;
+        let number = param_u16(cmd, 1, self.cmd_le)?;
+        let index = self.page_ids.iter().position(|known| match known[..] {
+            // Written as one byte, it is sent as a number like any other.
+            [byte] => u16::from(byte) == number,
+            _ => known == id,
+        })?;
+        u8::try_from(index).ok()
+    }
+
+    /// `(page, offset, count)` of a page read or write, or `None` for a page
+    /// this ECU doesn't have.
+    fn page_offset_count(&self, cmd: &[u8]) -> Option<(u8, u16, u16)> {
+        Some((
+            self.resolve_page(cmd)?,
+            param_u16(cmd, 3, self.cmd_le)?,
+            param_u16(cmd, 5, self.cmd_le)?,
+        ))
+    }
+
+    /// [`Self::page_offset_count`] of a read, `None` when it asks for more
+    /// than fits in one answer.
+    fn page_read(&self, cmd: &[u8]) -> Option<(u8, u16, u16)> {
+        self.page_offset_count(cmd)
+            .filter(|(_, _, count)| *count <= self.read_limit)
     }
 
     /// Drop an incomplete frame that stopped arriving, so the next command
@@ -323,6 +426,33 @@ impl Pipe {
         }
     }
 
+    /// Show in the live data whether a burn is still being written, then do
+    /// the main loop's next go at it: Speeduino's `saveAllPages`.
+    fn show_and_carry_on_burning(&mut self) {
+        let Some(step) = self.flash_step else {
+            return;
+        };
+        let flag = self.definition.as_ref().and_then(|d| {
+            let c = d.output_channels.get("burnPending")?;
+            Some((usize::from(c.offset), c.bit_position?))
+        });
+        if let Some((byte, bit)) = flag {
+            if let Some(b) = self.och_block.get_mut(byte) {
+                *b = *b & !(1 << bit) | u8::from(self.burn_pending) << bit;
+            }
+        }
+        if self.burn_pending {
+            let mut left = step;
+            for page in 0..self.memory.ram.page_count() {
+                left = self.memory.burn_some(page, step);
+                if left == 0 {
+                    break;
+                }
+            }
+            self.burn_pending = left == 0;
+        }
+    }
+
     /// Advance the engine by the wall-clock time since the last request, so
     /// ordinary polling animates the model. Without this the simulator would
     /// replay one stale frame forever, since the engine has no clock of its
@@ -343,22 +473,6 @@ impl Pipe {
         self.och_block.extend_from_slice(engine.och_block());
         self.last_auto_tick = Some(now);
     }
-}
-
-/// The wire identifier of each page, decoded exactly the way the client
-/// encodes it in [`crate::protocol::Connection::get_page_identifier`]: the
-/// INI's raw identifier bytes read as a little-endian `u16`.
-fn page_identifiers(def: &EcuDefinition) -> Vec<u16> {
-    def.protocol
-        .page_identifiers
-        .iter()
-        .enumerate()
-        .map(|(index, bytes)| match bytes.len() {
-            0 => index as u16,
-            1 => u16::from(bytes[0]),
-            _ => u16::from_le_bytes([bytes[0], bytes[1]]),
-        })
-        .collect()
 }
 
 /// Which framing this ECU speaks.
@@ -405,7 +519,7 @@ impl Framing {
 fn is_command_byte(b: u8) -> bool {
     matches!(
         b,
-        b'Q' | b'S' | b'A' | b'p' | b'M' | b'b' | b'r' | b'R' | b'C' | b'B' | b'k' | b'O'
+        b'Q' | b'S' | b'A' | b'p' | b'M' | b'b' | b'r' | b'R' | b'C' | b'B' | b'k' | b'O' | b'w'
     )
 }
 
@@ -420,7 +534,7 @@ fn plain_command_len(buf: &VecDeque<u8>, cmd_le: bool) -> Option<usize> {
         // cmd + %2i
         b'b' | b'B' => Some(3),
         // cmd + %2i + %2o + %2c + %v
-        b'M' | b'C' => {
+        b'M' | b'C' | b'w' => {
             if buf.len() < 7 {
                 return None;
             }
@@ -447,29 +561,10 @@ fn param_u16(bytes: &[u8], at: usize, cmd_le: bool) -> Option<u16> {
     })
 }
 
-/// `(page identifier, offset, count)` from a `p`/`M` command, or their
-/// rusEFI-family spellings `R`/`C`.
-///
-/// The identifier is returned as it arrived; only [`Pipe::resolve_page`]
-/// knows which logical page it names. Truncating it to a `u8` here is what
-/// made every page but the first unreachable — the demo INI's page 1 is
-/// identifier `0x0100`, not `1`.
-fn parse_page_offset_count(bytes: &[u8], cmd_le: bool) -> Option<(u16, u16, u16)> {
-    Some((
-        param_u16(bytes, 1, cmd_le)?,
-        param_u16(bytes, 3, cmd_le)?,
-        param_u16(bytes, 5, cmd_le)?,
-    ))
-}
-
-fn parse_page(bytes: &[u8], cmd_le: bool) -> Option<u16> {
-    param_u16(bytes, 1, cmd_le)
-}
-
-/// `(offset, len)` from an `r` command: `['r', canId, 0x30, offset, len]`.
+/// `(offset, len)` from an `r` command: `['r', canId, table, offset, len]`.
 /// Byte 1 is the CAN id, discarded exactly as the firmware discards it.
-fn parse_och_window(bytes: &[u8], cmd_le: bool) -> Option<(u16, u16)> {
-    if *bytes.get(2)? != SUBCMD_OUTPUT_CHANNELS {
+fn parse_och_window(bytes: &[u8], table: u8, cmd_le: bool) -> Option<(u16, u16)> {
+    if *bytes.get(2)? != table {
         return None;
     }
     Some((param_u16(bytes, 3, cmd_le)?, param_u16(bytes, 5, cmd_le)?))
@@ -589,21 +684,25 @@ fn respond(cmd: &[u8], pipe: &mut Pipe, enveloped: bool) -> Vec<u8> {
         b'A' => {
             pipe.on_och_request();
             pipe.auto_tick();
+            pipe.show_and_carry_on_burning();
             if pipe.och_block.is_empty() {
                 ok(vec![pipe.secl])
             } else {
                 ok(pipe.och_block.clone())
             }
         }
-        b'p' | b'R' => match parse_page_offset_count(cmd, pipe.cmd_le)
-            .and_then(|(id, offset, count)| Some((pipe.resolve_page(id)?, offset, count)))
-        {
+        b'p' | b'R' => match pipe.page_read(cmd) {
+            Some((page, ..)) if pipe.unreadable.contains(&page) => status(RC_RANGE_ERR),
             Some((page, offset, count)) => ok(pipe.memory.read(page, offset, count)),
             None => status(RC_RANGE_ERR),
         },
-        b'M' | b'C' => {
-            let wrote = parse_page_offset_count(cmd, pipe.cmd_le)
-                .and_then(|(id, offset, count)| Some((pipe.resolve_page(id)?, offset, count)))
+        b'r' if pipe.ms_pages && pipe.page_read(cmd).is_some() => {
+            let (page, offset, count) = pipe.page_read(cmd).expect("checked above");
+            ok(pipe.memory.read(page, offset, count))
+        }
+        b'M' | b'C' | b'w' if cmd_byte != b'w' || pipe.ms_pages => {
+            let wrote = pipe
+                .page_offset_count(cmd)
                 .and_then(|(page, offset, count)| {
                     // The declared range has to actually be there. Falling
                     // back to an empty slice acknowledged a truncated write
@@ -620,10 +719,24 @@ fn respond(cmd: &[u8], pipe: &mut Pipe, enveloped: bool) -> Vec<u8> {
             }
         }
         b'b' | b'B' => {
-            let burned = parse_page(cmd, pipe.cmd_le)
-                .and_then(|id| pipe.resolve_page(id))
+            if let Some(code) = pipe.burn_refusals.pop_front() {
+                return status(code);
+            }
+            let page = pipe.resolve_page(cmd);
+            if let Some(code) = page.and_then(|p| pipe.never_burned.get(&p)) {
+                return status(*code);
+            }
+            let burned = page
                 .map(|page| {
-                    pipe.memory.burn(page);
+                    match pipe.flash_step {
+                        // As Speeduino's `savePage`: the flag says whether
+                        // this page is done, whatever another one left.
+                        Some(step) => {
+                            pipe.burn_pending = pipe.memory.burn_some(page, step) == 0;
+                        }
+                        None => pipe.memory.burn(page),
+                    }
+                    pipe.burned.push(page);
                 })
                 .is_some();
             if enveloped {
@@ -651,9 +764,7 @@ fn respond(cmd: &[u8], pipe: &mut Pipe, enveloped: bool) -> Vec<u8> {
             }
             None => status(RC_RANGE_ERR),
         },
-        b'k' => match parse_page_offset_count(cmd, pipe.cmd_le)
-            .and_then(|(id, offset, count)| Some((pipe.resolve_page(id)?, offset, count)))
-        {
+        b'k' => match pipe.page_offset_count(cmd) {
             Some((page, offset, count)) => {
                 let mut hasher = crc32fast::Hasher::new();
                 hasher.update(&pipe.memory.read(page, offset, count));
@@ -661,18 +772,25 @@ fn respond(cmd: &[u8], pipe: &mut Pipe, enveloped: bool) -> Vec<u8> {
             }
             None => status(RC_RANGE_ERR),
         },
+        // Test buttons and the like: Speeduino's `E` and the rusEFI family's
+        // `Z`, each with what to do in the bytes after it.
+        b'E' | b'Z' if enveloped => ok(Vec::new()),
         b'O' => match parse_och_get(cmd, pipe.cmd_le) {
+            Some((_, len)) if len > pipe.read_limit => status(RC_RANGE_ERR),
             Some((offset, len)) => {
                 pipe.on_och_request();
                 pipe.auto_tick();
+                pipe.show_and_carry_on_burning();
                 ok(och_window(&pipe.och_block, offset, len))
             }
             None => ok(Vec::new()),
         },
-        b'r' => match parse_och_window(cmd, pipe.cmd_le) {
+        b'r' => match parse_och_window(cmd, pipe.och_table, pipe.cmd_le) {
+            Some((_, len)) if len > pipe.read_limit => status(RC_RANGE_ERR),
             Some((offset, len)) => {
                 pipe.on_och_request();
                 pipe.auto_tick();
+                pipe.show_and_carry_on_burning();
                 ok(och_window(&pipe.och_block, offset, len))
             }
             None => ok(Vec::new()),
@@ -808,7 +926,13 @@ fn process(pipe: &Arc<Mutex<Pipe>>) {
                 p.order_latched = true;
                 let response = respond(&payload, &mut p, true);
                 let framed = Packet::new(response).to_bytes_ordered(order);
-                p.rsp_buf.extend(framed);
+                let late = std::mem::take(&mut p.held);
+                p.rsp_buf.extend(late);
+                match p.fates.pop_front().unwrap_or(AnswerFate::Sent) {
+                    AnswerFate::Sent => p.rsp_buf.extend(framed),
+                    AnswerFate::Lost => {}
+                    AnswerFate::Late => p.held = framed,
+                }
             }
             Framed::BadCrc(order) => {
                 let framed = Packet::new(vec![RC_CRC_ERR]).to_bytes_ordered(order);
@@ -1010,6 +1134,50 @@ impl EcuSimulator {
         if let Some(engine) = p.engine.as_mut() {
             engine.set_mode(mode);
         }
+    }
+
+    /// What becomes of the next framed answers, in order; the ones after
+    /// them arrive as usual.
+    pub fn script_answers(&self, fates: &[AnswerFate]) {
+        let mut p = self.pipe.lock().unwrap_or_else(|e| e.into_inner());
+        p.fates = fates.iter().copied().collect();
+    }
+
+    /// Refuse the next burns, each with one of `codes`, and leave their pages
+    /// out of flash. (The plain protocol has no answer to refuse with.)
+    pub fn refuse_burns(&self, codes: &[u8]) {
+        let mut p = self.pipe.lock().unwrap_or_else(|e| e.into_inner());
+        p.burn_refusals = codes.iter().copied().collect();
+    }
+
+    /// Refuse every burn of `page` with `code`.
+    pub fn never_burn(&self, page: u8, code: u8) {
+        let mut p = self.pipe.lock().unwrap_or_else(|e| e.into_inner());
+        p.never_burned.insert(page, code);
+    }
+
+    /// Refuse to read `page`, or read it again.
+    pub fn set_page_unreadable(&self, page: u8, unreadable: bool) {
+        let mut p = self.pipe.lock().unwrap_or_else(|e| e.into_inner());
+        match unreadable {
+            true => p.unreadable.insert(page),
+            false => p.unreadable.remove(&page),
+        };
+    }
+
+    /// Write `bytes` changed bytes to flash at a time, as Speeduino does so
+    /// the engine isn't kept waiting: a burn is answered after the first go,
+    /// and the main loop does the rest (here: one go with each request for
+    /// live data, which has the `burnPending` flag).
+    pub fn write_flash_slowly(&self, bytes: usize) {
+        let mut p = self.pipe.lock().unwrap_or_else(|e| e.into_inner());
+        p.flash_step = Some(bytes);
+    }
+
+    /// Every page burned so far, in order.
+    pub fn burned_pages(&self) -> Vec<u8> {
+        let p = self.pipe.lock().unwrap_or_else(|e| e.into_inner());
+        p.burned.clone()
     }
 
     /// Answer the tooth logger's commands (`H` start, `h` stop, `T` read)

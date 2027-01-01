@@ -412,7 +412,9 @@ async fn wue_slot(state: &Backend, write: Option<u8>) -> Result<u8, String> {
             offset,
             data: vec![value],
         };
-        conn.write_memory(params)
+        // Remembered when it fails: the ECU must not keep the test's value.
+        let mut unsent = state.ecu_unsent.lock().await;
+        crate::ecu_write::send_edit(conn, &mut unsent, params, false)
             .map_err(|e| format!("ECU write failed: {e}"))?;
     } else {
         return Err("Not connected to the ECU".to_string());

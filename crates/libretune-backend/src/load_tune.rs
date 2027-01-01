@@ -189,6 +189,8 @@ impl Backend {
                     crate::tune_apply::load_msq_pages_into_cache(cache, &tune);
                     crate::tune_apply::resolve_scales_for_tune(def, Some(&tune), Some(cache));
                     let stats = crate::tune_apply::apply_tune_to_cache(cache, def, &tune);
+                    // They were made to the tune this one replaces.
+                    self.ecu_unsent.lock().await.clear();
                     eprintln!(
                         "[INFO] load_tune: {} constants in the tune: {stats:?}",
                         tune.constants.len()

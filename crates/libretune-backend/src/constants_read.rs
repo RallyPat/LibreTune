@@ -87,7 +87,7 @@ impl Backend {
             .clone();
         drop(def_guard);
 
-        let skip_live = skip_live_ecu_read(self).await;
+        let skip_live = skip_live_ecu_read(self).await || self.ecu_missed(&[&constant]).await;
         let mut conn_guard = self.connection.lock().await;
         let cache_guard = self.tune_cache.lock().await;
         let tune_guard = self.current_tune.lock().await;
@@ -178,7 +178,7 @@ impl Backend {
         let endianness = def.endianness;
         drop(def_guard);
 
-        let skip_live = skip_live_ecu_read(self).await;
+        let skip_live = skip_live_ecu_read(self).await || self.ecu_missed(&[&constant]).await;
         let mut conn_guard = self.connection.lock().await;
         let cache_guard = self.tune_cache.lock().await;
         let tune_guard = self.current_tune.lock().await;

@@ -76,6 +76,9 @@ pub struct SyncResult {
     pub total_pages: u8,
     /// Error messages for failed pages (for logging)
     pub errors: Vec<String>,
+    /// The ECU still runs changes made over an earlier link (or this one)
+    /// that it hasn't burned.
+    pub still_unburned: bool,
 }
 
 /// Extended constant info for frontend with value_type field
