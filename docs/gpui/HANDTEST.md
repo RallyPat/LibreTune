@@ -250,3 +250,18 @@ ECU unless they say otherwise.
 
 - [ ] **CAN bus on a real SLCAN adapter** (from about 2026-12-31) — the CAN
   bus tab with an adapter plugged in: connect, see frames, filter.
+
+## Project and tune safety (2026-12-29)
+
+- [ ] **Undo is off until an ECU is connected** — open a project, disconnected,
+  and give it a newer definition from Settings. Change a setting, press ⌘Z,
+  then open File › Tune History…. Look for: the reason on ⌘Z, on the title
+  bar's Undo and above the history; after connecting once it is gone and Undo
+  works.
+- [ ] **Another project while the ECU is being read** — connect, and while the
+  tune is still loading open another project. Look for: the other project's own
+  tune, no message about the first one, and its own port in Connect.
+- [ ] **An update that can't be installed** — make the project's
+  `CurrentTune.msq` read-only, change a setting, and choose Install and Restart,
+  then Quit Without Saving, with the app somewhere it can't be replaced. Look
+  for: the app still open, and the change saved once the file is writable.

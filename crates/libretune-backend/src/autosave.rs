@@ -1,7 +1,7 @@
 //! Autosave: the open project's tune goes to its own tune file whenever it
 //! has changes not on disk yet (docs/gpui/PLAN.md, "Autosave and history").
 
-use crate::save_tune::save_tune_inner;
+use crate::save_tune::{save_tune_inner, write_copy};
 use crate::{Backend, BackendResult};
 
 impl Backend {
@@ -10,16 +10,11 @@ impl Backend {
     /// loaded from another file becomes the project's, and that file is
     /// left alone.
     pub async fn autosave_tune(&self) -> BackendResult<bool> {
-        // What changed since the last look goes into the change history
-        // first, and the history is kept with the tune.
-        self.record_history(libretune_core::tune::history::Source::You)
-            .await;
-        let saved = self.autosave_tune_only().await;
-        self.save_history().await?;
-        saved
+        let _switch = self.project_switch.lock().await;
+        self.save_open_project().await
     }
 
-    async fn autosave_tune_only(&self) -> BackendResult<bool> {
+    pub(crate) async fn save_project_tune(&self) -> BackendResult<bool> {
         let path = {
             let project = self.current_project.lock().await;
             match project.as_ref() {
@@ -38,12 +33,7 @@ impl Backend {
     /// The project keeps its own tune file, and whether it has changes to
     /// save stays as it was.
     pub async fn export_tune(&self, path: String) -> BackendResult<String> {
-        let kept_path = self.current_tune_path.lock().await.clone();
-        let unsaved = *self.tune_modified.lock().await;
-        let written = save_tune_inner(self, Some(path)).await;
-        *self.current_tune_path.lock().await = kept_path;
-        *self.tune_modified.lock().await = unsaved;
-        Ok(written?)
+        Ok(write_copy(self, path).await?)
     }
 }
 

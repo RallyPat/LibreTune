@@ -201,16 +201,17 @@ pub fn error_dialog(
                             .gap(px(14.))
                             .line_height(relative(1.5))
                             .child(message.clone())
-                            .children(details_box)
-                            .child(
-                                div()
-                                    .text_size(lt.text(text::SMALL))
-                                    .text_color(colors.muted)
-                                    .child(
-                                        "If this keeps happening, please file a bug report \
-                                         with the details above.",
-                                    ),
-                            ),
+                            .when_some(details_box, |d, details| {
+                                d.child(details).child(
+                                    div()
+                                        .text_size(lt.text(text::SMALL))
+                                        .text_color(colors.muted)
+                                        .child(
+                                            "If this keeps happening, please file a bug report \
+                                             with the details above.",
+                                        ),
+                                )
+                            }),
                     )
                     .footer(
                         h_flex().w_full().justify_end().child(

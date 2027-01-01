@@ -215,6 +215,8 @@ pub struct Workspace {
     /// Whether the tune's change history can undo / redo (the title bar's
     /// buttons and the Edit menu).
     undo_state: (bool, bool),
+    /// Changes to some settings can't be undone until an ECU was read.
+    undo_incomplete: bool,
     /// Connect like this once the project being opened has loaded (a
     /// project the New Project wizard just made for a detected ECU).
     then_connect: Option<(ConnectRequest, LinkPrefs)>,
@@ -428,6 +430,7 @@ impl Workspace {
             asking_units: false,
             autosave_failed: None,
             undo_state: (false, false),
+            undo_incomplete: false,
             projects: Vec::new(),
             tune_has_values: true,
             then_connect: None,
@@ -881,9 +884,7 @@ impl Workspace {
                 self.check_tune_values(cx);
             }
             UiEvent::Backend(libretune_backend::Event::MigrationNeeded(report)) => {
-                let _ = self.window.update(cx, |_, window, cx| {
-                    crate::tune_files::show_migration(report, window, cx)
-                });
+                self.show_migration(report, cx)
             }
             UiEvent::Backend(libretune_backend::Event::LoadAudit(summary)) => {
                 self.load_audit(summary.errors, summary.warnings, cx)
@@ -892,6 +893,34 @@ impl Workspace {
             UiEvent::Backend(_) => {}
         }
         cx.notify();
+    }
+
+    /// What the tune's change to another definition means for its values,
+    /// once no other dialog is open: the one that picked the definition
+    /// closes whatever is on top when it is done.
+    fn show_migration(
+        &self,
+        report: libretune_core::tune::MigrationReport,
+        cx: &mut Context<Self>,
+    ) {
+        let window = self.window;
+        cx.spawn(async move |_, cx| loop {
+            let waiting = window.update(cx, |_, window, cx| {
+                use gpui_kit::component::WindowExt as _;
+                if window.has_active_dialog(cx) {
+                    return true;
+                }
+                crate::tune_files::show_migration(report.clone(), window, cx);
+                false
+            });
+            if !matches!(waiting, Ok(true)) {
+                break;
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(300))
+                .await;
+        })
+        .detach();
     }
 
     /// At start: the demo again if that's what was open when the app last
@@ -933,9 +962,47 @@ impl Workspace {
         .detach();
     }
 
-    /// Open the demo ECU or a project in place of whatever is open now.
-    /// If it fails, the welcome screen says why.
+    /// Save the open project, then leave it with `then`. If it can't be
+    /// saved the user decides, and by default everything stays as it is.
+    fn once_saved(
+        &mut self,
+        without: &'static str,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if self.leaving {
+            return;
+        }
+        self.leaving = true;
+        let (backend, window) = (self.backend.clone(), self.window);
+        cx.spawn(async move |this, cx| {
+            let saved = saved_or_given_up(&backend, window, without, cx).await;
+            if saved == Saved::GivenUp {
+                let _ = backend
+                    .run(|b| async move { b.forget_unsaved_changes().await })
+                    .await;
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.leaving = false;
+                if saved != Saved::Stay {
+                    then(this, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Open the demo ECU or a project in place of whatever is open now,
+    /// which is saved first. If it fails, the welcome screen says why.
     pub fn open(&mut self, opening: Opening, cx: &mut Context<Self>) {
+        self.once_saved(
+            "Open Without Saving",
+            |this, cx| this.open_now(opening, cx),
+            cx,
+        );
+    }
+
+    fn open_now(&mut self, opening: Opening, cx: &mut Context<Self>) {
         self.clear_session(cx);
         let message = match &opening {
             Opening::Demo => "Starting the demo ECU…",
@@ -951,20 +1018,27 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let result = backend
                 .run(move |b| async move {
-                    // What the open project changed since its last autosave.
-                    let _ = b.autosave_tune().await;
-                    let project = match opening {
-                        Opening::Demo => {
-                            b.set_demo_mode(true).await?;
-                            b.start_realtime_stream(Some(STREAM_INTERVAL_MS)).await?;
-                            None
-                        }
-                        Opening::Project(path) => {
-                            b.set_demo_mode(false).await?;
-                            Some(b.open_project(path).await?)
-                        }
-                    };
-                    load_session(&b, project).await
+                    let opened = async {
+                        let project = match opening {
+                            Opening::Demo => {
+                                b.set_demo_mode(true).await?;
+                                b.start_realtime_stream(Some(STREAM_INTERVAL_MS)).await?;
+                                None
+                            }
+                            Opening::Project(path) => {
+                                b.set_demo_mode(false).await?;
+                                Some(b.open_project(path).await?)
+                            }
+                        };
+                        load_session(&b, project).await
+                    }
+                    .await;
+                    if opened.is_err() {
+                        // The project from before is still open in the
+                        // backend, and no longer on screen.
+                        let _ = b.close_project().await;
+                    }
+                    opened
                 })
                 .await
                 .and_then(|r| r.map_err(String::from));
@@ -980,18 +1054,17 @@ impl Workspace {
                         this.loaded(loaded, cx);
                     }
                     Err(e) => {
-                        let (title, why) = if demo {
+                        let (title, why, details) = if demo {
                             (
                                 "Could not start the demo ECU",
-                                "LibreTune couldn't start its simulated ECU.",
+                                "LibreTune couldn't start its simulated ECU.".to_string(),
+                                Some(e),
                             )
                         } else {
-                            (
-                                "Could not open the project",
-                                "The project's files couldn't be read.",
-                            )
+                            let (why, details) = why_not_opened(e);
+                            ("Could not open the project", why, details)
                         };
-                        notify::error_dialog(this.window, title, why, Some(e.clone()), cx);
+                        notify::error_dialog(this.window, title, why, details, cx);
                         this.show_welcome(cx);
                     }
                 }
@@ -1007,6 +1080,14 @@ impl Workspace {
         if self.welcome.is_some() || self.busy.is_some() {
             return;
         }
+        self.once_saved(
+            "Close Without Saving",
+            |this, cx| this.close_project_now(cx),
+            cx,
+        );
+    }
+
+    fn close_project_now(&mut self, cx: &mut Context<Self>) {
         let backend = self.backend.clone();
         self.clear_session(cx);
         if self.layout.demo {
@@ -1017,7 +1098,6 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let closed = backend
                 .run(|b| async move {
-                    b.autosave_tune().await?;
                     b.set_demo_mode(false).await?;
                     b.stop_realtime_stream().await?;
                     b.close_project().await?;
@@ -1425,6 +1505,8 @@ impl Workspace {
         cx.notify();
         let backend = self.backend.clone();
         let window = self.window;
+        let key = self.project_key.clone();
+        let started_for = self.project.as_ref().map(|p| p.path.clone());
         let shake = req.clone();
         cx.spawn(async move |this, cx| {
             let r = shake;
@@ -1508,22 +1590,29 @@ impl Workspace {
             let synced = backend
                 .run(move |b| async move {
                     let sync = b.sync_ecu_data().await;
-                    if r.via == Via::Serial {
+                    let project = b.get_current_project().await.ok().flatten();
+                    // The port isn't for a project opened meanwhile.
+                    let same = project.as_ref().map(|p| &p.path) == started_for.as_ref();
+                    if same && r.via == Via::Serial {
                         let _ = b
                             .update_project_connection(Some(r.port.clone()), r.baud)
                             .await;
                         let _ = b.update_setting("last_serial_port".into(), r.port).await;
                     }
                     b.start_realtime_stream(Some(STREAM_INTERVAL_MS)).await?;
-                    Ok::<_, libretune_backend::BackendError>((
-                        sync.map_err(String::from),
-                        b.get_current_project().await.ok().flatten(),
-                    ))
+                    Ok::<_, libretune_backend::BackendError>((sync.map_err(String::from), project))
                 })
                 .await
                 .and_then(|r| r.map_err(String::from));
             let _ = this.update(cx, |this, cx| {
                 this.link = Link::Idle;
+                // Another project was opened meanwhile, which ended this
+                // connection: nothing here is about that one.
+                if this.project_key != key {
+                    this.refresh_status(cx);
+                    done(Ok(()), cx);
+                    return;
+                }
                 match synced {
                     Ok((sync, project)) => {
                         // Just read: what the ECU runs is what it has burned.
@@ -3946,16 +4035,16 @@ impl Workspace {
                     }
                 };
             }
+            // Edits since the last autosave. Given up, they still count as
+            // unsaved: the app stays open if an update can't be installed.
             if go {
-                // Edits since the last autosave, and a recording finished
-                // properly (its length written) rather than cut off.
-                let _ = backend
-                    .run(|b| async move {
-                        let saved = b.autosave_tune().await;
-                        let _ = b.stop_logging().await;
-                        saved
-                    })
-                    .await;
+                go = saved_or_given_up(&backend, window, "Quit Without Saving", cx).await
+                    != Saved::Stay;
+            }
+            if go {
+                // A recording finished properly (its length written) rather
+                // than cut off.
+                let _ = backend.run(|b| async move { b.stop_logging().await }).await;
             }
             let _ = this.update(cx, |this, cx| {
                 this.leaving = false;
@@ -4426,16 +4515,19 @@ impl Workspace {
                         // Undo and redo walk the tune's change history, or
                         // the open table's own steps (as Cmd+Z does).
                         let (can_undo, can_redo) = self.undo_buttons(cx);
+                        let undo_says = if self.undo_incomplete && !can_undo {
+                            crate::history_view::UNDO_OFF
+                        } else {
+                            "Undo"
+                        };
                         row.child(bar_separator(&lt))
                             .child(
-                                bar_button("undo", icon::UNDO, None, "Undo", can_undo, &lt).when(
-                                    can_undo,
-                                    |b| {
+                                bar_button("undo", icon::UNDO, None, undo_says, can_undo, &lt)
+                                    .when(can_undo, |b| {
                                         b.on_click(cx.listener(|this, _, _, cx| {
                                             this.walk_from_bar(true, cx)
                                         }))
-                                    },
-                                ),
+                                    }),
                             )
                             .child(
                                 bar_button("redo", icon::REDO, None, "Redo", can_redo, &lt).when(
@@ -6460,16 +6552,18 @@ impl Workspace {
         cx.notify();
         if self.project.is_none() {
             self.undo_state = (false, false);
+            self.undo_incomplete = false;
             return;
         }
         let status = self
             .backend
-            .run(|b| async move { b.history_status().await });
+            .run(|b| async move { (b.history_status().await, b.history_incomplete().await) });
         cx.spawn(async move |this, cx| {
-            if let Ok(state) = status.await {
+            if let Ok((state, incomplete)) = status.await {
                 let _ = this.update(cx, |w, cx| {
-                    if w.undo_state != state {
+                    if (w.undo_state, w.undo_incomplete) != (state, incomplete) {
                         w.undo_state = state;
+                        w.undo_incomplete = incomplete;
                         cx.notify();
                     }
                 });
@@ -6899,7 +6993,13 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
     on::<SearchIniOnline>(&workspace, cx, |w, cx| w.search_ini_online(cx));
     on::<LoadTune>(&workspace, cx, |w, cx| w.load_tune(cx));
     on::<Undo>(&workspace, cx, |w, cx| {
-        w.walk_tune(Step::Undo, |_, _| {}, cx)
+        let (window, incomplete) = (w.window, w.undo_incomplete);
+        let said = move |r, cx: &mut App| {
+            if incomplete && r == Ok(false) {
+                notify::toast(window, Toast::Info, crate::history_view::UNDO_OFF, cx);
+            }
+        };
+        w.walk_tune(Step::Undo, said, cx)
     });
     on::<Redo>(&workspace, cx, |w, cx| {
         w.walk_tune(Step::Redo, |_, _| {}, cx)
@@ -7455,6 +7555,50 @@ pub(crate) enum Closing {
     Others(usize),
 }
 
+/// Whether the open project can be left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Saved {
+    /// Its last changes are saved.
+    Yes,
+    /// They can't be, and the user goes on without them.
+    GivenUp,
+    /// They can't be, and the user stays.
+    Stay,
+}
+
+/// Save the open project's last changes. If that fails, ask whether to go
+/// on `without` them.
+async fn saved_or_given_up(
+    backend: &BackendHandle,
+    window: AnyWindowHandle,
+    without: &'static str,
+    cx: &mut AsyncApp,
+) -> Saved {
+    let saved = backend
+        .run(|b| async move { b.autosave_tune().await })
+        .await
+        .and_then(|r| r.map_err(String::from));
+    let Err(e) = saved else {
+        return Saved::Yes;
+    };
+    match ask(window, &leaving::unsaved_question(&e, without), cx).await {
+        Answer::Quit => Saved::GivenUp,
+        _ => Saved::Stay,
+    }
+}
+
+/// What to say when a project doesn't open, and the details for a bug
+/// report if it isn't something the user can see to.
+fn why_not_opened(e: String) -> (String, Option<String>) {
+    match e.strip_prefix("Failed to open project: ") {
+        Some(why) => (why.to_string(), Some(e)),
+        None if e.starts_with("Failed") => {
+            ("The project's files couldn't be read.".to_string(), Some(e))
+        }
+        None => (e, None),
+    }
+}
+
 /// Ask `question` in the window; a dismissed prompt is its last answer
 /// (Cancel or Keep Running).
 async fn ask(window: AnyWindowHandle, question: &Question, cx: &mut AsyncApp) -> Answer {
@@ -7480,7 +7624,7 @@ mod tests {
     // Not `super::*`: that brings in gpui's own `test` macro.
     use super::{
         arrives_in, first_opening, front_page_gauges, kind_icon, kind_name, session_key,
-        window_title, GaugeInfo, Kind, Opening,
+        why_not_opened, window_title, GaugeInfo, Kind, Opening,
     };
     use libretune_backend::types::{
         ConnectionSettingsResponse, ConnectionStatus, CurrentProjectInfo,
@@ -7509,6 +7653,22 @@ mod tests {
             first_opening(Some("/q".into()), true, None),
             Some(Opening::Project("/q".into()))
         );
+    }
+
+    #[test]
+    fn a_project_that_does_not_open_says_why() {
+        let e = "Failed to open project: CurrentTune.msq is damaged.".to_string();
+        assert_eq!(
+            why_not_opened(e.clone()),
+            ("CurrentTune.msq is damaged.".into(), Some(e))
+        );
+        let e = "Failed to parse project INI: line 7".to_string();
+        assert_eq!(
+            why_not_opened(e.clone()),
+            ("The project's files couldn't be read.".into(), Some(e))
+        );
+        let e = "This project is already open in another copy of LibreTune.".to_string();
+        assert_eq!(why_not_opened(e.clone()), (e, None));
     }
 
     #[test]

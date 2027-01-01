@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::ConstantManifestEntry;
-use crate::ini::EcuDefinition;
+use crate::ini::{Constant, EcuDefinition};
 
 /// A report of differences between a tune's saved manifest and current INI
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -63,7 +63,38 @@ pub struct ConstantChange {
     pub change_description: String,
 }
 
+impl ConstantChange {
+    pub(crate) fn new(old: &ConstantManifestEntry, new: &Constant, what: String) -> Self {
+        Self {
+            name: old.name.clone(),
+            old_type: old.data_type.clone(),
+            old_page: old.page,
+            old_offset: old.offset,
+            old_scale: old.scale,
+            old_translate: old.translate,
+            new_type: format!("{:?}", new.data_type),
+            new_page: new.page,
+            new_offset: new.offset,
+            new_scale: new.scale,
+            new_translate: new.translate,
+            change_description: what,
+        }
+    }
+}
+
 impl MigrationReport {
+    /// Add options the definition calls something else now
+    /// ([`super::layout::rename_options`]), for the user to check.
+    pub fn add_renamed_options(&mut self, options: Vec<ConstantChange>) {
+        if options.is_empty() {
+            return;
+        }
+        self.type_changed.extend(options);
+        self.requires_user_review = true;
+        self.can_auto_migrate = false;
+        self.severity = "high".to_string();
+    }
+
     /// Create an empty report (no changes detected)
     pub fn empty() -> Self {
         Self {
@@ -144,9 +175,11 @@ pub fn compare_manifests(
         if let Some(current) = current_ini.constants.get(&entry.name) {
             // Constant exists in both - check for changes
             let current_type = format!("{:?}", current.data_type);
+            let current_extent = super::layout::extent(current);
+            let resized = entry.extent.is_some() && entry.extent != current_extent;
 
             // Check if type changed
-            if entry.data_type != current_type {
+            if entry.data_type != current_type || resized {
                 report.type_changed.push(ConstantChange {
                     name: entry.name.clone(),
                     old_type: entry.data_type.clone(),
@@ -159,10 +192,15 @@ pub fn compare_manifests(
                     new_offset: current.offset,
                     new_scale: current.scale,
                     new_translate: current.translate,
-                    change_description: format!(
-                        "Type changed from {} to {}",
-                        entry.data_type, current_type
-                    ),
+                    change_description: if entry.data_type != current_type {
+                        format!("Type changed from {} to {}", entry.data_type, current_type)
+                    } else {
+                        format!(
+                            "Size changed from {} to {}",
+                            entry.extent.as_deref().unwrap_or("one value"),
+                            current_extent.as_deref().unwrap_or("one value")
+                        )
+                    },
                 });
             }
             // Check if scale/translate changed (affects display values)
@@ -274,6 +312,7 @@ mod tests {
             offset: 50,
             scale: 1.0,
             translate: 0.0,
+            extent: None,
         }];
 
         let mut def = EcuDefinition::default();
@@ -318,6 +357,7 @@ mod tests {
             offset: 50,
             scale: 1.0,
             translate: 0.0,
+            extent: None,
         }];
 
         let mut def = EcuDefinition::default();

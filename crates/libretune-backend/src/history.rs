@@ -62,6 +62,9 @@ pub struct TuneHistory {
     pub entries: Vec<HistoryEntry>,
     pub can_undo: bool,
     pub can_redo: bool,
+    /// Changes to some settings aren't recorded, so they can't be undone:
+    /// see [`Backend::history_incomplete`].
+    pub incomplete: bool,
 }
 
 /// What a history belongs to: another definition, or the same one with
@@ -78,6 +81,38 @@ fn pages_of(cache: &TuneCache) -> Pages {
     (0..cache.page_count())
         .filter_map(|p| cache.get_page(p).map(|b| (p, b.to_vec())))
         .collect()
+}
+
+/// The history kept in `file`, if there is one. One that can't be read is
+/// set aside: a new history takes its place.
+fn read_history(file: &std::path::Path) -> Option<History> {
+    let text = match std::fs::read(file) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => {
+            tracing::warn!("{} can't be read: {e}", file.display());
+            keep_aside(file, "damaged");
+            return None;
+        }
+    };
+    match serde_json::from_slice(&text) {
+        Ok(history) => Some(history),
+        Err(e) => {
+            tracing::warn!("{} is damaged: {e}", file.display());
+            keep_aside(file, "damaged");
+            None
+        }
+    }
+}
+
+pub(crate) fn keep_aside(file: &std::path::Path, why: &str) {
+    if !file.exists() {
+        return;
+    }
+    match libretune_core::safe_file::set_aside(file, why) {
+        Ok(kept) => tracing::info!("the change history was kept as {}", kept.display()),
+        Err(e) => tracing::warn!("{} couldn't be set aside: {e}", file.display()),
+    }
 }
 
 /// The bytes `constant` takes on its page: (start, length).
@@ -271,16 +306,6 @@ impl Backend {
         else {
             return;
         };
-        // Another project's history is kept before this one takes over.
-        let other = self
-            .history
-            .lock()
-            .await
-            .as_ref()
-            .is_some_and(|k| k.file != file);
-        if other {
-            let _ = self.save_history().await;
-        }
         let mut kept = self.history.lock().await;
         let def_guard = self.definition.lock().await;
         let Some(def) = def_guard.as_ref() else {
@@ -291,10 +316,13 @@ impl Backend {
             None => return,
         };
         let fp = fingerprint(def);
-        let saved = std::fs::read_to_string(&file)
-            .ok()
-            .and_then(|s| serde_json::from_str::<History>(&s).ok())
-            .filter(|h| h.fingerprint == fp);
+        let saved = read_history(&file).filter(|h| {
+            // The first save writes the file anew.
+            h.fingerprint == fp || {
+                keep_aside(&file, "other-definition");
+                false
+            }
+        });
         let (log, dirty) = match saved {
             Some(mut log) => {
                 let changed = log.record(&pages, Source::Outside, now_ms(), |c| label(def, c));
@@ -312,18 +340,10 @@ impl Backend {
             return Ok(());
         };
         let json = serde_json::to_string(&k.log).map_err(|e| e.to_string())?;
-        std::fs::write(&k.file, json)
+        libretune_core::safe_file::write(&k.file, json)
             .map_err(|e| format!("Couldn't keep the change history: {e}"))?;
         k.dirty = false;
         Ok(())
-    }
-
-    /// Keep the history and let it go (the project is closing).
-    pub async fn stop_history(&self) -> BackendResult<()> {
-        self.record_history(Source::You).await;
-        let saved = self.save_history().await;
-        *self.history.lock().await = None;
-        saved
     }
 
     /// Record what changed since the history last looked, as `source`'s.
@@ -353,7 +373,9 @@ impl Backend {
         };
         let fp = fingerprint(def);
         if k.log.fingerprint != fp {
-            // Another definition: its bytes mean other things. Start again.
+            // Another definition: its bytes mean other things. Start again,
+            // and keep what was on disk.
+            keep_aside(&k.file, "other-definition");
             k.log = History::new(fp, pages);
             k.dirty = true;
             return false;
@@ -496,14 +518,37 @@ impl Backend {
         (pending || k.log.can_undo(), !pending && k.log.can_redo())
     }
 
+    /// Whether changes to some settings go unrecorded. The history compares
+    /// the ECU's pages, and a tune that came as named values, or whose
+    /// definition was changed, has them only once an ECU was read.
+    pub async fn history_incomplete(&self) -> bool {
+        if self.current_project.lock().await.is_none() {
+            return false;
+        }
+        let def = self.definition.lock().await;
+        let cache = self.tune_cache.lock().await;
+        let (Some(def), Some(cache)) = (def.as_ref(), cache.as_ref()) else {
+            return false;
+        };
+        def.constants.values().any(|c| {
+            let on_a_page = def
+                .page_sizes
+                .get(c.page as usize)
+                .is_some_and(|&size| size > 0);
+            on_a_page && bytes_of(c).is_some() && cache.get_page(c.page).is_none()
+        })
+    }
+
     /// The history, latest first.
     pub async fn tune_history(&self) -> TuneHistory {
+        let incomplete = self.history_incomplete().await;
         let kept = self.history.lock().await;
         let Some(k) = kept.as_ref() else {
             return TuneHistory {
                 entries: Vec::new(),
                 can_undo: false,
                 can_redo: false,
+                incomplete: false,
             };
         };
         let def_guard = self.definition.lock().await;
@@ -555,6 +600,7 @@ impl Backend {
             entries,
             can_undo: k.log.can_undo(),
             can_redo: k.log.can_redo(),
+            incomplete,
         }
     }
 }
@@ -680,7 +726,7 @@ mod tests {
         assert_eq!(history.entries[0].source, Some(Source::AutoTune));
 
         // Kept in the project, and read back on the next open.
-        session.stop_history().await.unwrap();
+        session.save_history().await.unwrap();
         let project = session
             .current_project
             .lock()
@@ -699,7 +745,7 @@ mod tests {
         let _symbols = INI_SYMBOLS.lock().await;
         let (session, _host, _dir) = session_with_project(TEST_INI).await;
         with_tune(&session).await;
-        session.stop_history().await.unwrap();
+        session.save_history().await.unwrap();
         session
             .tune_cache
             .lock()

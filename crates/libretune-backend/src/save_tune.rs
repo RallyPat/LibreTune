@@ -201,6 +201,20 @@ pub async fn save_tune_inner(
     state: &crate::Backend,
     path: Option<String>,
 ) -> Result<String, String> {
+    write_tune(state, path, false).await
+}
+
+/// Write the tune to `path` as a copy: where it is kept, and whether it has
+/// changes to save, stay as they were.
+pub(crate) async fn write_copy(state: &crate::Backend, path: String) -> Result<String, String> {
+    write_tune(state, Some(path), true).await
+}
+
+async fn write_tune(
+    state: &crate::Backend,
+    path: Option<String>,
+    copy: bool,
+) -> Result<String, String> {
     // Lock order: see the module comment.
     let def_guard = state.definition.lock().await;
     let cache_guard = state.tune_cache.lock().await;
@@ -230,8 +244,7 @@ pub async fn save_tune_inner(
         .as_ref()
         .map(|p| p.config.ecu_definition.clone())
         .unwrap_or_else(|| "unknown.ini".to_string());
-    tune.ini_metadata = Some(def.generate_ini_metadata(&ini_name));
-    tune.constant_manifest = Some(def.generate_constant_manifest());
+    libretune_core::tune::layout::mark_layout(tune, def, &ini_name);
 
     // Use provided path, or current path, or generate default
     let save_path = if let Some(p) = path {
@@ -251,12 +264,19 @@ pub async fn save_tune_inner(
     // `current_tune` and `current_project`) on a 50 ms deadline.
     let tune_to_write = tune.clone();
     let saved = tune.clone();
+    // Cleared while nothing can be edited: a change made during the write
+    // isn't in this file, and has to be saved again.
+    let unsaved = if copy {
+        None
+    } else {
+        Some(std::mem::take(&mut *state.tune_modified.lock().await))
+    };
     drop(tune_guard);
     drop(cache_guard);
     drop(def_guard);
 
     let write_path = save_path.clone();
-    tokio::task::spawn_blocking(move || -> Result<(), String> {
+    let written = tokio::task::spawn_blocking(move || -> Result<(), String> {
         if let Some(parent) = write_path.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("Failed to create directory: {}", e))?;
@@ -266,11 +286,19 @@ pub async fn save_tune_inner(
             .map_err(|e| format!("Failed to save tune: {}", e))
     })
     .await
-    .map_err(|e| format!("Tune save task failed: {}", e))??;
+    .map_err(|e| format!("Tune save task failed: {}", e))
+    .and_then(|done| done);
+    if let Err(e) = written {
+        if unsaved == Some(true) {
+            *state.tune_modified.lock().await = true;
+        }
+        return Err(e);
+    }
 
-    *state.current_tune_path.lock().await = Some(save_path.clone());
-    *state.tune_modified.lock().await = false;
-    keep_project_copy(state, &save_path, saved).await;
+    if !copy {
+        *state.current_tune_path.lock().await = Some(save_path.clone());
+        keep_project_copy(state, &save_path, saved).await;
+    }
 
     Ok(save_path.to_string_lossy().to_string())
 }
@@ -376,7 +404,7 @@ mod tests {
         let session = Backend::for_test();
         let def = parse(ini);
         let mut cache = TuneCache::from_definition(&def);
-        crate::tune_apply::load_msq_pages_into_cache(&mut cache, &tune);
+        crate::tune_apply::load_msq_pages_into_cache(&mut cache, &def, &tune);
         crate::tune_apply::apply_tune_to_cache(&mut cache, &def, &tune);
         *session.tune_cache.lock().await = Some(cache);
         *session.current_tune.lock().await = Some(tune);

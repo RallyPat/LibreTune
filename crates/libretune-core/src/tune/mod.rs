@@ -6,6 +6,7 @@ mod cache;
 mod diff;
 mod file;
 pub mod history;
+pub mod layout;
 pub mod migration;
 mod range;
 

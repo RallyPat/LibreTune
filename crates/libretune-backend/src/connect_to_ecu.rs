@@ -113,6 +113,10 @@ impl Backend {
             config.timeout_ms
         );
 
+        // The definition read again below, the tune's pages and their cache go
+        // together: no save in between.
+        let switch = self.project_switch.lock().await;
+
         // Held until the new connection is installed, so a demo-mode
         // transition cannot slip its simulator in between the handshake and
         // the store, or tear this connection down having already decided
@@ -141,6 +145,9 @@ impl Backend {
                 }
             }
         }
+
+        // The handshake can take long, and changes nothing a save reads.
+        drop(switch);
 
         // The test seam: a factory produces a signature without any port.
         if has_factory {
@@ -213,7 +220,7 @@ impl Backend {
     }
 
     /// The open project's INI file, if a project is open.
-    async fn project_ini_path(&self) -> Option<String> {
+    pub(crate) async fn project_ini_path(&self) -> Option<String> {
         self.current_project
             .lock()
             .await

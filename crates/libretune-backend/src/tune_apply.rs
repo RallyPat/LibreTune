@@ -9,8 +9,13 @@
 //! authoritative — do **not** re-apply named constants on top. After
 //! "Use LibreTune Settings" we save full pages but may keep stale constant XML;
 //! re-applying those on the next connect corrupts critical bits and can brick.
+//!
+//! All of that only where the image is laid out as the definition says
+//! ([`pages_that_fit`]). One saved with other firmware is left out, and the
+//! named constants are what counts.
 
 use libretune_core::ini::{DataType, EcuDefinition, Shape};
+use libretune_core::tune::layout::pages_that_fit;
 use libretune_core::tune::{TuneCache, TuneFile, TuneValue};
 use std::collections::{HashMap, HashSet};
 
@@ -24,7 +29,11 @@ pub fn page_has_content(data: &[u8]) -> bool {
 /// base used to get burned.
 pub fn pages_with_complete_page_data(def: &EcuDefinition, tune: &TuneFile) -> HashSet<u8> {
     let mut complete = HashSet::new();
+    let fit = pages_that_fit(def, tune);
     for (page_num, page_data) in &tune.pages {
+        if !fit.contains(page_num) {
+            continue;
+        }
         let expected = def.page_sizes.get(*page_num as usize).copied().unwrap_or(0) as usize;
         if expected > 0 && page_data.len() == expected && page_has_content(page_data) {
             complete.insert(*page_num);
@@ -33,10 +42,12 @@ pub fn pages_with_complete_page_data(def: &EcuDefinition, tune: &TuneFile) -> Ha
     complete
 }
 
-/// Load MSQ `<pageData>` that is actually a real image (not a zero fill).
-pub fn load_msq_pages_into_cache(cache: &mut TuneCache, tune: &TuneFile) {
+/// Load MSQ `<pageData>` that is actually a real image (not a zero fill) and
+/// laid out as `def` says.
+pub fn load_msq_pages_into_cache(cache: &mut TuneCache, def: &EcuDefinition, tune: &TuneFile) {
+    let fit = pages_that_fit(def, tune);
     for (page_num, page_data) in &tune.pages {
-        if page_has_content(page_data) {
+        if fit.contains(page_num) && page_has_content(page_data) {
             cache.load_page(*page_num, page_data.clone());
         }
     }
@@ -346,7 +357,7 @@ mod tests {
     /// named constants.
     fn load(def: &EcuDefinition, tune: &TuneFile) -> (TuneCache, ApplyStats) {
         let mut cache = TuneCache::from_definition(def);
-        load_msq_pages_into_cache(&mut cache, tune);
+        load_msq_pages_into_cache(&mut cache, def, tune);
         let stats = apply_tune_to_cache(&mut cache, def, tune);
         (cache, stats)
     }
@@ -443,6 +454,7 @@ mod tests {
 
     fn tiny_def() -> EcuDefinition {
         let mut def = EcuDefinition {
+            signature: "test".into(),
             n_pages: 1,
             page_sizes: vec![4],
             ..EcuDefinition::default()

@@ -5,6 +5,8 @@ use crate::signature::find_matching_inis_internal;
 use crate::tune_info::TuneInfo;
 use crate::types::{SignatureMatchType, SignatureMismatchInfo};
 use crate::{Backend, BackendResult};
+use libretune_core::ini::signature::is_same_firmware;
+use libretune_core::tune::layout::{fit_to, rename_options};
 use libretune_core::tune::{PageState, TuneCache, TuneFile};
 use std::path::PathBuf;
 
@@ -13,6 +15,7 @@ impl Backend {
     /// history, named after the file.
     pub async fn load_tune(&self, path: String) -> BackendResult<TuneInfo> {
         use libretune_core::tune::history::Source;
+        let _switch = self.project_switch.lock().await;
         self.record_history(Source::You).await;
         let name = std::path::Path::new(&path)
             .file_name()
@@ -28,7 +31,21 @@ impl Backend {
         eprintln!("[INFO] LOADING TUNE FILE: {}", path);
         eprintln!("[INFO] ========================================");
 
-        let tune = TuneFile::load(&path).map_err(|e| format!("Failed to load tune: {}", e))?;
+        let mut tune = TuneFile::load(&path).map_err(|e| format!("Failed to load tune: {}", e))?;
+        // Compared below; from here on the tune is the open definition's.
+        let saved_manifest = tune.constant_manifest.clone();
+        let mut other_firmware = None;
+        let mut converted = false;
+        let mut renamed = Vec::new();
+        if let Some(def) = self.definition.lock().await.as_ref() {
+            let own = def.signature_prefix.as_deref();
+            if !is_same_firmware(&tune.signature, &def.signature, own) {
+                other_firmware = Some(tune.clone());
+            }
+            renamed = rename_options(def, &mut tune);
+            converted = fit_to(def, &mut tune).map_err(|e| format!("Failed to load tune: {e}"))?;
+        }
+        let tune = tune;
 
         eprintln!("[INFO] ✓ Tune file loaded successfully");
         eprintln!("[INFO]   Signature: '{}'", tune.signature);
@@ -108,9 +125,9 @@ impl Backend {
             use libretune_core::tune::migration::compare_manifests;
 
             let def_guard = self.definition.lock().await;
-            if let (Some(saved_manifest), Some(def)) = (&tune.constant_manifest, def_guard.as_ref())
-            {
-                let migration_report = compare_manifests(saved_manifest, def);
+            if let (Some(saved_manifest), Some(def)) = (&saved_manifest, def_guard.as_ref()) {
+                let mut migration_report = compare_manifests(saved_manifest, def);
+                migration_report.add_renamed_options(renamed);
 
                 // Only report if there are actual changes
                 if migration_report.severity != "none" {
@@ -144,7 +161,7 @@ impl Backend {
                     // Clear any previous migration report
                     *self.migration_report.lock().await = None;
                 }
-            } else if tune.constant_manifest.is_some() {
+            } else if saved_manifest.is_some() {
                 eprintln!(
                     "[DEBUG] load_tune: Tune has manifest but no INI loaded - migration check deferred"
                 );
@@ -186,7 +203,7 @@ impl Backend {
 
             if let Some(cache) = cache_guard.as_mut() {
                 if let Some(def) = def {
-                    crate::tune_apply::load_msq_pages_into_cache(cache, &tune);
+                    crate::tune_apply::load_msq_pages_into_cache(cache, def, &tune);
                     crate::tune_apply::resolve_scales_for_tune(def, Some(&tune), Some(cache));
                     let stats = crate::tune_apply::apply_tune_to_cache(cache, def, &tune);
                     eprintln!(
@@ -241,7 +258,9 @@ impl Backend {
 
         *self.current_tune.lock().await = Some(tune.clone());
         *self.current_tune_path.lock().await = Some(PathBuf::from(path));
-        *self.tune_modified.lock().await = false;
+        // The file holds what was named; the pages left behind are filled
+        // from the cache by the next save.
+        *self.tune_modified.lock().await = converted;
 
         // Tune values are now in place, so `{expression}` scales can be resolved.
         // Must run before any table is read: a load axis read beforehand would be
@@ -266,6 +285,8 @@ impl Backend {
         if let Some(project_tune_path) = project_tune_path {
             if let Err(e) = tune.save(&project_tune_path) {
                 eprintln!("[WARN] Failed to save tune to project folder: {}", e);
+                // The autosave tries again, and leaving the project says so.
+                *self.tune_modified.lock().await = true;
             } else {
                 eprintln!("[INFO] ✓ Saved tune to project: {:?}", project_tune_path);
                 // Update the stored tune path to point to the project's tune file
@@ -273,6 +294,8 @@ impl Backend {
                 *self.current_tune_path.lock().await = Some(project_tune_path);
             }
         }
+
+        self.keep_loaded_file(other_firmware).await;
 
         // Emit event to notify UI that tune was loaded
         self.host.emit(Event::TuneLoaded(TuneSource::File));
@@ -429,8 +452,14 @@ mod tests {
         assert_eq!(offer.match_type, SignatureMatchType::Mismatch);
         assert_eq!(offer.matching_inis.len(), 1);
         assert_eq!(offer.matching_inis[0].signature, "other ecu 2");
-        // The tune still loads, by constant name.
-        assert!((req_fuel_in_cache(&session).await - 12.0).abs() < 1e-9);
+        // The tune still loads, by constant name. Its page is the other
+        // ECU's, so it is not taken over.
+        {
+            let tune = session.current_tune.lock().await;
+            let tune = tune.as_ref().unwrap();
+            assert_eq!(scalar(tune, "reqFuel"), Some(12.0));
+            assert!(tune.pages.is_empty());
+        }
         assert_eq!(events.last(), Some(&Event::TuneLoaded(TuneSource::File)));
     }
 

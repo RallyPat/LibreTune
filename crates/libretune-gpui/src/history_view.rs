@@ -19,6 +19,15 @@ use crate::theme::text;
 use crate::ui::{button, dot, note, primary_button, tag, text_field, Tone};
 use crate::workspace::{Step, Workspace};
 
+/// Why Undo does nothing for some settings
+/// ([`TuneHistory::incomplete`]), for its button and for ⌘Z.
+pub const UNDO_OFF: &str = "Can't undo here until an ECU has been connected";
+
+/// The same, above the list.
+const INCOMPLETE: &str = "Some settings aren't recorded here yet, so changes to them can't be \
+     undone. The tune holds them by name only: no ECU was read since it was made, loaded from \
+     another program or given another definition. Connect the ECU once and they are recorded.";
+
 /// Who made an edit, as a tag; the user's own edits need none.
 pub fn source_tag(source: Source) -> Option<&'static str> {
     match source {
@@ -188,6 +197,9 @@ impl Render for HistoryView {
                 .into_any_element();
         };
         if history.entries.is_empty() {
+            if history.incomplete {
+                return note(INCOMPLETE, &lt).into_any_element();
+            }
             return note(
                 "Nothing has changed yet. Every change to the tune shows here, and you can go back \
                  to any of them.",
@@ -301,6 +313,7 @@ impl Render for HistoryView {
         }
         v_flex()
             .gap(px(10.))
+            .children(history.incomplete.then(|| note(INCOMPLETE, &lt)))
             .child(
                 div()
                     .id("history-list")

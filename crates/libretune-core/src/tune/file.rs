@@ -114,7 +114,7 @@ pub enum AnnotationTag {
 }
 
 /// A value in a tune file
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum TuneValue {
     Scalar(f64),
     Array(Vec<f64>),
@@ -224,6 +224,12 @@ pub struct ConstantManifestEntry {
 
     /// Translation offset
     pub translate: f64,
+
+    /// The part of the page it takes, where the type and offset don't say:
+    /// an array's shape or a bit field's bits. Files of older versions
+    /// don't have it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extent: Option<String>,
 }
 
 impl TuneFile {
@@ -350,6 +356,15 @@ impl TuneFile {
         // </page>
         // </msq>
 
+        // The search below takes whatever it finds, so the first half of a
+        // file would load as a tune with the rest of its values missing.
+        if msq_is_cut_off(content) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the end of the file is missing, so it wasn't saved completely",
+            ));
+        }
+
         let mut tune = TuneFile::default();
 
         // Extract signature from <versionInfo> tag (preferred) or <msq> attribute (fallback)
@@ -458,6 +473,7 @@ impl TuneFile {
                         offset: 0,
                         scale: 1.0,
                         translate: 0.0,
+                        extent: None,
                     };
 
                     // Extract attributes
@@ -496,6 +512,12 @@ impl TuneFile {
                         if let Some(attr_end) = attr_content.find('"') {
                             entry.translate = attr_content[..attr_end].parse().unwrap_or(0.0);
                         }
+                    }
+
+                    // Not in every entry, so not looked for past this one's end.
+                    let tag = entry_remaining.split('>').next().unwrap_or_default();
+                    if let Some((_, value)) = tag.split_once("extent=\"") {
+                        entry.extent = value.split('"').next().map(xml_unescape);
                     }
 
                     if !entry.name.is_empty() {
@@ -934,7 +956,7 @@ impl TuneFile {
             Some("json") | None => {
                 let content = serde_json::to_string_pretty(self)
                     .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-                fs::write(path, content)
+                crate::safe_file::write(path, content)
             }
             Some(ext) => Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -1007,8 +1029,12 @@ impl TuneFile {
         if let Some(ref manifest) = self.constant_manifest {
             xml.push_str("  <constantManifest>\n");
             for entry in manifest {
+                let extent = match &entry.extent {
+                    Some(extent) => format!(" extent=\"{}\"", xml_escape(extent)),
+                    None => String::new(),
+                };
                 xml.push_str(&format!(
-                    "    <entry name=\"{}\" type=\"{}\" page=\"{}\" offset=\"{}\" scale=\"{}\" translate=\"{}\"/>\n",
+                    "    <entry name=\"{}\" type=\"{}\" page=\"{}\" offset=\"{}\" scale=\"{}\" translate=\"{}\"{extent}/>\n",
                     xml_escape(&entry.name),
                     xml_escape(&entry.data_type),
                     entry.page,
@@ -1145,7 +1171,7 @@ impl TuneFile {
 
         xml.push_str("</msq>\n");
 
-        fs::write(path, xml)
+        crate::safe_file::write(path, xml)
     }
 
     /// Update the modified timestamp
@@ -1285,7 +1311,7 @@ impl TuneFile {
         }
 
         xml.push_str("</msq>\n");
-        fs::write(path, xml)
+        crate::safe_file::write(path, xml)
     }
 
     /// Load PC variables from a separate file (pcVariableValues.msq format)
@@ -1301,6 +1327,19 @@ impl TuneFile {
             self.pc_variables.insert(name, value);
         }
         Ok(())
+    }
+}
+
+/// Whether an MSQ starts its `<msq>` element and never ends it.
+fn msq_is_cut_off(content: &str) -> bool {
+    let lower = content.to_ascii_lowercase();
+    let Some(start) = lower.find("<msq") else {
+        return false;
+    };
+    match lower[start..].find('>') {
+        None => true,
+        Some(end) if lower[start..start + end].ends_with('/') => false,
+        Some(end) => !lower[start + end..].contains("</msq"),
     }
 }
 
@@ -1495,6 +1534,41 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tune_cut_off_anywhere_is_refused() {
+        let mut tune = TuneFile::new("TestECU 1.0");
+        for i in 0..5 {
+            tune.set_constant_with_page(format!("c{i}"), TuneValue::Scalar(i as f64), 1);
+        }
+        tune.set_page(1, vec![1, 2, 3, 4]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.msq");
+        tune.save(&path).unwrap();
+        let whole = std::fs::read(&path).unwrap();
+        let end = whole.windows(6).rposition(|w| w == b"</msq>").unwrap();
+        for len in 0..=end {
+            std::fs::write(&path, &whole[..len]).unwrap();
+            assert!(TuneFile::load(&path).is_err(), "cut at {len} of {end}");
+        }
+        std::fs::write(&path, &whole).unwrap();
+        assert_eq!(TuneFile::load(&path).unwrap().constants.len(), 5);
+    }
+
+    /// What other programs leave out, or write another way, is still a tune.
+    #[test]
+    fn a_whole_tune_with_only_the_necessary_parts_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.msq");
+        for whole in [
+            "<msq><page number=\"1\"><constant name=\"a\">1</constant></page></msq>",
+            "<MSQ signature=\"x\"><page><constant name=\"a\">1</constant></page></MSQ>",
+            "<msq xmlns=\"http://www.msefi.com/:msq\"><versionInfo signature=\"x\"/></msq >",
+        ] {
+            std::fs::write(&path, whole).unwrap();
+            assert!(TuneFile::load(&path).is_ok(), "{whole}");
+        }
     }
 
     #[test]

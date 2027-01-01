@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 
 /// Tracks changes to ECU memory
+#[derive(Clone)]
 pub struct ShadowMemory {
     /// Set of (page, offset) pairs that have been modified
     dirty: HashSet<(u8, u16)>,

@@ -19,6 +19,7 @@ pub mod inc_tables;
 pub mod include_dirs;
 mod output_channels;
 mod parser;
+pub mod signature;
 mod tables;
 mod types;
 
@@ -834,6 +835,7 @@ impl EcuDefinition {
                 offset: constant.offset,
                 scale: constant.scale,
                 translate: constant.translate,
+                extent: crate::tune::layout::extent(constant),
             });
         }
 

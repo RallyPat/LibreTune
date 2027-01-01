@@ -3,7 +3,8 @@
 
 use crate::connection::set_conn_lock_holder;
 use crate::{Backend, BackendResult};
-use libretune_core::tune::TuneFile;
+use libretune_core::ini::signature::is_same_firmware;
+use libretune_core::tune::{TuneCache, TuneFile};
 use std::path::PathBuf;
 
 /// Where an ECU backup goes: `ecuBackups/` in the project folder, named by
@@ -80,6 +81,7 @@ impl Backend {
         };
         set_conn_lock_holder("(none)");
         let (signature, mut tune) = read?;
+        self.name_values(&mut tune).await;
         tune.touch();
 
         let path = backup_path(&folder, &signature, chrono::Local::now().naive_local());
@@ -95,6 +97,26 @@ impl Backend {
         .await
         .map_err(|e| format!("The backup failed: {e}"))??;
         Ok(path.to_string_lossy().into_owned())
+    }
+
+    /// Add to `tune`, an ECU's pages, its values by name and how it is laid
+    /// out, if the definition is for that ECU: pages alone can't be read
+    /// after a firmware update.
+    async fn name_values(&self, tune: &mut TuneFile) {
+        let Some(mut def) = self.definition.lock().await.clone() else {
+            return;
+        };
+        let prefix = def.signature_prefix.as_deref();
+        if !is_same_firmware(&tune.signature, &def.signature, prefix) {
+            return;
+        }
+        let mut cache = TuneCache::from_definition(&def);
+        for (page, data) in &tune.pages {
+            cache.load_page(*page, data.clone());
+        }
+        crate::tune_apply::resolve_scales_for_tune(&mut def, None, Some(&cache));
+        crate::save_tune::copy_cache_into_tune(tune, &cache, &def);
+        libretune_core::tune::layout::mark_layout(tune, &def, "definition.ini");
     }
 }
 
@@ -161,5 +183,46 @@ mod tests {
         let (session, _host, _dir) = session_with_project(TEST_INI).await;
         let e = session.backup_ecu_tune().await.unwrap_err().to_string();
         assert!(e.contains("Not connected"), "{e}");
+    }
+
+    /// The app connects to this ECU with this definition, so it can also read
+    /// the copy it made of it.
+    #[tokio::test]
+    async fn a_backup_of_an_ecu_the_definition_is_for_can_be_loaded() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let prefix = "signature = \"loader test 1\"\nsignaturePrefix = \"loader\"";
+        for (ini, ecu) in [
+            (TEST_INI.to_string(), "Loader-Test 1"),
+            (
+                TEST_INI.replacen("signature = \"loader test 1\"", prefix, 1),
+                "loader test 1b",
+            ),
+        ] {
+            let (session, _host, _dir) = session_with_project(&ini).await;
+            let session = Arc::new(session);
+            let simulator = libretune_core::simulator::EcuSimulator::from_definition(
+                &crate::test_fixtures::parse(&TEST_INI.replace("loader test 1", ecu)),
+            );
+            let channel = simulator.channel();
+            session
+                .connect_with(Default::default(), move |c| {
+                    c.connect_with_channel(Box::new(channel))
+                })
+                .await
+                .unwrap();
+            let mut raw = TuneFile::new(ecu);
+            raw.pages.insert(0, vec![9; 16]);
+            let older = _dir.path().join("older.msq");
+            raw.save(&older).unwrap();
+
+            // One made before backups said how they are laid out.
+            for path in [
+                session.backup_ecu_tune().await.unwrap(),
+                older.to_string_lossy().into_owned(),
+            ] {
+                let loaded = session.load_tune(path).await;
+                assert!(loaded.is_ok(), "{ecu}: {:?}", loaded.err());
+            }
+        }
     }
 }

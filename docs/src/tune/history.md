@@ -6,6 +6,8 @@ There is no Save. Every change to the tune is kept in the project within seconds
 
 ⌘Z and ⇧⌘Z (Ctrl+Z and Ctrl+Shift+Z) undo and redo across the whole tune, whichever table or page the change was made in.
 
+A tune can hold settings by name only: a new one, one another program saved, or one whose definition was changed, as long as no ECU was read since. Changes to those settings can't be undone yet, and the history says so. Connect the ECU once, and from then on they can.
+
 ## The history
 
 **File › Tune History…** lists the changes by day, the newest first: what each one touched, and whether it was you, AutoTune, the assistant, or a loaded tune. Burns and connections are marked too.

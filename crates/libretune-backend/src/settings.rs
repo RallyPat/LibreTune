@@ -3,8 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -436,25 +435,12 @@ impl crate::Backend {
     }
 }
 
-/// Write `settings` to `path` atomically: serialize to a sibling `.tmp` file,
-/// flush it to disk, then rename it over the real path. A crash, kill, or
-/// power loss mid-write leaves either the old file or the fully-written new
-/// one — never a truncated/partial file — because `std::fs::write`'s
-/// truncate-then-write-in-place was exactly what could corrupt the file that
-/// every setting (AI keys, hotkeys, layout, everything) lives in, with no
-/// backup anywhere. `rename` onto an existing path is atomic on both
-/// Windows and Unix as long as source and destination are on the same
-/// volume, which a sibling file in the same directory always is.
+/// Write `settings` to `path` in one step: every setting (AI keys, hotkeys,
+/// layout) lives in this one file, so a crash halfway must not cut it off.
 fn write_settings_atomic(path: &Path, settings: &Settings) -> io::Result<()> {
     let json = serde_json::to_string_pretty(settings)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    let tmp_path = path.with_extension("json.tmp");
-    {
-        let mut file = File::create(&tmp_path)?;
-        file.write_all(json.as_bytes())?;
-        file.sync_all()?;
-    }
-    std::fs::rename(&tmp_path, path)
+    libretune_core::safe_file::write(path, json)
 }
 
 /// Construct the default `Settings` using the SAME values serde applies when a
@@ -576,6 +562,16 @@ pub fn seed_symbols_from_project(ini_path: &Path, settings: &Settings) {
             }
             apply_unit_symbols(settings);
         }
+    }
+}
+
+impl crate::Backend {
+    /// Go back to the open project's symbols, after reading a definition of
+    /// another one that then didn't open: they are the parser's, for the
+    /// whole app.
+    pub(crate) async fn seed_open_projects_symbols(&self) {
+        let ini = self.project_ini_path().await.unwrap_or_default();
+        seed_symbols_from_project(Path::new(&ini), &self.load_settings());
     }
 }
 
@@ -1060,7 +1056,7 @@ mod tests {
         write_settings_atomic(&path, &settings).expect("write should succeed");
 
         // The .tmp sibling must not be left behind after a successful write.
-        assert!(!path.with_extension("json.tmp").exists());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 
         let content = std::fs::read_to_string(&path).unwrap();
         let loaded: Settings = serde_json::from_str(&content).unwrap();

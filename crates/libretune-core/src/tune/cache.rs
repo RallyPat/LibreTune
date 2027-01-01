@@ -28,7 +28,7 @@ pub enum PageState {
 }
 
 /// Holds local copy of ECU data with change tracking
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct TuneCache {
     /// Raw page data
     pages: HashMap<u8, Vec<u8>>,

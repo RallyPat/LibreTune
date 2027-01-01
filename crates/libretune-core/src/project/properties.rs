@@ -117,7 +117,7 @@ impl Properties {
     /// Save properties to a file
     pub fn save<P: AsRef<Path>>(&self, path: P) -> io::Result<()> {
         let content = self.to_string();
-        fs::write(path, content)
+        crate::safe_file::write(path, content)
     }
 
     /// Get a value by key

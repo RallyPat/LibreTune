@@ -1,23 +1,59 @@
 //! create_project and open_project commands (extracted from lib.rs).
 
 use crate::events::{Event, TuneSource};
+use crate::tune_convert::{convert, keep_the_old_one};
 use crate::types::{ConnectionSettingsResponse, CurrentProjectInfo};
 use crate::{Backend, BackendResult};
 use libretune_core::ini::EcuDefinition;
 use libretune_core::project::{load_math_channels, Project};
 use libretune_core::tune::{TuneCache, TuneFile};
 
+fn project_info(project: &Project) -> CurrentProjectInfo {
+    CurrentProjectInfo {
+        name: project.config.name.clone(),
+        path: project.path.to_string_lossy().to_string(),
+        signature: project.config.signature.clone(),
+        has_tune: project.current_tune.is_some(),
+        tune_modified: project.dirty,
+        connection: ConnectionSettingsResponse {
+            port: project.config.connection.port.clone(),
+            baud_rate: project.config.connection.baud_rate,
+            auto_connect: project.config.settings.auto_connect,
+        },
+    }
+}
+
 impl Backend {
-    /// Open a project, and its change history.
+    /// Open a project, and its change history. The project that was open is
+    /// saved and closed; if any of it fails, it stays open.
     pub async fn open_project(&self, path: String) -> BackendResult<CurrentProjectInfo> {
+        let _switch = self.project_switch.lock().await;
         let opened = self.open_project_inner(path).await;
-        if opened.is_ok() {
-            self.start_history().await;
+        match &opened {
+            Ok(_) => self.start_history().await,
+            Err(_) => self.seed_open_projects_symbols().await,
         }
         opened
     }
 
+    /// Create a project from a definition in the repository, with the tune
+    /// in `tune_path` if one is given, and open it. The project that was
+    /// open is saved and closed; if any of it fails, it stays open.
     pub async fn create_project(
+        &self,
+        name: String,
+        ini_id: String,
+        tune_path: Option<String>,
+    ) -> BackendResult<CurrentProjectInfo> {
+        let _switch = self.project_switch.lock().await;
+        let created = self.create_project_inner(name, ini_id, tune_path).await;
+        if created.is_err() {
+            self.seed_open_projects_symbols().await;
+        }
+        created
+    }
+
+    async fn create_project_inner(
         &self,
         name: String,
         ini_id: String,
@@ -32,91 +68,65 @@ impl Backend {
         let ini_path = repo
             .get_path(&ini_id)
             .ok_or_else(|| format!("INI '{}' not found in repository", ini_id))?;
+        drop(repo_guard);
 
-        // Get signature from INI
+        // Get signature from INI. The project open now may have chosen
+        // other units for its definition than this one starts with.
+        crate::settings::seed_symbols_from_project(&ini_path, &self.load_settings());
         let mut def = EcuDefinition::from_file(&ini_path)
             .map_err(|e| format!("Failed to parse INI: {}", e))?;
         let signature = def.signature.clone();
 
+        // Read before anything is created, so a damaged file doesn't leave
+        // a project without its tune.
+        let picked = match tune_path.as_ref().map(std::path::Path::new) {
+            Some(path) if path.exists() => {
+                Some(TuneFile::load(path).map_err(|e| format!("Failed to load tune: {}", e))?)
+            }
+            _ => None,
+        };
+        let mut imported = picked.clone();
+        if let Some(tune) = &mut imported {
+            convert(&def, tune).map_err(|e| format!("Failed to load tune: {}", e))?;
+        }
+
+        self.save_open_project().await?;
+
         // Create the project with optional imported tune
         let mut project = Project::create(&name, &ini_path, &signature, Some(&self.projects_dir()))
             .map_err(|e| format!("Failed to create project: {}", e))?;
-
-        // Store current project and load its definition first (needed for applying tune)
-        let mut def_guard = self.definition.lock().await;
-        *def_guard = Some(def.clone());
-        drop(def_guard);
-        self.stop_recording_on_definition_change().await;
-        self.stop_streaming_on_definition_change().await;
-
-        // Initialize TuneCache from definition
-        let cache = TuneCache::from_definition(&def);
-        {
-            let mut cache_guard = self.tune_cache.lock().await;
-            *cache_guard = Some(cache);
+        let lock = self.lock_project(&project.path).await?;
+        // The file as it was picked: opening the project converts it to the
+        // definition, and says what changed.
+        if let Some(tune) = picked {
+            project.current_tune = Some(tune);
+            project
+                .save_current_tune()
+                .map_err(|e| format!("Failed to save imported tune: {}", e))?;
         }
 
-        // Always initialize current_tune so base map apply and other operations work
-        {
-            let mut tune_guard = self.current_tune.lock().await;
-            if tune_guard.is_none() {
-                *tune_guard = Some(TuneFile::new(&signature));
-            }
+        let mut cache = TuneCache::from_definition(&def);
+        if let Some(tune) = &imported {
+            crate::tune_apply::load_msq_pages_into_cache(&mut cache, &def, tune);
+            crate::tune_apply::resolve_scales_for_tune(&mut def, Some(tune), Some(&cache));
+            let stats = crate::tune_apply::apply_tune_to_cache(&mut cache, &def, tune);
+            tracing::debug!("create_project: applied the imported tune: {stats:?}");
         }
 
-        // If a tune path was provided, import it and apply to cache
-        if let Some(tune_file) = tune_path {
-            let tune_path_ref = std::path::Path::new(&tune_file);
-            if tune_path_ref.exists() {
-                // TuneFile::load handles both XML and MSQ formats automatically
-                let tune = TuneFile::load(tune_path_ref)
-                    .map_err(|e| format!("Failed to load tune: {}", e))?;
+        let response = project_info(&project);
 
-                // Apply tune constants to cache (same logic as load_tune)
-                {
-                    let mut cache_guard = self.tune_cache.lock().await;
-                    if let Some(cache) = cache_guard.as_mut() {
-                        crate::tune_apply::load_msq_pages_into_cache(cache, &tune);
-                        crate::tune_apply::resolve_scales_for_tune(
-                            &mut def,
-                            Some(&tune),
-                            Some(cache),
-                        );
+        let _transition = self.connection_transition.lock().await;
+        self.let_project_go().await;
+        *self.definition.lock().await = Some(def);
+        *self.tune_cache.lock().await = Some(cache);
+        // Never without a tune: applying a base map and others need one.
+        *self.current_tune.lock().await =
+            Some(imported.unwrap_or_else(|| TuneFile::new(&signature)));
+        *self.current_tune_path.lock().await = Some(project.current_tune_path());
+        *self.current_project.lock().await = Some(project);
+        *self.project_lock.lock().await = lock;
 
-                        let stats = crate::tune_apply::apply_tune_to_cache(cache, &def, &tune);
-                        eprintln!("[DEBUG] create_project: applied the imported tune: {stats:?}");
-                    }
-                }
-
-                // Store tune in project
-                project.current_tune = Some(tune);
-                project
-                    .save_current_tune()
-                    .map_err(|e| format!("Failed to save imported tune: {}", e))?;
-            }
-        }
-
-        let response = CurrentProjectInfo {
-            name: project.config.name.clone(),
-            path: project.path.to_string_lossy().to_string(),
-            signature: project.config.signature.clone(),
-            has_tune: project.current_tune.is_some(),
-            tune_modified: project.dirty,
-            connection: ConnectionSettingsResponse {
-                port: project.config.connection.port.clone(),
-                baud_rate: project.config.connection.baud_rate,
-                auto_connect: project.config.settings.auto_connect,
-            },
-        };
-
-        let mut proj_guard = self.current_project.lock().await;
-        *proj_guard = Some(project);
-        drop(proj_guard);
-
-        // This function inlines its own copy of the tune-apply ("same logic as
-        // load_tune"), so it must also run the deferred-scale resolution that
-        // load_tune runs — otherwise a project opened offline keeps the 1.0
-        // parse-time fallback and load axes render at raw scale.
+        // Expression-valued scales depend on the tune's own values.
         self.resolve_scales_from_tune().await;
 
         Ok(response)
@@ -127,7 +137,18 @@ impl Backend {
         eprintln!("[INFO] OPENING PROJECT: {}", path);
         eprintln!("[INFO] ========================================");
 
-        let project = Project::open(&path).map_err(|e| format!("Failed to open project: {}", e))?;
+        // Before reading: it can be this same project that is open.
+        self.save_open_project().await?;
+        let lock = self.lock_project(std::path::Path::new(&path)).await?;
+
+        let mut project =
+            Project::open(&path).map_err(|e| format!("Failed to open project: {}", e))?;
+        // The tune is needed even if the project says not to load it.
+        if project.current_tune.is_none() {
+            project
+                .load_current_tune()
+                .map_err(|e| format!("Failed to open project: {}", e))?;
+        }
 
         eprintln!("[INFO] Project opened: {}", project.config.name);
         eprintln!(
@@ -161,6 +182,18 @@ impl Backend {
         let def = EcuDefinition::from_file(&ini_path)
             .map_err(|e| format!("Failed to parse project INI: {}", e))?;
 
+        // The definition may have been replaced since the tune was saved.
+        let mut converted = None;
+        if let Some(tune) = &mut project.current_tune {
+            let old = tune.clone();
+            converted = convert(&def, tune)
+                .map_err(|e| format!("Failed to open project: its tune can't be used. {e}"))?;
+            if converted.is_some() {
+                keep_the_old_one(&mut project, old)?;
+                crate::history::keep_aside(&project.path.join("history.json"), "other-definition");
+            }
+        }
+
         eprintln!("[INFO] INI signature: '{}'", def.signature);
         eprintln!("[INFO] INI has {} constants", def.constants.len());
 
@@ -182,44 +215,28 @@ impl Backend {
                 c
             }
             Err(e) => {
-                // It's normal for this to not exist in new projects
+                // It's normal for this to not exist in new projects. One that
+                // is damaged is kept: adding a channel writes the file anew.
                 if math_channels_path.exists() {
-                    eprintln!("[WARN] Failed to load math_channels.json: {}", e);
+                    tracing::warn!("math_channels.json can't be read: {e}");
+                    let _ = libretune_core::safe_file::set_aside(&math_channels_path, "damaged");
                 }
                 Vec::new()
             }
         };
+
+        let response = project_info(&project);
+
+        // Everything the project needs could be read: the old one goes, its
+        // connection too. Taken under the transition lock so this cannot land
+        // between another path's checks and its own install.
+        let _transition = self.connection_transition.lock().await;
+        self.let_project_go().await;
         *self.math_channels.lock().await = channels;
 
-        let response = CurrentProjectInfo {
-            name: project.config.name.clone(),
-            path: project.path.to_string_lossy().to_string(),
-            signature: project.config.signature.clone(),
-            has_tune: project.current_tune.is_some(),
-            tune_modified: project.dirty,
-            connection: ConnectionSettingsResponse {
-                port: project.config.connection.port.clone(),
-                baud_rate: project.config.connection.baud_rate,
-                auto_connect: project.config.settings.auto_connect,
-            },
-        };
-
-        // Disconnect any existing connection when opening a new project
-        // to avoid stale connection state from previous ECU. Taken under the
-        // transition lock so this cannot land between another path's checks and
-        // its own install.
-        let _transition = self.connection_transition.lock().await;
-        let mut conn_guard = self.connection.lock().await;
-        *conn_guard = None;
-        drop(conn_guard);
-
         // Store current project and definition
-        let mut def_guard = self.definition.lock().await;
         let mut def_clone = def.clone();
-        *def_guard = Some(def);
-        drop(def_guard);
-        self.stop_recording_on_definition_change().await;
-        self.stop_streaming_on_definition_change().await;
+        *self.definition.lock().await = Some(def);
 
         // Save project path before moving project into mutex
         let project_path = project.path.clone();
@@ -229,35 +246,10 @@ impl Backend {
         let mut proj_guard = self.current_project.lock().await;
         *proj_guard = Some(project);
         drop(proj_guard);
-
-        // Always try to load CurrentTune.msq if it exists, even if project.current_tune wasn't set
-        let tune_to_load = if let Some(tune) = project_tune {
-            Some(tune)
-        } else {
-            // Try to load tune file directly if it wasn't auto-loaded
-            let tune_path = project_path.join("CurrentTune.msq");
-            if tune_path.exists() {
-                eprintln!("[INFO] Auto-loading tune file: {:?}", tune_path);
-                match TuneFile::load(&tune_path) {
-                    Ok(tune) => {
-                        eprintln!(
-                            "[INFO] ✓ Successfully loaded tune file with {} constants",
-                            tune.constants.len()
-                        );
-                        Some(tune)
-                    }
-                    Err(e) => {
-                        eprintln!("[WARN] Failed to load tune file: {}", e);
-                        None
-                    }
-                }
-            } else {
-                None
-            }
-        };
+        *self.project_lock.lock().await = lock;
 
         // Initialize TuneCache and load project tune
-        if let Some(tune) = tune_to_load {
+        if let Some(tune) = project_tune {
             // Create TuneCache from definition
             let cache = TuneCache::from_definition(&def_clone);
             let mut cache_guard = self.tune_cache.lock().await;
@@ -265,7 +257,7 @@ impl Backend {
 
             // Populate cache from project tune
             if let Some(cache) = cache_guard.as_mut() {
-                crate::tune_apply::load_msq_pages_into_cache(cache, &tune);
+                crate::tune_apply::load_msq_pages_into_cache(cache, &def_clone, &tune);
                 crate::tune_apply::resolve_scales_for_tune(
                     &mut def_clone,
                     Some(&tune),
@@ -305,6 +297,10 @@ impl Backend {
         // project opened offline keeps the 1.0 parse-time fallback and every
         // expression-scaled axis (Speeduino load axes) renders at raw scale.
         self.resolve_scales_from_tune().await;
+
+        if let Some(report) = converted {
+            self.tune_was_converted(report).await;
+        }
 
         self.publish_load_audit().await;
 

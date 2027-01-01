@@ -231,8 +231,8 @@ impl Backend {
         conn.send_burn_command()
             .map_err(|e| format!("Burn failed: {}", e))?;
 
-        *self.tune_modified.lock().await = false;
-
+        // `tune_modified` stays: it says whether the project's file has the
+        // tune, and a burn only reaches the ECU's flash.
         Ok(())
     }
 
@@ -325,7 +325,7 @@ poke = "\x2A"
     }
 
     #[tokio::test]
-    async fn a_burn_clears_the_modified_flag() {
+    async fn a_burn_does_not_count_as_saving_the_project() {
         let _symbols = INI_SYMBOLS.lock().await;
         let session = session(TEST_INI).await;
         connect_simulator(&session).await;
@@ -333,7 +333,7 @@ poke = "\x2A"
 
         session.burn_to_ecu(None).await.unwrap();
 
-        assert!(!*session.tune_modified.lock().await);
+        assert!(*session.tune_modified.lock().await);
     }
 
     #[tokio::test]
