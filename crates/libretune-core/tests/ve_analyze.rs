@@ -106,6 +106,28 @@ fn test_wue_analyze_parsing() {
     assert_eq!(config.options.len(), 1);
 }
 
+/// The analyzer's curve has a second line for what it recommends: the curve
+/// is still the first, the ECU's own.
+#[test]
+fn a_curve_with_two_lines_is_its_first() {
+    let def = EcuDefinition::from_str(
+        r#"
+[MegaTune]
+    signature = "TwoLines"
+
+[CurveEditor]
+    curve = warmup_analyzer_curve, "Warmup Enrichment"
+        xBins     = wueBins, coolant
+        yBins     = wueRates
+        yBins     = wueRecommended
+        lineLabel = "Current WUE"
+        lineLabel = "Recommended WUE"
+"#,
+    )
+    .unwrap();
+    assert_eq!(def.curves["warmup_analyzer_curve"].y_bins, "wueRates");
+}
+
 #[test]
 fn test_filter_operators() {
     let ini_content = r#"

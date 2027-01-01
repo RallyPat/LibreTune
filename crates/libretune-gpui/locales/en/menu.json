@@ -88,7 +88,8 @@
     "canMonitor": "&CAN Traffic Monitor (SLCAN)",
     "datalogViewer": "Datalog &Viewer…",
     "dataLink": "Data &Link",
-    "afrDelayTest": "AFR &Delay Test…"
+    "afrDelayTest": "AFR &Delay Test…",
+    "warmupAutotune": "&Warm-Up AutoTune"
   },
   "help": {
     "title": "&Help",

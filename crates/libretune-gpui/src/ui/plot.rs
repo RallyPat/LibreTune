@@ -697,6 +697,116 @@ pub fn step_plot(data: StepPlot, lt: &Lt) -> Div {
     )
 }
 
+/// What a [`dots_plot`] shows: lines over the readings behind them.
+pub struct DotsPlot {
+    /// The readings, small and quiet, under the lines.
+    pub dots: Vec<(f32, f32)>,
+    pub lines: Vec<PlotLine>,
+    /// Points of a line to pick out.
+    pub marks: Vec<(f32, f32)>,
+    /// The live X.
+    pub live: Option<f32>,
+    pub x_ticks: Vec<(f32, SharedString)>,
+    pub y_ticks: Vec<(f32, SharedString)>,
+}
+
+/// Lines and the readings they come from (`.dotsplot`): a [`line_plot`]
+/// with dots under it and the points that matter marked.
+pub fn dots_plot(data: DotsPlot, lt: &Lt) -> Div {
+    let c = lt.colors;
+    let DotsPlot {
+        dots,
+        lines,
+        marks,
+        live,
+        x_ticks,
+        y_ticks,
+    } = data;
+    let y_lines: Vec<f32> = y_ticks.iter().map(|(f, _)| *f).collect();
+    let spots = |spots: Vec<(f32, f32)>, r: f32, color: Hsla| {
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let r = px(r);
+                for (fx, fy) in &spots {
+                    let at = point(
+                        bounds.origin.x + bounds.size.width * *fx,
+                        bounds.origin.y + bounds.size.height * (1.0 - *fy),
+                    );
+                    window.paint_quad(
+                        gpui_kit::fill(
+                            Bounds::new(point(at.x - r, at.y - r), gpui_kit::size(r * 2., r * 2.)),
+                            color,
+                        )
+                        .corner_radii(r),
+                    );
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
+        .size_full()
+    };
+    let live = live.map(|at| {
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(relative(at.clamp(0.0, 1.0)))
+            .w(px(1.5))
+            .bg(c.live_ring.opacity(0.7))
+    });
+    labelled(
+        div()
+            .flex_1()
+            .min_w_0()
+            .relative()
+            .children(live)
+            .child(spots(dots, 2.0, c.series[1].opacity(0.75)))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(line_paint(lines, None, y_lines, lt)),
+            )
+            .child(spots(marks, 3.5, c.accent)),
+        x_ticks,
+        y_ticks,
+        LINE_GUTTER_W,
+        lt,
+    )
+}
+
+/// A key for a [`dots_plot`]'s readings: a dot and what it is.
+pub fn dot_key(label: impl Into<SharedString>, lt: &Lt) -> Div {
+    let c = lt.colors;
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.))
+        .text_size(lt.text(text::SMALL))
+        .text_color(c.muted)
+        .whitespace_nowrap()
+        .child(div().size(px(5.)).rounded(px(3.)).bg(c.series[1]))
+        .child(label.into())
+}
+
+/// A key for a [`dots_plot`]'s live X.
+pub fn live_key(label: impl Into<SharedString>, lt: &Lt) -> Div {
+    let c = lt.colors;
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.))
+        .text_size(lt.text(text::SMALL))
+        .text_color(c.muted)
+        .whitespace_nowrap()
+        .child(div().w(px(1.5)).h(px(12.)).bg(c.live_ring.opacity(0.7)))
+        .child(label.into())
+}
+
 /// A key for a [`step_plot`]'s shaded stretch: a swatch and what it is.
 pub fn band_key(label: impl Into<SharedString>, lt: &Lt) -> Div {
     let c = lt.colors;

@@ -246,6 +246,16 @@ impl Workspace {
                 .detach();
                 continue;
             }
+            // "Warmup" or "Warmup:/path/to.csv": the Warm-up AutoTune tab, on
+            // that log; "Warmup:start" watches the engine.
+            if let Some(rest) = label.strip_prefix("Warmup") {
+                self.open_tool(views::WARMUP_TAB, cx);
+                if let (Some(view), Some(what)) = (&self.views.warmup, rest.strip_prefix(':')) {
+                    let what = what.to_string();
+                    view.update(cx, |v, cx| v.debug_open(what, cx));
+                }
+                continue;
+            }
             // "AssistantOut": the assistant in a window of its own.
             if label == "AssistantOut" {
                 self.pop_out_assistant(cx);

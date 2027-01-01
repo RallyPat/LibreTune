@@ -522,6 +522,12 @@ impl Workspace {
                 .as_ref()
                 .filter(|v| v.read(cx).running())
                 .map(|_| Busy::DelayTest),
+            Content::Tool { id } if id == views::WARMUP_TAB => self
+                .views
+                .warmup
+                .as_ref()
+                .filter(|v| v.read(cx).running())
+                .map(|_| Busy::Warmup),
             Content::Tool { id } if id == views::TRIGGER_TAB => self
                 .views
                 .trigger
@@ -575,6 +581,9 @@ impl Workspace {
         if views.delay.as_ref().is_some_and(|v| v.read(cx).running()) {
             busy.push(Busy::DelayTest);
         }
+        if views.warmup.as_ref().is_some_and(|v| v.read(cx).running()) {
+            busy.push(Busy::Warmup);
+        }
         busy
     }
 
@@ -599,6 +608,11 @@ impl Workspace {
                 }
                 Busy::DelayTest => {
                     if let Some(v) = &self.views.delay {
+                        v.update(cx, |v, cx| v.stop(cx));
+                    }
+                }
+                Busy::Warmup => {
+                    if let Some(v) = &self.views.warmup {
                         v.update(cx, |v, cx| v.stop(cx));
                     }
                 }
@@ -755,6 +769,9 @@ impl Workspace {
                 }
                 if let Some(delay) = &self.views.delay {
                     delay.update(cx, |d, cx| d.set_live(&self.values, cx));
+                }
+                if let Some(warmup) = &self.views.warmup {
+                    warmup.update(cx, |w, cx| w.set_live(&self.values, cx));
                 }
                 if let Some(guide) = &self.views.guide {
                     guide.update(cx, |g, cx| g.set_live(&self.values, &self.channel_info, cx));
@@ -2106,6 +2123,18 @@ impl Workspace {
         } else if let Some(left) = self.saved_view(&view_key("delay", "", 0)) {
             put(view_key("delay", "", 0), left);
         }
+        if let Some(view) = &self.views.warmup {
+            let warmup = Some(view.read(cx).saved_state());
+            put(
+                view_key("warmup", "", 0),
+                crate::view_state::ViewState {
+                    warmup,
+                    ..Default::default()
+                },
+            );
+        } else if let Some(left) = self.saved_view(&view_key("warmup", "", 0)) {
+            put(view_key("warmup", "", 0), left);
+        }
         if let Some(view) = &self.views.console {
             let console = Some(view.read(cx).saved_state());
             put(
@@ -2887,6 +2916,12 @@ impl Workspace {
         if id == views::DELAY_TAB {
             self.leave_settings_window(cx);
             self.panes.open(views::delay_tab(), "AFR delay test");
+            self.panes_changed(cx);
+            return;
+        }
+        if id == views::WARMUP_TAB {
+            self.leave_settings_window(cx);
+            self.panes.open(views::warmup_tab(), "Warm-up AutoTune");
             self.panes_changed(cx);
             return;
         }
@@ -5366,7 +5401,7 @@ impl Workspace {
         }
         // The Trigger and CAN bus tabs too.
         if let Some(t) = tab.as_ref().filter(|t| {
-            matches!(&t.content, Content::Tool { id } if id == views::TRIGGER_TAB || id == views::CAN_TAB || id == views::LINK_TAB || id == views::AUTOTUNE_TAB || id == views::DELAY_TAB || id == views::CONSOLE_TAB || id == views::LUA_TAB || id == views::MATH_TAB || id == views::PLUGINS_TAB || id == views::DYNO_TAB || id == views::MANUAL_TAB || id == views::GUIDE_TAB || id == views::FIRMWARE_TAB || id == views::COMPARE_TAB || id == views::DIFF_TAB)
+            matches!(&t.content, Content::Tool { id } if id == views::TRIGGER_TAB || id == views::CAN_TAB || id == views::LINK_TAB || id == views::AUTOTUNE_TAB || id == views::DELAY_TAB || id == views::WARMUP_TAB || id == views::CONSOLE_TAB || id == views::LUA_TAB || id == views::MATH_TAB || id == views::PLUGINS_TAB || id == views::DYNO_TAB || id == views::MANUAL_TAB || id == views::GUIDE_TAB || id == views::FIRMWARE_TAB || id == views::COMPARE_TAB || id == views::DIFF_TAB)
         }) {
             return self
                 .tab_view(t)
@@ -7307,6 +7342,7 @@ fn content_icon(content: &Content) -> &'static str {
         Content::Ini { kind, .. } => kind_icon(*kind),
         Content::Tool { id } if id == "autotune" => icon::AUTOTUNE,
         Content::Tool { id } if id == views::DELAY_TAB => icon::DELAY_TEST,
+        Content::Tool { id } if id == views::WARMUP_TAB => icon::WARMUP,
         Content::Tool { id } if id == views::CONSOLE_TAB => icon::CONSOLE,
         Content::Tool { id } if id == views::LUA_TAB => icon::LUA,
         Content::Tool { id } if id == views::MATH_TAB => icon::MATH,
@@ -7375,6 +7411,11 @@ fn tool_tab(id: &str) -> (Option<&'static str>, &'static str, &'static str) {
             Some("AFR delay test"),
             "wideband lambda transport",
             icon::DELAY_TEST,
+        ),
+        "warmup_autotune" => (
+            Some("Warm-up AutoTune"),
+            "wue cold start enrichment coolant",
+            icon::WARMUP,
         ),
         _ => (None, "", icon::TOOL),
     }

@@ -1,6 +1,6 @@
 //! The rest of the simulator's starting tune, beside the VE table
 //! [`super::ve_model::seed_ve_table`] seeds: fuel and spark switched on and
-//! a plausible ignition advance map.
+//! a plausible ignition advance map and warm-up enrichment curve.
 //!
 //! Blank flash has injection and ignition off, which greys out every menu
 //! entry an INI conditions on them (rusEFI-family INIs put "VE Table" and
@@ -96,11 +96,56 @@ fn advance(rpm: f64, load: f64) -> f64 {
     (degrees * 10.0).round() / 10.0
 }
 
+/// The coldest and hottest point of the seeded warm-up curve, in °C.
+const SEED_COLDEST: f64 = -40.0;
+const SEED_HOTTEST: f64 = 110.0;
+
+/// Fill the warm-up enrichment curve the INI's `[WueAnalyze]` points at.
+/// All zeroes, it is no curve at all: nothing to show or to tune. True if
+/// it was written.
+pub(crate) fn seed_warmup_curve(def: &EcuDefinition, memory: &mut EcuMemory) -> bool {
+    let Some(curve) = def
+        .wue_analyze
+        .as_ref()
+        .and_then(|w| def.get_curve_by_name_or_map(&w.wue_curve_name))
+    else {
+        return false;
+    };
+    let (Some(x), Some(y)) = (
+        def.constants.get(&curve.x_bins),
+        def.constants.get(&curve.y_bins),
+    ) else {
+        return false;
+    };
+    let temps = spread(x.shape.element_count(), SEED_COLDEST, SEED_HOTTEST);
+    if temps.len() < 2 || y.shape.element_count() != temps.len() {
+        return false;
+    }
+    let fahrenheit = x.units.to_ascii_uppercase().contains('F');
+    let bins: Vec<f64> = temps
+        .iter()
+        .map(|t| if fahrenheit { t * 1.8 + 32.0 } else { *t })
+        .collect();
+    let whole = if y.units.contains('%') { 100.0 } else { 1.0 };
+    let values: Vec<f64> = temps.iter().map(|t| warmup(*t) * whole).collect();
+    encode_constant(def, memory, &curve.x_bins, &bins)
+        && encode_constant(def, memory, &curve.y_bins, &values)
+}
+
+/// Fuel wanted at `celsius` against a warm engine: about half as much again
+/// at freezing, twice at the coldest, none extra from 70 °C.
+fn warmup(celsius: f64) -> f64 {
+    let cold = ((70.0 - celsius) / 110.0).clamp(0.0, 1.0);
+    ((1.0 + cold.powf(1.5)) * 100.0).round() / 100.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::ve_model::decode_constant;
     use super::*;
-    use crate::ini::{Constant, DataType, Endianness, Shape, TableDefinition};
+    use crate::ini::{
+        Constant, CurveDefinition, DataType, Endianness, Shape, TableDefinition, WueAnalyzeConfig,
+    };
 
     fn array(name: &str, data_type: DataType, offset: u16, shape: Shape, scale: f64) -> Constant {
         Constant {
@@ -236,5 +281,41 @@ mod tests {
         assert!(!enable_outputs(&def, &mut memory));
         assert!(!seed_ignition_table(&def, &mut memory));
         assert_eq!(memory.read_bytes(0, 0, 16), Some(&[0u8; 16][..]));
+    }
+
+    #[test]
+    fn the_warm_up_curve_falls_to_no_extra_fuel() {
+        let mut def = definition();
+        def.constants.clear();
+        for (name, data_type, offset, scale, units) in [
+            ("cltBins", DataType::S08, 0, 1.0, "C"),
+            ("cltCorr", DataType::U08, 20, 0.02, "ratio"),
+        ] {
+            let mut c = array(name, data_type, offset, Shape::Array1D(8), scale);
+            c.units = units.into();
+            def.constants.insert(name.into(), c);
+        }
+        let mut memory = EcuMemory::from_definition(&def);
+        assert!(!seed_warmup_curve(&def, &mut memory), "no [WueAnalyze]");
+
+        def.wue_analyze = Some(WueAnalyzeConfig {
+            wue_curve_name: "warmup".into(),
+            ..Default::default()
+        });
+        def.curves.insert(
+            "warmup".into(),
+            CurveDefinition {
+                name: "warmup".into(),
+                x_bins: "cltBins".into(),
+                y_bins: "cltCorr".into(),
+                ..Default::default()
+            },
+        );
+        assert!(seed_warmup_curve(&def, &mut memory));
+        let bins = decode_constant(&def, &memory, "cltBins").unwrap();
+        let values = decode_constant(&def, &memory, "cltCorr").unwrap();
+        assert!(bins.windows(2).all(|w| w[1] > w[0]));
+        assert!(values.windows(2).all(|w| w[1] <= w[0]));
+        assert!((values[0] - 2.0).abs() < 0.03 && (values[7] - 1.0).abs() < 0.01);
     }
 }

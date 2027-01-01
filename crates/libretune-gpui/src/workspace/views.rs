@@ -123,6 +123,15 @@ pub(super) fn delay_tab() -> Content {
     }
 }
 
+/// Warm-up AutoTune's tab id (Tools › Warm-Up AutoTune).
+pub(super) const WARMUP_TAB: &str = "warmup_autotune";
+
+pub(super) fn warmup_tab() -> Content {
+    Content::Tool {
+        id: WARMUP_TAB.into(),
+    }
+}
+
 pub(super) fn can_tab() -> Content {
     Content::Tool { id: CAN_TAB.into() }
 }
@@ -155,6 +164,8 @@ pub(super) struct TabViews {
     pub(super) autotune: Option<Entity<crate::autotune_view::AutoTuneView>>,
     /// The AFR delay test tab.
     pub(super) delay: Option<Entity<crate::afr_delay_view::AfrDelayView>>,
+    /// The Warm-up AutoTune tab.
+    pub(super) warmup: Option<Entity<crate::warmup_view::WarmupView>>,
     /// The ECU console tab.
     pub(super) console: Option<Entity<crate::console_view::ConsoleView>>,
     /// The Lua script tab.
@@ -204,6 +215,7 @@ pub(super) struct Wanted {
     pub(super) link: bool,
     pub(super) autotune: bool,
     pub(super) delay: bool,
+    pub(super) warmup: bool,
     pub(super) console: bool,
     pub(super) lua: bool,
     pub(super) math: bool,
@@ -247,6 +259,7 @@ impl Wanted {
                 Content::Tool { id } if id == LINK_TAB => wanted.link = true,
                 Content::Tool { id } if id == AUTOTUNE_TAB => wanted.autotune = true,
                 Content::Tool { id } if id == DELAY_TAB => wanted.delay = true,
+                Content::Tool { id } if id == WARMUP_TAB => wanted.warmup = true,
                 Content::Tool { id } if id == CONSOLE_TAB => wanted.console = true,
                 Content::Tool { id } if id == LUA_TAB => wanted.lua = true,
                 Content::Tool { id } if id == MATH_TAB => wanted.math = true,
@@ -350,6 +363,16 @@ impl Workspace {
                 .and_then(|v| v.delay);
             self.views.delay =
                 Some(cx.new(|cx| crate::afr_delay_view::AfrDelayView::new(backend, saved, cx)));
+        }
+        if !wanted.warmup {
+            self.views.warmup = None;
+        } else if self.views.warmup.is_none() {
+            let backend = backend.clone();
+            let saved = self
+                .saved_view(&view_key("warmup", "", 0))
+                .and_then(|v| v.warmup);
+            self.views.warmup =
+                Some(cx.new(|cx| crate::warmup_view::WarmupView::new(backend, saved, cx)));
         }
         if !wanted.lua {
             self.views.lua = None;
@@ -575,6 +598,8 @@ impl Workspace {
         let can = self.views.can.clone();
         let delay = self.views.delay.clone();
         self.watch_one("delay", delay, cx);
+        let warmup = self.views.warmup.clone();
+        self.watch_one("warmup", warmup, cx);
         let console = self.views.console.clone();
         self.watch_one("console", console, cx);
         let lua = self.views.lua.clone();
@@ -948,6 +973,9 @@ impl Workspace {
         if let Some(view) = &self.views.autotune {
             view.update(cx, |v, cx| v.tune_changed(cx));
         }
+        if let Some(view) = &self.views.warmup {
+            view.update(cx, |v, cx| v.tune_changed(cx));
+        }
         if let Some(view) = &self.views.table_compare {
             view.update(cx, |v, cx| v.reload(cx));
         }
@@ -1062,6 +1090,9 @@ impl Workspace {
             }
             Content::Tool { id } if id == DELAY_TAB => {
                 self.views.delay.clone().map(|v| v.into_any_element())
+            }
+            Content::Tool { id } if id == WARMUP_TAB => {
+                self.views.warmup.clone().map(|v| v.into_any_element())
             }
             Content::Tool { id } if id == CONSOLE_TAB => {
                 self.views.console.clone().map(|v| v.into_any_element())

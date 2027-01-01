@@ -9,7 +9,7 @@ AutoTune corrects the VE table. It compares the mixture the wideband measured wi
 - A warm engine, and [calibrated sensors](../tuning/calibration.md).
 - No exhaust leaks, and no misfires. Both read as lean, and AutoTune would add fuel for them.
 
-It corrects fuel only, never ignition.
+It corrects fuel only, never ignition. For the extra fuel a cold engine gets there is [Warm-Up AutoTune](./warm-up.md).
 
 ## In short
 

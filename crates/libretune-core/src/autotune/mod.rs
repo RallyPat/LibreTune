@@ -22,6 +22,7 @@ pub mod predictor;
 pub mod preflight;
 pub mod replay;
 pub mod review;
+pub mod warmup;
 
 use crate::ini::{EcuDefinition, TableRole};
 use evalexpr::{eval_with_context, ContextWithMutableVariables, HashMapContext, Value};

@@ -88,7 +88,8 @@
     "canMonitor": "&CAN forgalomfigyelő (SLCAN)",
     "datalogViewer": "Datalog &megjelenítő…",
     "dataLink": "&Adatkapcsolat",
-    "afrDelayTest": "AFR &késleltetési teszt…"
+    "afrDelayTest": "AFR &késleltetési teszt…",
+    "warmupAutotune": "&Bemelegítés AutoTune"
   },
   "help": {
     "title": "&Segítség",

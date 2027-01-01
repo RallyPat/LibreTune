@@ -49,6 +49,7 @@ pub fn set_tools(entries: Vec<Entry>, cx: &mut App) {
 fn tool_key(id: &str) -> Option<&'static str> {
     Some(match id {
         "autotune" => "menu:tools.autotune",
+        "warmup_autotune" => "menu:tools.warmupAutotune",
         "slcan" => "menu:tools.canMonitor",
         "datalog" => "menu:tools.dataLogging",
         "datalog_viewer" => "menu:tools.datalogViewer",

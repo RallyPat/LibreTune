@@ -203,6 +203,8 @@ pub mod icon {
     /// A command that asks first.
     pub const WARNING: &str = "icons/triangle-alert.svg";
     pub const DELAY_TEST: &str = "icons/timer.svg";
+    /// Warm-up AutoTune: its tab and tool.
+    pub const WARMUP: &str = "icons/thermometer.svg";
     /// The Lua tab: the tab, its reference, sending.
     pub const LUA: &str = "icons/file-code.svg";
     /// Math channels: their tab and tool.

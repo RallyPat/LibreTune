@@ -38,6 +38,7 @@ mod link_view;
 mod locks;
 mod log_link;
 mod log_output;
+mod log_picker;
 mod log_prefs;
 mod log_rename;
 mod log_tabs;
@@ -78,6 +79,7 @@ mod tune_files;
 mod ui;
 mod units;
 mod view_state;
+mod warmup_view;
 mod welcome;
 mod workspace;
 

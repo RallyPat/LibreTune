@@ -23,6 +23,7 @@ pub mod autotune_misc;
 pub mod autotune_preflight;
 pub mod autotune_review;
 pub mod autotune_setup;
+pub mod autotune_warmup;
 pub mod available_inis;
 pub mod base_map;
 pub mod cache_read;
