@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LibreTune – Free ECU tuning software for Speeduino and rusEFI</title>
+<meta name="description" content="Tune Speeduino, rusEFI, FOME and epicEFI on Windows, macOS or Linux. Edit fuel maps, run AutoTune, replay logs and write Lua with AI and MCP tools.">
+<link rel="canonical" href="https://rallypat.github.io/LibreTune/">
+<meta property="og:type" content="website"><meta property="og:site_name" content="LibreTune"><meta property="og:url" content="https://rallypat.github.io/LibreTune/">
+<meta property="og:title" content="LibreTune – Free ECU tuning software for Speeduino and rusEFI"><meta property="og:description" content="Tune Speeduino, rusEFI, FOME and epicEFI on Windows, macOS or Linux. Edit fuel maps, run AutoTune, replay logs and write Lua with AI and MCP tools.">
+<meta property="og:image" content="https://rallypat.github.io/LibreTune/img/social.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="LibreTune dashboard and fuel table in the desktop app">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "LibreTune",
+  "url": "https://rallypat.github.io/LibreTune/",
+  "description": "Tune Speeduino, rusEFI, FOME and epicEFI on Windows, macOS or Linux. Edit fuel maps, run AutoTune, replay logs and write Lua with AI and MCP tools.",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": [
+    "Windows",
+    "macOS",
+    "Linux"
+  ],
+  "isAccessibleForFree": true,
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD",
+    "url": "https://rallypat.github.io/LibreTune/#download"
+  },
+  "license": "https://github.com/RallyPat/LibreTune/blob/main/LICENSE",
+  "downloadUrl": [
+    "https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-windows-x86_64.exe",
+    "https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-macos-apple-silicon.dmg",
+    "https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-macos-intel.dmg",
+    "https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-linux-x86_64.AppImage",
+    "https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-linux-x86_64.deb"
+  ],
+  "softwareHelp": {
+    "@type": "CreativeWork",
+    "name": "LibreTune User Manual",
+    "url": "https://rallypat.github.io/LibreTune/manual/introduction.html"
+  },
+  "sameAs": [
+    "https://github.com/RallyPat/LibreTune"
+  ],
+  "@id": "https://rallypat.github.io/LibreTune/#software",
+  "image": "https://rallypat.github.io/LibreTune/img/social.png",
+  "screenshot": [
+    "https://rallypat.github.io/LibreTune/img/app-night.webp",
+    "https://rallypat.github.io/LibreTune/img/app-day.webp",
+    "https://rallypat.github.io/LibreTune/img/features/lua-night.webp",
+    "https://rallypat.github.io/LibreTune/img/features/ai-night.webp"
+  ],
+  "featureList": [
+    "2D and 3D fuel table editing",
+    "AutoTune from live readings or recorded logs",
+    "Custom dashboards",
+    "MLG, MSL and CSV log playback",
+    "Project import",
+    "AI assistant",
+    "MCP server and Lua script review"
+  ]
+}
+</script>
+<meta name="theme-color" content="#0c0e11">
+<link rel="icon" href="img/logo.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/Inter-Bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/IBMPlexMono-Medium.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script>try{const t=localStorage.getItem('libretune-site-theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
+<script src="site.js" defer></script>
+</head><body id="top">
+<a class="skip" href="#main">Skip to the content</a>
+
+<header class="bar">
+<a class="brand" href="#top"><img src="img/logo.svg" alt="" width="26" height="26">LibreTune</a>
+<button type="button" class="btn icon menu" aria-label="Navigation" aria-expanded="false" aria-controls="nav"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+<nav id="nav" aria-label="Main">
+<a href="#ai">AI assistant</a><a href="#mcp">MCP &amp; Lua</a><a href="#autotune">AutoTune</a><a href="#speed">Performance</a><a href="#features">Features</a><a href="#ecus">ECUs</a><a href="manual/introduction.html">Manual</a>
+</nav>
+<button class="find" type="button" id="find" aria-label="Search the site and manual"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-search"/></svg><span>Search</span><kbd id="findkey">Ctrl K</kbd></button>
+<button class="btn icon" type="button" id="theme" aria-label="Switch between dark and light"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-sun"/></svg><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-moon"/></svg></button>
+<a class="btn primary" aria-label="Download" href="#download"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-download"/></svg><span>Download</span></a>
+</header>
+
+<main id="main">
+<div class="hero">
+<div class="wrap intro">
+<div class="say">
+<div class="label">Free &amp; open source</div>
+<h1>ECU tuning<br><span>software</span></h1>
+<p>Edit fuel maps, record engine data and review AutoTune corrections for Speeduino, rusEFI, FOME and epicEFI.</p>
+<a class="btn primary big" id="go" href="#download"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-download"/></svg><span id="gotext">Download LibreTune</span></a>
+<p class="alt" id="alt">For <a href="#download">Windows, Mac and Linux</a></p>
+</div>
+<figure class="map">
+<canvas id="hero" role="img" aria-label="Volumetric efficiency map with a moving marker for the simulated engine"></canvas>
+<figcaption>
+<span><b id="rev"></b> RPM<canvas id="rpmTrace" aria-hidden="true"></canvas></span>
+<span><b id="load"></b> kPa<canvas id="mapTrace" aria-hidden="true"></canvas></span>
+<span><b id="mix"></b> AFR<canvas id="afrTrace" aria-hidden="true"></canvas></span>
+</figcaption>
+</figure>
+</div>
+<div class="wrap showcase">
+<div class="switcher">
+<div class="views" role="group" aria-label="App screenshots">
+<button type="button" aria-pressed="true"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-layers"/></svg>Overview</button>
+<button type="button" aria-pressed="false" data-image="dash"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-gauge"/></svg>Dashboard</button>
+<button type="button" aria-pressed="false" data-image="ai"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-sparkles"/></svg>AI assistant</button>
+<button type="button" aria-pressed="false" data-image="lua"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-file-code"/></svg>Lua editor</button>
+<button type="button" aria-pressed="false" data-image="dyno"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-activity"/></svg>Dyno</button>
+</div>
+<div class="stepper">
+<button type="button" aria-label="Previous screenshot"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
+<button type="button" aria-label="Next screenshot"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+</div>
+</div>
+<button type="button" class="shot" aria-label="Enlarge app screenshot"><img class="night" src="img/app-night.webp" width="2400" height="1502" alt="LibreTune: a live dashboard beside the VE table, with the engine's trail across the cells"><img class="day" src="img/app-day.webp" width="2400" height="1502" alt="LibreTune: a live dashboard beside the VE table, with the engine's trail across the cells"></button>
+<p class="cap">Select <b>Demo ECU</b> on the welcome screen to simulate an engine without connecting hardware.</p>
+</div>
+</div>
+
+<section class="wrap" id="ai">
+<div class="text wide"><div class="label">01 / AI assistant</div><h2 class="title">Where is the engine running lean?</h2>
+<p>Ask the AI assistant to check your fuel table against a log or live readings. Review the suggested values and choose which cells to update.</p></div>
+<div class="win asst">
+<div class="side">
+<div class="wh"><h3><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-droplet"/></svg>VE Table</h3><span class="state" id="aistate">Live</span></div>
+<canvas id="aitable" role="img" aria-label="The fuel table, with the assistant's proposed cells in green"></canvas>
+</div>
+<div class="chat">
+<div class="wh"><h3><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-sparkles"/></svg>Assistant</h3><span class="state">Proposes tune changes</span></div>
+<div class="talk" id="talk" role="log" aria-label="Conversation"></div>
+<div class="askrow" id="asks"><button class="btn" type="button" data-ask="fuel">Where is my fuel table off?</button><button class="btn" type="button" data-ask="log">What happened in the last 30 seconds?</button><button class="btn" type="button" data-ask="load">Add a little fuel at full load</button></div>
+</div>
+</div>
+<p class="cap">This demo calculates answers from simulated engine data. The desktop app uses your chosen AI model.</p>
+<ul class="four">
+<li><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-bot"/></svg><b>Model options</b><span>Connect your Anthropic, OpenAI or Google account, or another provider. To keep data local, run a model with Ollama or LM Studio.</span></li>
+<li><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-shield-check"/></svg><b>Change review</b><span>Compare old and new values side by side. LibreTune enforces your limits and saves a restore point for undo. The assistant cannot burn changes to the ECU.</span></li>
+<li><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-file-code"/></svg><b>Lua scripts</b><span>Review generated scripts line by line. LibreTune checks each function against your rusEFI, FOME or epicEFI firmware.</span></li>
+<li><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-plug"/></svg><b>MCP server</b><span>Connect an AI coding tool to your open tune. <a href="#mcp">See how Lua proposals work</a>.</span></li>
+</ul>
+</section>
+
+<section class="wrap split flip" id="mcp">
+<div>
+<button type="button" class="pic" aria-label="Enlarge: Lua editor"><img class="night" loading="lazy" src="img/features/lua-night.webp" width="1500" height="938" alt="The Lua editor with a script, completion open and output from the ECU"><img class="day" loading="lazy" src="img/features/lua-day.webp" width="1500" height="938" alt="The Lua editor with a script, completion open and output from the ECU"></button>
+<p class="cap">The <a href="manual/tools/lua.html">Lua editor</a> supports rusEFI, FOME and epicEFI. Only FOME currently exposes its Lua function reference over MCP.</p>
+</div>
+<div class="text">
+<div class="label">02 / MCP &amp; Lua</div>
+<h2 class="title">Lua scripting over MCP</h2>
+<p>Claude Code, Claude Desktop and other MCP clients can read your tune, logs and Lua script, including sensor names and pin assignments.</p>
+<p>Check a script for errors without running it. Enable <b>Propose configuration changes</b> to review suggested code in LibreTune.</p>
+<p>Accepted changes stay in the Lua editor until you press <b>Send to ECU</b>.</p>
+<p class="cap">Enable the local MCP server in <b>Settings → AI Assistant</b>. It accepts connections only from this computer.</p>
+<a class="btn" href="manual/assistant/mcp-server.html"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-plug"/></svg>Set up the MCP server</a>
+</div>
+</section>
+
+<section class="wrap split" id="autotune">
+<div class="text"><div class="label">03 / AutoTune</div><h2 class="title">Correct the fuel map</h2>
+<p>AutoTune compares wideband readings with your target air-fuel ratio during a drive or from a saved log. Cell colours show the size of each correction.</p>
+<p>Check why samples were excluded, then accept or reject the edits. Only Burn writes them to ECU flash.</p>
+<p class="try">Move the throttle, hold it steady for 20 samples, then accept a correction.</p></div>
+<div class="win">
+<div class="wh"><h3><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-wand-sparkles"/></svg>AutoTune</h3><span class="state" id="atstate" aria-live="off">Collecting samples</span>
+<button class="btn" type="button" id="atreset"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-rotate-ccw"/></svg>Start over</button><button class="btn primary" type="button" id="ataccept" disabled><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-check"/></svg><span id="atn">Accept</span></button></div>
+<div class="legend"><span>Proposed values, %</span><span class="ramp">−8 % <i></i> +8 %</span><span class="few"><i></i>Under 20 samples</span></div>
+<canvas id="auto" role="img" aria-label="The fuel table with AutoTune's proposed values"></canvas>
+<div class="drv"><label for="throttle">Throttle</label><input id="throttle" type="range" min="0" max="100" value="8" step="1"><output id="tps">0 %</output><button class="btn" type="button" id="drive" aria-pressed="true"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-circle-play"/></svg><span>Drives itself</span></button></div>
+<dl class="facts"><div><dt>RPM</dt><dd id="grpm">900</dd></div><div><dt>MAP</dt><dd id="gmap">30</dd></div><div><dt>AFR</dt><dd id="fnow">14.7</dd></div><div><dt>Target</dt><dd id="ftgt">14.7</dd></div><div><dt>Samples used</dt><dd id="fused">0</dd></div><div><dt>Left out, throttle moving</dt><dd id="fmov">0</dd></div><div><dt>Left out, fuel cut</dt><dd id="fcut">0</dd></div></dl>
+</div>
+</section>
+
+<section class="wrap split" id="speed">
+<div class="text"><div class="label">04 / Benchmarks</div><h2 class="title">Startup and memory</h2>
+<p>LibreTune is a native Rust app. It uses the GPU to draw gauges, tables and log traces.</p>
+<p>Gauges and trails follow your display up to 120 Hz. A one-hour log with 60 channels loads in 0.1 seconds.</p></div>
+<div>
+<dl class="metrics" aria-label="LibreTune performance on an M1 Max">
+<div><dt>Time to main window</dt><dd>0.3 <small>s</small></dd></div>
+<div><dt>Memory at startup</dt><dd>83 <small>MB</small></dd></div>
+<div><dt>Mac download</dt><dd>32 <small>MB</small></dd></div>
+</dl>
+<p class="cap">Measured on an M1 Max on 25 December 2026. Startup figures are the median of four launches. The first launch takes longer. With an ECU connected and a live dashboard, LibreTune used 120 MB.</p>
+</div>
+<ul class="four benefits">
+<li><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-activity"/></svg>
+<b>Log playback included</b>
+<span>Open .mlg, .msl and .csv logs alongside the fuel map. Replay a run or use the recording to calculate AutoTune corrections.</span>
+<a href="#log">View the log tools</a></li>
+<li><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-folder-input"/></svg>
+<b>Import an existing project</b>
+<span>Import your tune, restore points and connection settings into a new LibreTune project. The original folder stays intact.</span>
+<a href="manual/tune/importing.html">Import a project</a></li>
+<li id="firmware"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-cpu"/></svg>
+<b>Built-in flashing (in development)</b>
+<span>We’re adding direct OpenBLT and USB DFU updates so you can skip BootCommander and dfu-util. The app will also find firmware downloads for your FOME or rusEFI board.</span>
+<a href="https://github.com/RallyPat/LibreTune/issues/445">Track firmware support ↗</a></li>
+</ul>
+</section>
+
+<section class="wrap split flip" id="tables">
+<div class="win">
+<div class="wh"><h3><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-droplet"/></svg>VE Table</h3><span class="state">Drag to turn it</span>
+<div class="seg" role="group" aria-label="View"><button type="button" data-view="grid" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-grid-3x3"/></svg>Grid</button><button type="button" data-view="3d" aria-pressed="true"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-move-3d"/></svg>3D</button></div></div>
+<canvas id="surf" role="img" aria-label="The fuel table as a coloured surface, with a marker where the engine is running"></canvas>
+</div>
+<div class="text"><div class="label">05 / VE table</div><h2 class="title">Edit tables in 2D or 3D</h2>
+<p>Interpolate, smooth, scale and re-bin from the keyboard, and see where the engine is running as you edit.</p>
+<ul class="keys"><li><kbd>=</kbd>Set equal</li><li><kbd>/</kbd>Interpolate</li><li><kbd>S</kbd>Smooth</li><li><kbd>*</kbd>Multiply</li><li><kbd>.</kbd><kbd>,</kbd>Up or down a little</li><li><kbd>F</kbd>Follow the engine</li></ul></div>
+</section>
+
+<section class="wrap" id="log">
+<div class="text wide"><div class="label">06 / Data logging</div><h2 class="title">Record and replay engine logs</h2>
+<p>Add markers while recording or open a .mlg, .msl or .csv file. During playback, the tables highlight the active cells.</p></div>
+<div class="win">
+<div class="wh"><h3><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-activity"/></svg>Log</h3><span class="state rec">Recording</span><button class="btn" type="button" id="mark"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-flag"/></svg>Marker</button></div>
+<canvas id="lanes" role="img" aria-label="A running log of engine speed, manifold pressure, mixture and throttle"></canvas>
+</div>
+</section>
+
+<section class="wrap" id="features">
+<div class="label">07 / Screenshots</div><h2 class="title">Inside LibreTune</h2>
+<ul class="gal">
+<li><button type="button" class="pic" aria-label="Enlarge: AI suggestions"><img class="night" loading="lazy" src="img/features/ai-night.webp" width="1500" height="938" alt="The AI assistant next to the VE table, with proposed cell changes and one setting"><img class="day" loading="lazy" src="img/features/ai-day.webp" width="1500" height="938" alt="The AI assistant next to the VE table, with proposed cell changes and one setting"></button><h3>AI suggestions</h3><p>Review six suggested edits individually. In this example, the 15% limit caps one correction. <a href="manual/assistant/assistant.html" aria-label="Manual: AI suggestions">Manual</a></p></li>
+<li><button type="button" class="pic" aria-label="Enlarge: Custom dashboards"><img class="night" loading="lazy" src="img/features/dash-night.webp" width="1500" height="938" alt="A dashboard with RPM and AFR dials, bars and a lambda trend"><img class="day" loading="lazy" src="img/features/dash-day.webp" width="1500" height="938" alt="A dashboard with RPM and AFR dials, bars and a lambda trend"></button><h3>Custom dashboards</h3><p>Arrange gauges, bars, readouts and trends on any display, or import a .dash file. <a href="manual/watching/dashboards.html" aria-label="Manual: Custom dashboards">Manual</a></p></li>
+<li><button type="button" class="pic" aria-label="Enlarge: Lua editor"><img class="night" loading="lazy" src="img/features/lua-night.webp" width="1500" height="938" alt="The Lua editor with a script, completion open and output from the ECU"><img class="day" loading="lazy" src="img/features/lua-day.webp" width="1500" height="938" alt="The Lua editor with a script, completion open and output from the ECU"></button><h3>Lua editor</h3><p>Write scripts with autocomplete, inline errors and a built-in reference. Watch the ECU output below the editor. <a href="manual/tools/lua.html" aria-label="Manual: Lua editor">Manual</a></p></li>
+<li><button type="button" class="pic" aria-label="Enlarge: Base map generator"><img class="night" loading="lazy" src="img/features/basemap-night.webp" width="1500" height="938" alt="The Generate Base Map form: cylinders, displacement, injectors, fuel and aspiration"><img class="day" loading="lazy" src="img/features/basemap-day.webp" width="1500" height="938" alt="The Generate Base Map form: cylinders, displacement, injectors, fuel and aspiration"></button><h3>Base map generator</h3><p>Enter your engine specs to generate initial fuel, ignition and AFR tables. <a href="manual/tuning/base-map.html" aria-label="Manual: Base map generator">Manual</a></p></li>
+<li><button type="button" class="pic" aria-label="Enlarge: First startup"><img class="night" loading="lazy" src="img/features/start-night.webp" width="1500" height="938" alt="Start Here: the steps to a tuned engine, at the sensor check"><img class="day" loading="lazy" src="img/features/start-day.webp" width="1500" height="938" alt="Start Here: the steps to a tuned engine, at the sensor check"></button><h3>First startup</h3><p>Use the Start Here guide to connect the ECU, check each sensor and run AutoTune for the first time. <a href="manual/getting-started/start-here.html" aria-label="Manual: First startup">Manual</a></p></li>
+<li><button type="button" class="pic" aria-label="Enlarge: Trigger loggers"><img class="night" loading="lazy" src="img/features/composite-night.webp" width="1500" height="938" alt="A trigger capture with crank, trigger, sync and coil signals"><img class="day" loading="lazy" src="img/features/composite-day.webp" width="1500" height="938" alt="A trigger capture with crank, trigger, sync and coil signals"></button><h3>Trigger loggers</h3><p>Inspect crank and cam signals to diagnose startup problems and sync loss. <a href="manual/tools/trigger.html" aria-label="Manual: Trigger loggers">Manual</a></p></li>
+<li><button type="button" class="pic" aria-label="Enlarge: Compare two tunes"><img class="night" loading="lazy" src="img/features/diff-night.webp" width="1500" height="938" alt="Tune File Diff listing the settings that differ between two tunes"><img class="day" loading="lazy" src="img/features/diff-day.webp" width="1500" height="938" alt="Tune File Diff listing the settings that differ between two tunes"></button><h3>Compare two tunes</h3><p>Compare settings side by side and import selected changes into your tune. <a href="manual/tune/comparing.html" aria-label="Manual: Compare two tunes">Manual</a></p></li>
+<li><button type="button" class="pic" aria-label="Enlarge: Dyno runs"><img class="night" loading="lazy" src="img/features/dyno-night.webp" width="1500" height="938" alt="Two dyno runs compared: power and torque curves with peaks marked"><img class="day" loading="lazy" src="img/features/dyno-day.webp" width="1500" height="938" alt="Two dyno runs compared: power and torque curves with peaks marked"></button><h3>Dyno runs</h3><p>Overlay dyno runs to compare power and torque across the rev range. <a href="manual/tools/dyno.html" aria-label="Manual: Dyno runs">Manual</a></p></li>
+<li><button type="button" class="pic" aria-label="Enlarge: Math channels"><img class="night" loading="lazy" src="img/features/math-night.webp" width="1500" height="938" alt="A math channel with its formula and a live graph"><img class="day" loading="lazy" src="img/features/math-day.webp" width="1500" height="938" alt="A math channel with its formula and a live graph"></button><h3>Math channels</h3><p>Calculate a channel from existing readings, then log it, display it on a gauge or use it in a filter. <a href="manual/watching/math-channels.html" aria-label="Manual: Math channels">Manual</a></p></li>
+<li><button type="button" class="pic" aria-label="Enlarge: Command palette"><img class="night" loading="lazy" src="img/features/palette-night.webp" width="1500" height="938" alt="The command palette with results for the word boost"><img class="day" loading="lazy" src="img/features/palette-day.webp" width="1500" height="938" alt="The command palette with results for the word boost"></button><h3>Command palette</h3><p>Press ⌘K or Ctrl+K to search tables, settings, live values and commands. <a href="manual/getting-started/finding-your-way.html" aria-label="Manual: Command palette">Manual</a></p></li>
+<li><button type="button" class="pic" aria-label="Enlarge: Wideband delay test"><img class="night" loading="lazy" src="img/features/delay-night.webp" width="1500" height="938" alt="The AFR delay test with measured delays by speed and load"><img class="day" loading="lazy" src="img/features/delay-day.webp" width="1500" height="938" alt="The AFR delay test with measured delays by speed and load"></button><h3>Wideband delay test</h3><p>Measure sensor delay so AutoTune matches each AFR reading to the correct cell. <a href="manual/autotune/delay-test.html" aria-label="Manual: Wideband delay test">Manual</a></p></li>
+<li><button type="button" class="pic" aria-label="Enlarge: CAN bus traffic"><img class="night" loading="lazy" src="img/features/can-night.webp" width="1500" height="938" alt="CAN frames listed with the bytes that changed marked"><img class="day" loading="lazy" src="img/features/can-day.webp" width="1500" height="938" alt="CAN frames listed with the bytes that changed marked"></button><h3>CAN bus traffic</h3><p>Listen through an SLCAN adapter, filter by ID, and see which bytes change from one frame to the next. <a href="manual/tools/links.html" aria-label="Manual: CAN bus traffic">Manual</a></p></li>
+</ul>
+<ul class="more">
+<li><a href="manual/tune/history.html"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-history"/></svg><b>Automatic tune history</b><span>Restore any previous edit or named checkpoint.</span></a></li>
+<li><a href="manual/tools/firmware.html"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-cpu"/></svg><b>Firmware updates</b><span>Update rusEFI, FOME and epicEFI boards with external flash tools. See the setup and recovery steps.</span></a></li>
+<li><a href="manual/tune/importing.html"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-folder-input"/></svg><b>Project import</b><span>Bring your tune, dashboards and tables into LibreTune.</span></a></li>
+<li><a href="manual/tuning/calibration.html"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-thermometer"/></svg><b>Sensor calibration</b><span>Throttle, wideband, coolant and intake air, step by step.</span></a></li>
+<li><a href="manual/getting-started/finding-your-way.html"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-monitor"/></svg><b>Windows and panes</b><span>Split the window, or move any tab to another display.</span></a></li>
+<li><a href="manual/autotune/from-a-log.html"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-activity"/></svg><b>AutoTune from a log</b><span>Correct the fuel table from a drive you recorded earlier.</span></a></li>
+<li><a href="manual/tuning/ecu-settings.html"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-table-2"/></svg><b>Firmware settings</b><span>Browse settings and help text from your firmware definition.</span></a></li>
+<li><a href="manual/tools/console.html"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-terminal"/></svg><b>ECU console</b><span>Talk to rusEFI, FOME and epicEFI boards directly.</span></a></li>
+<li><a href="manual/tools/plugins.html"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-puzzle"/></svg><b>Plugins</b><span>Run plugins in a sandbox with permissions you control.</span></a></li>
+</ul>
+</section>
+
+<section class="wrap" id="ecus">
+<div class="label">08 / Hardware</div><h2 class="title">ECU compatibility</h2>
+<div class="win scroll" tabindex="0" role="region" aria-label="What works on each ECU"><table class="grid">
+<thead><tr><th scope="col">ECU</th><th scope="col">Tables and settings</th><th scope="col">Live values, logging, AutoTune</th><th scope="col">Console and Lua</th></tr></thead>
+<tbody>
+<tr><th scope="row">Speeduino</th><td><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-check"/></svg><span class="sr">Yes</span></td><td><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-check"/></svg><span class="sr">Yes</span></td><td><span class="no">No</span></td></tr>
+<tr><th scope="row">rusEFI</th><td><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-check"/></svg><span class="sr">Yes</span></td><td><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-check"/></svg><span class="sr">Yes</span></td><td><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-check"/></svg><span class="sr">Yes</span></td></tr>
+<tr><th scope="row">FOME</th><td><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-check"/></svg><span class="sr">Yes</span></td><td><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-check"/></svg><span class="sr">Yes</span></td><td><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-check"/></svg><span class="sr">Yes</span></td></tr>
+<tr><th scope="row">epicEFI</th><td><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-check"/></svg><span class="sr">Yes</span></td><td><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-check"/></svg><span class="sr">Yes</span></td><td><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-check"/></svg><span class="sr">Yes</span></td></tr>
+<tr><th scope="row">MegaSquirt MS2, MS3</th><td><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-check"/></svg><span class="sr">Yes</span></td><td>Less tested</td><td><span class="no">No</span></td></tr>
+</tbody></table></div>
+</section>
+
+<section class="get" id="download"><div class="wrap">
+<div class="label">09 / Nightly builds</div><h2 class="title">Download LibreTune</h2>
+<div class="rows" id="rows">
+<div class="os" data-os="win"><h3>Windows</h3><p class="mut">Runs without installing. If Windows warns you, press More info, then Run anyway.</p><div class="btns"><a class="btn" href="https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-windows-x86_64.exe"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-download"/></svg>Download .exe</a></div></div>
+<div class="os" data-os="arm"><h3>Mac with Apple Silicon<small>M1 or newer</small></h3><p class="mut">Drag LibreTune to Applications. If macOS refuses to open it, go to System Settings, Privacy &amp; Security, and press Open Anyway.</p><div class="btns"><a class="btn" href="https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-macos-apple-silicon.dmg"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-download"/></svg>Download .dmg</a></div></div>
+<div class="os" data-os="intel"><h3>Mac with Intel</h3><p class="mut">Follow the installation steps for Apple Silicon Macs.</p><div class="btns"><a class="btn" href="https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-macos-intel.dmg"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-download"/></svg>Download .dmg</a></div></div>
+<div class="os" data-os="linux"><h3>Linux<small>64-bit Intel or AMD</small></h3><p class="mut">The AppImage runs on any distribution; make it executable first. The .deb is for Debian and Ubuntu.</p><div class="btns"><a class="btn" href="https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-linux-x86_64.AppImage"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-download"/></svg>AppImage</a><a class="btn" href="https://github.com/RallyPat/LibreTune/releases/download/nightly/LibreTune-nightly-linux-x86_64.deb"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-download"/></svg>.deb</a></div></div>
+</div>
+<p class="cap mut">Downloads point to the latest nightly build. <a href="https://github.com/RallyPat/LibreTune/releases/tag/nightly">Release notes</a></p>
+</div></section>
+
+<section id="questions"><div class="wrap">
+<div class="label">10 / FAQ</div><h2 class="title">Common questions</h2>
+<div class="qa">
+<div><h3>Do I need a license key?</h3><p>No. All features are free on any number of computers. LibreTune doesn’t require an account.</p></div>
+<div><h3>Which ECUs support AutoTune?</h3><p>AutoTune supports Speeduino, rusEFI, FOME and epicEFI. Support for MegaSquirt MS2 and MS3 is less tested. <a href="manual/reference/supported-ecus.html">What works on each ECU</a></p></div>
+<div><h3>Can I import a TS project?</h3><p>Yes. LibreTune copies the tune, restore points and connection settings into a new project. It also opens .dash dashboards and .table files. <a href="manual/tune/importing.html">How to import</a></p></div>
+<div><h3>Can AI tune my engine?</h3><p>The assistant flags rich or lean areas in your logs and suggests corrections. Review each value before accepting it. The assistant cannot burn changes to the ECU. <a href="manual/assistant/assistant.html">How the assistant works</a></p></div>
+<div><h3>What does the AI cost?</h3><p>LibreTune adds no fee. Your provider bills you directly, or you can run a free model locally.</p></div>
+<div><h3>Can I auto-tune a Speeduino VE table for free?</h3><p>Yes. AutoTune uses a wideband oxygen sensor during a drive or reads a saved log. Review the corrections before applying them. <a href="manual/autotune/autotune.html">How AutoTune works</a></p></div>
+<div><h3>Does it open MegaLogViewer logs?</h3><p>Yes, .mlg and .msl files, and .csv from other programs. You can play a log back, plot one channel against another, and lay the log over your fuel table. <a href="manual/watching/reading-a-log.html">Reading a log</a></p></div>
+<div><h3>Which operating systems does LibreTune support?</h3><p>Windows, macOS (Apple Silicon and Intel) and Linux (AppImage or .deb).</p></div>
+</div>
+</div></section>
+
+<section class="wrap open">
+<div><div class="label">11 / Community</div><h2 class="title">Join the LibreTune community</h2>
+<p>LibreTune is written in Rust and released under the GPL.</p>
+<p>Share your setup on Discord, report a bug on GitHub or help test a nightly build with your ECU.</p></div>
+<ul>
+<li><a href="https://discord.gg/5X7tFUfqCr"><b>Discord</b><span>Ask, chat, show your car</span></a></li>
+<li><a href="https://github.com/RallyPat/LibreTune"><b>GitHub</b><span>The source code</span></a></li>
+<li><a href="https://github.com/RallyPat/LibreTune/issues"><b>Issues</b><span>Report a bug</span></a></li>
+<li><a href="manual/introduction.html"><b>Manual</b><span>Also inside the app, offline</span></a></li>
+<li><a href="https://github.com/RallyPat/LibreTune/blob/main/CONTRIBUTING.md"><b>Contribute</b><span>Written in Rust</span></a></li>
+</ul>
+</section>
+</main>
+
+<footer class="foot"><span>LibreTune, GPL-3.0</span><a href="https://github.com/RallyPat/LibreTune">Source code</a><a href="https://github.com/RallyPat/LibreTune/blob/main/CHANGELOG.md">Changelog</a><a href="#top">Back to top</a></footer>
+
+<dialog id="big" aria-label="Screenshot gallery">
+<div id="photo"></div>
+<div class="photoBar">
+<span id="photoCount"></span><b id="photoTitle" aria-live="polite"></b>
+<button class="btn icon" type="button" id="prevPhoto" aria-label="Previous image">←</button>
+<button class="btn icon" type="button" id="nextPhoto" aria-label="Next image">→</button>
+<button class="btn icon" type="button" id="closePhoto" aria-label="Close gallery" autofocus><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-x"/></svg></button>
+</div>
+</dialog>
+<dialog id="palette" aria-label="Search the site"><div class="pf"><svg class="i" aria-hidden="true"><use href="img/icons.svg#i-search"/></svg><input id="q" type="text" placeholder="Search the site and the manual" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="hits" aria-label="Search the site and the manual"><kbd>Esc</kbd></div><ul id="hits" role="listbox"></ul></dialog>
+</body></html>

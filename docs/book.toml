@@ -3,7 +3,6 @@ title = "LibreTune User Manual"
 authors = ["LibreTune Contributors"]
 description = "User guide for LibreTune ECU tuning software"
 language = "en"
-multilingual = false
 src = "src"
 
 [build]
@@ -11,13 +10,13 @@ build-dir = "book"
 create-missing = true
 
 [output.html]
-default-theme = "navy"
+default-theme = "light"
 preferred-dark-theme = "navy"
+additional-css = ["manual.css"]
+no-section-label = true
 git-repository-url = "https://github.com/RallyPat/LibreTune"
 edit-url-template = "https://github.com/RallyPat/LibreTune/edit/main/docs/{path}"
-site-url = "/LibreTune/"
-cname = ""
-input-404 = "404.md"
+site-url = "/LibreTune/manual/"
 
 [output.html.fold]
 enable = true
@@ -27,7 +26,6 @@ level = 1
 enable = true
 limit-results = 30
 teaser-word-count = 30
-use-hierarchical-structure = true
 
 [output.html.playground]
 editable = false
