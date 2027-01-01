@@ -187,7 +187,7 @@ own logic; it needs no window.
 1. **Fork the repository** and create a feature branch from `main`
 2. **Make your changes** following the code style guidelines
 3. **Test your changes** - run `cargo test` and verify the UI works
-4. **Update documentation** if needed (README, inline comments)
+4. **Update the manual and the changelog** if users can notice the change: `docs/src/` and `CHANGELOG.md`
 5. **Submit a pull request** with a clear description of the changes
 
 ### Commit Messages
@@ -205,7 +205,7 @@ Use clear, descriptive commit messages:
 - [ ] No new clippy warnings (`cargo clippy --workspace -- -D warnings`)
 - [ ] Code is properly formatted (`cargo fmt --all -- --check`)
 - [ ] UI changes tested in the app
-- [ ] Documentation updated if needed
+- [ ] The manual (`docs/src/`) and `CHANGELOG.md` updated, if users can notice the change
 
 ## Version Management & Build Info
 
