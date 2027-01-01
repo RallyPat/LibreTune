@@ -96,6 +96,8 @@ pub mod sensor_calibration;
 pub mod settings;
 pub mod signature;
 pub mod slcan;
+pub mod sound;
+pub mod sound_alerts;
 pub mod start_autotune;
 pub mod state;
 pub mod string_context;

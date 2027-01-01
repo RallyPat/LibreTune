@@ -55,7 +55,7 @@ pub const ACCENTS: [(&str, Option<&str>); 7] = [
 ];
 
 /// A setting's control, and anything shown below its row.
-type Control = (AnyElement, Option<AnyElement>);
+pub(crate) type Control = (AnyElement, Option<AnyElement>);
 
 pub struct SettingsView {
     /// The page's scroll offset, kept with the app's state.
@@ -75,7 +75,7 @@ pub struct SettingsView {
     /// Takes key presses while recording, before any shortcut sees them.
     _keys: Subscription,
     /// For the window-layout settings (the sidebar's side).
-    workspace: WeakEntity<Workspace>,
+    pub(crate) workspace: WeakEntity<Workspace>,
     /// The INI library and include folders (ECU definitions).
     definitions: Option<Entity<Definitions>>,
     /// `runtime_packet_mode`, once read.
@@ -87,11 +87,15 @@ pub struct SettingsView {
     /// link comes and goes with the Discord app.
     discord: Option<DiscordStatus>,
     _discord_poll: Task<()>,
+    /// Sound alerts, read when the section is shown.
+    pub(crate) sound: Option<crate::settings_sound::SoundAlerts>,
     /// The loaded definition's channels a recording can keep, each on or
     /// off (Data logging); read when the section is shown.
     log_channels: Option<Vec<LoggedChannel>>,
     /// The filter over them.
     log_channel_search: Entity<InputState>,
+    /// The filter over the channels that can sound.
+    pub(crate) alert_channel_search: Entity<InputState>,
     /// Where recordings go.
     log_folder: Option<std::path::PathBuf>,
     /// The AI Assistant page.
@@ -130,6 +134,14 @@ impl SettingsView {
         let log_channel_search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Find a channel"));
         cx.subscribe(&log_channel_search, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
+        let alert_channel_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Find a channel"));
+        cx.subscribe(&alert_channel_search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
             }
@@ -226,8 +238,10 @@ impl SettingsView {
             open_last: None,
             discord: None,
             _discord_poll: discord_poll,
+            sound: None,
             log_channels: None,
             log_channel_search,
+            alert_channel_search,
             log_folder: None,
             ai,
         }
@@ -236,6 +250,7 @@ impl SettingsView {
 
     fn reading_logging(mut self, cx: &mut Context<Self>) -> Self {
         self.read_logging(cx);
+        self.read_sound(cx);
         self
     }
 
@@ -244,6 +259,9 @@ impl SettingsView {
         if section == Section::DataLogging {
             // The project (and its definition) may have changed since.
             self.read_logging(cx);
+        }
+        if section == Section::SoundAlerts {
+            self.read_sound(cx);
         }
         cx.notify();
     }
@@ -535,6 +553,9 @@ impl SettingsView {
             | Setting::PacketMode => self.connection_control(setting, lt, cx),
             Setting::Definitions | Setting::IncludeFolders | Setting::IniTemperature => {
                 self.definitions_control(setting, lt, cx)
+            }
+            Setting::AlertsOn | Setting::AlertVolume | Setting::AlertChannels => {
+                self.sound_control(setting, lt, cx)
             }
             Setting::RecordStart
             | Setting::RecordRate
@@ -1701,7 +1722,7 @@ impl SettingsView {
 
 impl SettingsView {
     /// The backend, through the window's workspace.
-    fn backend(&self, cx: &App) -> Option<crate::bridge::BackendHandle> {
+    pub(crate) fn backend(&self, cx: &App) -> Option<crate::bridge::BackendHandle> {
         self.workspace
             .upgrade()
             .map(|w| w.read(cx).backend().clone())
@@ -2291,6 +2312,7 @@ fn section_icon(section: Section) -> &'static str {
         Section::Units => icon::UNITS,
         Section::Tables => icon::TABLE,
         Section::Dashboards => icon::DASHBOARD,
+        Section::SoundAlerts => icon::SOUND,
         Section::DataLogging => icon::LOG,
         Section::Assistant => icon::ASSISTANT,
         Section::Keyboard => icon::KEYBOARD,

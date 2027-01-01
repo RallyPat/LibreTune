@@ -107,6 +107,29 @@ impl Workspace {
     /// those at start (sidebar labels, or Settings at a section),
     /// for screenshots.
     pub(super) fn debug_open(&mut self, cx: &mut Context<Self>) {
+        // LIBRETUNE_DEBUG_ALERTS=warning|danger|muted: the bar of a sound
+        // alert, without the sound.
+        if let Ok(which) = std::env::var("LIBRETUNE_DEBUG_ALERTS") {
+            use libretune_core::alerts::{Alert, Level, Side};
+            let alert = |label: &str, units: &str, digits, level, side, limit, value| Alert {
+                // No channel's name, so the values stay as given.
+                channel: format!("debug {label}"),
+                label: label.into(),
+                units: units.into(),
+                digits,
+                level,
+                side,
+                limit,
+                value,
+                muted: which == "muted",
+            };
+            let hot = alert("Coolant temp", "C", 0, Level::Warning, Side::High, 95., 98.);
+            let oil = alert("Oil Pressure", "kPa", 0, Level::Danger, Side::Low, 35., 21.);
+            self.alerts = match which.as_str() {
+                "warning" => vec![hot],
+                _ => vec![oil, hot],
+            };
+        }
         // LIBRETUNE_DEBUG_TOAST=1: one toast of each kind, a long one, and
         // the error dialog.
         if std::env::var_os("LIBRETUNE_DEBUG_TOAST").is_some() {

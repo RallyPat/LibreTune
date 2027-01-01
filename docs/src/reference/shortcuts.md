@@ -19,6 +19,7 @@ Change any of these in **Settings › Keyboard**. In LibreTune, this page shows 
 | Ctrl+Q | ⌘Q | Quit LibreTune |
 | Ctrl+L | ⌘L | Start or stop logging |
 | Space | Space | Add a marker to the log |
+| M | M | Mute the sound alerts that are on |
 
 ## View
 

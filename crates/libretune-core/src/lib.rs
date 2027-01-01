@@ -41,6 +41,8 @@
 
 pub mod action_scripting;
 pub mod agent;
+pub mod alert_tones;
+pub mod alerts;
 pub mod autotune;
 pub mod basemap;
 pub mod calibration;

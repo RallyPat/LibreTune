@@ -245,6 +245,14 @@ pub const SHORTCUTS: &[Shortcut] = &[
         None,
     ),
     s(
+        "alerts.mute",
+        "Mute the sound alerts that are on",
+        G::General,
+        S::App,
+        &["m"],
+        None,
+    ),
+    s(
         "tabs.new",
         "New tab",
         G::TabsAndPanes,

@@ -320,6 +320,7 @@ pub struct Backend {
     pub cached_output_channels: Mutex<Option<Arc<HashMap<String, OutputChannel>>>>,
     pub console_history: Mutex<Vec<String>>,
     pub rpm_state_tracker: Mutex<RpmStateTracker>,
+    pub sound_alerts: Mutex<crate::sound_alerts::SoundAlerts>,
     pub math_channels: Mutex<Vec<UserMathChannel>>,
     pub stream_stats: Mutex<StreamStats>,
     /// JoinHandle for the currently-running AI assistant turn (if any).
@@ -461,6 +462,7 @@ impl Backend {
             demo_mode: Mutex::new(false),
             console_history: Mutex::new(Vec::new()),
             rpm_state_tracker: Mutex::new(RpmStateTracker::new()),
+            sound_alerts: Mutex::new(crate::sound_alerts::SoundAlerts::default()),
             wasm_plugin_manager: Mutex::new(None),
             migration_report: Mutex::new(None),
             evaluator: Mutex::new(None),
