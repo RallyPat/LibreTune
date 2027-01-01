@@ -1,7 +1,8 @@
 //! Settings › About's "Install and restart": fetch the newer release's file
 //! for the way this copy was installed, check its signature, and put it in
-//! this copy's place. The replacing itself is `cargo-packager-updater`'s, the
-//! other half of the tool that makes the installers.
+//! this copy's place, at once or when the app quits. The replacing itself is
+//! `cargo-packager-updater`'s, the other half of the tool that makes the
+//! installers; a portable .exe is ours (`replace_running`).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,8 +16,8 @@ use crate::{Backend, BackendResult};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Installed {
     pub installer: Installer,
-    /// What an update replaces: the .app, the .AppImage, or on Windows the
-    /// folder the installer works on.
+    /// What an update replaces: the .app, the .AppImage, the portable .exe,
+    /// or on Windows the folder the installer works on.
     pub path: PathBuf,
 }
 
@@ -29,11 +30,19 @@ struct Around {
     /// Windows: the setup .exe leaves an uninstaller beside the program.
     uninstaller: bool,
     program_files: Option<PathBuf>,
+    /// The program is where cargo puts what it builds: not a copy to replace.
+    built_here: bool,
 }
 
 /// How this copy was installed; `None` when an update can't replace it (a
-/// .deb, a portable .exe, a build from source).
+/// .deb, a build from source).
 pub fn installed() -> Option<Installed> {
+    // It can't change while the program runs, and is asked on every redraw.
+    static FOUND: std::sync::OnceLock<Option<Installed>> = std::sync::OnceLock::new();
+    FOUND.get_or_init(look_around).clone()
+}
+
+fn look_around() -> Option<Installed> {
     let exe = std::env::current_exe().ok()?;
     let var = |name| std::env::var_os(name).map(PathBuf::from);
     let around = Around {
@@ -41,6 +50,11 @@ pub fn installed() -> Option<Installed> {
         appdir: var("APPDIR"),
         uninstaller: exe.with_file_name("uninstall.exe").is_file(),
         program_files: var("ProgramFiles"),
+        // cargo marks its target folder with this file.
+        built_here: exe
+            .ancestors()
+            .skip(1)
+            .any(|dir| dir.join("CACHEDIR.TAG").is_file()),
     };
     installed_as(system(), &exe, &around)
 }
@@ -83,8 +97,10 @@ fn installed_as(system: &str, exe: &Path, around: &Around) -> Option<Installed> 
                 .is_some_and(|p| folder.starts_with(p))
             {
                 found(Installer::Msi, folder)
-            } else {
+            } else if around.built_here {
                 None
+            } else {
+                found(Installer::Portable, exe)
             }
         }
         _ => None,
@@ -131,17 +147,109 @@ impl ReadyUpdate {
     /// ends the process and starts the new version itself. Everything must be
     /// saved before.
     pub fn install(self: Arc<Self>) -> BackendResult<PathBuf> {
-        self.update.install(self.bytes.clone()).map_err(|e| {
-            format!(
-                "Couldn't replace {}: {e}",
-                self.update.extract_path.display()
-            )
-        })?;
-        Ok(self.update.extract_path.clone())
+        let path = &self.update.extract_path;
+        let failed = |e: String| format!("Couldn't replace {}: {e}", path.display());
+        if self.installer == Installer::Portable {
+            replace_running(path, &self.bytes).map_err(|e| failed(e.to_string()))?;
+        } else {
+            self.update
+                .install(self.bytes.clone())
+                .map_err(|e| failed(e.to_string()))?;
+        }
+        Ok(path.clone())
+    }
+
+    /// Whether [`Self::install_quietly`] can: without an administrator's
+    /// password, so never an .msi.
+    pub fn installs_quietly(&self) -> bool {
+        let folder = self.update.extract_path.parent();
+        match self.installer {
+            Installer::Msi => false,
+            Installer::Nsis => true,
+            _ => folder.is_some_and(|f| tempfile::tempfile_in(f).is_ok()),
+        }
+    }
+
+    /// Put it in this copy's place as the app quits, asking nothing and
+    /// starting nothing. The next start is the new version.
+    pub fn install_quietly(self: Arc<Self>) -> BackendResult<()> {
+        if !self.installs_quietly() {
+            return Err("This copy needs an administrator to replace it".into());
+        }
+        if self.installer == Installer::Nsis {
+            return Ok(run_setup(&self.bytes)?);
+        }
+        self.install().map(|_| ())
+    }
+
+    pub fn version(&self) -> &str {
+        &self.update.version
     }
 
     pub fn installer(&self) -> Installer {
         self.installer
+    }
+}
+
+/// Run the setup .exe without a window; it waits for nothing here. (The
+/// updater's own way starts the app again afterwards.)
+#[cfg(windows)]
+fn run_setup(bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write as _;
+    let failed = |e: std::io::Error| format!("Couldn't start the installer: {e}");
+    let mut file = tempfile::Builder::new()
+        .prefix("LibreTune-setup")
+        .suffix(".exe")
+        .tempfile()
+        .map_err(failed)?;
+    file.write_all(bytes).map_err(failed)?;
+    let (file, path) = file.keep().map_err(|e| failed(e.error))?;
+    drop(file);
+    std::process::Command::new(path)
+        .arg("/S")
+        .spawn()
+        .map(|_| ())
+        .map_err(failed)
+}
+
+#[cfg(not(windows))]
+fn run_setup(_: &[u8]) -> Result<(), String> {
+    Err("Only Windows has a setup .exe".into())
+}
+
+/// Where the portable .exe being replaced goes: Windows lets a running
+/// program be renamed, not deleted.
+fn aside(exe: &Path) -> PathBuf {
+    exe.with_extension("old")
+}
+
+/// Put `bytes` in the place of the running program at `exe`. The new file is
+/// written whole beside it first, so a full disk leaves the old one alone.
+fn replace_running(exe: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let folder = exe.parent().unwrap_or(Path::new("."));
+    let mut new = tempfile::NamedTempFile::new_in(folder)?;
+    new.write_all(bytes)?;
+    new.as_file().sync_all()?;
+    let old = aside(exe);
+    let _ = std::fs::remove_file(&old);
+    std::fs::rename(exe, &old)?;
+    if let Err(e) = new.persist(exe) {
+        std::fs::rename(&old, exe)?;
+        return Err(e.error);
+    }
+    Ok(())
+}
+
+/// Delete the portable .exe an update replaced. Called at start; one still
+/// closing is left for the next.
+pub fn clear_replaced() {
+    if let Some(Installed {
+        installer: Installer::Portable,
+        path,
+    }) = installed()
+    {
+        let _ = std::fs::remove_file(aside(&path));
     }
 }
 
@@ -177,7 +285,8 @@ fn ready(
         format: match to.installer {
             Installer::App => UpdateFormat::App,
             Installer::AppImage => UpdateFormat::AppImage,
-            Installer::Nsis => UpdateFormat::Nsis,
+            // Only downloaded and checked by the updater (see `install`).
+            Installer::Nsis | Installer::Portable => UpdateFormat::Nsis,
             Installer::Msi => UpdateFormat::Wix,
         },
     };
@@ -227,7 +336,7 @@ impl Backend {
 
 #[cfg(test)]
 mod tests {
-    use super::{installed_as, Around, Installed, Installer};
+    use super::{aside, installed_as, replace_running, Around, Installed, Installer};
     use std::path::{Path, PathBuf};
 
     fn as_on(system: &str, exe: &str, around: Around) -> Option<(Installer, PathBuf)> {
@@ -317,8 +426,36 @@ mod tests {
                     ..Around::default()
                 }
             ),
+            Some((
+                Installer::Portable,
+                "C:/Users/a/Downloads/LibreTune-portable.exe".into()
+            ))
+        );
+        assert_eq!(
+            as_on(
+                "windows",
+                "C:/src/target/release/libretune.exe",
+                Around {
+                    built_here: true,
+                    ..Around::default()
+                }
+            ),
             None
         );
+    }
+
+    #[test]
+    fn a_portable_copy_is_swapped_and_the_old_one_kept_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("LibreTune-portable.exe");
+        std::fs::write(&exe, "old").unwrap();
+        // Left behind by an earlier update.
+        std::fs::write(aside(&exe), "older").unwrap();
+        replace_running(&exe, b"new").unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+        assert_eq!(std::fs::read(aside(&exe)).unwrap(), b"old");
+        // Nothing half-written stays in the folder.
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     /// Replacing a copy, with a tiny signed "app" served from this machine.
@@ -417,6 +554,17 @@ mod tests {
                 // An AppImage is replaced by the download as it is.
                 assert_eq!(now, FILE);
             }
+        }
+
+        #[test]
+        fn quitting_installs_what_was_downloaded() {
+            let dir = tempfile::tempdir().unwrap();
+            let (to, program) = old_copy(dir.path());
+            let update = download(FILE.to_vec(), to, |_| {}).unwrap();
+            assert_eq!(update.version(), "0.3.0");
+            assert!(update.installs_quietly());
+            Arc::new(update).install_quietly().unwrap();
+            assert_ne!(std::fs::read(&program).unwrap(), b"the old version");
         }
 
         #[test]

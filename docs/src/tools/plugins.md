@@ -19,4 +19,4 @@ Plugins stay until you quit LibreTune.
 
 ## Writing one
 
-The developer documentation is [on GitHub](https://github.com/RallyPat/LibreTune/blob/main/docs/src/technical/plugin-system.md).
+The developer documentation is [on GitHub](https://github.com/RallyPat/LibreTune/blob/main/docs/technical/plugin-system.md).

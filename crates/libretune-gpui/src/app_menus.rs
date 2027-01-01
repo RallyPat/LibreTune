@@ -106,6 +106,7 @@ actions!(
         Quit,
         About,
         InstallUpdate,
+        LaterUpdate,
         StartHere,
         TourWindow,
         OpenSettings,

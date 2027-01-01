@@ -188,19 +188,18 @@ jobs:
           pattern: "*"
           merge-multiple: false
 
-      # The in-app updater reads releases/latest/download/latest.json. Build it
-      # from the .sig files scripts/package.sh made, and refuse to publish unless
-      # every platform's signature verifies against the public key the app
-      # ships with — a wrong key would otherwise only surface on users' machines.
+      # The in-app updater reads releases/latest/download/latest.json. Its
+      # notes are what the app shows as new: GitHub's own list of the merged
+      # pull requests, without the names and addresses.
       - name: Build and verify updater manifest
         if: startsWith(github.ref, 'refs/tags/')
         env:
           TAG: ${{ needs.create-release.outputs.tag_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           shopt -s nullglob
           sudo apt-get update -q && sudo apt-get install -y -q minisign
-          base64 -d packaging/updater.pub > updater.pub
 
           one() { # one <glob> → exactly one match or fail
             local m=( $1 )
@@ -209,54 +208,34 @@ jobs:
             [ "${#m[@]}" -eq 1 ] || { echo "::error::expected one file for $1, got ${#m[@]}: ${m[*]:-none}" >&2; exit 1; }
             echo "${m[0]}"
           }
-          # Verify one artifact and append its manifest entry. Runs as a plain
-          # top-level command so `set -e` sees every failure (a process
-          # substitution would not propagate one).
-          entry() { # entry <platform-key> <artifact>
-            local sig="$2.sig"
-            [ -f "$sig" ] || { echo "::error::missing signature $sig"; exit 1; }
-            base64 -d "$sig" > /tmp/sig.minisig
-            minisign -Vq -p updater.pub -x /tmp/sig.minisig -m "$2" \
-              || { echo "::error::signature of $2 does not verify against packaging/updater.pub"; exit 1; }
-            # -c: one compact line per entry (jq pretty-prints by default, which
-            # would break the entry-count check below).
-            jq -c -n --arg k "$1" --arg sig "$(cat "$sig")" \
-              --arg url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${TAG}/$(basename "$2")" \
-              '{($k): {signature: $sig, url: $url}}' >> /tmp/platforms.jsonl
-          }
-
           appimage="$(one 'artifacts/linux-x86_64/*.AppImage')"
           deb="$(one 'artifacts/linux-x86_64/*.deb')"
           nsis="$(one 'artifacts/windows-x86_64/*-setup.exe')"
           msi="$(one 'artifacts/windows-x86_64/*.msi')"
+          portable="$(one 'artifacts/windows-x86_64/*-portable.exe')"
           mac_arm="$(one 'artifacts/macos-aarch64-x86_64/*_aarch64-apple-darwin.app.tar.gz')"
           mac_x64="$(one 'artifacts/macos-aarch64-x86_64/*_x86_64-apple-darwin.app.tar.gz')"
+
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq .body \
+            | sed -E 's/ by @[^ ]+ in https[^ ]+$//' > notes.md
 
           # The app looks up "<system>-<arch>-<installer>" for the kind it was
           # installed with, so a .deb install is not handed an AppImage. The
           # Tauri app (0.1.x) reads the same file, and falls back to
           # "<system>-<arch>": keep both, or its users stop being updated.
-          : > /tmp/platforms.jsonl
-          entry linux-x86_64-appimage "$appimage"
-          entry linux-x86_64-deb      "$deb"
-          entry linux-x86_64          "$appimage"
-          entry windows-x86_64-nsis   "$nsis"
-          entry windows-x86_64-msi    "$msi"
-          entry windows-x86_64        "$nsis"
-          entry darwin-aarch64        "$mac_arm"
-          entry darwin-x86_64         "$mac_x64"
-          # Count JSON documents, not physical lines (jq -c keeps one entry per
-          # line, but this stays correct even if that ever changes).
-          [ "$(jq -s length /tmp/platforms.jsonl)" -eq 8 ] || { echo "::error::expected 8 platform entries"; exit 1; }
-
           mkdir -p artifacts/updater
-          jq -n --arg version "${TAG#v}" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --arg notes "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${TAG}" \
-            --slurpfile p /tmp/platforms.jsonl \
-            '{version: $version, pub_date: $date, notes: $notes, platforms: ($p | add)}' \
-            > artifacts/updater/latest.json
-          jq -e '.platforms | length == 8' artifacts/updater/latest.json > /dev/null
-          cat artifacts/updater/latest.json
+          scripts/update-feed.sh --version "${TAG#v}" --notes notes.md \
+            --url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG" \
+            --out artifacts/updater/latest.json \
+            "linux-x86_64-appimage=$appimage" \
+            "linux-x86_64-deb=$deb" \
+            "linux-x86_64=$appimage" \
+            "windows-x86_64-nsis=$nsis" \
+            "windows-x86_64-msi=$msi" \
+            "windows-x86_64-portable=$portable" \
+            "windows-x86_64=$nsis" \
+            "darwin-aarch64=$mac_arm" \
+            "darwin-x86_64=$mac_x64"
 
       - name: Get tag name
         id: tag

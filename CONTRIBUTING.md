@@ -213,7 +213,8 @@ About LibreTune shows the version and the build id, for bug reports.
 
 - **Version**: the workspace's (`Cargo.toml`), unless `LIBRETUNE_VERSION` is set
   when building. The workflows set it: a release's tag, or
-  `0.2.0-nightly.<date>`.
+  `<version>-nightly.<date>`, where the version is the next one to be released
+  (`scripts/nightly-version.sh`).
 - **Build id**: the commit's date and hash, `2026.12.11+g0042ec2`
   (`crates/libretune-gpui/build.rs`)
 
@@ -235,9 +236,10 @@ What the installers contain is in `packaging/Packager.toml.in`.
 Push a tag `vX.Y.Z`. The workflow stamps `X.Y.Z` into the app, so the version in
 the repository can stay as it is.
 
-Tagged releases are **signed**, and *Install and restart* (Settings → About)
-installs nothing that isn't. The workflow refuses to run without the signing
-key, so a maintainer sets it up once:
+Tagged releases and nightlies are **signed**, and *Update and restart* installs
+nothing that isn't. The release workflow refuses to run without the signing
+key. The nightly one builds without it, but then writes no `latest.json`, so
+nightlies aren't offered that build. A maintainer sets the key up once:
 
 1. Generate a key pair. Keep the private key OUT of the repository and backed
    up: losing it means existing installs can never be updated again.
@@ -253,13 +255,15 @@ The key in use was made for the 0.1 releases, which were Tauri apps, hence the
 secrets' names. Keep it: those copies trust only that key, and it is how they
 update to this app.
 
-The upload job writes `latest.json` from the `.sig` files and checks every
-signature against the public key before publishing, so a key mismatch fails the
-release instead of surfacing on users' machines.
+`scripts/update-feed.sh` writes `latest.json` from the `.sig` files and checks
+every signature against the public key first, so a key mismatch fails the
+release instead of surfacing on users' machines. The notes in it are what the
+app shows as new: GitHub's list of merged pull requests for a release, the last
+features and fixes (`scripts/nightly-notes.sh`) for a nightly.
 
 To try updating without a release, build with `LIBRETUNE_UPDATE_FEED` (the
 address of a `latest.json`) and `LIBRETUNE_UPDATE_KEY` (a throwaway public key)
-set.
+set, and `LIBRETUNE_UPDATE_NIGHTLY_FEED` too for a nightly's version.
 
 ## Reporting Issues
 

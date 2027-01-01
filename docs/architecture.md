@@ -144,11 +144,14 @@ Adding an operation means writing the `Backend` method with its tests in
 
 `scripts/package.sh` builds the program and has `cargo-packager` make the
 installers from `packaging/Packager.toml.in`; the release and nightly workflows
-run the same script. A release also carries `latest.json`: which file updates
-which kind of install, each signed. The app reads it at start
-(`update_check.rs`), and *Install and restart* downloads the right file, checks
-the signature and replaces this copy (`update_install.rs`). Copies it can't
-replace, from a `.deb` or a portable `.exe`, get a link to the download.
+run the same script. Each also carries `latest.json` (`scripts/update-feed.sh`):
+which file updates which kind of install, each signed. The app reads it at start
+(`update_check.rs`; a nightly reads both, a release only the releases') and
+offers a newer version in a bar (`about.rs`). *Update and restart* downloads the
+right file, checks the signature and replaces this copy (`update_install.rs`).
+With *Install updates automatically* on, that happens in the background and on
+quitting. A copy from a `.deb` can't be replaced and gets a link to the
+download.
 
 ## Build and test
 

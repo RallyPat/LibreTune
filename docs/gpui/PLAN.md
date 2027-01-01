@@ -185,7 +185,7 @@ TCP stands in for an ECU.
      the identifier, product name, package name and MSI upgrade code are kept,
      so an installed 0.1 copy is upgraded, and so are the release feed's keys
      and the signing key, so it can be updated to this app from inside.
-     "Install and restart" is `cargo-packager-updater`'s installing, on our
+     "Update and restart" is `cargo-packager-updater`'s installing, on our
      own reading of the feed (its reader refuses the `.deb` entry). The whole
      update was run on macOS against a local feed with a stand-in new version
      (`LIBRETUNE_DEBUG_OPEN=About:install` in a debug build made with
