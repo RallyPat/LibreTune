@@ -49,6 +49,7 @@ pub mod dash;
 pub mod datalog;
 pub mod demo;
 pub mod diagnostics;
+pub mod digitronic;
 pub mod display_units;
 pub mod dynamic_table;
 pub mod ecu;

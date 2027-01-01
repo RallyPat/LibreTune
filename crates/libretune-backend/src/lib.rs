@@ -44,6 +44,7 @@ pub mod debug_realtime;
 pub mod definition_change;
 pub mod demo;
 pub mod dialog_page;
+pub mod digitronic;
 pub mod discord;
 pub mod dyno;
 pub mod ecu_backup;

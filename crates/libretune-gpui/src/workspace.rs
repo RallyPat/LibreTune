@@ -93,6 +93,9 @@ pub fn traffic_lights() -> Point<Pixels> {
 
 pub struct Workspace {
     backend: BackendHandle,
+    // Keep an offline draft when its dialog closes, independently of any
+    // project. A backup is only written to disk by an explicit Save Copy.
+    digitronic: Option<Entity<crate::digitronic::Editor>>,
     /// Bumped whenever the INI library changes, so open lists reload.
     definitions_changes: u64,
     focus: FocusHandle,
@@ -366,6 +369,7 @@ impl Workspace {
         };
         Self {
             assistant,
+            digitronic: None,
             assistant_project: None,
             assistant_drag: None,
             assistant_marks: Vec::new(),
@@ -6898,6 +6902,23 @@ pub fn install_actions(workspace: WeakEntity<Workspace>, cx: &mut App) {
     on::<CloseProject>(&workspace, cx, |w, cx| w.close_project(cx));
     on::<SearchIniOnline>(&workspace, cx, |w, cx| w.search_ini_online(cx));
     on::<LoadTune>(&workspace, cx, |w, cx| w.load_tune(cx));
+    on::<crate::app_menus::OpenDigitronic>(&workspace, cx, |w, cx| {
+        let backend = w.backend.clone();
+        let me = cx.entity().downgrade();
+        let handle = w.window;
+        // A menu or palette action may be dispatched while the window is
+        // updating. Wait until it can be borrowed to build the inputs.
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = me.update(cx, |w, cx| {
+                    let editor = w.digitronic.get_or_insert_with(|| {
+                        cx.new(|cx| crate::digitronic::Editor::new(backend, me.clone(), window, cx))
+                    });
+                    crate::digitronic::show(editor.clone(), window, cx);
+                });
+            });
+        });
+    });
     on::<Undo>(&workspace, cx, |w, cx| {
         w.walk_tune(Step::Undo, |_, _| {}, cx)
     });

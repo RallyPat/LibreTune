@@ -857,6 +857,40 @@ impl Backend {
         Ok(())
     }
 
+    /// Create a new CSV at the selected destination. Never replace a
+    /// file or expose a partial log if the last OSC record is incomplete.
+    pub async fn import_stag_osc(
+        &self,
+        source: PathBuf,
+        destination: PathBuf,
+        interval_ms: u32,
+    ) -> BackendResult<()> {
+        use crate::file_io::resolve_user_path;
+        use std::io::{BufReader, BufWriter};
+
+        let source = resolve_user_path(source.to_str().ok_or("Invalid OSC path")?)?;
+        let destination = resolve_user_path(destination.to_str().ok_or("Invalid CSV path")?)?;
+        if !destination
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("csv"))
+        {
+            return Err("Choose a new file with the .csv extension".into());
+        }
+        let parent = destination.parent().ok_or("Choose a folder for the CSV")?;
+        let file = std::fs::File::open(&source).map_err(|e| format!("Open OSC: {e}"))?;
+        let mut out =
+            tempfile::NamedTempFile::new_in(parent).map_err(|e| format!("Create CSV: {e}"))?;
+        libretune_core::datalog::stag_osc::convert_to_csv(
+            BufReader::new(file),
+            BufWriter::new(out.as_file_mut()),
+            interval_ms,
+        )
+        .map_err(|e| format!("Import OSC: {e}"))?;
+        out.persist_noclobber(destination)
+            .map_err(|e| format!("Choose a new CSV file: {}", e.error))?;
+        Ok(())
+    }
+
     /// Load a `.ltlog` / `.mlg` / `.csv` from an arbitrary path for the UI.
     ///
     /// `.ltlog` is downsampled so a long session cannot fill RAM or the webview.
@@ -1005,6 +1039,38 @@ impl Backend {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn stag_osc_import_opens_in_the_log_viewer_and_never_overwrites_files() {
+        let backend = crate::Backend::for_test();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("3D Power.osc");
+        let csv = dir.path().join("converted.csv");
+        let mut bytes = vec![0_u8; 527 + 2 * 185];
+        bytes[..11].copy_from_slice(b"\x09StagOscV2\0");
+        bytes[11] = 14;
+        bytes[528..530].copy_from_slice(&850_u16.to_le_bytes());
+        std::fs::write(&source, &bytes).unwrap();
+        let import = || backend.import_stag_osc(source.clone(), csv.clone(), 80);
+        import().await.unwrap();
+        let log = backend
+            .load_log_file(csv.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+        assert_eq!(log.sample_count, 2);
+        assert_eq!(log.samples[0].values["stag_rpm"], 850.);
+        assert_eq!(log.samples[1].x, 80.);
+        assert_eq!(std::fs::read(&source).unwrap(), bytes);
+        std::fs::write(&csv, b"keep").unwrap();
+        assert!(import().await.is_err());
+        assert_eq!(std::fs::read(&csv).unwrap(), b"keep");
+        std::fs::remove_file(&csv).unwrap();
+        bytes.pop();
+        std::fs::write(&source, bytes).unwrap();
+        assert!(import().await.is_err());
+        assert!(!csv.exists());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
     use crate::realtime_stream::feed_data_logger;
     use crate::state::LOGGER_RECORDING;
     use crate::test_fixtures::{session_with_project, stream_session, AUTOTUNE_INI, INI_SYMBOLS};

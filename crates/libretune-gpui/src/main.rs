@@ -23,6 +23,7 @@ mod curve_view;
 mod dash;
 mod dialog_layout;
 mod dialog_view;
+mod digitronic;
 mod dyno_view;
 mod file_diff_view;
 mod firmware_view;

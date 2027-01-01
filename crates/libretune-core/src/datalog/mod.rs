@@ -11,6 +11,7 @@ pub mod ltlog;
 pub mod mlg;
 mod playback;
 mod recorder;
+pub mod stag_osc;
 pub mod view;
 
 pub use format::LogFormat;
