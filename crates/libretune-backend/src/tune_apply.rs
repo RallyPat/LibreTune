@@ -165,22 +165,34 @@ pub fn apply_tune_constants_to_cache(
     skip_pages: &HashSet<u8>,
 ) -> ApplyStats {
     let mut stats = ApplyStats::default();
+    // Registered TS keeps PC variables apart from the constants. One edited
+    // here is among the constants too, and that is the newer value.
+    for (name, tune_value) in &tune.pc_variables {
+        if tune.constants.contains_key(name) {
+            continue;
+        }
+        let value = def
+            .constants
+            .get(name)
+            .filter(|c| c.is_pc_variable)
+            .and_then(|c| pc_variable_number(c, tune_value));
+        if let Some(value) = value {
+            cache.local_values.insert(name.clone(), value);
+            stats.pc_variables += 1;
+        }
+    }
     for (name, tune_value) in &tune.constants {
         let Some(constant) = def.constants.get(name) else {
             stats.skipped += 1;
             continue;
         };
         if constant.is_pc_variable {
-            match tune_value {
-                TuneValue::Scalar(v) => {
-                    cache.local_values.insert(name.clone(), *v);
+            match pc_variable_number(constant, tune_value) {
+                Some(v) => {
+                    cache.local_values.insert(name.clone(), v);
                     stats.pc_variables += 1;
                 }
-                TuneValue::Array(arr) if !arr.is_empty() => {
-                    cache.local_values.insert(name.clone(), arr[0]);
-                    stats.pc_variables += 1;
-                }
-                _ => stats.skipped += 1,
+                None => stats.skipped += 1,
             }
             continue;
         }
@@ -200,6 +212,30 @@ pub fn apply_tune_constants_to_cache(
         }
     }
     stats
+}
+
+/// A PC variable's value as the number `local_values` holds: an option as its
+/// index, an array as its first value. `None` for text.
+fn pc_variable_number(constant: &libretune_core::ini::Constant, value: &TuneValue) -> Option<f64> {
+    match value {
+        TuneValue::Scalar(v) => Some(*v),
+        TuneValue::Bool(b) => Some(f64::from(u8::from(*b))),
+        TuneValue::Array(arr) => arr.first().copied(),
+        TuneValue::String(s) if constant.data_type == DataType::Bits => {
+            constant.bit_value_for_label(s).map(f64::from)
+        }
+        TuneValue::String(_) => None,
+    }
+}
+
+/// How a tune keeps `value` of a constant that is one number: a bitfield as
+/// its option's label, as registered TS writes it, anything else as it is.
+pub(crate) fn named_value(constant: &libretune_core::ini::Constant, value: f64) -> TuneValue {
+    if constant.data_type == DataType::Bits {
+        TuneValue::String(constant.bit_label_for_value(value as u32))
+    } else {
+        TuneValue::Scalar(value)
+    }
 }
 
 /// Encode a non-bits value at the constant's offset. `None` when there is

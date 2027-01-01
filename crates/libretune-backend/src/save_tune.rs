@@ -45,8 +45,11 @@ pub(crate) fn copy_cache_into_tune(
         // Skip PC variables - they're stored separately
         if constant.is_pc_variable {
             // Get PC variable from local_values
-            if let Some(value) = cache.local_values.get(name) {
-                tune.set_constant_with_page(name.clone(), TuneValue::Scalar(*value), constant.page);
+            // They hold one number, so an array is only in the tune.
+            let one = constant.shape.element_count() == 1;
+            if let Some(value) = cache.local_values.get(name).filter(|_| one) {
+                tune.keep_pc_variable(name, crate::tune_apply::named_value(constant, *value));
+                tune.constant_pages.insert(name.clone(), constant.page);
                 constants_saved += 1;
             }
             continue;

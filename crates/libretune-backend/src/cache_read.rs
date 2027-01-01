@@ -22,7 +22,7 @@ pub fn read_constant_from_cache_or_tune(
 ) -> f64 {
     // Try tune file first
     if let Some(tune) = tune {
-        if let Some(tune_value) = tune.constants.get(name) {
+        if let Some(tune_value) = tune.get_value(name) {
             use libretune_core::tune::TuneValue;
             match tune_value {
                 TuneValue::Scalar(v) => return *v,
@@ -39,6 +39,10 @@ pub fn read_constant_from_cache_or_tune(
 
     // Try cache
     if let Some(cache) = cache {
+        // No page holds a PC variable.
+        if constant.is_pc_variable {
+            return cache.local_values.get(name).copied().unwrap_or(0.0);
+        }
         return read_constant_from_cache(constant, endianness, cache);
     }
 

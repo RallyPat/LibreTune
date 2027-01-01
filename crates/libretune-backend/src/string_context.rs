@@ -31,11 +31,8 @@ pub fn refresh_inc_table_paths(
 }
 
 /// Build a numeric evaluation context from tune scalar/bool/bits constants.
-pub fn numeric_context_from_tune(tune: Option<&TuneFile>) -> HashMap<String, f64> {
-    numeric_context_from_tune_def(tune, None)
-}
-
-/// Like [`numeric_context_from_tune`], resolving quoted bitfield labels to indices.
+/// A tune holds a bitfield as its option's label: `def` turns it into the
+/// index, and without one it is left out, which an expression reads as 0.
 pub fn numeric_context_from_tune_def(
     tune: Option<&TuneFile>,
     def: Option<&EcuDefinition>,
@@ -64,10 +61,11 @@ pub fn numeric_context_from_tune_def(
         }
         _ => {}
     };
-    for (name, value) in &tune.constants {
+    for (name, value) in &tune.pc_variables {
         resolve(name, value, &mut context);
     }
-    for (name, value) in &tune.pc_variables {
+    // An edited PC variable is here as well, and newer.
+    for (name, value) in &tune.constants {
         resolve(name, value, &mut context);
     }
     context
@@ -116,7 +114,7 @@ fn string_map_from_tune(
     let Some(tune) = tune else {
         return map;
     };
-    for (name, value) in &tune.constants {
+    for (name, value) in tune.pc_variables.iter().chain(&tune.constants) {
         if !wanted(filter, name) {
             continue;
         }
@@ -157,7 +155,7 @@ fn array_map_from_tune(tune: Option<&TuneFile>, filter: NameFilter) -> HashMap<S
     let Some(tune) = tune else {
         return map;
     };
-    for (name, value) in &tune.constants {
+    for (name, value) in tune.pc_variables.iter().chain(&tune.constants) {
         if !wanted(filter, name) {
             continue;
         }
@@ -324,7 +322,9 @@ mod numeric_context_tests {
             TuneValue::String("Throttle 1".into()),
         );
 
-        assert!(!super::numeric_context_from_tune(Some(&tune)).contains_key("etbFunctions1"));
+        assert!(
+            !super::numeric_context_from_tune_def(Some(&tune), None).contains_key("etbFunctions1")
+        );
         assert_eq!(
             numeric_context_from_tune_def(Some(&tune), Some(&def)).get("etbFunctions1"),
             Some(&1.0)
@@ -458,7 +458,7 @@ vehicleName = string, ASCII, 8, 16
         tune.pc_variables
             .insert("pc".into(), TuneValue::Scalar(42.0));
 
-        let ctx = numeric_context_from_tune(Some(&tune));
+        let ctx = numeric_context_from_tune_def(Some(&tune), None);
 
         assert_eq!(ctx.get("a"), Some(&2.5));
         assert_eq!(ctx.get("b"), Some(&1.0));
@@ -469,7 +469,7 @@ vehicleName = string, ASCII, 8, 16
             !ctx.contains_key("e"),
             "a label needs the INI to become a number"
         );
-        assert!(numeric_context_from_tune(None).is_empty());
+        assert!(numeric_context_from_tune_def(None, None).is_empty());
     }
 
     /// Every table and constant writer holds the connection through seconds

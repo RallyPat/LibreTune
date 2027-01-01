@@ -51,3 +51,5 @@ Double-click a bin on an axis to change it. Bins have to stay in order.
 - **Set Table Size…** appears when the firmware lets you change it.
 
 **Back to When Opened** puts back the values the table had when you opened it.
+
+Tables that share a size, as VE and AFR often do, change size together. Each keeps the range of its own axes.

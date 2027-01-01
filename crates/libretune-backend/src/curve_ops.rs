@@ -83,7 +83,8 @@ pub fn read_const_from_source(
     }
 
     // Offline: read from the tune file.
-    if conn.is_none() {
+    // Offline, or a PC variable, which no ECU page holds.
+    if conn.is_none() || constant.is_pc_variable {
         let tune_file = tune.ok_or_else(|| {
             format!(
                 "No tune is loaded and no ECU is connected, so '{}' has no values to show.",
@@ -93,7 +94,7 @@ pub fn read_const_from_source(
 
         // Named constants parsed from the msq <constant> tags win: they are
         // values that really are in the tune.
-        if let Some(tune_value) = tune_file.constants.get(&constant.name) {
+        if let Some(tune_value) = tune_file.get_value(&constant.name) {
             use libretune_core::tune::TuneValue;
             match tune_value {
                 TuneValue::Array(arr) => return Ok(arr.clone()),
@@ -200,6 +201,12 @@ fn write_constant_array_values(
             constant.shape.element_count(),
             values.len()
         ));
+    }
+
+    if constant.is_pc_variable {
+        crate::table_internals::keep_pc_array(constant, values, tune.as_mut())?;
+        *tune_modified = true;
+        return Ok(());
     }
 
     let element_size = constant.data_type.size_bytes();
@@ -328,8 +335,9 @@ impl Backend {
         let string_ctx =
             crate::string_context::build_string_context_filtered(self, Some(&names)).await;
         let numeric = {
+            let def = self.definition.lock().await;
             let tune = self.current_tune.lock().await;
-            crate::string_context::numeric_context_from_tune(tune.as_ref())
+            crate::string_context::numeric_context_from_tune_def(tune.as_ref(), def.as_ref())
         };
         for format in &mut formats {
             format.units = libretune_core::ini::expression::evaluate_display_string(

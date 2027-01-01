@@ -76,7 +76,7 @@ impl Backend {
     ) -> BackendResult<TableData> {
         crate::signature::assert_resize_allowed(self).await?;
 
-        let (cols_const, rows_const, shared_tables, x_first, y_first) = {
+        let (cols_const, rows_const, tables) = {
             let def_guard = self.definition.lock().await;
             let def = def_guard.as_ref().ok_or("Definition not loaded")?;
             let table = def
@@ -85,62 +85,52 @@ impl Backend {
             let info = dynamic_table::table_size_info(def, table, &|_| None)
                 .ok_or("This table is not resizable in the INI")?;
             info.allows(new_cols, new_rows)?;
-            let shared =
+            let mut names =
                 dynamic_table::tables_sharing_size_consts(def, &info.cols_const, &info.rows_const);
-            let x_bins = table.x_bins.clone();
-            let y_bins = table.y_bins.clone();
-            (info.cols_const, info.rows_const, shared, x_bins, y_bins)
+            if names.is_empty() {
+                names.push(table.name.clone());
+            }
+            let tables: Vec<_> = names
+                .iter()
+                .filter_map(|name| def.get_table_by_name_or_map(name))
+                .map(|t| (t.name.clone(), t.x_bins.clone(), t.y_bins.clone()))
+                .collect();
+            (info.cols_const, info.rows_const, tables)
         };
 
-        // Primary table: build new linearly spaced axes from current endpoints, interpolate Z.
-        let primary = get_table_data_internal(self, &table_name).await?;
-        let x0 = *primary.x_bins.first().unwrap_or(&0.0);
-        let x1 = *primary.x_bins.last().unwrap_or(&8000.0);
-        let y0 = *primary.y_bins.first().unwrap_or(&0.0);
-        let y1 = *primary.y_bins.last().unwrap_or(&100.0);
-        let new_x = dynamic_table::linspace_bins(x0, x1, new_cols);
-        let new_y = dynamic_table::linspace_bins(y0, y1, new_rows);
-
-        let mut tables_to_resize = shared_tables;
-        if tables_to_resize.is_empty() {
-            tables_to_resize.push(primary.name.clone());
-        }
-
-        // Shared axes: write bins once from the primary table's endpoints.
-        let mut wrote_bins = false;
-        for name in &tables_to_resize {
-            let current = get_table_data_internal(self, name).await?;
+        // Work out every table before writing any: tables that share the size
+        // can share an axis too, and one read after its axis was replaced
+        // would be resampled from bins its cells don't belong to. Each keeps
+        // the ends of its own axes.
+        let ends = |bins: &[f64], or: f64| {
+            let first = bins.first().copied().unwrap_or(0.0);
+            (first, bins.last().copied().unwrap_or(or))
+        };
+        let mut resized = Vec::with_capacity(tables.len());
+        for (name, x_name, y_name) in tables {
+            let current = get_table_data_internal(self, &name).await?;
+            let (x0, x1) = ends(&current.x_bins, 8000.0);
+            let (y0, y1) = ends(&current.y_bins, 100.0);
             let result = table_ops::rebin_table(
                 &current.x_bins,
                 &current.y_bins,
                 &current.z_values,
-                new_x.clone(),
-                new_y.clone(),
+                dynamic_table::linspace_bins(x0, x1, new_cols),
+                dynamic_table::linspace_bins(y0, y1, new_rows),
                 true,
             );
-            update_table_z_values_internal(self, name, result.z_values).await?;
+            resized.push((name, x_name, y_name, result));
+        }
 
-            if !wrote_bins {
-                let (x_name, y_name) = {
-                    let def_guard = self.definition.lock().await;
-                    let def = def_guard.as_ref().ok_or("Definition not loaded")?;
-                    let t = def
-                        .get_table_by_name_or_map(name)
-                        .ok_or_else(|| format!("Table {} not found", name))?;
-                    (t.x_bins.clone(), t.y_bins.clone())
-                };
-                // Prefer primary axis names when available.
-                let x_name = if x_first.is_empty() {
-                    x_name
-                } else {
-                    x_first.clone()
-                };
-                let y_name = y_first.clone().or(y_name);
-                update_constant_array_internal(self, &x_name, result.x_bins).await?;
-                if let Some(y) = y_name {
-                    update_constant_array_internal(self, &y, result.y_bins).await?;
+        let mut axes_written = std::collections::HashSet::new();
+        for (name, x_name, y_name, result) in resized {
+            update_table_z_values_internal(self, &name, result.z_values).await?;
+            let axes = [(Some(x_name), result.x_bins), (y_name, result.y_bins)];
+            for (axis, bins) in axes {
+                let Some(axis) = axis else { continue };
+                if axes_written.insert(axis.clone()) {
+                    update_constant_array_internal(self, &axis, bins).await?;
                 }
-                wrote_bins = true;
             }
         }
 
@@ -667,5 +657,92 @@ table = veTable1, veTableMap, "VE Table", 1
             .err()
             .expect("must fail");
         assert!(err.to_string().contains("not resizable"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_cell_of_a_shrunk_table_can_be_edited() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let session = resize_session().await;
+        let mut z = session
+            .resize_table_size("veTable1".into(), 2, 3)
+            .await
+            .unwrap()
+            .z_values;
+        z[2][1] = 99.0;
+
+        session
+            .update_table_data("veTable1".into(), z.clone())
+            .await
+            .unwrap();
+
+        let again = get_table_data_internal(&session, "veTable1").await.unwrap();
+        assert_eq!(again.z_values, z);
+        // The table still refuses more cells than it has room for.
+        assert!(session
+            .update_table_data("veTable1".into(), vec![vec![1.0; 5]; 4])
+            .await
+            .is_err());
+    }
+
+    /// Two tables share the size. The second shares the RPM axis too, and
+    /// has a load axis of its own.
+    #[tokio::test]
+    async fn tables_sharing_a_size_are_each_resampled_from_their_own_axes() {
+        let _symbols = INI_SYMBOLS.lock().await;
+        let ini = RESIZE_INI
+            .replace("pageSize = 32", "pageSize = 64")
+            .replace(
+                "reqFuel = scalar",
+                "afrTable = array, U08, 32, [{veTableCols}x{veTableRows}], \"AFR\", 1, 0, 0, 255, 0\n\
+                 afrLoadBins = array, U08, 48, [{veTableRows}], \"kPa\", 1, 0, 0, 255, 0\n\
+                 reqFuel = scalar",
+            )
+            .replace(
+                "maximumElements = veTable, 16",
+                "maximumElements = veTable, 16\nmaximumElements = afrTable, 16",
+            )
+            + "\ntable = afrTable1, afrTableMap, \"AFR Table\", 1\n  xBins = veRpmBins, rpm\n  \
+               yBins = afrLoadBins, map\n  zBins = afrTable\n";
+        let def = parse(&ini);
+        let session = Backend::for_test();
+        let mut page = vec![0u8; 64];
+        page[..2].copy_from_slice(&[4, 4]);
+        for cell in 0..16 {
+            let (row, col) = (cell / 4, cell % 4);
+            page[2 + cell] = (20 + 10 * row + col) as u8;
+            page[32 + cell] = (100 + 10 * row + col) as u8;
+        }
+        page[18..22].copy_from_slice(&[20, 40, 60, 80]);
+        page[22..26].copy_from_slice(&[10, 20, 30, 40]);
+        page[48..52].copy_from_slice(&[100, 120, 140, 160]);
+        let mut cache = TuneCache::from_definition(&def);
+        cache.load_page(0, page.clone());
+        let mut tune = TuneFile::new(def.signature.clone());
+        tune.pages.insert(0, page);
+        *session.definition.lock().await = Some(def);
+        *session.tune_cache.lock().await = Some(cache);
+        *session.current_tune.lock().await = Some(tune);
+
+        session
+            .resize_table_size("veTable1".into(), 2, 3)
+            .await
+            .unwrap();
+
+        let ve = get_table_data_internal(&session, "veTable1").await.unwrap();
+        let afr = get_table_data_internal(&session, "afrTable1")
+            .await
+            .unwrap();
+        assert_eq!(ve.x_bins, vec![1000.0, 4000.0]);
+        assert_eq!(afr.x_bins, vec![1000.0, 4000.0]);
+        assert_eq!(ve.y_bins, vec![20.0, 50.0, 80.0]);
+        assert_eq!(afr.y_bins, vec![100.0, 130.0, 160.0]);
+        assert_eq!(
+            ve.z_values,
+            vec![vec![20.0, 23.0], vec![35.0, 38.0], vec![50.0, 53.0]]
+        );
+        assert_eq!(
+            afr.z_values,
+            vec![vec![100.0, 103.0], vec![115.0, 118.0], vec![130.0, 133.0]]
+        );
     }
 }

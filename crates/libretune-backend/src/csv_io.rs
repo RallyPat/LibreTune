@@ -129,8 +129,10 @@ impl Backend {
             // Update PC variable locally
             if constant.is_pc_variable {
                 cache.local_values.insert(name.clone(), default_value);
-                tune.constants
-                    .insert(name.clone(), TuneValue::Scalar(default_value));
+                tune.keep_pc_variable(
+                    name,
+                    crate::tune_apply::named_value(constant, default_value),
+                );
                 reset_count += 1;
                 continue;
             }
@@ -140,8 +142,10 @@ impl Backend {
             let raw_value = constant.display_to_raw(default_value);
 
             // Update tune file
-            tune.constants
-                .insert(name.clone(), TuneValue::Scalar(default_value));
+            tune.constants.insert(
+                name.to_string(),
+                crate::tune_apply::named_value(constant, default_value),
+            );
 
             write_scalar(cache, def, constant, raw_value, default_value);
             reset_count += 1;
@@ -453,16 +457,20 @@ impl Backend {
             // Update PC variable locally
             if constant.is_pc_variable {
                 cache.local_values.insert(name.to_string(), clamped_value);
-                tune.constants
-                    .insert(name.to_string(), TuneValue::Scalar(clamped_value));
+                tune.keep_pc_variable(
+                    name,
+                    crate::tune_apply::named_value(constant, clamped_value),
+                );
                 import_count += 1;
                 continue;
             }
 
             // Update ECU constant
             let raw_value = constant.display_to_raw(clamped_value);
-            tune.constants
-                .insert(name.to_string(), TuneValue::Scalar(clamped_value));
+            tune.constants.insert(
+                name.to_string(),
+                crate::tune_apply::named_value(constant, clamped_value),
+            );
 
             write_scalar(cache, def, constant, raw_value, clamped_value);
             import_count += 1;

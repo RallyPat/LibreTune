@@ -75,17 +75,11 @@ impl Backend {
             (constant, def.endianness, default_page_bytes)
         };
 
-        // Flatten z_values
-        let flat_values: Vec<f64> = z_values.into_iter().flatten().collect();
+        let mut conn_guard = self.connection.lock().await;
+        let mut cache_guard = self.tune_cache.lock().await;
 
-        if flat_values.len() != constant.shape.element_count() {
-            return Err(format!(
-                "Invalid data size: expected {}, got {}",
-                constant.shape.element_count(),
-                flat_values.len()
-            )
-            .into());
-        }
+        let flat_values =
+            crate::table_internals::flat_z(&constant, cache_guard.as_ref(), endianness, z_values)?;
 
         // Convert display values to raw bytes
         let element_size = constant.data_type.size_bytes();
@@ -98,9 +92,6 @@ impl Backend {
                 .data_type
                 .write_to_bytes(&mut raw_data, offset, raw_val, endianness);
         }
-
-        let mut conn_guard = self.connection.lock().await;
-        let mut cache_guard = self.tune_cache.lock().await;
 
         // What the ECU holds, as far as the cache knows: the table before
         // this edit. Only what differs from it is sent.

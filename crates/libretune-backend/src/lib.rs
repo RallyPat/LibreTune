@@ -79,6 +79,8 @@ pub mod mcp;
 pub mod menu;
 pub mod metrics;
 pub mod online_ini;
+#[cfg(test)]
+mod pc_variables;
 pub mod pin_conflicts;
 pub mod port_editor;
 pub mod project_lifecycle;
