@@ -26,7 +26,8 @@ relevant.
 #### Fixed
 
 - Start Here's **Start Logging** turns into **Stop Logging** while a log is
-  being recorded.
+  being recorded. It and the status bar show a start at once, not up to a second
+  later.
 
 ### 2026-12-26 — Linux serial permissions
 

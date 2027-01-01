@@ -240,8 +240,8 @@ ECU unless they say otherwise.
 
 - [ ] **Stopping a log** (the demo will do) — Help › Start Here, the log step,
   Start Logging, then stop it there. Save one under a name, close the question
-  for the second, discard the third. Look for: the button turning into Stop
-  Logging within a second; the second kept under its date and time; the third
+  for the second, discard the third. Look for: the button and the status bar
+  changing at once; the second kept under its date and time; the third
   gone from the Log page. Then press Space with nothing recording: nothing
   should happen, and ECU › Add Marker is grey.
 

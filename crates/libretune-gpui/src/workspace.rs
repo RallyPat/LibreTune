@@ -2655,9 +2655,12 @@ impl Workspace {
             .backend
             .run(|b| async move { b.start_recording().await });
         let window = self.window;
-        cx.spawn(async move |_, cx| {
+        cx.spawn(async move |this, cx| {
             let error = match done.await {
-                Ok(Ok(())) => return,
+                Ok(Ok(())) => {
+                    let _ = this.update(cx, |w, cx| w.recording_started(cx));
+                    return;
+                }
                 Ok(Err(e)) => e.to_string(),
                 Err(e) => e,
             };
@@ -2671,6 +2674,17 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// A recording was started here: shown at once, not at the next poll.
+    pub fn recording_started(&mut self, cx: &mut Context<Self>) {
+        self.logging = Some((true, 0));
+        self.recording_changed(cx);
+        self.check_busy(cx);
+        for view in self.views.logs.values() {
+            view.update(cx, |v, cx| v.recording_started(cx));
+        }
+        cx.notify();
     }
 
     /// Stop the recording (⌘L, Stop on the Log page or above the

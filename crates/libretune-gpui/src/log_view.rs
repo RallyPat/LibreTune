@@ -380,6 +380,15 @@ impl LogView {
         self.status.as_ref().is_some_and(|s| s.is_recording)
     }
 
+    /// The workspace started a recording: shown at once.
+    pub fn recording_started(&mut self, cx: &mut Context<Self>) {
+        if let Some(s) = &mut self.status {
+            s.is_recording = true;
+            s.duration_ms = 0;
+        }
+        cx.notify();
+    }
+
     /// The workspace stopped the recording: shown at once.
     pub fn recording_stopped(&mut self, cx: &mut Context<Self>) {
         if let Some(s) = &mut self.status {
@@ -442,13 +451,16 @@ impl LogView {
         let done = self
             .backend
             .run(|b| async move { b.start_recording().await });
-        let backend = self.backend.clone();
+        let (backend, workspace) = (self.backend.clone(), self.workspace.clone());
         cx.spawn(async move |this, cx| {
             let error = match done.await {
                 Ok(Ok(())) => None,
                 Ok(Err(e)) => Some(e.to_string()),
                 Err(e) => Some(e),
             };
+            if error.is_none() {
+                let _ = workspace.update(cx, |w, cx| w.recording_started(cx));
+            }
             // Started: the timeline follows the new recording.
             let live = if error.is_none() {
                 backend
