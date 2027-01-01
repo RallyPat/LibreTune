@@ -27,10 +27,15 @@ dirs = "5"
 serialport = { workspace = true }
 # OS keychain storage for the AI assistant API key (graceful fallback to the
 # settings file when no keychain backend is available, e.g. headless Linux).
+# On Linux that is the desktop's Secret Service: "linux-native" alone keeps
+# keys in the kernel, which forgets them at a reboot. It is spoken to in Rust
+# (async-io, crypto-rust), so no libdbus or OpenSSL is needed to build.
 keyring = { version = "3", features = [
     "windows-native",
     "apple-native",
-    "linux-native",
+    "linux-native-async-persistent",
+    "async-io",
+    "crypto-rust",
 ] }
 # The ChatGPT account file is written through a temporary file and renamed,
 # so a crash never leaves it half-written.

@@ -218,7 +218,8 @@ pub struct Settings {
     /// Base URL (empty = provider default; or local endpoint like Ollama).
     #[serde(default)]
     pub ai_base_url: String,
-    /// API key (plaintext v1; OS keychain hardening is a planned follow-up).
+    /// API key. In the OS keychain where there is one, else in this file
+    /// ([`crate::keychain`]).
     #[serde(default)]
     pub ai_api_key: String,
     /// Model identifier (e.g. "gpt-4o", "claude-3-5-sonnet-...").
@@ -365,7 +366,7 @@ fn save_settings_locked(settings_path: &Path, settings: &Settings) {
     // disk. (When no keychain backend exists the plaintext fallback is
     // intentionally preserved — losing the key would lock the user out.)
     let mut to_write = settings.clone();
-    if !to_write.ai_api_key.is_empty() && crate::keychain::load().is_some() {
+    if !to_write.ai_api_key.is_empty() && crate::keychain::holds(&to_write.ai_api_key) {
         to_write.ai_api_key = String::new();
     }
     if let Err(e) = write_settings_atomic(settings_path, &to_write) {
@@ -668,9 +669,7 @@ fn migrate_ai_key_to_keychain(settings: &mut Settings) {
         // Plaintext found in the file: try to move it to the keychain. On
         // success the in-memory value stays (callers use it at runtime) but
         // the next save writes an empty string in its place.
-        if crate::keychain::store(&settings.ai_api_key).is_ok() {
-            tracing::info!("migrated AI API key from settings.json to the OS keychain");
-        }
+        crate::keychain::take_over(&settings.ai_api_key);
         return; // keep the in-memory value regardless
     }
     // File has no key: the authoritative copy (if any) is the keychain.
@@ -1458,6 +1457,31 @@ mod command_tests {
             .unwrap();
         assert_eq!(crate::keychain::load(), None);
         assert_eq!(session.load_settings().ai_api_key, "");
+    }
+
+    #[tokio::test]
+    async fn without_a_keychain_the_key_is_in_the_file_and_the_setup_says_so() {
+        let session = Backend::for_test();
+        session.with_settings(|s| s.ai_provider = "anthropic".into());
+        crate::keychain::restart(true);
+        session
+            .update_setting("ai_api_key".into(), "sk-test".into())
+            .await
+            .unwrap();
+        let in_file = || -> Value {
+            let text = std::fs::read_to_string(session.settings_path()).unwrap();
+            serde_json::from_str::<Value>(&text).unwrap()["ai_api_key"].clone()
+        };
+        assert_eq!(in_file(), json!("sk-test"));
+        let setup = session.ai_setup().await.unwrap();
+        assert!(setup.key_in_file && setup.key_end.is_some());
+
+        // The next start finds a keychain: the key moves there.
+        crate::keychain::restart(false);
+        assert!(!session.ai_setup().await.unwrap().key_in_file);
+        session.with_settings(|_| ());
+        assert_eq!(in_file(), json!(""));
+        assert_eq!(session.load_settings().ai_api_key, "sk-test");
     }
 
     #[tokio::test]

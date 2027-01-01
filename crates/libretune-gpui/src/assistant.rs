@@ -9,6 +9,7 @@
 //! draws it. A chat is saved in the project as it changes, its undecided
 //! review included, and the project reopens it.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use gpui_kit::base::text::TextView;
@@ -31,7 +32,7 @@ use crate::look::{AppData, Lt};
 use crate::settings_model::Section;
 use crate::theme::text;
 use crate::ui::motion::spinner;
-use crate::ui::{icon_path_button, primary_button, side_edge, tag, warn_note, Tone};
+use crate::ui::{button, icon_path_button, primary_button, side_edge, tag, warn_note, Tone};
 use crate::workspace::Workspace;
 
 /// The panel's width to start with, and the range a drag keeps it in.
@@ -61,6 +62,9 @@ const SUGGESTIONS: [&str; 4] = [
 const ACTIVITY: &str = "activity";
 const NOTE: &str = "note";
 const ERROR: &str = "error";
+
+/// The cells a bulk row lists before "Show All".
+const CELLS_SHOWN: usize = 6;
 
 /// The chat a project had open (`assistant/<project>.json`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -144,6 +148,18 @@ fn tally(decisions: &[Option<bool>]) -> String {
     parts.join(", ")
 }
 
+/// Accept or reject every row. Accepting leaves the dangerous ones as they
+/// are: each needs a click of its own.
+fn set_all(decisions: &mut [Option<bool>], review: &[ReviewItem], accept: bool) {
+    for (d, row) in decisions.iter_mut().zip(review) {
+        if !accept || !row.valid() {
+            *d = Some(false);
+        } else if row.in_accept_all() {
+            *d = Some(true);
+        }
+    }
+}
+
 /// A count with thin-space thousands, as numbers read elsewhere ("4 210").
 fn grouped(n: u64) -> String {
     let s = n.to_string();
@@ -166,6 +182,8 @@ pub struct Assistant {
     chat: ChatHistory,
     /// The review's rows, one for each of `chat.pending`.
     review: Vec<ReviewItem>,
+    /// The bulk rows showing every cell, not only the first few.
+    all_cells: HashSet<usize>,
     input: Entity<TextareaState>,
     /// The question field has the keys (its frame lights up).
     input_focused: bool,
@@ -226,6 +244,7 @@ impl Assistant {
             project: None,
             chat: new_chat(),
             review: Vec::new(),
+            all_cells: HashSet::new(),
             input,
             input_focused: false,
             working: false,
@@ -570,6 +589,7 @@ impl Assistant {
 
     /// Work out the review's rows for the pending changes.
     fn describe_review(&mut self, cx: &mut Context<Self>) {
+        self.all_cells.clear();
         let pending = self.chat.pending.clone();
         if self.chat.decisions.len() != pending.len() {
             self.chat.decisions.resize(pending.len(), None);
@@ -610,9 +630,7 @@ impl Assistant {
     }
 
     fn decide_all(&mut self, accept: bool, cx: &mut Context<Self>) {
-        for (d, row) in self.chat.decisions.iter_mut().zip(&self.review) {
-            *d = Some(accept && row.valid());
-        }
+        set_all(&mut self.chat.decisions, &self.review, accept);
         self.marks_changed(cx);
         self.save_chat(cx);
         cx.notify();
@@ -622,14 +640,12 @@ impl Assistant {
     pub fn marks(&self) -> Vec<(String, usize, usize, Option<bool>)> {
         self.review
             .iter()
-            .filter_map(|r| {
-                let (table, x, y) = r.cell.clone()?;
-                Some((
-                    table,
-                    x,
-                    y,
-                    self.chat.decisions.get(r.index).copied().flatten(),
-                ))
+            .flat_map(|r| {
+                let decision = self.chat.decisions.get(r.index).copied().flatten();
+                r.cell
+                    .iter()
+                    .chain(r.cells.iter().map(|c| &c.place))
+                    .map(move |(table, x, y)| (table.clone(), *x, *y, decision))
             })
             .collect()
     }
@@ -662,10 +678,14 @@ impl Assistant {
             .iter()
             .filter_map(|&i| self.review.get(i).map(|r| r.group.clone()))
             .collect();
+        let cells = accepted
+            .iter()
+            .map(|&i| self.chat.pending[i].cells.clone())
+            .collect();
         self.applying = true;
         cx.notify();
         let apply = self.backend.run(move |b| async move {
-            b.agent_apply_proposals(ApplyProposalsRequest { actions })
+            b.agent_apply_proposals(ApplyProposalsRequest { actions, cells })
                 .await
         });
         cx.spawn(async move |this, cx| {
@@ -1088,7 +1108,13 @@ impl Assistant {
             .iter()
             .filter(|d| **d == Some(true))
             .count();
-        let open = self.chat.decisions.iter().any(|d| d.is_none());
+        let undecided = || {
+            let rows = self.review.iter().zip(&self.chat.decisions);
+            rows.filter(|(_, d)| d.is_none()).map(|(row, _)| row)
+        };
+        // Accept All has something to take, or leaves something to the user.
+        let open = undecided().any(|row| row.in_accept_all());
+        let left_out = undecided().any(|row| row.valid() && !row.in_accept_all());
         body.push(
             h_flex()
                 .gap(px(8.))
@@ -1103,7 +1129,14 @@ impl Assistant {
                         .min_w_0()
                         .text_size(lt.text(text::CAPTION))
                         .text_color(colors.muted)
-                        .child(tally(&self.chat.decisions)),
+                        .child(tally(&self.chat.decisions))
+                        .when(left_out, |d| {
+                            d.child(
+                                div()
+                                    .text_color(colors.warn)
+                                    .child("Accept each dangerous one yourself"),
+                            )
+                        }),
                 )
                 .child(
                     Button::new("assistant-reject-all")
@@ -1184,6 +1217,9 @@ impl Assistant {
             (None, None) => div().into_any_element(),
         };
         let mut subs: Vec<(String, Hsla)> = Vec::new();
+        if let Some(d) = &row.detail {
+            subs.push((d.clone(), colors.muted));
+        }
         if let Some(c) = &row.clamp {
             subs.push((c.clone(), colors.warn));
         }
@@ -1209,6 +1245,7 @@ impl Assistant {
                 h_flex()
                     .min_h(px(34.))
                     .px(px(12.))
+                    .py(px(4.))
                     .gap(px(8.))
                     .text_size(lt.text(text::CONTROL))
                     .child(
@@ -1225,16 +1262,29 @@ impl Assistant {
                         h_flex()
                             .flex_1()
                             .min_w_0()
-                            .gap(px(4.))
+                            // Two ranges, or two long options, take two lines.
+                            .flex_wrap()
+                            .gap_x(px(4.))
                             .font_family(text::NUM_FONT)
                             .text_color(value_color)
                             .when(struck, |d| d.line_through())
-                            .when_some(row.old.clone(), |d, old| d.child(old).child("→"))
+                            .children(row.old.clone())
                             .child(
-                                div()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(if struck { colors.faint } else { colors.text })
-                                    .child(new_text),
+                                h_flex()
+                                    .min_w_0()
+                                    .gap(px(4.))
+                                    .when(row.old.is_some(), |d| d.child("→"))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(if struck {
+                                                colors.faint
+                                            } else {
+                                                colors.text
+                                            })
+                                            .child(new_text),
+                                    ),
                             ),
                     )
                     .child(tagged)
@@ -1280,7 +1330,58 @@ impl Assistant {
                     .text_color(color)
                     .child(t)
             }))
+            .children(self.review_cells(row, value_color, lt, cx))
             .into_any_element()
+    }
+
+    /// Each cell a bulk operation changes, the first few until asked for all.
+    fn review_cells(
+        &self,
+        row: &ReviewItem,
+        color: Hsla,
+        lt: &Lt,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (index, n) = (row.index, row.cells.len());
+        if n == 0 {
+            return None;
+        }
+        let all = self.all_cells.contains(&index);
+        let shown = if all { n } else { n.min(CELLS_SHOWN) };
+        Some(
+            v_flex()
+                .pl(px(116.))
+                .pr(px(12.))
+                .pb(px(8.))
+                .gap(px(2.))
+                .text_size(lt.text(text::CAPTION))
+                .font_family(text::NUM_FONT)
+                .text_color(color)
+                .children(row.cells[..shown].iter().map(|c| {
+                    h_flex()
+                        .gap(px(8.))
+                        .child(div().flex_1().min_w_0().truncate().child(c.at.clone()))
+                        .child(format!("{} → {}", c.old, c.new))
+                }))
+                .when(n > CELLS_SHOWN, |list| {
+                    let label = if all {
+                        "Show Fewer Cells".to_string()
+                    } else {
+                        format!("Show All {n} Cells")
+                    };
+                    list.child(h_flex().pt(px(4.)).child(
+                        button(("assistant-cells", index), label).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                if !this.all_cells.remove(&index) {
+                                    this.all_cells.insert(index);
+                                }
+                                cx.notify();
+                            },
+                        )),
+                    ))
+                })
+                .into_any_element(),
+        )
     }
 
     fn chats_list(&self, lt: &Lt, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1791,6 +1892,7 @@ impl Assistant {
     ) {
         use libretune_core::action_scripting::Action;
         use libretune_core::agent::orchestrator::{ProposedAction, ValidationResult};
+        use libretune_core::agent::safety::CellChange;
         use libretune_core::agent::tiers::ConstantSafetyTier;
         let say = |role: &str, content: &str| ChatMessage {
             role: role.into(),
@@ -1931,10 +2033,10 @@ end
                      enrichment a little sooner.",
                 ));
                 let cells = [
-                    (9, 10, 1.053),
+                    (9, 10, 1.053_f64),
                     (9, 11, 1.041),
                     (10, 10, 1.06),
-                    (10, 11, 1.18),
+                    (10, 11, 1.32),
                     (11, 10, 1.032),
                     (11, 11, 1.03),
                 ];
@@ -1949,16 +2051,47 @@ end
                             table_name: "veTableTbl".into(),
                             x_index: x as u16,
                             y_index: y as u16,
-                            new_value: if clamped { old * 1.15 } else { old * k },
+                            new_value: old * k.min(1.2),
                             old_value: None,
                         },
                         safety_tier: ConstantSafetyTier::Caution,
                         validation: ValidationResult::Ok { warnings: vec![] },
                         clamped_from: clamped.then_some(old * k),
-                        clamp_reason: clamped.then(|| "kept to your ±15 % limit.".to_string()),
+                        clamp_reason: clamped
+                            .then(|| format!("kept to {:.2} units per change", old * 0.2)),
                         reason: None,
+                        cells: Vec::new(),
                     });
                 }
+                let cells: Vec<CellChange> = (0..16)
+                    .map(|x| {
+                        let old = ve
+                            .as_ref()
+                            .and_then(|t| t.z_values.get(3).and_then(|r| r.get(x)).copied())
+                            .unwrap_or(40.0);
+                        CellChange {
+                            x: x as u16,
+                            y: 3,
+                            old,
+                            new: old * 1.04,
+                        }
+                    })
+                    .collect();
+                self.chat.pending.push(ProposedAction {
+                    action: Action::BulkOperation {
+                        operation: "scale".into(),
+                        table_name: "veTableTbl".into(),
+                        cells: cells.iter().map(|c| (c.x, c.y)).collect(),
+                        parameters: [("factor".to_string(), 1.04)].into(),
+                        old_values: None,
+                    },
+                    safety_tier: ConstantSafetyTier::Caution,
+                    validation: ValidationResult::Ok { warnings: vec![] },
+                    clamped_from: None,
+                    clamp_reason: None,
+                    reason: None,
+                    cells,
+                });
                 self.chat.pending.push(ProposedAction {
                     action: Action::ConstantChange {
                         constant_name: "tpsAccelEnrichmentThreshold".into(),
@@ -1970,6 +2103,7 @@ end
                     clamped_from: None,
                     clamp_reason: None,
                     reason: Some("Accel enrichment starts at a smaller throttle movement.".into()),
+                    cells: Vec::new(),
                 });
                 self.chat.decisions = vec![
                     Some(true),
@@ -1978,6 +2112,7 @@ end
                     Some(true),
                     Some(true),
                     Some(false),
+                    None,
                     None,
                 ];
                 self.describe_review(cx);
@@ -1991,8 +2126,8 @@ mod tests {
     use libretune_backend::agent::ChatMessage;
 
     use super::{
-        applied_headline, clamp_width, grouped, history_of, question_start, tally, unasked,
-        WIDTH_DEFAULT,
+        applied_headline, clamp_width, grouped, history_of, question_start, set_all, tally,
+        unasked, ReviewItem, Risk, WIDTH_DEFAULT,
     };
 
     #[test]
@@ -2028,6 +2163,42 @@ mod tests {
             "2 accepted, 1 rejected, 1 to decide"
         );
         assert_eq!(tally(&[None, None]), "2 to decide");
+    }
+
+    #[test]
+    fn accept_all_leaves_dangerous_settings_to_a_click_of_their_own() {
+        let row = |risk, errors: &[&str]| ReviewItem {
+            index: 0,
+            group: "Settings".into(),
+            target: String::new(),
+            old: None,
+            new: String::new(),
+            units: String::new(),
+            change: None,
+            risk,
+            reason: None,
+            clamp: None,
+            detail: None,
+            warnings: Vec::new(),
+            errors: errors.iter().map(|e| e.to_string()).collect(),
+            cell: None,
+            cells: Vec::new(),
+        };
+        let rows = [
+            row(None, &[]),
+            row(Some(Risk::Caution), &[]),
+            row(Some(Risk::Dangerous), &[]),
+            row(Some(Risk::Dangerous), &[]),
+            row(Some(Risk::Safe), &["no such setting"]),
+        ];
+        let mut decisions = [None, Some(false), None, Some(true), None];
+        set_all(&mut decisions, &rows, true);
+        assert_eq!(
+            decisions,
+            [Some(true), Some(true), None, Some(true), Some(false)]
+        );
+        set_all(&mut decisions, &rows, false);
+        assert_eq!(decisions, [Some(false); 5]);
     }
 
     #[test]

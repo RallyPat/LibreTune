@@ -246,13 +246,15 @@ impl ActionPlayer {
                         match d.constants.get(constant_name) {
                             Some(c) => {
                                 // 1. INI-declared display-unit min/max.
-                                if *new_value < c.min {
+                                //    A bound still to be worked out is a stand-in,
+                                //    not the real one.
+                                if c.range_resolved && *new_value < c.min {
                                     errors.push(format!(
                                         "Action {}: Value {} for constant '{}' below minimum {} ({})",
                                         idx, new_value, constant_name, c.min, c.units
                                     ));
                                 }
-                                if *new_value > c.max {
+                                if c.range_resolved && *new_value > c.max {
                                     errors.push(format!(
                                         "Action {}: Value {} for constant '{}' above maximum {} ({})",
                                         idx, new_value, constant_name, c.max, c.units

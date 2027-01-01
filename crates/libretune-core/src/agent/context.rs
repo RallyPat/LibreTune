@@ -7,7 +7,7 @@
 
 use crate::action_scripting::Action;
 use crate::agent::summarize::{summarize_tune_context, TuneContextInputs, TuneContextSummary};
-use crate::agent::tiers::{constant_safety_tier, ConstantSafetyTier};
+use crate::agent::tiers::{setting_safety_tier, ConstantSafetyTier};
 use crate::ini::{Constant, EcuDefinition, TableDefinition, TableRole};
 use serde::{Deserialize, Serialize};
 
@@ -59,7 +59,7 @@ where
                 min: c.min,
                 max: c.max,
                 current_value: current_values.get(name).copied(),
-                tier: constant_safety_tier(&c.name),
+                tier: setting_safety_tier(def, &c.name),
                 help: c.help.clone(),
             })
         })

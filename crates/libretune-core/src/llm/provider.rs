@@ -48,7 +48,7 @@ pub struct ProviderConfig {
     pub base_url: String,
     /// API key / bearer token. Empty for local no-auth providers.
     pub api_key: String,
-    /// Model identifier (e.g. `gpt-4o`, `claude-3-5-sonnet-...`, `gemini-1.5-pro`).
+    /// Model identifier (e.g. `gpt-4o`, `claude-3-5-sonnet-...`, `gemini-flash-latest`).
     pub model: String,
 }
 

@@ -27,6 +27,9 @@ pub struct Message {
     /// Tool calls emitted by an assistant message. Empty for user/system msgs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_calls: Vec<ToolCall>,
+    /// For role=Tool messages: the [`ToolCall::id`] this answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
     /// For role=Tool messages: the name of the tool that produced this result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_name: Option<String>,
@@ -39,6 +42,7 @@ impl Message {
             role: MessageRole::System,
             content: content.into(),
             tool_calls: Vec::new(),
+            tool_call_id: None,
             tool_name: None,
         }
     }
@@ -49,6 +53,7 @@ impl Message {
             role: MessageRole::User,
             content: content.into(),
             tool_calls: Vec::new(),
+            tool_call_id: None,
             tool_name: None,
         }
     }
@@ -59,7 +64,19 @@ impl Message {
             role: MessageRole::Assistant,
             content: content.into(),
             tool_calls: Vec::new(),
+            tool_call_id: None,
             tool_name: None,
+        }
+    }
+
+    /// Create the answer to a tool call.
+    pub fn tool(call: &ToolCall, content: impl Into<String>) -> Self {
+        Self {
+            role: MessageRole::Tool,
+            content: content.into(),
+            tool_calls: Vec::new(),
+            tool_call_id: Some(call.id.clone()),
+            tool_name: Some(call.name.clone()),
         }
     }
 }
@@ -103,6 +120,9 @@ pub struct ToolCall {
     pub name: String,
     /// Raw JSON arguments string.
     pub arguments: String,
+    /// Google's signature on the call, which it wants back with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
 }
 
 /// A request to a chat-completion endpoint.
@@ -187,8 +207,25 @@ pub enum LlmError {
     Config(String),
 }
 
+impl LlmError {
+    /// The same error with its text passed through `f`.
+    pub fn map_text(self, f: impl FnOnce(&str) -> String) -> Self {
+        match self {
+            LlmError::Network(t) => LlmError::Network(f(&t)),
+            LlmError::Auth(t) => LlmError::Auth(f(&t)),
+            LlmError::RateLimit(t) => LlmError::RateLimit(f(&t)),
+            LlmError::Parse(t) => LlmError::Parse(f(&t)),
+            LlmError::ApiError(t) => LlmError::ApiError(f(&t)),
+            LlmError::Config(t) => LlmError::Config(f(&t)),
+        }
+    }
+}
+
 impl From<reqwest::Error> for LlmError {
     fn from(e: reqwest::Error) -> Self {
+        // The address may hold a key or a password: keep only the server.
+        let server = e.url().and_then(|u| u.host_str()).map(str::to_string);
+        let e = e.without_url();
         if e.is_status() {
             match e.status() {
                 Some(reqwest::StatusCode::UNAUTHORIZED) => LlmError::Auth("HTTP 401".into()),
@@ -199,7 +236,10 @@ impl From<reqwest::Error> for LlmError {
             }
         } else {
             // Connect / timeout / other transport errors are all network.
-            LlmError::Network(e.to_string())
+            LlmError::Network(match server {
+                Some(server) => format!("{e} ({server})"),
+                None => e.to_string(),
+            })
         }
     }
 }

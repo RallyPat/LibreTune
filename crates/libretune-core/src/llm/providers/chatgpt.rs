@@ -56,8 +56,8 @@ fn request_body(req: &ChatRequest, model: &str, reasoning: &Reasoning) -> Value 
                     if let Some(items) = reasoning.get(&call.id) {
                         input.extend(items.iter().cloned());
                     }
-                    // Only read calls get results. Proposals are retained by
-                    // the orchestrator outside the wire conversation.
+                    // A call without a result stays out of the wire
+                    // conversation.
                     input.push(
                         json!({"type":"function_call","namespace":NAMESPACE,"call_id":call.id,
                         "name":call.name,"arguments":call.arguments}),
@@ -137,6 +137,7 @@ fn completed_response(
                     reasoning.insert(call.call_id.clone(), std::mem::take(&mut pending_reasoning));
                 }
                 tool_calls.push(ToolCall {
+                    signature: None,
                     id: call.call_id,
                     name: call.name,
                     arguments: call.arguments,
@@ -256,11 +257,13 @@ mod tests {
     #[test]
     fn plan_request_replays_read_results_and_omits_unanswered_proposals() {
         let read = ToolCall {
+            signature: None,
             id: "call_read".into(),
             name: "list_tables".into(),
             arguments: "{}".into(),
         };
         let propose = ToolCall {
+            signature: None,
             id: "call_propose".into(),
             name: "propose_table_edit".into(),
             arguments: "{}".into(),
@@ -276,6 +279,7 @@ mod tests {
                 role: MessageRole::Tool,
                 content: "[\"veTable1\"]".into(),
                 tool_calls: Vec::new(),
+                tool_call_id: Some("call_read".into()),
                 tool_name: Some("list_tables".into()),
             },
         ]);

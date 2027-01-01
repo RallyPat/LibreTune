@@ -133,7 +133,7 @@ impl AiChoice {
             AiChoice::ChatGpt => "",
             AiChoice::Anthropic => "claude-sonnet-5-5",
             AiChoice::OpenAi => "gpt-4o",
-            AiChoice::Google => "gemini-1.5-pro",
+            AiChoice::Google => "gemini-flash-latest",
             AiChoice::Ollama => "llama3.1",
             AiChoice::LmStudio => "the model loaded in LM Studio",
             AiChoice::Compatible => "the server's model name",
@@ -205,6 +205,9 @@ pub struct AiSetup {
     pub model: String,
     /// The saved key's last four characters, if there is one.
     pub key_end: Option<String>,
+    /// The key is in the settings file, readable by anyone who can read the
+    /// file: this computer has no keychain that would take it.
+    pub key_in_file: bool,
     pub tier: AiTier,
     /// What's still missing before it can answer, if anything.
     pub missing: Option<&'static str>,
@@ -247,6 +250,7 @@ impl AiSetup {
             base_url: s.ai_base_url.clone(),
             model,
             key_end,
+            key_in_file: !key.is_empty() && !crate::keychain::holds(&s.ai_api_key),
             tier: AiTier::of(&s.ai_capability_tier),
             missing,
         }

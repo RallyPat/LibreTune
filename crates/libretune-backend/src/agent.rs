@@ -13,9 +13,9 @@ use libretune_core::agent::orchestrator::{
     run_turn_observed, OrchestratorInputs, Proposal, ProposedAction, ReadToolExecutor,
     TurnObserver, ValidationResult,
 };
+use libretune_core::agent::safety::CellChange;
 use libretune_core::agent::tiers::ConstantSafetyTier;
 use libretune_core::agent::tools;
-use libretune_core::autotune::AutoTuneAuthorityLimits;
 use libretune_core::llm::types::Message;
 use libretune_core::llm::{LlmClient, ProviderConfig};
 use libretune_core::tune::TuneValue;
@@ -142,11 +142,6 @@ pub struct AgentTurnRequest {
     /// offered (writing one still needs the config tier).
     #[serde(default)]
     pub lua: bool,
-}
-
-/// Build a default authority-limit envelope for clamping proposals.
-fn default_authority() -> AutoTuneAuthorityLimits {
-    AutoTuneAuthorityLimits::default()
 }
 
 #[derive(Debug, Serialize)]
@@ -955,6 +950,10 @@ pub struct ApplyProposalsRequest {
     /// The actions to apply, exactly as the user approved them from the
     /// proposal queue. Re-validated here before apply.
     pub actions: Vec<Action>,
+    /// For each action that is a bulk operation, the cells its row showed
+    /// ([`ProposedAction::cells`]); empty for the others.
+    #[serde(default)]
+    pub cells: Vec<Vec<CellChange>>,
 }
 
 /// Result of applying one action.
@@ -1101,6 +1100,18 @@ impl Backend {
         Ok(summaries)
     }
 
+    /// Take API keys out of a chat's messages; whether there were any.
+    fn strip_keys(&self, chat: &mut ChatHistory) -> bool {
+        let secret = self.load_settings().ai_api_key;
+        let mut found = false;
+        for message in &mut chat.messages {
+            let clean = libretune_core::llm::redact::strip_keys(&message.content, &secret);
+            found |= clean != message.content;
+            message.content = clean;
+        }
+        found
+    }
+
     /// Load a full chat by id.
     pub async fn agent_load_chat(&self, chat_id: String) -> BackendResult<ChatHistory> {
         let proj = self.current_project.lock().await;
@@ -1110,7 +1121,13 @@ impl Backend {
         let path = chat_file(&project.path, &chat_id)?;
         let content = std::fs::read_to_string(&path)
             .map_err(|e| format!("Failed to read chat {chat_id}: {e}"))?;
-        Ok(serde_json::from_str::<ChatHistory>(&content).map_err(|e| e.to_string())?)
+        let mut chat: ChatHistory = serde_json::from_str(&content).map_err(|e| e.to_string())?;
+        // Errors saved by an older version may hold the key of the day.
+        if self.strip_keys(&mut chat) {
+            let json = serde_json::to_string_pretty(&chat).map_err(|e| e.to_string())?;
+            std::fs::write(&path, json).map_err(|e| e.to_string())?;
+        }
+        Ok(chat)
     }
 
     /// Save (create or update) a chat. Returns the saved chat with timestamps set.
@@ -1127,6 +1144,7 @@ impl Backend {
             chat.created_at = now.clone();
         }
         chat.updated_at = now;
+        self.strip_keys(&mut chat);
 
         let json = serde_json::to_string_pretty(&chat).map_err(|e| e.to_string())?;
         std::fs::write(&path, json).map_err(|e| e.to_string())?;
@@ -1208,14 +1226,11 @@ impl Backend {
             history,
             user_message: request.user_message,
             system_prompt: request.system_prompt,
-            current_table_values: Default::default(),
             // Gate the tool catalogue (and propose mapping) to the configured
             // tier. `parse` collapses unknown values to the read-only tier.
             capability_tier: tools::CapabilityTier::parse(&s.ai_capability_tier),
             lua: request.lua,
         };
-
-        let authority = default_authority();
 
         // Spawn the turn so it can be aborted by `agent_stop` (mirrors the realtime
         // stream pattern). A oneshot channel carries the result back; if the task
@@ -1227,15 +1242,9 @@ impl Backend {
         };
         let (tx, rx) = tokio::sync::oneshot::channel::<Result<Proposal, String>>();
         let handle = tokio::spawn(async move {
-            let result = run_turn_observed(
-                &client,
-                &inputs,
-                &authority,
-                Some(&executor),
-                Some(&progress),
-            )
-            .await
-            .map_err(|e| e.to_string());
+            let result = run_turn_observed(&client, &inputs, Some(&executor), Some(&progress))
+                .await
+                .map_err(|e| e.to_string());
             let _ = tx.send(result);
         });
 
@@ -1251,6 +1260,7 @@ impl Backend {
         // Await the result. A RecvError means the task was aborted (cancelled).
         match rx.await {
             Ok(Ok(mut proposal)) => {
+                self.limit_proposal(&mut proposal).await;
                 // Post-process: attach pin-conflict warnings to any constant
                 // proposals (the model cannot see pin state; the user must).
                 append_pin_conflict_warnings(self, &mut proposal).await;
@@ -1281,10 +1291,11 @@ impl Backend {
     ///
     /// Two phases:
     ///
-    /// 1. Every action is re-validated against the loaded definition (per-action
-    ///    `ActionSet`); invalid ones are skipped with an error in the result.
-    /// 2. Validated actions are *applied*: table edits and bulk operations are
-    ///    coalesced per table into a single read-modify-write through the same
+    /// 1. Every action is checked again, against the loaded definition and the
+    ///    change limits from the values now in the tune; one that fails is
+    ///    skipped with an error in the result.
+    /// 2. The others are *applied*: table edits and bulk operations are
+    ///    coalesced per table into a single write through the same
     ///    internal path the table editors use, and constants go through
     ///    `update_constant_internal` (which also runs the pin-conflict guard for
     ///    bits constants).
@@ -1296,77 +1307,34 @@ impl Backend {
         &self,
         request: ApplyProposalsRequest,
     ) -> BackendResult<ApplyProposalsResponse> {
-        use libretune_core::action_scripting::{ActionMetadata, ActionPlayer, ActionSet};
-
-        // --- Phase 1: re-validate every action (definition lock, read-only) ---
-        let mut results: Vec<ApplyResult> = Vec::with_capacity(request.actions.len());
+        // --- Phase 1: check every action again, against the definition and the
+        // values now in the tune. Nothing is written yet.
+        let mut tiers = Vec::with_capacity(request.actions.len());
+        let mut refused: Vec<Option<String>> = Vec::with_capacity(request.actions.len());
         {
             let def = self.definition.lock().await;
-            let def_ref = def.as_ref();
-
             for action in &request.actions {
-                let tier = match action {
-                    Action::ConstantChange { constant_name, .. } => {
-                        Some(libretune_core::agent::constant_safety_tier(constant_name))
-                    }
+                tiers.push(match action {
+                    Action::ConstantChange { constant_name, .. } => Some(match def.as_ref() {
+                        Some(def) => libretune_core::agent::setting_safety_tier(def, constant_name),
+                        None => ConstantSafetyTier::Dangerous,
+                    }),
                     _ => None,
-                };
-
-                let set = ActionSet {
-                    id: "apply".into(),
-                    name: "apply".into(),
-                    description: "Approved AI proposal action".into(),
-                    version: "1".into(),
-                    actions: vec![action.clone()],
-                    metadata: ActionMetadata {
-                        created_by: "ai-assistant".into(),
-                        created_at: chrono::Utc::now().to_rfc3339(),
-                        modified_at: chrono::Utc::now().to_rfc3339(),
-                        tags: vec!["ai-applied".into()],
-                        compatible_ecus: vec![],
-                    },
-                };
-
-                match ActionPlayer::validate_action_set(&set, def_ref) {
-                    Ok(_warnings) => results.push(ApplyResult {
-                        applied: true,
-                        error: None,
-                        safety_tier: tier,
-                    }),
-                    Err(errors) => results.push(ApplyResult {
-                        applied: false,
-                        error: Some(errors.join("; ")),
-                        safety_tier: tier,
-                    }),
-                }
+                });
+                let checked = crate::agent_limits::check(action, def.as_ref());
+                refused.push(checked.err().map(|errors| errors.join("; ")));
             }
         } // definition lock released here
-
-        // --- Phase 2: apply the validated actions -----------------------------
-        //
-        // Table actions (TableEdit + BulkOperation) are grouped per table so a
-        // batch of cell edits costs ONE read + ONE write per table — the same
-        // coalescing a user dragging cells across the editor gets. A group fails
-        // as a unit: if the read, the pure grid application, or the write errors,
-        // every action in the group is marked failed with that error and the
-        // table is left untouched (a partial grid is never written).
-
-        // (table_name, action indexes) preserving first-appearance order.
-        let mut table_groups: Vec<(String, Vec<usize>)> = Vec::new();
-        for (i, action) in request.actions.iter().enumerate() {
-            if !results[i].applied {
-                continue;
-            }
-            match action {
-                Action::TableEdit { table_name, .. } | Action::BulkOperation { table_name, .. } => {
-                    match table_groups.iter_mut().find(|(n, _)| n == table_name) {
-                        Some(group) => group.1.push(i),
-                        None => table_groups.push((table_name.clone(), vec![i])),
-                    }
-                }
-                _ => {}
-            }
-        }
+        let table_writes = self.recheck_approved(&request, &mut refused).await;
+        let mut results: Vec<ApplyResult> = refused
+            .into_iter()
+            .zip(tiers)
+            .map(|(error, safety_tier)| ApplyResult {
+                applied: error.is_none(),
+                error,
+                safety_tier,
+            })
+            .collect();
 
         let mut batch_warnings: Vec<String> = Vec::new();
 
@@ -1385,30 +1353,25 @@ impl Backend {
             }
         }
 
-        for (table_name, indexes) in &table_groups {
-            let outcome: Result<(), String> = async {
-                let mut t =
-                    crate::table_internals::get_table_data_internal(self, table_name).await?;
-
-                // Batch drift check (before mutating): individually-bounded edits
-                // can still walk a whole table. Warn — do not block — when the
-                // accepted cell edits for this table shift their mean by >10%.
-                push_drift_warning(
-                    &mut batch_warnings,
-                    &t.z_values,
-                    table_name,
-                    indexes,
-                    &request.actions,
-                );
-
-                let actions: Vec<Action> = indexes
-                    .iter()
-                    .map(|&i| request.actions[i].clone())
-                    .collect();
-                libretune_core::agent::apply_table_actions_to_grid(&mut t.z_values, &actions)?;
-                crate::table_internals::update_table_z_values_internal(self, table_name, t.z_values)
-                    .await
-            }
+        // --- Phase 2: apply. A table's changes cost ONE write, and fail as a
+        // unit: a partial grid is never written.
+        for write in table_writes {
+            let (table_name, indexes) = (&write.table, &write.indexes);
+            // Individually-bounded edits can still walk a whole table. Warn —
+            // do not block — when the accepted cell edits for this table shift
+            // their mean by >10%.
+            push_drift_warning(
+                &mut batch_warnings,
+                &write.before,
+                table_name,
+                indexes,
+                &request.actions,
+            );
+            let outcome = crate::table_internals::update_table_z_values_internal(
+                self,
+                table_name,
+                write.after,
+            )
             .await;
 
             if let Err(e) = outcome {
@@ -1612,7 +1575,18 @@ zBins = veTable
         tempfile::TempDir,
         libretune_core::simulator::EcuSimulator,
     ) {
-        let (session, host, dir) = session_with_project(AGENT_INI).await;
+        tuned_session_of(AGENT_INI).await
+    }
+
+    async fn tuned_session_of(
+        ini: &str,
+    ) -> (
+        Arc<Backend>,
+        Arc<crate::testing::RecordingHost>,
+        tempfile::TempDir,
+        libretune_core::simulator::EcuSimulator,
+    ) {
+        let (session, host, dir) = session_with_project(ini).await;
         let session = Arc::new(session);
         let ecu = crate::test_fixtures::connect_simulator(&session).await;
         session.sync_ecu_data().await.unwrap();
@@ -1642,9 +1616,25 @@ zBins = veTable
 
     async fn apply(session: &Backend, actions: Vec<Action>) -> ApplyProposalsResponse {
         session
-            .agent_apply_proposals(ApplyProposalsRequest { actions })
+            .agent_apply_proposals(ApplyProposalsRequest {
+                actions,
+                cells: Vec::new(),
+            })
             .await
             .unwrap()
+    }
+
+    /// The tune's own values, set as the user would: no limits apply.
+    async fn set(session: &Backend, ve: [[f64; 2]; 2], settings: &[(&str, f64)]) {
+        let ve = ve.iter().map(|r| r.to_vec()).collect();
+        crate::table_internals::update_table_z_values_internal(session, "veTbl", ve)
+            .await
+            .unwrap();
+        for (name, value) in settings {
+            crate::constant_update::update_constant_internal(session, name.to_string(), *value)
+                .await
+                .unwrap();
+        }
     }
 
     async fn read(executor: &LiveReadExecutor, tool: &str, arguments: Value) -> Value {
@@ -1730,6 +1720,29 @@ zBins = veTable
     }
 
     #[tokio::test]
+    async fn a_key_in_an_old_chats_error_is_taken_out_of_its_file() {
+        let _lock = INI_SYMBOLS.lock().await;
+        let (session, _host, _dir) = session_with_project(AGENT_INI).await;
+        session.agent_save_chat(chat("old", "", 1)).await.unwrap();
+        let project = session.current_project.lock().await;
+        let file = chat_file(&project.as_ref().unwrap().path, "old").unwrap();
+        drop(project);
+        let text = std::fs::read_to_string(&file).unwrap();
+        let leaked = "error sending request for url (https://x.test/m?key=AIzaOld)";
+        std::fs::write(&file, text.replace("message 0", leaked)).unwrap();
+
+        let loaded = session.agent_load_chat("old".into()).await.unwrap();
+        assert!(!loaded.messages[0].content.contains("AIzaOld"));
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("AIzaOld"));
+
+        // And none is saved.
+        let mut chat = loaded;
+        chat.messages[0].content = leaked.into();
+        session.agent_save_chat(chat).await.unwrap();
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("AIzaOld"));
+    }
+
+    #[tokio::test]
     async fn a_chat_id_cannot_reach_a_file_outside_the_chats_folder() {
         let _lock = INI_SYMBOLS.lock().await;
         let (session, _host, _dir) = session_with_project(AGENT_INI).await;
@@ -1810,17 +1823,13 @@ zBins = veTable
     async fn approved_proposals_are_written_and_a_restore_point_taken_first() {
         let _lock = INI_SYMBOLS.lock().await;
         let (session, _host, _dir, _ecu) = tuned_session().await;
-        apply(
-            &session,
-            vec![edit("veTbl", 0, 0, 50.0), edit("veTbl", 1, 1, 50.0)],
-        )
-        .await;
+        set(&session, [[50.0, 40.0], [0.0, 50.0]], &[("reqFuel", 11.0)]).await;
 
         let response = apply(
             &session,
             vec![
-                edit("veTbl", 0, 0, 80.0),
-                edit("veTbl", 1, 0, 30.0),
+                edit("veTbl", 0, 0, 60.0),
+                edit("veTbl", 1, 0, 32.0),
                 constant("reqFuel", 12.0),
                 edit("noSuchTable", 0, 0, 1.0),
                 constant("noSuchConstant", 1.0),
@@ -1834,7 +1843,7 @@ zBins = veTable
         assert!(response.results[0].safety_tier.is_none());
         assert!(response.restore_point.is_some());
         assert!(*session.tune_modified.lock().await);
-        // 50 → 80 and 0 → 30 is a large shift for these cells.
+        // 50 → 60 and 40 → 32 is a large shift for these cells.
         assert_eq!(
             response.batch_warnings.len(),
             1,
@@ -1852,7 +1861,7 @@ zBins = veTable
         let table = crate::table_internals::get_table_data_internal(&session, "veTbl")
             .await
             .unwrap();
-        assert_eq!(table.z_values, [[80.0, 30.0], [0.0, 50.0]]);
+        assert_eq!(table.z_values, [[60.0, 32.0], [0.0, 50.0]]);
         let req_fuel = session.get_constant_value("reqFuel".into()).await.unwrap();
         assert_eq!(req_fuel, 12.0);
 
@@ -1899,14 +1908,10 @@ zBins = veTable
     async fn the_read_tools_answer_from_the_loaded_tune() {
         let _lock = INI_SYMBOLS.lock().await;
         let (session, _host, _dir, _ecu) = tuned_session().await;
-        apply(
+        set(
             &session,
-            vec![
-                edit("veTbl", 0, 0, 40.0),
-                edit("veTbl", 1, 1, 70.0),
-                constant("cltWarn", 100.0),
-                constant("reqFuel", 9.0),
-            ],
+            [[40.0, 0.0], [0.0, 70.0]],
+            &[("cltWarn", 100.0), ("reqFuel", 9.0)],
         )
         .await;
         let raw = LiveReadExecutor::new(Arc::clone(&session), None);
@@ -2177,7 +2182,7 @@ zBins = veTable
     async fn a_turn_reads_the_tune_then_proposes_and_reports_its_progress() {
         let _lock = INI_SYMBOLS.lock().await;
         let (session, host, _dir, _ecu) = tuned_session().await;
-        apply(&session, vec![edit("veTbl", 0, 0, 40.0)]).await;
+        set(&session, [[40.0, 0.0], [0.0, 0.0]], &[]).await;
         let (url, requests) = fake_model(vec![
             json!({ "content": "Let me look.", "tool_calls": [
                 tool_call("c1", "read_table", json!({ "table_name": "veTbl" }))
@@ -2277,6 +2282,266 @@ zBins = veTable
             .as_ref()
             .unwrap()
             .is_finished());
+    }
+
+    /// [`AGENT_INI`] with an ignition table (below zero) and an rpm one (far
+    /// past 255).
+    fn limits_ini() -> String {
+        AGENT_INI.replace("pageSize = 16", "pageSize = 24").replace(
+            "[OutputChannels]",
+            r#"advTable = array, U08, 11, [2x2], "deg", 1, -40, -40, 70, 0
+rpmTable = array, U08, 15, [2x2], "rpm", 100, 0, 0, 25500, 0
+[OutputChannels]"#,
+        ) + r#"
+table = advTbl, advMap, "Ignition Table", 1
+xBins = rpmBins, rpm
+yBins = mapBins, map
+zBins = advTable
+table = rpmTbl, rpmMap, "RPM Table", 1
+xBins = rpmBins, rpm
+yBins = mapBins, map
+zBins = rpmTable
+"#
+    }
+
+    async fn set_table(session: &Backend, table: &str, z: [[f64; 2]; 2]) {
+        let z = z.iter().map(|r| r.to_vec()).collect();
+        crate::table_internals::update_table_z_values_internal(session, table, z)
+            .await
+            .unwrap();
+    }
+
+    async fn table(session: &Backend, name: &str) -> Vec<Vec<f64>> {
+        crate::table_internals::get_table_data_internal(session, name)
+            .await
+            .unwrap()
+            .z_values
+    }
+
+    fn scale(table: &str, factor: f64) -> Value {
+        json!({
+            "table_name": table, "operation": "scale",
+            "cells": [[0, 0], [1, 0]], "parameters": { "factor": factor }
+        })
+    }
+
+    /// A turn in which the model proposes `calls` at once.
+    async fn propose(session: &Arc<Backend>, calls: Vec<(&str, Value)>) -> Proposal {
+        let calls: Vec<Value> = calls
+            .into_iter()
+            .enumerate()
+            .map(|(i, (name, args))| tool_call(&i.to_string(), name, args))
+            .collect();
+        let reply = json!({ "content": "Like so.", "tool_calls": calls });
+        let (url, _requests) = fake_model(vec![reply]).await;
+        use_model(session, &url);
+        session.with_settings(|s| s.ai_capability_tier = "config".into());
+        session.agent_send_message(request("go")).await.unwrap()
+    }
+
+    /// Accept all of `proposal`, as the review does.
+    fn accept(proposal: &Proposal) -> ApplyProposalsRequest {
+        ApplyProposalsRequest {
+            actions: proposal.proposed.iter().map(|p| p.action.clone()).collect(),
+            cells: proposal.proposed.iter().map(|p| p.cells.clone()).collect(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_turns_changes_are_held_to_the_limits_and_written_as_shown() {
+        let _lock = INI_SYMBOLS.lock().await;
+        let (session, _host, _dir, _ecu) = tuned_session_of(&limits_ini()).await;
+        set(&session, [[50.0, 20.0], [30.0, 80.0]], &[("reqFuel", 10.0)]).await;
+        set_table(&session, "advTbl", [[-10.0, 20.0], [5.0, 68.0]]).await;
+        set_table(&session, "rpmTbl", [[6500.0, 900.0], [900.0, 900.0]]).await;
+
+        let cell = |table: &str, x: u16, y: u16, v: f64| {
+            let args = json!({ "table_name": table, "x_index": x, "y_index": y, "new_value": v });
+            ("propose_table_edit", args)
+        };
+        let proposal = propose(
+            &session,
+            vec![
+                cell("veTbl", 1, 1, 200.0),
+                cell("advTbl", 0, 0, -11.0),
+                cell("advTbl", 1, 1, 75.0),
+                cell("rpmTbl", 0, 0, 6600.0),
+                ("propose_bulk_operation", scale("veTbl", 3.0)),
+                (
+                    "propose_constant_change",
+                    json!({ "name": "reqFuel", "value": 20.0 }),
+                ),
+                (
+                    "propose_constant_change",
+                    json!({ "name": "injLayout", "value": 1 }),
+                ),
+                // Not a number but a whole table: writing one would zero it.
+                (
+                    "propose_constant_change",
+                    json!({ "name": "veTable", "value": 60.0 }),
+                ),
+                cell("veTbl", 7, 0, 50.0),
+            ],
+        )
+        .await;
+        let got: Vec<(Option<f64>, f64, Option<f64>)> = proposal
+            .proposed
+            .iter()
+            .filter_map(|p| match &p.action {
+                Action::TableEdit {
+                    old_value,
+                    new_value,
+                    ..
+                }
+                | Action::ConstantChange {
+                    old_value,
+                    new_value,
+                    ..
+                } => Some((*old_value, *new_value, p.clamped_from)),
+                _ => None,
+            })
+            .take(6)
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (Some(80.0), 90.0, Some(200.0)),
+                (Some(-10.0), -11.0, None),
+                (Some(68.0), 70.0, Some(75.0)),
+                (Some(6500.0), 6510.0, Some(6600.0)),
+                (Some(10.0), 12.0, Some(20.0)),
+                (Some(0.0), 1.0, None),
+            ]
+        );
+        let bulk = &proposal.proposed[4];
+        assert_eq!(
+            bulk.cells
+                .iter()
+                .map(|c| (c.x, c.y, c.old, c.new))
+                .collect::<Vec<_>>(),
+            [(0, 0, 50.0, 60.0), (1, 0, 20.0, 24.0)]
+        );
+        assert!(bulk.clamp_reason.as_deref().unwrap().starts_with("2 of 2"));
+        let valid: Vec<bool> = proposal
+            .proposed
+            .iter()
+            .map(|p| matches!(p.validation, ValidationResult::Ok { .. }))
+            .collect();
+        // Nothing in this definition says what injLayout is but its options:
+        // a choice is dangerous, whatever its name.
+        assert_eq!(
+            proposal.proposed[6].safety_tier,
+            ConstantSafetyTier::Dangerous
+        );
+        let review = session.agent_review(proposal.proposed.clone()).await;
+        assert!(!review[6].in_accept_all() && review[0].in_accept_all());
+        assert_eq!(
+            (review[6].old.as_deref(), review[6].new.as_str()),
+            (Some("Paired"), "Sequential")
+        );
+        assert_eq!(valid[..7], [true; 7]);
+        assert_eq!(valid[7..], [false; 2]);
+        assert!(!proposal.all_valid);
+
+        let response = session
+            .agent_apply_proposals(accept(&proposal))
+            .await
+            .unwrap();
+        let applied: Vec<bool> = response.results.iter().map(|r| r.applied).collect();
+        assert_eq!(applied, valid);
+        assert_eq!(table(&session, "veTbl").await, [[60.0, 24.0], [30.0, 90.0]]);
+        assert_eq!(
+            table(&session, "advTbl").await,
+            [[-11.0, 20.0], [5.0, 70.0]]
+        );
+        let req_fuel = session.get_constant_value("reqFuel".into()).await.unwrap();
+        assert_eq!(req_fuel, 12.0);
+    }
+
+    #[tokio::test]
+    async fn a_tune_changed_since_the_review_is_not_written_past_the_limits() {
+        let _lock = INI_SYMBOLS.lock().await;
+        let (session, _host, _dir, _ecu) = tuned_session().await;
+        set(&session, [[50.0, 60.0], [70.0, 80.0]], &[("reqFuel", 10.0)]).await;
+        let proposal = propose(
+            &session,
+            vec![
+                (
+                    "propose_table_edit",
+                    json!({ "table_name": "veTbl", "x_index": 1, "y_index": 1, "new_value": 88.0 }),
+                ),
+                ("propose_bulk_operation", scale("veTbl", 1.1)),
+                (
+                    "propose_constant_change",
+                    json!({ "name": "reqFuel", "value": 11.0 }),
+                ),
+            ],
+        )
+        .await;
+        // The user works on meanwhile.
+        let now = [[52.0, 60.0], [70.0, 40.0]];
+        set(&session, now, &[("reqFuel", 5.0)]).await;
+
+        let response = session
+            .agent_apply_proposals(accept(&proposal))
+            .await
+            .unwrap();
+        for result in &response.results {
+            let why = result.error.as_deref().unwrap();
+            assert!(why.contains("changed since"), "{why}");
+        }
+        assert_eq!(response.restore_point, None);
+        assert_eq!(table(&session, "veTbl").await, now);
+        let req_fuel = session.get_constant_value("reqFuel".into()).await.unwrap();
+        assert_eq!(req_fuel, 5.0);
+
+        // A small move that keeps the change within the limits is no reason
+        // to refuse it.
+        set(&session, [[50.0, 60.0], [70.0, 85.0]], &[("reqFuel", 10.0)]).await;
+        let response = session
+            .agent_apply_proposals(accept(&proposal))
+            .await
+            .unwrap();
+        assert!(response.results.iter().all(|r| r.applied));
+        assert_eq!(table(&session, "veTbl").await, [[55.0, 66.0], [70.0, 88.0]]);
+    }
+
+    #[tokio::test]
+    async fn changes_to_one_value_cannot_add_up_past_the_limits() {
+        let _lock = INI_SYMBOLS.lock().await;
+        let (session, _host, _dir, _ecu) = tuned_session().await;
+        set(&session, [[50.0, 50.0], [50.0, 50.0]], &[("reqFuel", 10.0)]).await;
+        let fuel = |v: f64| {
+            let args = json!({ "name": "reqFuel", "value": v });
+            ("propose_constant_change", args)
+        };
+        // The table goes by two names.
+        let proposal = propose(
+            &session,
+            vec![
+                ("propose_bulk_operation", scale("veTbl", 1.2)),
+                ("propose_bulk_operation", scale("veMap", 1.2)),
+                fuel(12.0),
+                fuel(14.0),
+            ],
+        )
+        .await;
+        let response = session
+            .agent_apply_proposals(accept(&proposal))
+            .await
+            .unwrap();
+        assert!(response.results.iter().all(|r| r.applied));
+        assert_eq!(table(&session, "veTbl").await, [[60.0, 60.0], [50.0, 50.0]]);
+        let req_fuel = session.get_constant_value("reqFuel".into()).await.unwrap();
+        assert_eq!(req_fuel, 12.0);
+
+        // What never went through the review's limits isn't written at all.
+        let response = apply(
+            &session,
+            vec![edit("veTbl", 0, 1, 250.0), constant("reqFuel", 25.0)],
+        )
+        .await;
+        assert!(response.results.iter().all(|r| !r.applied));
     }
 
     #[tokio::test]
